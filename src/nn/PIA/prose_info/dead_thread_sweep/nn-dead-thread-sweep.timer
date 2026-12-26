@@ -1,0 +1,10 @@
+[Unit]
+Description=Once a day, delete finished comment threads and suggestion records from NN's docs
+
+[Timer]
+# It reads every NN doc once: after the comment thread sweep (04:35), and clear of the doc header sweeps (each hour at 05), since Google limits reads per minute.
+OnCalendar=*-*-* 04:50:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

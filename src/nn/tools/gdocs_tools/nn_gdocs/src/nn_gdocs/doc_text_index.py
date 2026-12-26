@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -379,24 +379,51 @@ LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
 
 
-def split_list_markers(text: str) -> tuple[str, frozenset[int]]:
+_HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
+
+
+def fence_after(line: str, fence: str | None) -> str | None:
+    """The code fence that is open after ``line``, given the one open before it (None: not in a fence)."""
+    stripped = line.lstrip()
+    mark = stripped[:3]
+    if fence is None:
+        # As in Markdown, a line that closes its own backticks, such as ```uv sync```, opens no fence.
+        return mark if mark == "~~~" or (mark == "```" and "`" not in stripped.lstrip("`")) else None
+    return None if mark == fence and not stripped.strip(f"{fence[0]} \t\r\n") else fence
+
+
+def split_heading_marks(text: str, *, first_line: bool = True, last_line: bool = True, fence: str | None = None) -> tuple[str, dict[int, int]]:
+    """Strip the ``#`` marks from each heading line outside code fences.
+
+    Returns the text without those marks, and each heading's level by its 0-based line number. ``first_line`` and
+    ``last_line`` say whether those lines will be whole paragraphs in the doc: one that shares its paragraph with other
+    text stays as typed. ``fence`` is the code fence that is open where the text lands.
+    """
+    lines = text.split("\n")
+    levels: dict[int, int] = {}
+    for n, line in enumerate(lines):
+        was_open, fence = fence, fence_after(line, fence)
+        match = _HEADING_LINE_RE.match(line) if was_open is None and fence is None else None
+        if match and (n > 0 or first_line) and (n < len(lines) - 1 or last_line):
+            lines[n] = match["title"]
+            levels[n] = len(match["marks"])
+    return "\n".join(lines), levels
+
+
+def split_list_markers(text: str, *, headings: Collection[int] = (), fence: str | None = None) -> tuple[str, frozenset[int]]:
     """Strip a line-start ``- `` list marker from each line outside code fences.
 
     Returns the text without those markers and the 0-based numbers of the lines that
     carried one. The write paths turn those lines into real bullets; a line inside a
-    fence, a bare ``-`` and an indented ``  - `` (nesting) stay literal text.
+    fence (``fence`` is the one open where the text lands), a bare ``-``, an indented ``  - `` (nesting) and the lines in ``headings`` stay literal text.
     """
     lines = text.split("\n")
     list_lines: set[int] = set()
-    fence: str | None = None
     for n, line in enumerate(lines):
-        stripped = line.lstrip()
-        if fence is None and stripped[:3] in ("```", "~~~"):
-            fence = stripped[:3]
-        elif fence is not None:
-            if stripped.startswith(fence):
-                fence = None
-        elif _LIST_LINE_RE.match(line):
+        if n in headings:
+            continue
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is None and fence is None and _LIST_LINE_RE.match(line):
             lines[n] = line[len(LIST_MARKER) :]
             list_lines.add(n)
     return "\n".join(lines), frozenset(list_lines)
@@ -435,6 +462,17 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
+    starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
+    paragraph_start: int = -1
+    named_style: str = ""  # of the paragraph, such as HEADING_2
+    replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
+    in_table: bool = False
+    takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
+    fence: str | None = None  # the typed code fence that is open here
+
+    @property
+    def in_heading(self) -> bool:
+        return self.named_style in _HEADING_STYLES
 
 
 def paragraph_at(
@@ -444,13 +482,113 @@ def paragraph_at(
     tab_id: str | None = None,
     tab_id_only: bool = False,
 ) -> ParagraphPlace:
-    """Say whether ``index`` starts its paragraph, sits on its closing newline, and whether it is a real list item."""
+    """Say where ``index`` sits in its paragraph, and what kind of paragraph and doc that is."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
-    for el in _iter_paragraph_elements(doc_tab.get("body", {}).get("content", [])):
-        start, end = el.get("startIndex"), el.get("endIndex")
-        if isinstance(start, int) and isinstance(end, int) and start <= index < end:
-            return ParagraphPlace(start == index, index == end - 1, isinstance(el["paragraph"].get("bullet"), dict))
+    body = doc_tab.get("body", {}).get("content", [])
+    above_is_list_item = False
+    for block in body:
+        for el in _iter_paragraph_elements([block]):
+            bulleted = isinstance(el["paragraph"].get("bullet"), dict)
+            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
+            start, end = el.get("startIndex"), el.get("endIndex")
+            if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
+                above_is_list_item = bulleted and named_style not in _HEADING_STYLES
+                continue
+            in_table = "table" in block
+            blocks = _code_block_ranges(body)
+            # A code block's closing edge can start the paragraph below the block; that paragraph's text starts after it.
+            at_start = index == start or (index == start + 1 and any(last == start for _, last in blocks))
+            return ParagraphPlace(
+                at_start=at_start,
+                at_text_end=index == end - 1,
+                bulleted=bulleted,
+                starts_list=bulleted and not above_is_list_item,
+                paragraph_start=start,
+                named_style=named_style,
+                in_table=in_table,
+                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
+                fence=_open_fence_at(body, index),
+            )
     return ParagraphPlace()
+
+
+@dataclass(frozen=True)
+class TextAround:
+    """What new text lands in, for deciding whether a name in it is a doc's name or part of a path or of code."""
+
+    before: str = ""  # the text on its left in the same paragraph
+    after: str = ""
+    fence: str | None = None  # the typed code fence that is open here
+    is_code: bool = False  # in one of Google's own code blocks, or takes a monospaced font
+
+
+def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
+    """What a replacement for the text from ``start`` to ``end`` lands in; for an insertion the two are the same.
+
+    The new text goes in at ``end``, before the old text is deleted, so it takes the font of the old text's last character.
+    """
+    paragraphs = [el for el in _iter_paragraph_elements(body) if isinstance(el.get("startIndex"), int)]
+    first = next((el for el in paragraphs if el["startIndex"] <= start < el["endIndex"]), None)
+    last = next((el for el in paragraphs if el["startIndex"] <= end < el["endIndex"]), None)
+    if first is None or last is None:
+        return TextAround()
+    text, _, ends, *_ = build_char_index_map([first])
+    before = "".join(ch for ch, char_end in zip(text, ends, strict=True) if char_end <= start)
+    text, starts, *_ = build_char_index_map([last])
+    after = "".join(ch for ch, char_start in zip(text, starts, strict=True) if char_start >= end).rstrip("\n")
+    font_index = end - 1 if end > last["startIndex"] else end
+    fonts = [
+        ((run.get("textRun") or {}).get("textStyle") or {}).get("weightedFontFamily") or {}
+        for run in last["paragraph"].get("elements") or []
+        if run.get("startIndex", 0) <= font_index < run.get("endIndex", 0)
+    ]
+    return TextAround(
+        before=before,
+        after=after,
+        fence=_open_fence_at(body, start),
+        is_code=any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
+        or any(_is_monospace_font(font.get("fontFamily")) for font in fonts),
+    )
+
+
+def _keeps_marks_as_typed(doc: dict[str, Any]) -> bool:
+    """Whether the doc's title marks it as a possible plain-text master, whose text is a file's exact source."""
+    return str(doc.get("title") or "").strip().endswith(("__prompt", "__instructions"))
+
+
+def _paragraph_text(element: dict[str, Any]) -> str:
+    return "".join(str((run.get("textRun") or {}).get("content") or "") for run in (element.get("paragraph") or {}).get("elements") or [])
+
+
+def _code_block_ranges(body: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """The indices of each of Google's own code blocks' two edge characters, which pair up in order.
+
+    The closing one may start the paragraph that follows the block, so only its own index says where the block ends.
+    """
+    edges = [
+        int(run["startIndex"]) + utf16_len(content[:pos])
+        for el in body
+        for run in (el.get("paragraph") or {}).get("elements") or []
+        for content in [str((run.get("textRun") or {}).get("content") or "")]
+        for pos in _all_positions(content, CODE_BLOCK_EDGE)
+    ]
+    return list(zip(edges[::2], edges[1::2], strict=False))
+
+
+def _open_fence_at(body: list[dict[str, Any]], index: int) -> str | None:
+    """The typed code fence that is open at ``index``, if any; the text before ``index`` in its own paragraph counts.
+
+    Fence marks inside Google's own code blocks are that block's text.
+    """
+    fence: str | None = None
+    blocks = _code_block_ranges(body)
+    for el in body:
+        start = el.get("startIndex", 0)
+        if "paragraph" not in el or start >= index or any(first <= start < last for first, last in blocks):
+            continue
+        if el["endIndex"] <= index or index - start >= len("```"):
+            fence = fence_after(_paragraph_text(el).replace(CODE_BLOCK_EDGE, ""), fence)
+    return fence
 
 
 def text_snippet(text: str, pos: int, length: int) -> str:
@@ -460,7 +598,23 @@ def text_snippet(text: str, pos: int, length: int) -> str:
     return marked.replace("\n", " ⏎ ")
 
 
+# [[TITLE]] is how read shows a link to the NN doc with that title. Words with a space at either end are a shell test.
+SHORT_LINK_RE = re.compile(r"\[\[(?! )([^\[\]\n]+)(?<! )\]\]")
+
+
+def short_links_as_words(text: str) -> str:
+    """The text with each [[WORDS]] written as WORDS, which is what the doc itself holds."""
+    return SHORT_LINK_RE.sub(r"\1", text)
+
+
 def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+    """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
+    hits = _find_typed_needle_positions(full_text, starts, needle, bullet_starts)
+    words = short_links_as_words(needle)
+    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, bullet_starts)
+
+
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
     ``read`` shows a real list item as ``- item`` although the doc text holds only
@@ -536,13 +690,25 @@ def body_end_index(
     return max(1, end_idx - 1), resolved_tab_id
 
 
+# Says whether read may show the link with these words and this address as [[WORDS]].
+IsShortLink = Callable[[str, str], bool]
+
+
+def _no_short_link(_words: str, _url: str) -> bool:
+    return False
+
+
 def _render_paragraph_runs(
     elements: list[dict[str, Any]],
     links: list[dict[str, str]],
     suggestions: list[dict[str, Any]],
     *,
     inherited_deletion_ids: list[str] | None = None,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> str:
+    def show_link(words: str, url: str) -> str:
+        return f"[[{words}]]" if is_short_link(words, url) else f"[{words}]({url})"
+
     parts: list[str] = []
     for pe in elements:
         tr = pe.get("textRun")
@@ -577,7 +743,7 @@ def _render_paragraph_runs(
                             suggested_link_url = str(s_url) if s_url else None
                     suggested_link_ids.append(str(sid))
         effective_link_url = suggested_link_url if suggested_link_suggested else link_url
-        if effective_link_url and txt.strip():
+        if effective_link_url and txt.strip() and (del_ids or not is_short_link(txt.removesuffix("\n"), effective_link_url)):
             links.append({"text": txt.strip(), "url": effective_link_url})
         if ins_ids:
             suggestions.append({"type": "insertion", "ids": ins_ids, "text": txt, "start": pe.get("startIndex")})
@@ -601,16 +767,16 @@ def _render_paragraph_runs(
         if del_ids and body:
             parts.append(f"[-SUGGESTED_DEL:{body}]{nl}")
         elif ins_ids and body:
-            rendered = f"[{body}]({effective_link_url})" if (effective_link_url and body.strip()) else body
+            rendered = show_link(body, effective_link_url) if (effective_link_url and body.strip()) else body
             parts.append(f"[+SUGGESTED_INS:{rendered}]{nl}")
         elif suggested_link_suggested and suggested_link_url and body.strip():
-            parts.append(f"[+SUGGESTED_LINK:[{body}]({suggested_link_url})]{nl}")
+            parts.append(f"[+SUGGESTED_LINK:{show_link(body, suggested_link_url)}]{nl}")
         elif suggested_link_suggested and suggested_link_obj and body.strip():
             parts.append(f"[+SUGGESTED_LINK:{body}]{nl}")
         elif suggested_link_suggested and not suggested_link_obj and body.strip():
             parts.append(f"[-SUGGESTED_LINK:{body}]{nl}")
         elif link_url and body.strip():
-            parts.append(f"[{body}]({link_url}){nl}")
+            parts.append(f"{show_link(body, link_url)}{nl}")
         else:
             parts.append(txt)
     return "".join(parts).rstrip("\n")
@@ -624,6 +790,7 @@ def _render_structural_content(
     inline: bool = False,
     inherited_deletion_ids: list[str] | None = None,
     lists_map: dict[str, Any] | None = None,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> list[str]:
     """Recursively render paragraphs and tables (including nested tables inside cells).
 
@@ -647,8 +814,10 @@ def _render_structural_content(
                     "HEADING_2": "## ",
                     "HEADING_3": "### ",
                     "HEADING_4": "#### ",
+                    "HEADING_5": "##### ",
+                    "HEADING_6": "###### ",
                 }.get(style, "")
-            rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids)
+            rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
             if not inline and not prefix and rendered and _is_top_level_unordered(bullet, lists_map or {}):
                 prefix = LIST_MARKER
                 rendered = rendered.removeprefix(LIST_MARKER)
@@ -672,6 +841,7 @@ def _render_structural_content(
                         suggestions,
                         inline=True,
                         inherited_deletion_ids=c_del_ids,
+                        is_short_link=is_short_link,
                     )
                     cells_txt.append(" ".join(cell_parts).strip().replace("\n", " ").replace("|", r"\|"))
                 if inline:
@@ -690,6 +860,7 @@ def _render_structural_content(
                     suggestions,
                     inline=inline,
                     inherited_deletion_ids=toc_del_ids,
+                    is_short_link=is_short_link,
                 )
             )
     return lines
@@ -1354,7 +1525,8 @@ def _render_accepted_paragraph_runs(
 
 
 # Paragraph styles read renders with a "#" prefix (see _render_structural_content).
-_READ_HEADING_STYLES = frozenset({"TITLE", "HEADING_1", "HEADING_2", "HEADING_3", "HEADING_4"})
+_HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level in range(1, 7))})
+_READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 
 def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
@@ -1590,18 +1762,38 @@ def render_accepted_markdown(
     )
 
 
+def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
+    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
+    edge_starts: list[int] = []
+    edge_ends: list[int] = []
+    offset = 0
+    for element in body_content:
+        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        end = offset + len("\n".join(lines))
+        runs = [e.get("textRun") or {} for e in (element.get("paragraph") or {}).get("elements") or []]
+        for _ in range(sum(str(run.get("content") or "").count(CODE_BLOCK_EDGE) for run in runs)):
+            edge_starts.append(offset)
+            edge_ends.append(end)
+        if lines:
+            offset = end + 1
+    return list(zip(edge_starts[::2], edge_ends[1::2], strict=False))
+
+
 def render_document_markdown(
     doc: dict[str, Any],
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> dict[str, Any]:
     """Render a readable view of text, inline suggestions, links, comments, and suggestion threads.
+
+    A link that ``is_short_link`` accepts reads as [[WORDS]] and isn't in ``links``.
 
     Also computes ``header_before_first_hr``: the exact prefix of ``text`` rendered from
     structural elements up to and including the first ``horizontalRule`` paragraph (matching
     ``GoogleDocsClient.replace_all``'s preserved boundary), or ``""`` when the tab has no
-    horizontal rule.
+    horizontal rule. ``code_blocks`` holds each Google code block's [start, end] in ``text``.
     """
     doc_tab, resolved_tab_id = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body_content = doc_tab.get("body", {}).get("content", [])
@@ -1609,13 +1801,18 @@ def render_document_markdown(
     suggestions: list[dict[str, Any]] = []
     hr_idx = _first_horizontal_rule_index(body_content)
     lists_map = doc_tab.get("lists") or {}
+    lead_stripped = 0
     if hr_idx is None:
-        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map)
-        full_text = "\n".join(lines).strip()
+        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        raw_full = "\n".join(lines)
+        full_text = raw_full.strip()
+        lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
-        header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map)
-        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map)
+        header_lines = _render_structural_content(
+            body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link
+        )
+        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
         raw_full = "\n".join(header_lines + body_lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
@@ -1629,6 +1826,9 @@ def render_document_markdown(
         }
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
+    code_blocks = [
+        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map, is_short_link)
+    ]
 
     return {
         "document_id": doc.get("documentId"),
@@ -1638,6 +1838,7 @@ def render_document_markdown(
         "tabs": available_tabs,
         "text": full_text,
         "header_before_first_hr": header_before_first_hr,
+        "code_blocks": [[start, end] for start, end in code_blocks if start < end],
         "links": links,
         "suggestions": suggestions,
         "suggestion_threads": doc.get("suggestions", []),

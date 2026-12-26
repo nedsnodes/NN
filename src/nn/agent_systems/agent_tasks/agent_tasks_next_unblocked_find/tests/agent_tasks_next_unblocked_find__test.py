@@ -1,356 +1,419 @@
+"""The promises in section 6 of agent_systems__contract, through the function that it names, with a fake nn-gdocs."""
+
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
-from pathlib import Path
+import sys
+from dataclasses import dataclass
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
-    AgentTasksError,
-    find_agent_tasks_next_unblocked,
-    parse_agent_tasks_table,
-    read_agent_tasks_doc_id,
-    read_agent_tasks_doc_text,
-    run_agent_tasks_next_unblocked_find_cli,
-)
+from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import run_agent_tasks_next_unblocked_find_cli
 
-HEADER = "| ID | Title | Owner | $state | #blocked-by | Benefit $/day | Cost $/day | Next step |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
-
-# Shaped like `nn-gdocs read` text of the real doc, with the Drive IDs replaced.
-FIXTURE_TEXT = (
-    "Index: [NN Working Docs](https://docs.google.com/document/d/WORKING-DOCS-ID/edit) · Owner: nn-leader · Status: #placeholder · #edit\n\n\n\n"
-    "How to read and edit the table.\n\n"
-    '#blocked-by: the IDs of the tasks this one waits on, comma-separated, or "none".\n\n'
-    + HEADER
-    + "| create-test-systems-manager | Create test_systems_manager on ned-box | nn-leader | $agent_task_researched | none | about 8 | about 0.5 | Run it |\n"
-    "| named-agent-create-tool | Build create_named_agent | nn-leader | $agent_task_proposed | create-test-systems-manager | about 3 | about 0.4 | List steps |\n"
-    "| lifecycle-batch-suite | Run the lifecycle batch suite | test_systems_manager | $agent_task_priced | create-test-systems-manager | about 5 | about 1 | Research |\n"
-    "| scratchpad-watch-monitor-fix | Fix the watcher | test_systems_manager | $agent_task_proposed | none | about 4 | about 0.1 | Price it |\n"
-    "| resume-daemon-follow-ups | Land [the follow-ups](https://github.com/example/pull/1) | agy | $agent_task_tested | none | 2 | 0.2 | Merge |\n"
-    "| meta-tools-gdocs-pilot | Pilot meta-tools | nn-leader | $agent_task_priced | none | about 6 | about 1 | Research |\n"
-    "| old-done | Done already | nn-leader | $agent_task_done | none | 1 | 1 | — |\n"
-    "\nText after the table.\n"
-)
+COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "Benefit $/day", "Cost $/day", "Next step")
+PRICED_STATES = ("$agent_task_priced", "$agent_task_researched", "$agent_task_tested", "$agent_task_vetted")
+CLOSED_STATES = ("$agent_task_done", "$agent_task_dropped")
 
 
-def _doc_payload(text: str) -> str:
-    return json.dumps({"output_state": "ok", "text": text})
+def line(cells) -> str:
+    return f"| {' | '.join(cells)} |\n"
 
 
-def _runner(stdout: str = "", returncode: int = 0, stderr: str = "", calls: list[list[str]] | None = None):
-    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-        if calls is not None:
-            calls.append(command)
-        return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr=stderr)
-
-    return run
+def header(columns=COLUMNS) -> str:
+    return line(columns) + line(["---"] * len(columns))
 
 
-def _cli(tmp_path: Path, capsys, argv: list[str], run, config: dict | None = None) -> tuple[int, dict, str]:
-    config_path = tmp_path / "nn-agents.json"
-    if config is not None:
-        config_path.write_text(json.dumps(config), encoding="utf-8")
-    code = run_agent_tasks_next_unblocked_find_cli(["--config", str(config_path), "--nn-gdocs-bin", "/bin/nn-gdocs-fake", *argv], run=run)
-    captured = capsys.readouterr()
-    return code, json.loads(captured.out), captured.err
+def row(task_id, *, owner="agy", state="$agent_task_priced", blocked_by="none", benefit="2", cost="1") -> str:
+    return line([task_id, f"Title of {task_id}", owner, state, blocked_by, benefit, cost, f"Next for {task_id}"])
 
 
-# --- parsing ---
+def unpriced(task_id, **cells) -> str:
+    return row(task_id, **{"state": "$agent_task_proposed", "benefit": "", "cost": "", **cells})
 
 
-def test_parse_reads_every_row_and_fields():
-    tasks = parse_agent_tasks_table(FIXTURE_TEXT)
-    assert [t.task_id for t in tasks] == [
-        "create-test-systems-manager",
-        "named-agent-create-tool",
-        "lifecycle-batch-suite",
-        "scratchpad-watch-monitor-fix",
-        "resume-daemon-follow-ups",
-        "meta-tools-gdocs-pilot",
-        "old-done",
-    ]
-    first = tasks[0]
-    assert (first.owner, first.state, first.blocked_by, first.benefit_per_day, first.cost_per_day, first.price_is_estimate) == (
-        "nn-leader",
-        "agent_task_researched",
-        (),
-        8.0,
-        0.5,
-        True,
-    )
-    assert tasks[4].price_is_estimate is False
-    assert tasks[4].title == "Land [the follow-ups](https://github.com/example/pull/1)"
+@dataclass
+class Answer:
+    code: int
+    output: dict
+    stderr: str
+    commands: list
+
+    @property
+    def ids(self) -> list[str]:
+        return [task["id"] for task in self.output["tasks"]]
+
+    @property
+    def reason(self) -> str:
+        return " ".join(self.output["reasons"])
 
 
-def test_parse_reads_the_table_as_it_stands_before_pending_suggestions():
-    text = (
-        HEADER
-        + "| a | A | nn-leader | [-SUGGESTED_DEL:$agent_task_priced][+SUGGESTED_INS:$agent_task_done] | none | 2 | 1 | x |\n[+SUGGESTED_INS:| b | B | agy | $agent_task_priced | none | 9 | 1 | y |]\n"
-    )
-    tasks = parse_agent_tasks_table(text)
-    assert [(t.task_id, t.state) for t in tasks] == [("a", "agent_task_priced")]
+@pytest.fixture
+def find(tmp_path, capsys):
+    """Runs the command on a doc with this text, or with a run of the test's own, and checks what every answer must have."""
+    config = tmp_path / "nn-agents.json"
+    config.write_text(json.dumps({"agent_tasks_id": "DOC"}))
+
+    def run_cli(text, *options, run=None) -> Answer:
+        commands = []
+
+        def nn_gdocs(command):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, json.dumps({"text": text}), "")
+
+        code = run_agent_tasks_next_unblocked_find_cli(["--config", str(config), "--nn-gdocs-bin", "/bin/fake", *options], run=run or nn_gdocs)
+        printed = capsys.readouterr()
+        output = json.loads(printed.out)
+        assert output["output_state"] == {0: "found", 1: "none", 2: "error"}[code]
+        assert isinstance(output["warnings"], list) and (output["reasons"] or code == 0)
+        if code == 2:
+            assert "next_task_id" not in output and len(printed.err.strip().splitlines()) == 1 and output["reasons"][0] in printed.err
+        else:
+            assert output["next_task_id"] == (output["tasks"][0]["id"] if output["tasks"] else None) and bool(output["tasks"]) is (code == 0)
+        return Answer(code, output, printed.err, commands)
+
+    run_cli.config = config
+    return run_cli
 
 
-def test_parse_skips_a_suggested_row_wrapped_cell_by_cell():
-    text = (
-        HEADER + "| a | A | agy | $agent_task_priced | none | 2 | 1 | x |\n"
-        "| [+SUGGESTED_INS:b] | [+SUGGESTED_INS:B] | [+SUGGESTED_INS:agy] | [+SUGGESTED_INS:$agent_task_priced] | [+SUGGESTED_INS:none] | [+SUGGESTED_INS:9] | [+SUGGESTED_INS:1] | [+SUGGESTED_INS:y] |\n"
-        "| c | C | agy | $agent_task_priced | none | 3 | 1 | z |\n"
-    )
-    assert [t.task_id for t in parse_agent_tasks_table(text)] == ["a", "c"]
+# --- the answer
 
 
-def test_parse_accepts_multiple_blockers_linked_ids_and_bare_state():
-    text = HEADER + "| a | A | agy | agent_task_done | none | 1 | 1 | x |\n| b | B | agy | priced | none | 1 | 1 | x |\n"
-    with pytest.raises(AgentTasksError, match='"priced" is not one of'):
-        parse_agent_tasks_table(text)
-    text = (
-        HEADER
-        + "| a | A | agy | agent_task_done | none | 1 | 1 | x |\n| b | B | agy | $agent_task_priced | none | 1 | 1 | x |\n| [c](https://x) | C | agy | $agent_task_priced | a, #b | $2 | $1 | x |\n"
-    )
-    assert parse_agent_tasks_table(text)[2].blocked_by == ("a", "b")
+def test_a_task_is_listed_with_all_its_fields(find):
+    answer = find(header() + row("a-1", benefit="about $8", cost="3", blocked_by="old") + row("b", blocked_by="a-1") + row("old", state="$agent_task_done"))
+    assert answer.code == 0 and answer.output["owner"] is None and answer.output["warnings"] == []
+    assert answer.output["tasks"] == [
+        {
+            "id": "a-1", "title": "Title of a-1", "owner": "agy", "state": "agent_task_priced", "blocked_by": ["old"], "blocking": ["b"],
+            "benefit_per_day": 8, "cost_per_day": 3, "ratio": 2.67, "price_is_estimate": True, "next_step": "Next for a-1",
+        }
+    ]  # fmt: skip
 
 
-def test_parse_allows_blank_price_only_while_proposed():
-    text = HEADER + "| a | A | agy | $agent_task_proposed | none |  |  | price it |\n"
-    assert parse_agent_tasks_table(text)[0].ratio is None
-    with pytest.raises(AgentTasksError, match=r"is \$agent_task_priced but has no price"):
-        parse_agent_tasks_table(HEADER + "| a | A | agy | $agent_task_priced | none |  |  | x |\n")
+def test_a_task_without_a_price_has_null_numbers_and_a_warning_names_it(find):
+    answer = find(header() + unpriced("a"))
+    [task] = answer.output["tasks"]
+    assert (task["benefit_per_day"], task["cost_per_day"], task["ratio"]) == (None, None, None)
+    assert re.search(r"\ba\b", " ".join(answer.output["warnings"]))
+
+
+@pytest.mark.parametrize(("options", "owner"), [([], None), (["--owner", "agy"], "agy"), (["--pickable-by", "agy"], "agy")])
+def test_the_answer_names_the_owner_that_was_asked_for(find, options, owner):
+    assert find(header() + row("a"), *options).output["owner"] == owner
+    nothing = find(header(), *options)
+    assert (nothing.code, nothing.output["owner"], nothing.output["tasks"]) == (1, owner, [])
+
+
+@pytest.mark.parametrize(("options", "owner"), [([], None), (["--owner", "agy"], "agy"), (["--pickable-by", "agy"], None)])
+def test_an_error_names_only_the_owner_given_with_owner(find, options, owner):
+    assert find("no table", *options).output.get("owner", "missing") == owner
+
+
+# --- the table
+
+
+def test_the_first_table_with_the_right_header_counts(find):
+    other = line(["Document", "Purpose"]) + line(["---", "---"]) + line(["x", "y"])
+    answer = find(f"Index: x\n\n{other}\nHow to read it.\n\n{header()}{row('a')}\nText after it.\n\n{header()}{row('b')}")
+    assert answer.ids == ["a"]
+
+
+@pytest.mark.parametrize("change", [str.upper, str.lower])
+def test_the_header_may_be_in_any_case(find, change):
+    assert find(header([change(column) for column in COLUMNS]) + row("a")).ids == ["a"]
 
 
 @pytest.mark.parametrize(
-    ("row", "message"),
+    "columns",
     [
-        ("| a | A | agy | $agent_task_priced | none | 1 | 1 |\n", "has 7 cells, not 8"),
-        ("| Bad_ID | A | agy | $agent_task_priced | none | 1 | 1 | x |\n", "is not a kebab-case ID"),
-        ("| a | A |  | $agent_task_priced | none | 1 | 1 | x |\n", "Owner is blank"),
-        ("| a | A | agy | $agent_task_started | none | 1 | 1 | x |\n", "is not one of"),
-        ("| a | A | agy | $agent_task_priced | none | lots | 1 | x |\n", '"lots" is not a price'),
-        ("| a | A | agy | $agent_task_priced | none | 1 |  | x |\n", "fill in both"),
-        ("| a | A | agy | $agent_task_priced | none | 1 | 0 | x |\n", "Cost \\$/day is 0"),
-        ("| a | A | agy | $agent_task_priced | a | 1 | 1 | x |\n", "lists itself"),
-        ("| a | A | agy | $agent_task_priced | missing | 1 | 1 | x |\n", '"missing", which is not a task ID'),
-        ("| user | A | agy | $agent_task_priced | none | 1 | 1 | x |\n", '"user" is reserved for #blocked-by'),
-        ("| a | A | agy | $agent_task_priced | none | 1 | 1 | x |\n| a | A2 | agy | $agent_task_priced | none | 1 | 1 | x |\n", "a appear more than once"),
+        [column.replace("$task_progress", "$state") for column in COLUMNS],
+        [column.replace("#blocked_by", "#blocked-by") for column in COLUMNS],
+        [COLUMNS[1], COLUMNS[0], *COLUMNS[2:]],
+        COLUMNS[:-1],
+    ],
+    ids=["$state", "#blocked-by", "another order", "a column less"],
+)
+def test_any_other_header_is_no_task_table_and_the_reason_names_every_column(find, columns):
+    answer = find(header(columns) + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1", "x"][: len(columns)]))
+    assert answer.code == 2 and all(column.lower() in answer.reason.lower() for column in COLUMNS)
+
+
+def test_pending_suggestions_are_ignored(find):
+    inserted = line([f"[+SUGGESTED_INS:{cell}]" for cell in ("c", "C", "agy", "$agent_task_priced", "none", "9", "1", "y")])
+    answer = find(
+        header()
+        + row("a", state="[-SUGGESTED_DEL:$agent_task_priced][+SUGGESTED_INS:$agent_task_done]")
+        + inserted
+        + row("b", benefit="1")
+        + f"[+SUGGESTED_INS:{row('d').strip()}]\n"
+    )
+    assert answer.ids == ["a", "b"] and answer.output["tasks"][0]["state"] == "agent_task_priced"
+
+
+def test_links_asterisks_and_a_hash_before_an_id_are_read_as_nn_gdocs_renders_them(find):
+    link = "[{}](https://docs.google.com/document/d/ID/edit)".format
+    answer = find(
+        header()
+        + row("**a**", owner=link("agy"), state="**$agent_task_vetted**", blocked_by=f"#c, {link('#d')}, {link('c-2')}", benefit="*about $8*", cost=link("2"))
+        + line([link("b"), link("Title"), "agy", "$agent_task_priced", "none", "2", "1", f"Read *{link('this')}*"])
+        + row("waiting", blocked_by="#a")
+        + "".join(row(closed, state="$agent_task_dropped") for closed in ("c", "d", "c-2"))
+    )
+    task, other = answer.output["tasks"]
+    assert (task["id"], task["owner"], task["state"], task["blocked_by"], task["blocking"]) == ("a", "agy", "agent_task_vetted", ["c", "d", "c-2"], ["waiting"])
+    assert (task["benefit_per_day"], task["cost_per_day"], task["price_is_estimate"]) == (8, 2, True)
+    assert (other["id"], other["title"], other["next_step"]) == ("b", link("Title"), f"Read *{link('this')}*")  # these two cells stay as they are
+
+
+# --- the rules for a row
+
+
+ABOVE = "Index: x\n\n" + header() + row("fine")  # 5 lines, so that a row added to it is line 6
+
+
+@pytest.mark.parametrize("task_id", ["Bad", "a_b", "a--b", "-a", "a-", "a b", "á", ""])
+def test_an_unusable_id_is_an_error_that_names_the_line(find, task_id):
+    answer = find(ABOVE + row(task_id))
+    assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
+
+
+@pytest.mark.parametrize("cells", [["2", "1"], ["2", "1", "x", "y"]], ids=["too few", "too many"])
+def test_a_row_with_another_number_of_cells_is_an_error_that_names_the_line(find, cells):
+    answer = find(ABOVE + line(["a", "A", "agy", "$agent_task_priced", "none", *cells]))
+    assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
+
+
+def test_a_task_called_user_is_an_error_that_names_blocked_by(find):
+    answer = find(ABOVE + row("user"))
+    assert answer.code == 2 and re.search(r"\buser\b", answer.reason) and "#blocked_by" in answer.reason
+
+
+def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
+    answer = find(header() + row("twice") + row("fine") + row("twice"))
+    assert answer.code == 2 and "twice" in answer.reason and "fine" not in answer.reason
+
+
+PRICE = ("Benefit $/day", "Cost $/day")
+
+
+@pytest.mark.parametrize(
+    ("columns", "cells"),
+    [
+        (["Owner"], {"owner": ""}),
+        *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
+        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
+        *((["Benefit $/day"], {"benefit": benefit}) for benefit in ("lots", "1,000", "-1")),
+        *((["Cost $/day"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1")),
+        *((PRICE, {"benefit": "", "cost": "", "state": state}) for state in PRICED_STATES + CLOSED_STATES),
+        *((PRICE, {blank: "", "state": state}) for blank in ("benefit", "cost") for state in ("$agent_task_proposed", "$agent_task_priced")),
+    ],
+    ids=str,
+)
+def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_and_the_column_even_if_it_would_not_be_listed(find, columns, cells):
+    text = header() + row("fine", owner="codex") + row("the-task", **cells)
+    for options in ([], ["--owner", "codex"]):
+        answer = find(text, *options)
+        assert answer.code == 2 and "the-task" in answer.reason and any(column in answer.reason for column in columns)
+
+
+@pytest.mark.parametrize("price", [("8", 8, False), ("$8", 8, False), ("about 8", 8, True), ("about $0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
+@pytest.mark.parametrize("column", ["benefit", "cost"])
+def test_a_price_may_have_about_and_a_dollar_sign(find, column, price):
+    text, number, is_estimate = price
+    [task] = find(header() + row("a", **{column: text})).output["tasks"]
+    assert (task[f"{column}_per_day"], task["price_is_estimate"]) == (number, is_estimate)
+
+
+@pytest.mark.parametrize("blocked_by", ["", "none", "-", "—"])
+def test_no_blockers(find, blocked_by):
+    assert find(header() + row("a", blocked_by=blocked_by)).output["tasks"][0]["blocked_by"] == []
+
+
+# --- open and blocked
+
+
+@pytest.mark.parametrize("state", ["$agent_task_proposed", *PRICED_STATES])
+def test_an_open_task_is_listed_and_blocks_others_whoever_owns_it(find, state):
+    text = header() + row("a", state=state) + row("b", owner="codex", blocked_by="a", benefit="9")
+    answer = find(text)
+    assert answer.ids == ["a"] and answer.output["tasks"][0]["blocking"] == ["b"]
+    assert find(text, "--owner", "codex").code == 1
+
+
+@pytest.mark.parametrize("state", CLOSED_STATES)
+def test_a_closed_task_is_not_listed_and_neither_blocks_nor_waits(find, state):
+    answer = find(header() + row("a", state=state, blocked_by="c") + row("b", blocked_by="a") + row("c", benefit="1"))
+    assert answer.ids == ["b", "c"] and answer.output["tasks"][1]["blocking"] == []
+
+
+@pytest.mark.parametrize("blocked_by", ["user", "closed-7, user", "closed-7,open-9", "open-9, closed-7"])
+def test_one_open_blocker_or_the_user_is_enough_and_the_reason_names_only_those(find, blocked_by):
+    text = header() + row("closed-7", state="$agent_task_done") + row("open-9") + row("waiting-5", blocked_by=blocked_by, owner="codex")
+    answer = find(text, "--owner", "codex")
+    assert answer.code == 1 and "waiting-5" in answer.reason and ("user" if "user" in blocked_by else "open-9") in answer.reason
+    assert "closed-7" not in answer.reason
+
+
+def test_when_every_open_task_is_blocked_each_one_is_named_with_what_it_waits_on(find):
+    text = header() + row("first", owner="codex", blocked_by="blocker-1") + row("second", owner="codex", blocked_by="user") + row("blocker-1")
+    answer = find(text, "--owner", "codex")
+    assert answer.code == 1 and all(name in answer.reason for name in ("first", "blocker-1", "second", "user"))
+
+
+# --- whose tasks
+
+
+def test_with_owner_only_exactly_that_owners_tasks_are_listed(find):
+    text = header() + row("a", owner="agy") + row("b", owner="agy2") + row("c", owner="Agy") + row("d", owner="unclaimed")
+    assert find(text, "--owner", "agy").ids == ["a"] and find(text, "--owner", "unclaimed").ids == ["d"]
+    assert sorted(find(text).ids) == ["a", "b", "c", "d"]
+
+
+def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_listed(find):
+    answer = find(
+        header()
+        + unpriced("mine")
+        + row("mine-low", benefit="0.1")
+        + row("mine-blocked", blocked_by="mine")
+        + "".join(row(f"free-{number}", owner="unclaimed", state=state, benefit="50") for number, state in enumerate(PRICED_STATES))
+        + row("free-proposed", owner="unclaimed", state="$agent_task_proposed", benefit="50")
+        + row("free-blocked", owner="unclaimed", blocked_by="mine", benefit="50")
+        + row("other", owner="codex", benefit="50"),
+        "--pickable-by",
+        "agy",
+    )
+    assert sorted(answer.ids) == sorted(["mine", "mine-low", "free-0", "free-1", "free-2", "free-3"])
+
+
+@pytest.mark.parametrize(("benefit", "cost", "is_listed"), [("5", "1", True), ("0.35", "0.07", True), ("4.99", "1", False), ("4.996", "1", False)])
+def test_an_unclaimed_task_is_pickable_from_exactly_5_times_its_cost(find, benefit, cost, is_listed):
+    assert find(header() + row("a", owner="unclaimed", benefit=benefit, cost=cost), "--pickable-by", "agy").code == (0 if is_listed else 1)
+
+
+# --- the order
+
+
+def test_the_highest_ratio_comes_first(find):
+    assert find(header() + row("a", benefit="100", cost="100") + row("b", benefit="3") + row("c", benefit="1", cost="0.1")).ids == ["c", "b", "a"]
+
+
+def test_of_equal_ratios_the_task_that_more_open_tasks_wait_on_comes_first_and_then_the_id_decides(find):
+    text = header() + row("d") + row("c") + row("b") + row("a")
+    waiting = unpriced("w", blocked_by="d") + unpriced("x", blocked_by="d, c") + row("y", blocked_by="b", state="$agent_task_done")
+    assert find(text + waiting).ids == ["d", "c", "a", "b"]
+
+
+@pytest.mark.parametrize("nearly", [("0.3", "0.1"), ("3.004", "1"), ("2.996", "1")])
+def test_ratios_are_compared_to_two_decimals(find, nearly):
+    """b would come second with an exact comparison in one of these cases, and first in another, so the task waiting on it must decide."""
+    text = header() + row("a", benefit="3") + row("b", benefit=nearly[0], cost=nearly[1])
+    assert find(text).ids == ["a", "b"] and find(text + unpriced("w", blocked_by="b")).ids == ["b", "a"]
+
+
+def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
+    answer = find(header() + unpriced("no-price-2") + unpriced("no-price-1") + row("low", benefit="0.01") + unpriced("w", blocked_by="no-price-2"))
+    assert answer.ids == ["low", "no-price-1", "no-price-2"]
+    warnings = " ".join(answer.output["warnings"])
+    assert "no-price-1" in warnings and "no-price-2" in warnings
+
+
+# --- the doc, the config and nn-gdocs
+
+
+@pytest.mark.parametrize(
+    ("options", "command"),
+    [
+        ([], ["/bin/fake", "read", "DOC", "--link_addresses"]),
+        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC", "--link_addresses"]),
+        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER", "--link_addresses"]),
     ],
 )
-def test_parse_refuses_malformed_rows(row: str, message: str):
-    with pytest.raises(AgentTasksError, match=message):
-        parse_agent_tasks_table(HEADER + row)
+def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):
+    assert find(header() + row("a"), *options).commands == [command]
 
 
-def test_parse_refuses_doc_without_task_table():
-    with pytest.raises(AgentTasksError, match="No task table found"):
-        parse_agent_tasks_table("Index: x\n\n| Document | Purpose |\n| --- | --- |\n| a | b |\n")
+def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # so that no run can ever touch the real nn-gdocs
+    usual = tmp_path / "home" / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+    given, in_environment, on_path = (tmp_path / place / "nn-gdocs" for place in ("given", "environment", "path"))
+    for program in (given, in_environment, usual, on_path):
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+    monkeypatch.setenv("NN_GDOCS_BIN", str(in_environment))
+    monkeypatch.setenv("PATH", f"{on_path.parent}{os.pathsep}{os.environ['PATH']}")
+    programs = []
+
+    def nn_gdocs(command):
+        programs.append(command[0])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"text": header() + row("a")}), "")
+
+    def find_one(*options):
+        assert run_agent_tasks_next_unblocked_find_cli(["--doc-id", "DOC", *options], run=nn_gdocs) == 0
+
+    find_one("--nn-gdocs-bin", str(given))
+    find_one()
+    monkeypatch.delenv("NN_GDOCS_BIN")
+    find_one()
+    usual.unlink()
+    find_one()
+    assert programs[:3] == [str(given), str(in_environment), str(usual)]
+    assert programs[3] in ("nn-gdocs", str(on_path))
 
 
-# --- finding ---
-
-
-def test_find_any_owner_sorts_by_ratio_and_skips_blocked_and_closed():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT))
-    ids = [t["id"] for t in result.tasks]
-    assert ids == ["scratchpad-watch-monitor-fix", "create-test-systems-manager", "resume-daemon-follow-ups", "meta-tools-gdocs-pilot"]
-    assert result.to_json()["next_task_id"] == "scratchpad-watch-monitor-fix"
-    assert result.tasks[1]["blocking"] == ["named-agent-create-tool", "lifecycle-batch-suite"]
-    assert result.tasks[0]["ratio"] == 40.0
-    assert result.output_state == "found"
-
-
-def test_find_resolves_blockers_across_owners_before_filtering():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT), owner="test_systems_manager")
-    assert [t["id"] for t in result.tasks] == ["scratchpad-watch-monitor-fix"]
-
-
-def test_find_unblocks_once_blocker_is_done_or_dropped():
-    for closed in ("$agent_task_done", "$agent_task_dropped"):
-        text = HEADER + f"| a | A | agy | {closed} | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a | 3 | 1 | y |\n"
-        assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner="codex").tasks] == ["b"]
-
-
-def test_find_breaks_ratio_ties_by_tasks_blocked_then_id():
-    text = (
-        HEADER + "| z | Z | agy | $agent_task_priced | none | 2 | 1 | x |\n"
-        "| y | Y | agy | $agent_task_priced | none | 2 | 1 | x |\n"
-        "| x | X | agy | $agent_task_priced | none | 2 | 1 | x |\n"
-        "| w | W | agy | $agent_task_proposed | z |  |  | x |\n"
-    )
-    assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text)).tasks] == ["z", "x", "y"]
-
-
-def test_find_treats_ratios_equal_to_two_places_as_ties():
-    text = (
-        HEADER
-        + "| a | A | agy | $agent_task_priced | none | 3 | 1 | x |\n| b | B | agy | $agent_task_priced | none | 0.3 | 0.1 | x |\n| c | C | agy | $agent_task_proposed | b |  |  | x |\n"
-    )
-    assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text)).tasks] == ["b", "a"]
-
-
-def test_find_lists_unpriced_tasks_last_with_warning():
-    text = HEADER + "| a | A | agy | $agent_task_proposed | none |  |  | price it |\n| b | B | agy | $agent_task_priced | none | 1 | 1 | x |\n"
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text))
-    assert [t["id"] for t in result.tasks] == ["b", "a"]
-    assert result.tasks[1]["ratio"] is None
-    assert "Not yet priced, listed last: a" in result.warnings[0]
-
-
-def test_find_none_says_what_blocks_the_owner():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT), owner="nn-leader")
-    assert [t["id"] for t in result.tasks] == ["create-test-systems-manager", "meta-tools-gdocs-pilot"]
-    text = HEADER + "| a | A | agy | $agent_task_priced | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a | 1 | 1 | x |\n"
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner="codex")
-    assert result.output_state == "none"
-    assert "Blocked: b waits on a." in result.reasons[0]
-
-
-def test_find_user_blocker_always_blocks_and_is_reported():
-    text = HEADER + "| a | A | agy | $agent_task_done | none | 1 | 1 | x |\n| b | B | codex | $agent_task_priced | a, user | 9 | 1 | ask the user |\n"
-    tasks = parse_agent_tasks_table(text)
-    assert tasks[1].blocked_by == ("a", "user")
-    result = find_agent_tasks_next_unblocked(tasks, pickable_by="codex")
-    assert result.output_state == "none"
-    assert "Blocked: b waits on user." in result.reasons[0]
-    assert find_agent_tasks_next_unblocked(tasks).tasks == []
-
-
-def test_find_none_when_owner_has_no_open_task():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(FIXTURE_TEXT), owner="nobody")
-    assert result.output_state == "none"
-    assert "No open task for owner nobody" in result.reasons[0]
-
-
-PICK_TEXT = HEADER + (
-    "| mine | Mine, proposed | agy | $agent_task_proposed | none |  |  | price it |\n"
-    "| free-good | Unclaimed and passing | unclaimed | $agent_task_priced | none | 10 | 1 | x |\n"
-    "| free-low | Unclaimed below the bar | unclaimed | $agent_task_researched | none | 4 | 1 | x |\n"
-    "| free-proposed | Unclaimed, not yet past proposed | unclaimed | $agent_task_proposed | none | 50 | 1 | x |\n"
-    "| other | Another agent's | codex | $agent_task_priced | none | 100 | 1 | x |\n"
-    "| free-blocked | Unclaimed but blocked | unclaimed | $agent_task_priced | other | 20 | 1 | x |\n"
-)
-
-
-def test_pickable_by_takes_own_rows_and_passing_unclaimed_priced_rows_only():
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(PICK_TEXT), pickable_by="agy")
-    assert [t["id"] for t in result.tasks] == ["free-good", "mine"]
-    assert result.owner == "agy"
-
-
-def test_pickable_by_bar_is_inclusive():
-    text = HEADER + "| edge | At the bar | unclaimed | $agent_task_priced | none | 5 | 1 | x |\n"
-    assert [t["id"] for t in find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), pickable_by="agy").tasks] == ["edge"]
-
-
-def test_pickable_by_none_says_so():
-    text = HEADER + "| other | Another agent's | codex | $agent_task_priced | none | 100 | 1 | x |\n"
-    result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), pickable_by="agy")
-    assert result.output_state == "none" and "agy to take" in result.reasons[0] and "Park" in result.reasons[0]
-
-
-def test_owner_and_pickable_by_together_are_refused():
-    with pytest.raises(AgentTasksError, match="not both"):
-        find_agent_tasks_next_unblocked(parse_agent_tasks_table(PICK_TEXT), owner="agy", pickable_by="agy")
-
-
-# --- config and nn-gdocs ---
-
-
-def test_read_doc_id_from_config(tmp_path: Path):
-    path = tmp_path / "nn-agents.json"
-    path.write_text(json.dumps({"folder_id": "F", "agent_tasks_id": " DOC "}), encoding="utf-8")
-    assert read_agent_tasks_doc_id(path) == "DOC"
+@pytest.mark.parametrize("content", [None, "{damaged", "[]", "{}", '{"agent_tasks_id": ""}', '{"agent_tasks_id": 5}'])
+def test_without_a_usable_config_only_a_doc_id_helps(find, content):
+    find.config.unlink()
+    if content:
+        find.config.write_text(content)
+    answer = find(header() + row("a"))
+    assert answer.code == 2 and answer.commands == [] and str(find.config) in answer.reason
+    if content in (None, "[]", "{}"):  # the file or its agent_tasks_id is missing
+        assert "agent_tasks_id" in answer.reason and "--doc-id" in answer.reason
+    assert find(header() + row("a"), "--doc-id", "OTHER").code == 0
 
 
 @pytest.mark.parametrize(
-    ("content", "message"),
-    [(None, "does not exist"), ("{not json", "is not valid JSON"), ('{"folder_id": "F"}', 'no "agent_tasks_id" key'), ('["x"]', 'no "agent_tasks_id" key')],
+    "error", [FileNotFoundError("nn-gdocs"), PermissionError("nn-gdocs"), subprocess.TimeoutExpired("nn-gdocs", 120), RuntimeError("boom")], ids=repr
 )
-def test_read_doc_id_refuses_unusable_config(tmp_path: Path, content: str | None, message: str):
-    path = tmp_path / "nn-agents.json"
-    if content is not None:
-        path.write_text(content, encoding="utf-8")
-    with pytest.raises(AgentTasksError, match=message):
-        read_agent_tasks_doc_id(path)
+def test_an_nn_gdocs_that_cannot_be_run_or_hangs_or_any_other_exception_is_an_error(find, error):
+    def run(command):
+        raise error
+
+    assert find("", run=run).code == 2
 
 
-def test_read_doc_text_passes_account_and_returns_text():
-    calls: list[list[str]] = []
-    assert read_agent_tasks_doc_text("DOC", "nn-gdocs", "claude", _runner(_doc_payload("hello"), calls=calls)) == "hello"
-    assert calls == [["nn-gdocs", "--account", "claude", "read", "DOC"]]
+@pytest.mark.parametrize(("exit_code", "stdout"), [(1, "table"), (0, ""), (0, "not JSON"), (0, "[]"), (0, "{}"), (0, '{"text": null}')])
+def test_an_nn_gdocs_that_fails_or_prints_no_text_is_an_error(find, exit_code, stdout):
+    stdout = json.dumps({"text": header() + row("a")}) if stdout == "table" else stdout
+    answer = find("", run=lambda command: subprocess.CompletedProcess(command, exit_code, stdout, f"{'A long traceback. ' * 200}\nno such doc\n"))
+    assert answer.code == 2 and (exit_code == 0 or "no such doc" in answer.reason)
 
 
-@pytest.mark.parametrize(
-    ("run", "message"),
-    [
-        (_runner(returncode=1, stderr="doc not found"), "exited 1: doc not found"),
-        (_runner(returncode=2, stderr=""), "exited 2: no message"),
-        (_runner(stdout="not json"), "printed no JSON object"),
-        (_runner(stdout=json.dumps({"output_state": "ok"})), 'without a "text" field'),
-    ],
-)
-def test_read_doc_text_refuses_failed_reads(run, message: str):
-    with pytest.raises(AgentTasksError, match=message):
-        read_agent_tasks_doc_text("DOC", "nn-gdocs", None, run)
+def test_an_nn_gdocs_that_fails_without_a_word_still_gives_a_reason(find):
+    answer = find("", run=lambda command: subprocess.CompletedProcess(command, 1, "", ""))
+    assert answer.code == 2 and answer.reason.strip()
 
 
-def test_read_doc_text_reports_a_program_that_cannot_start():
-    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-        raise FileNotFoundError("no such file: nn-gdocs")
-
-    with pytest.raises(AgentTasksError, match="failed to run: no such file"):
-        read_agent_tasks_doc_text("DOC", "nn-gdocs", None, run)
+# --- arguments
 
 
-# --- CLI ---
+def test_owner_and_pickable_by_together_are_an_error(find):
+    answer = find(header() + row("a"), "--owner", "agy", "--pickable-by", "agy")
+    assert answer.code == 2 and "--owner" in answer.reason and "--pickable-by" in answer.reason
 
 
-def test_cli_found_exits_0(tmp_path: Path, capsys):
-    calls: list[list[str]] = []
-    code, out, err = _cli(tmp_path, capsys, ["--owner", "nn-leader"], _runner(_doc_payload(FIXTURE_TEXT), calls=calls), config={"agent_tasks_id": "DOC"})
-    assert code == 0 and out["output_state"] == "found" and out["owner"] == "nn-leader"
-    assert out["next_task_id"] == "create-test-systems-manager"
-    assert calls[0][-2:] == ["read", "DOC"]
-    assert err == ""
-
-
-def test_cli_pickable_by(tmp_path: Path, capsys):
-    code, out, _ = _cli(tmp_path, capsys, ["--pickable-by", "agy"], _runner(_doc_payload(PICK_TEXT)), config={"agent_tasks_id": "DOC"})
-    assert code == 0 and out["next_task_id"] == "free-good" and out["owner"] == "agy"
-
-
-def test_cli_none_exits_1(tmp_path: Path, capsys):
-    code, out, _ = _cli(tmp_path, capsys, ["--owner", "nobody"], _runner(_doc_payload(FIXTURE_TEXT)), config={"agent_tasks_id": "DOC"})
-    assert code == 1 and out["output_state"] == "none" and out["tasks"] == []
-
-
-def test_cli_doc_id_flag_skips_config(tmp_path: Path, capsys):
-    calls: list[list[str]] = []
-    code, _, _ = _cli(tmp_path, capsys, ["--doc-id", "OTHER"], _runner(_doc_payload(FIXTURE_TEXT), calls=calls))
-    assert code == 0 and calls[0][-1] == "OTHER"
-
-
-def test_cli_missing_config_exits_2_with_json(tmp_path: Path, capsys):
-    code, out, err = _cli(tmp_path, capsys, [], _runner(_doc_payload(FIXTURE_TEXT)))
-    assert code == 2 and out["output_state"] == "error"
-    assert "pass --doc-id DOC-ID" in out["reasons"][0]
-    assert err.startswith("agent_tasks_next_unblocked_find: ")
-
-
-def test_cli_malformed_table_exits_2(tmp_path: Path, capsys):
-    code, out, _ = _cli(tmp_path, capsys, [], _runner(_doc_payload("no table here")), config={"agent_tasks_id": "DOC"})
-    assert code == 2 and "No task table found" in out["reasons"][0]
-
-
-def test_cli_unexpected_exception_exits_2(tmp_path: Path, capsys):
-    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-        raise RuntimeError("boom")
-
-    code, out, err = _cli(tmp_path, capsys, [], run, config={"agent_tasks_id": "DOC"})
-    assert code == 2 and out["reasons"] == ["boom"] and "boom" in err
-
-
-def test_cli_bad_argument_exits_2_with_empty_stdout(capsys):
+@pytest.mark.parametrize("arguments", [["--unknown"], ["extra"], ["--owner"]])
+def test_a_bad_argument_exits_2_with_usage_on_stderr_only(capsys, arguments):
     with pytest.raises(SystemExit) as exit_info:
-        run_agent_tasks_next_unblocked_find_cli(["--no-such-flag"])
-    assert exit_info.value.code == 2
-    assert capsys.readouterr().out == ""
+        run_agent_tasks_next_unblocked_find_cli(arguments, run=lambda command: pytest.fail(f"ran {command}"))
+    printed = capsys.readouterr()
+    assert exit_info.value.code == 2 and printed.out == "" and "usage" in printed.err
+
+
+def test_it_runs_as_a_module_and_help_exits_0():
+    module = "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find"
+    done = subprocess.run([sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and "--pickable-by" in done.stdout

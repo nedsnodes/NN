@@ -101,7 +101,7 @@ def write_end_to_end_test_timer_state(path: Path, state: dict) -> None:
 
 
 def git(paths: EndToEndTestTimerPaths, run: Runner, *arguments: str) -> str:
-    command = ["git", "-C", str(paths.checkout), *arguments]
+    command = ["git", "-C", str(paths.checkout), "-c", "core.quotepath=off", *arguments]  # else git writes café.py as "caf\303\251.py"
     try:
         completed = run(command, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as error:

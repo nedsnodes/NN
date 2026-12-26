@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:48Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
 

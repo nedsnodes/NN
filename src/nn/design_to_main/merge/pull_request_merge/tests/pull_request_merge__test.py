@@ -845,6 +845,7 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
         "import nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate, nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review\n"
         "import nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_workflow_push\n"
         "import nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review\n"
+        "import nn.identity_and_security.github_account_token_store.github_account_token_store\n"
         "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
         "for m in list(sys.modules.values()):\n"
         "    f = getattr(m, '__file__', None)\n"
@@ -963,17 +964,45 @@ def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_test
     assert len(combined_tests["calls"]) == (0 if conflicts else 1)
 
 
-def test_a_failed_run_that_was_repeated_and_passed_does_not_block():
-    """GitHub leaves out the earlier run, unless it is asked for all runs with filter=all."""
+def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
+    """One of several runs of a check. Without a conclusion it is still running. app is its GitHub App's id, or None."""
+    status = "completed" if conclusion else "in_progress"
+    return check(name, status, conclusion) | {"id": run_id, "app": None if app is None else {"id": app}}
 
-    class RepeatedRunGh(PagingGh):
-        def __call__(self, args, env):
-            self.checks = [check(), check(conclusion="failure")] if "filter=all" in " ".join(args) else [check()]
-            self.total_count = len(self.checks)
-            return super().__call__(args, env)
 
-    gh = RepeatedRunGh(pr(), [review(BOT, "APPROVED")], [])
-    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("runs_between", [0, 100])
+@pytest.mark.parametrize(
+    ("runs", "blocked_by"),
+    [
+        ([run_of(9, "failure"), run_of(10)], None),
+        ([run_of(9, "cancelled"), run_of(10, "skipped")], None),
+        ([run_of(9, None), run_of(10)], None),
+        ([run_of(8), run_of(9, "failure"), run_of(10)], None),
+        ([run_of(9), run_of(10, "failure")], "failure"),
+        ([run_of(9), run_of(10, None)], "in_progress"),
+        ([run_of(9, "failure"), run_of(10, None)], "in_progress"),
+        ([run_of(8, "failure"), run_of(9), run_of(10, "cancelled")], "cancelled"),
+    ],
+)
+def test_only_the_latest_run_of_a_repeated_check_counts(runs, blocked_by, runs_between, newest_first):
+    """After a PR is closed and reopened, GitHub lists the runs of both check suites. They can be on different pages."""
+    others = [run_of(1000 + n, name=f"passed-{n}") for n in range(runs_between)]
+    checks = [runs[0], *others, *runs[1:]]
+    gh = PagingGh(pr(), [review(BOT, "APPROVED")], checks[::-1] if newest_first else checks)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == ("blocked" if blocked_by else "merged"), result.reasons
+    assert is_merge_called(gh) is (blocked_by is None)
+    if blocked_by:
+        assert len(result.reasons) == 1 and "lint-and-test" in result.reasons[0] and blocked_by in result.reasons[0]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("newer", [run_of(10, app=2), run_of(10, app=None), run_of(10, name="lint")])
+def test_a_newer_run_of_another_app_or_name_does_not_replace_a_failed_run(newer, newest_first):
+    checks = [run_of(9, "failure"), newer]
+    reasons = find_reasons(pr(), [review(BOT, "APPROVED")], checks[::-1] if newest_first else checks)
+    assert len(reasons) == 1 and "lint-and-test" in reasons[0] and "failure" in reasons[0]
 
 
 def test_a_conflict_that_appears_while_the_tests_run_blocks_the_merge(monkeypatch):
@@ -1148,6 +1177,7 @@ PROTECTED = [
     "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
     "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
     "src/nn/identity_and_security/github_token_mint/new.py",
+    "src/nn/identity_and_security/github_account_token_store/new.py",
     "src/nn/identity_and_security/mac_requests/new.py",
     "src/nn/identity_and_security/github_tokens__common.py",
     "src/nn/agent_systems/mini_agents/mini_agent_start/new.py",
@@ -1265,9 +1295,10 @@ def test_a_base_that_moves_between_the_test_and_the_merge_blocks(combined_tests)
     assert len(combined_tests["calls"]) == 1 and not is_merge_called(gh)
 
 
-def set_lock_wait(monkeypatch, seconds):
-    limit = node.PULL_REQUEST_MERGE_RESERVE_S + node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + seconds
-    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_LIMIT_S", limit)
+def set_limits(monkeypatch, *, wait=30, spare=100):
+    """Wait this many seconds for the lock. Leave this many to spare before it is too late to start a test."""
+    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_WAIT_LIMIT_S", wait)
+    monkeypatch.setattr(node, "PULL_REQUEST_MERGE_TEST_LIMIT_S", node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + spare)
     # A waiting run then tries for the lock again after 0.02 seconds, not 1 (section 7.1 of the contract).
     monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: time.sleep(0.02)))
 
@@ -1282,7 +1313,7 @@ def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_p
         if not second:
             second["same repo"] = None
             with monkeypatch.context() as short_wait:
-                set_lock_wait(short_wait, 0.2)
+                set_limits(short_wait, wait=0.2)
                 second["same repo"] = merge_pull_request(REPO, 8, "merge-token", gh=second_gh, dry_run=second_is_dry_run)
             second["not ready"] = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(draft=True), [], []))
             second["other repo"] = merge_pull_request(other, 7, "merge-token", gh=other_gh)
@@ -1304,16 +1335,19 @@ def test_only_one_pr_of_a_repo_is_tested_and_merged_at_a_time(monkeypatch, tmp_p
     assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
 
 
-def test_a_run_that_waited_for_the_lock_goes_on_when_it_is_free(monkeypatch):
-    set_lock_wait(monkeypatch, 30)
-    results, started = [], threading.Event()
+def test_a_run_that_waited_for_the_lock_goes_on_with_all_of_its_test_time(monkeypatch):
+    set_limits(monkeypatch)
+    results, started, lock_held_until, second_test = [], threading.Event(), [], []
 
-    def test(*_args, **_options):
-        if not started.is_set():
+    def test(_repo, _number, _head, _base, limit_s):
+        if started.is_set():
+            second_test.append((time.monotonic(), limit_s))
+        else:
             started.set()
             thread.start()
             thread.join(0.2)
             assert thread.is_alive() and results == []
+            lock_held_until.append(time.monotonic())
         return CombinedTestResult("passed", MAIN, TREE)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", test)
@@ -1321,26 +1355,83 @@ def test_a_run_that_waited_for_the_lock_goes_on_when_it_is_free(monkeypatch):
     assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
     thread.join(20)
     assert results == ["merged"]
+    # The second run got the lock after lock_held_until, so its test may lack only the time since then, not the wait.
+    [(began, limit_s)] = second_test
+    assert node.PULL_REQUEST_MERGE_TEST_LIMIT_S - (began - lock_held_until[0]) <= limit_s <= node.PULL_REQUEST_MERGE_TEST_LIMIT_S
 
 
-def test_no_test_starts_too_late_and_each_must_end_in_time(monkeypatch):
+def test_the_wait_for_the_lock_is_counted_from_its_own_start(monkeypatch):
+    """Slow answers from GitHub before the wait must not shorten it."""
+    set_limits(monkeypatch)
+    second = {}
+
+    class SlowGh(FakeGh):
+        def __call__(self, args, env):
+            if not self.calls:
+                time.sleep(0.3)
+            answer = super().__call__(args, env)
+            second["last answer"] = time.monotonic()
+            return answer
+
+    def start_second(*_args, **_options):
+        with monkeypatch.context() as short_wait:
+            set_limits(short_wait, wait=0.2)
+            second["result"] = merge_pull_request(REPO, 7, "merge-token", gh=SlowGh(pr(), [review(BOT, "APPROVED")], [check()]))
+            second["gave up"] = time.monotonic()
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", start_second)
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+    assert second["result"].output_state == "blocked" and second["result"].changed is False
+    assert second["gave up"] - second["last answer"] >= 0.2
+
+
+def test_the_test_time_starts_after_the_protected_files_are_compared(monkeypatch):
+    set_limits(monkeypatch)
+    compared, tests = [], []
+
+    def compare_slowly(_folder, _prefixes):
+        time.sleep(0.2)
+        compared.append(time.monotonic())
+        return []
+
+    def test(_repo, _number, _head, _base, limit_s):
+        tests.append((time.monotonic(), limit_s))
+        return CombinedTestResult("passed", MAIN, TREE)
+
+    monkeypatch.setattr(node, "find_newer_nn_files", compare_slowly)
+    monkeypatch.setattr(node, "run_pull_request_combined_test", test)
+    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
+    [(began, limit_s)] = tests
+    assert node.PULL_REQUEST_MERGE_TEST_LIMIT_S - (began - compared[0]) <= limit_s <= node.PULL_REQUEST_MERGE_TEST_LIMIT_S
+
+
+@pytest.mark.parametrize(("spare", "expected"), [(0.5, "blocked"), (100, "merged")])
+def test_a_second_test_gets_only_the_time_that_the_first_one_left_and_none_starts_too_late(monkeypatch, spare, expected):
     limits = []
 
     def slow_test_on_an_old_base(_repo, _number, _head, _base, limit_s):
         limits.append(limit_s)
-        time.sleep(1.1)
+        if len(limits) == 2:
+            return CombinedTestResult("passed", MAIN, TREE)
+        time.sleep(0.6)
         return CombinedTestResult("passed", "e" * 40, TREE)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", slow_test_on_an_old_base)
-    set_lock_wait(monkeypatch, 1)
+    set_limits(monkeypatch, spare=spare)
     gh = ready_gh()
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
-    assert result.output_state == "blocked" and result.changed is False and not is_merge_called(gh)
-    assert len(limits) == 1 and 0 < limits[0] <= node.PULL_REQUEST_MERGE_TEST_MINIMUM_S + 1
+    assert result.output_state == expected and is_merge_called(gh) is (expected == "merged")
+    assert 0 < limits[0] <= node.PULL_REQUEST_MERGE_TEST_LIMIT_S
+    if expected == "merged":
+        assert len(limits) == 2 and node.PULL_REQUEST_MERGE_TEST_MINIMUM_S <= limits[1] <= limits[0] - 0.6
+    else:
+        assert len(limits) == 1 and result.changed is False
 
 
 def test_the_time_limits_are_those_of_the_contract():
-    assert (node.PULL_REQUEST_MERGE_LIMIT_S, node.PULL_REQUEST_MERGE_RESERVE_S, node.PULL_REQUEST_MERGE_TEST_MINIMUM_S) == (540, 60, 150)
+    limits = (node.PULL_REQUEST_MERGE_WAIT_LIMIT_S, node.PULL_REQUEST_MERGE_TEST_LIMIT_S, node.PULL_REQUEST_MERGE_TEST_MINIMUM_S)
+    assert limits == (1800, 480, 300)
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,7 @@
 
 Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.mac_agent_wake AGENT
 
-where AGENT is agy or nn-leader. The Mac's ssh forced command,
+where AGENT is agy; open_nn_leader_on_mac is for nn-leader. The Mac's ssh forced command,
 mac_request_from_ned_box_forced_command.py, rewrites that agent's wake file,
 ~/.local/state/nn-agents/wake/AGENT, with the time; the agent's session waits on
 the file and reads the scratchpad when it changes. named_agent_resume_daemon
@@ -76,18 +76,18 @@ def connection_failure_reasons(stderr: str, destination: str, not_done: str) -> 
     if "Permission denied" in stderr:
         return [
             f"The Mac refused the key {MAC_SIDE_ACTION_KEY}, so {not_done}.",
-            "Tell nn-leader: the Mac's ~/.ssh/authorized_keys line for this key is missing or changed.",
+            "The Mac's ~/.ssh/authorized_keys line for this key is missing or changed.",
         ]
     if "Host key verification failed" in stderr:
         return [
             f"ned-box doesn't know the Mac's host key, so ssh stopped before connecting and {not_done}.",
-            "Tell nn-leader: read the Mac's host key fingerprint on the Mac itself (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub).",
+            "To fix it, read the Mac's host key fingerprint on the Mac itself (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub).",
             f"Add it to ned-box's ~/.ssh/known_hosts only if it matches the one ssh shows for {destination}.",
             "A host key that changed may mean another machine answers at that name.",
         ]
     return [
         f"Couldn't reach the Mac at {destination}, so {not_done}: {stderr.strip() or 'ssh exited 255'}.",
-        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it again later.",
+        "The Mac may be asleep or off the network.",
     ]
 
 
@@ -114,28 +114,38 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
     try:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
-        return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
-    return send_checked_request(
+        reasons = [f"No request was sent, because {refusal}."]
+        if agent == "nn-leader":
+            reasons.append("To open nn-leader, run: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac")
+        return {**result, "output_state": "refused", "reasons": reasons}
+    result = send_checked_request(
         result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
     )
+    if result["output_state"] == "error":
+        result["reasons"] = [*result["reasons"], "Tell nn-leader."]
+    elif result["output_state"] == "not_woken":
+        advice = "If these reasons name something to fix, tell nn-leader. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it once more after the fix, or later."
+        result["reasons"] = [*result["reasons"], advice]
+    return result
 
 
 def send_checked_request(
-    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False
+    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False, timeout: float | None = None
 ) -> dict[str, object]:
     """Send result["request"], which the forced command's own check has passed, to the Mac.
 
     Return RESULT with its reasons, and output_state done_state (only when the Mac printed ACK), refused or error;
-    any other failure keeps the output_state RESULT came with. A dry run stops before ssh and returns done_state.
+    any other failure keeps the output_state RESULT came with. The reasons say what is wrong; what to do is the caller's to add. A dry run stops before ssh and returns done_state.
     """
     request = str(result["request"])
+    timeout = SSH_TIMEOUT_SECONDS if timeout is None else timeout
     try:
         destination = read_mac_ssh_destination(AGENTS_CONFIG_PATH)
     except MacSshDestinationMissing as missing:
-        return {**result, "output_state": "error", "reasons": [f"No request was sent, because {missing}; tell nn-leader."]}
+        return {**result, "output_state": "error", "reasons": [f"No request was sent, because {missing}."]}
     if not MAC_SIDE_ACTION_KEY.is_file():
         # Without its -i file, ssh falls back to the default keys, which could log in outside the forced command.
-        return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing; tell nn-leader."]}
+        return {**result, "output_state": "error", "reasons": [f"No request was sent, because the key {MAC_SIDE_ACTION_KEY} is missing."]}
     if dry_run:
         return {**result, "output_state": done_state, "changed": True, "planned_actions": [f"send {request!r} to the Mac"]}
     ssh_program = os.environ.get("NN_MAC_SSH_PROGRAM") or "ssh"
@@ -147,12 +157,12 @@ def send_checked_request(
             capture_output=True,
             encoding="utf-8",
             errors="backslashreplace",  # the Mac may already have acted, so an unreadable byte must not hide its answer
-            timeout=SSH_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return {
             **result,
-            "reasons": [f"ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {maybe_not_done}."],
+            "reasons": [f"ssh to the Mac at {destination} didn't finish within {timeout:g} seconds, so {maybe_not_done}."],
         }
     except OSError as error:
         return {**result, "reasons": [f"Couldn't run {ssh_program}, so {not_done}: {error}."]}
@@ -166,7 +176,7 @@ def send_checked_request(
             **result,
             "reasons": [
                 f"The Mac exited 0 but did not answer with {ack!r}, so {maybe_not_done}.",
-                "Tell nn-leader: the Mac's authorized_keys line for this key may not run NN's forced command.",
+                "The Mac's authorized_keys line for this key may not run NN's forced command.",
                 *mac_said,
             ],
         }
@@ -176,7 +186,7 @@ def send_checked_request(
         return {**result, "output_state": "refused", "reasons": mac_said}
     reasons = [f"The Mac's side exited {done.returncode}, so {maybe_not_done}."]
     if not forced_command_answered:
-        reasons.append("Tell nn-leader: the Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
+        reasons.append("The Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
     return {**result, "reasons": [*reasons, *mac_said]}
 
 

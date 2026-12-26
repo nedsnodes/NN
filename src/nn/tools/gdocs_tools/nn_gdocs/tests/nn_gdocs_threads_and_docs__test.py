@@ -107,6 +107,25 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reply", "--comment-id", "comment.agent", "--text", "Done", "--resolve"],
+        ["reject-suggestion", "--suggestion-id", "suggest.agent"],
+        ["accept-suggestion", "--suggestion-id", "suggest.agent"],
+    ],
+    ids=lambda argv: argv[0],
+)
+@pytest.mark.parametrize("calling", [True, False], ids=["calling_account", "another_account"])
+def test_of_the_accounts_that_the_list_does_not_name_only_the_calling_one_is_an_agent(google, run_command, doc, argv, calling) -> None:
+    _watch_file().write_text('{"ignore_display_names": ["Another agent"]}')
+    for thread_id in ("comment.agent", "suggest.agent"):
+        _thread(doc, thread_id)["headPost"]["author"]["me"] = calling
+    before = doc.snapshot()
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.state == ("ok" if calling else "refused") and (doc.snapshot() != before) is calling, result
+
+
 # Section 5: the sweep.
 
 SWEEP_TEXT = "Auto-resolved by comment-thread-sweep: settled."
@@ -348,7 +367,13 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
 
 def test_reading_commands_never_write(google, run_command, doc, tmp_path) -> None:
     before = doc.snapshot()
-    for argv in (["read", google.doc_id], ["export", google.doc_id], ["export", google.doc_id, "-o", str(tmp_path / "x.md")], ["probe-doc", google.doc_id]):
+    for argv in (
+        ["read", google.doc_id],
+        ["read", google.doc_id, "--include-closed"],
+        ["export", google.doc_id],
+        ["export", google.doc_id, "-o", str(tmp_path / "x.md")],
+        ["probe-doc", google.doc_id],
+    ):
         assert run_command(*argv).state == "ok", argv
     assert google.writes_received == 0 and doc.snapshot() == before and "Text." in (tmp_path / "x.md").read_text()
 
@@ -357,7 +382,7 @@ def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_comm
     author = {"displayName": USER, "me": False}
     _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
     _thread(doc, "comment.user")["replies"].append(_reply())
-    _thread(doc, "suggest.user")["status"] = "RESOLVED"
+    _thread(doc, "suggest.user")["status"] = "ACCEPTED"
     listed = json.dumps(run_command("read", google.doc_id).out["threads_awaiting_agent"])
     assert "comment.agent" in listed and all(other not in listed for other in ("comment.user", "suggest.user", "suggest.agent")), listed
 

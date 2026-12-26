@@ -5,9 +5,12 @@ claude, codex and agy are run. Each of its tests puts a fake program on PATH, bu
 program" in the contract.
 """
 
+import contextlib
 import copy
 import itertools
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -705,7 +708,7 @@ def test_real_command_exits_2_without_a_traceback(tmp_path):
 # Plays the next reply in its replies file, and notes how it was called.
 # In a log, NOW becomes the current time and BASE_TIME the time of the first call.
 FAKE = """#!{python}
-import datetime, json, os, pathlib, sys, time
+import datetime, json, os, pathlib, subprocess, sys, time
 folder = pathlib.Path({folder!r})
 number = len(list(folder.glob("call-*")))
 reply = json.loads((folder / "replies").read_text())[number]
@@ -727,6 +730,12 @@ for part in reply["stdout"].splitlines() if reply["gap"] else [reply["stdout"]]:
     print(part, flush=True)
     time.sleep(reply["gap"])
 print(reply["partial"], end="", flush=True)
+if reply["leaves_child"]:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(25)"], start_new_session=True)
+    (folder / "child").write_text(str(child.pid))
+if reply["closes"]:
+    os.close(1)
+    os.close(2)
 (folder / "sleeping").touch()
 stop = time.monotonic() + reply["sleep"]
 while time.monotonic() < stop:
@@ -739,8 +748,11 @@ TIME_LIMIT = 0.5  # seconds: short, but several times what a fake needs to start
 MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon"}
 
 
-def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0, reads=True, partial="", repeats=""):
-    """What the fake does: gap is the seconds after each line, partial ends without a newline, repeats is printed while it sleeps."""
+def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0, reads=True, partial="", repeats="", closes=False, leaves_child=False):
+    """What the fake does: gap is the seconds after each line, partial ends without a newline, repeats is printed while it sleeps.
+
+    Before it sleeps, closes shuts stdout and stderr, and leaves_child starts a program that holds them open for 25 seconds.
+    """
     text = stdout if isinstance(stdout, str) else "\n".join(json.dumps(line) for line in stdout)
     return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}} | {
         "sleep": sleep,
@@ -748,6 +760,8 @@ def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0, reads=True
         "reads": reads,
         "partial": partial,
         "repeats": repeats,
+        "closes": closes,
+        "leaves_child": leaves_child,
     }
 
 
@@ -1077,6 +1091,56 @@ def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program,
     assert len(calls()) == 1 and (tmp_path / "fake-claude" / "sleeping").exists()
 
 
+ANSWER_TIME_LIMIT = 2  # seconds: enough for a fake to start and print its answer before it hangs
+
+
+@pytest.mark.parametrize(
+    "behavior", [{}, {"closes": True}, {"leaves_child": True}], ids=["hangs", "closes its output", "leaves a program that holds its output"]
+)
+def test_claude_run_that_times_out_after_its_answer_keeps_its_cost_and_tokens(program, run_variant, tmp_path, behavior):
+    program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", ("NOW", 100)), sleep=25, **behavior)])
+    started = time.monotonic()
+    try:
+        (record,) = run_variant("claude-code", timeout_s=ANSWER_TIME_LIMIT)
+        assert time.monotonic() - started < 15
+    finally:
+        child = tmp_path / "fake-claude" / "child"
+        if child.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(child.read_text()), signal.SIGKILL)
+    assert (tmp_path / "fake-claude" / "sleeping").exists() and child.exists() == ("leaves_child" in behavior)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached, record.turns) == ("timed_out", 0.5, 100, 1)
+    assert record.error and record.quality.value is None
+
+
+def test_claude_error_printed_before_a_timeout_is_in_the_record(program, run_variant):
+    answer = claude_answer("s1", is_error=True, result="the model refused")
+    program("claude", [reply(answer, logs=claude_log("s1", ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("timed_out", 0.5, 100)
+    assert "the model refused" in record.error
+
+
+def test_claude_fork_that_times_out_after_its_answer_keeps_only_its_own_cost_and_tokens(program, run_variant):
+    base = reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 9000)))
+    program("claude", [base, reply(claude_answer("fork", total_cost_usd=0.75), logs=claude_log("fork", ("BASE_TIME", 9000), ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("timed_out", 0.5, 100)
+
+
+def test_claude_fork_that_times_out_after_printing_its_bases_id_has_no_cost(program, run_variant):
+    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert record.status != "ok" and record.cost_usd is None
+
+
+def test_claude_base_session_that_times_out_after_its_answer_makes_the_run_an_error_with_only_its_cost(program, run_variant):
+    calls = program("claude", [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
+    assert len(calls()) == 1
+
+
 def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(program, run_variant):
     program("claude", [reply(claude_answer("base", is_error=True, total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)))])
     (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
@@ -1378,6 +1442,17 @@ def test_run_over_its_time_limit_is_stopped(program, run_variant, tmp_path, harn
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
     assert (tmp_path / f"fake-{name}" / "sleeping").exists()
+
+
+@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
+def test_program_that_answers_but_never_exits_is_timed_out_and_the_next_run_starts(program, run_variant, harness, name):
+    answers = {"claude": (claude_answer("s1"), claude_log("s1", ("NOW", 100))), "codex": (codex_answer("t1"), codex_log("t1"))}
+    stdout, logs = answers[name]
+    calls = program(name, [reply(stdout, logs=logs, sleep=25), reply(stdout, logs=logs)])
+    started = time.monotonic()
+    records = run_variant(harness, runs=2, timeout_s=2)
+    assert time.monotonic() - started < 15
+    assert ([record.status for record in records], len(calls())) == (["timed_out", "ok"], 2)
 
 
 @pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])

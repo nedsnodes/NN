@@ -1,6 +1,6 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Parent:** [**tools\_\_AA**](../../tools__AA.md) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN File Subtypes\_\_glossary](../../../PIA/naming/docs/file_subtypes__glossary.md)
+**Parent:** [**tools\_\_AA**](../../tools__AA.md) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_hld](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
 ---
 
@@ -22,13 +22,13 @@ Because `~/NN` and `~/NN-worktrees/<worktree-name>` live on **local disk** (neve
 | **2. Lint** | `uv run ruff check .` | Runs lint + `TID251` (`banned-api` banning `sys.path` mutations) across `src/nn/` and any future `tests/` |
 | **3. Run unit/integration tests** | `uv run pytest` | Discovers \*\_\_test.py files under src/ using `--import-mode=importlib`; skips \*\_\_outside\_dependency\_test.py by default |
 | **4. Run outside\_dependency\_tests (explicit)** | `uv run pytest -o addopts="--import-mode=importlib" <path>__outside_dependency_test.py` | Explicit opt-in for \*\_\_outside\_dependency\_test.py contract tests calling real external programs/APIs |
-| **5. Run module** | `uv run python -m nn.<system>.<module>` | Always run modules through `uv run`—never bare `python src/...` |
+| **5. Run module** | `uv run python -m nn.<subsystem>.<module>` | Always run modules through `uv run`—never bare `python src/...` |
 
 - **SMB-mounted repos exception (e.g., `nn-gdocs` on a network drive):** Prefix `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/<repo>-venv"` **only** on that repo's `uv sync` command and invoke its CLI by full venv path—never export `UV_PROJECT_ENVIRONMENT` globally in `~/.zshrc` or `~/.bashrc`.
 
 ## 2. Package, Test & Enforcement Configuration (`pyproject.toml` + CI)
 
-- **Package & test layout (settled):** Single top-level package `src/nn/<system>/<node>/` with \<node\>\_\_prompt.md and \<node\>\_\_schema.json beside each node's code. Tests go in the tests/ directory of their system or subsystem, as directory\_structure\_\_AA says.
+- **Package & test layout (settled):** Single top-level package `src/nn/<subsystem>/<node>/` with \<node\>\_\_prompt.md and \<node\>\_\_schema.json beside each node's code. Tests go in the tests/ directory of their system or subsystem, as directory\_structure\_\_AA says.
 - **Required `pyproject.toml` settings (to add in the first code PR):**
   - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__outside_dependency_test.py"]`.
   - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.

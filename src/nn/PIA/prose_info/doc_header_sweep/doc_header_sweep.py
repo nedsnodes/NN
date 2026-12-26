@@ -43,6 +43,7 @@ from nn.PIA.prose_info.docs_export.docs_export import (
     DocsExportError,
     ExportConfig,
     load_export_config,
+    unwrap_google_redirect,
 )
 
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
@@ -103,6 +104,7 @@ class Doc:
 class DocHeader:
     parent_id: str = ""
     parent_title: str = ""
+    parent_is_link: bool = False  # a link without a parent_id leads somewhere other than a Google Doc
     owner: str = ""
     exports_to: str = ""
     status: str = ""
@@ -141,6 +143,8 @@ class DocTree:
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
             named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
+            # An abbreviation's page also spells it out: PIA_prose_information_architecture__AA.
+            named_after_folder = named_after_folder or [doc for doc in found if doc.name.startswith(f"{system}_")]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
                 self.main_pages[folder] = choice[0]
@@ -221,10 +225,12 @@ def parse_doc_header(markdown: str) -> DocHeader:
         links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
         parent = links[-1] if links else _INDEX_RE.search(text)
     owner, exports, status, mode = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
-    parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
+    parent_url = (parent["url"] or "") if parent else ""
+    parent_id = DOC_URL_RE.match(unwrap_google_redirect(parent_url))  # match: another site's address may hold a doc's address
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
         parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
+        parent_is_link=bool(parent_url),
         owner=owner[1] if owner else "",
         exports_to=exports[1] if exports else "",
         status=status[1] if status else "",
@@ -245,7 +251,7 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None
     fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
     if tree.agent_of_doc(doc):
-        return None if not header.parent_id and now == expected.name else fix
+        return None if not header.parent_is_link and now == expected.name else fix
     current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
     below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
     if tree.main_pages.get(doc.system_folder) == doc and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
@@ -331,7 +337,7 @@ def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader
 
     One Google Docs read for most docs. Only a header with suggestions in it needs the two exports, which take three more.
     """
-    doc = run(["read", doc_id])
+    doc = run(["read", doc_id, "--link_addresses"])
     block = doc["header_before_first_hr"]
     text = f"{block}\n---\n" if block.strip() else doc["text"]
     if "SUGGESTED_" not in extract_header_text(text) and "SUGGESTED_" not in text[:HEADER_SEARCH_CHARS]:

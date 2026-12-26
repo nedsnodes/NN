@@ -36,6 +36,10 @@ the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; 
 the doc's text after those fixes. Only a machine that has COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine
 starts a partial set of its own; without the folder the tool saves none and says so under warnings.
 
+On such a machine each report, of a --file too, is also saved in the log of all cold reads, the folder cold_read_reports
+beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
+docs that aren't public, so never put them in Git.
+
 The change list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
 including a reader that failed, gave no findings list, or gave a finding without a problem in words (a lost answer is
@@ -101,6 +105,7 @@ HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
 HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related):|this doc exports to\b)")
+LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
@@ -312,7 +317,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         if not text.strip():
             raise ColdReadChangeListWriteError(f"--file {args.file} is empty; there is nothing to cold-read")
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
-    data = _run_nn_gdocs(["read", args.doc], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text = visible_text_from_gdocs_read(data["text"])
     if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
         raise ColdReadChangeListWriteError(
@@ -340,6 +345,12 @@ def cold_read_brief_file(change_list_file: Path, reader: str) -> Path:
     """Where a reader's context pack and brief go: next to the change list, so another company's model can be given both."""
     resolved = change_list_file.resolve()
     return resolved.with_name(f"{resolved.stem}__{reader}__brief.md")
+
+
+def cold_read_log_file(snapshots_dir: Path, read_at: datetime, title: str, reader: str) -> Path:
+    """Where the log of all cold reads keeps a reader's report: a new file for each read, sorted by time."""
+    name = re.sub(r"[^\w.-]+", "_", title)[:LOG_TITLE_MAX_CHARS]
+    return snapshots_dir.with_name("cold_read_reports") / f"{read_at:%Y-%m-%dT%H%M%S.%fZ}__{name}__{reader}.md"
 
 
 def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> str:
@@ -452,6 +463,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.change_list_file, r)}" for r in readers]
         planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
         planned.append(f"write the change list to {args.change_list_file}")
+        if snapshots_dir.is_dir():
+            planned.append(f"save a copy of each report in {snapshots_dir.with_name('cold_read_reports')}")
         if snapshot_file:
             planned.append(f"save what was read to {snapshot_file}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
@@ -462,7 +475,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
 
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
-    findings_by_reader, reader_rows, reasons = {}, [], []
+    findings_by_reader, reader_rows, reasons, warnings = {}, [], [], []
+    read_at = datetime.now(UTC)
     for reader, record in records.items():
         findings, why = findings_from_record(record)
         output_state = "invalid_findings" if findings is None and record.get("output_state") == "answered" else record.get("output_state")
@@ -482,9 +496,17 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             row["brief_file"] = str(brief_file)
         reply = record.get("result")
         if isinstance(reply, str) and reply.strip():
-            report_file = cold_read_report_file(args.change_list_file, reader)
+            report_file, report = cold_read_report_file(args.change_list_file, reader), build_cold_read_report(reader, target, reply)
+            if snapshots_dir.is_dir():
+                log_file = cold_read_log_file(snapshots_dir, read_at, target.title, reader)
+                try:
+                    _write_mini_agent_file_atomically(log_file, report)
+                except OSError as exc:
+                    warnings.append(
+                        f"could not save the {reader} reader's report in the log, {log_file}: {exc}; the read still counts; tell prose_review_system_manager"
+                    )
             try:
-                _write_mini_agent_file_atomically(report_file, build_cold_read_report(reader, target, reply))
+                _write_mini_agent_file_atomically(report_file, report)
             except OSError as exc:
                 reasons.append(f"could not write the {reader} reader's report to {report_file}: {exc}; pick a writable --change-list-file and run again")
             else:
@@ -506,9 +528,11 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     else:
         result["change_list_file"] = str(args.change_list_file.resolve())
     if target.doc and not snapshots_dir.is_dir():
-        result["warnings"] = [
+        warnings.append(
             f"saved no snapshot of this read, because this machine has no {snapshots_dir}; nothing to do, unless this is ned-box: then tell prose_review_system_manager"
-        ]
+        )
+    if warnings:
+        result["warnings"] = warnings
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
         saved = {
             **cold_read_text_snapshot,

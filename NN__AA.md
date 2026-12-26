@@ -15,7 +15,7 @@ NedsNodes modularizes SDLC. It breaks software development into discrete steps o
 
 Humans and AIs coordinate with Google Docs, working together to build and maintain a complete information architecture including careful prose rules and reviews, project goals, rules, constraints, designs, test plans, etc.
 
-**First and Second Level Systems and Their Agents**
+**First and Second Level Subsystems and Their Agents**
 
 - [PIA\_prose\_information\_architecture\_\_AA](src/nn/PIA/PIA_prose_information_architecture__AA.md) · pia\_manager
   - [documentation\_\_AA](src/nn/PIA/prose_info/documentation__AA.md) · prose\_info\_manager
@@ -45,7 +45,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 - [NN\_principles](src/nn/common/docs/NN_principles.md)
 - [NN\_glossary](src/nn/PIA/glossaries/docs/NN_glossary.md)
-- [naming\_\_AA](src/nn/PIA/naming/naming__AA.md)
+- [naming\_\_AA](src/nn/PIA/naming__AA.md)
 - [AGENTS](AGENTS.md)
 - user\_tasks\_\_list (Drive only)
 - [NN Agents Roster](src/nn/agent_systems/named_agents/agents_roster.md)

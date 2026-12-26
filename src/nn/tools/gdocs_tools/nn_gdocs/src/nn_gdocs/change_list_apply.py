@@ -23,14 +23,17 @@ from __future__ import annotations
 
 import bisect
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
+from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     ChangeMode,
+    TextAround,
     TextRange,
     _all_positions,
     _build_char_index_map_with_links,
@@ -42,6 +45,8 @@ from nn_gdocs.doc_text_index import (
     paragraph_at,
     resolve_write_mode,
     select_tab,
+    short_links_as_words,
+    text_around,
     text_snippet,
 )
 from nn_gdocs.google_docs_client import (
@@ -53,11 +58,14 @@ from nn_gdocs.google_docs_client import (
     build_insert_comment_requests,
     build_replace_requests,
     build_reply_comment_requests,
+    doc_name_linker,
     doc_url,
     extract_doc_and_tab,
     parse_inline_links,
-    parse_write_text,
+    parse_new_text,
+    place_of_new_text,
     plan_last_edit_stamp,
+    replace_changes_nothing,
     thread_settle_refusals,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
@@ -177,13 +185,19 @@ def plan_doc_changes(
     header_only: bool = False,
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
+    names: DocNameLinker | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
 
     header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
+    names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
+
+    def find_names_at(start: int, end: int) -> NameFinder:
+        return names.at(text_around(body, start, end)) if names else find_no_names
+
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
         mode_reason = HEADER_DIRECT_REASON
@@ -211,6 +225,13 @@ def plan_doc_changes(
         elif not isinstance(text, str) or (op not in ("replace", "table_cell_set") and not text):
             plan.results.append(_refuse(i, op, "invalid", 'text must be a string, non-empty except for replace and table_cell_set, where "" deletes'))
             continue
+        if names and op not in ("comment", "reply", "replace"):  # a replace first has to know whether it changes anything
+            try:
+                text = names.write_out_short_links(text) if isinstance(text, str) else text
+                cells = [names.write_out_short_links(c) for c in cells] if op == "table_row_insert" else cells
+            except ValueError as exc:
+                plan.results.append(_refuse(i, op, "invalid", str(exc)))
+                continue
         if op == "append":
             appends.append((i, text))
             plan.results.append({"index": i, "op": op, "status": "would_apply"})
@@ -234,7 +255,16 @@ def plan_doc_changes(
                 continue
             if op == "table_cell_set":
                 find = str(change.get("row_key") or "")
-                found = _plan_table_cell_set(body, change, i, write_mode=write_mode, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts)
+                found = _plan_table_cell_set(
+                    body,
+                    {**change, "text": text},
+                    i,
+                    write_mode=write_mode,
+                    is_edit=is_edit,
+                    tab=resolved_tab,
+                    char_starts=char_starts,
+                    find_names_at=find_names_at,
+                )
                 if isinstance(found, dict):
                     plan.results.append(found)
                     continue
@@ -268,26 +298,41 @@ def plan_doc_changes(
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     reqs = build_insert_after_requests(
-                        target, text, write_mode=write_mode, at_paragraph_start=place.at_start, at_paragraph_end=place.at_text_end
+                        target,
+                        text,
+                        write_mode=write_mode,
+                        at_paragraph_start=place.at_start,
+                        at_paragraph_end=place.at_text_end,
+                        place=place,
+                        find_names=find_names_at(*span),
                     )["requests"]
-                    new_text = parse_write_text(text, first_line_starts_paragraph=place.at_start)[0]
+                    new_text = parse_new_text(text, place, at_start=place.at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
-                    at_end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only).at_text_end
+                    place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
+                    is_same = replace_changes_nothing(
+                        find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
+                    )
+                    takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
+                    new = names.write_out_short_links(text) if names and not is_same else text
                     reqs = build_replace_requests(
                         target,
-                        text,
+                        new,
                         write_mode=write_mode,
                         preserve_link=change.get("preserve_link", True),
                         at_paragraph_start=at_start,
-                        at_paragraph_end=at_end,
+                        at_paragraph_end=place.at_text_end,
+                        place=place,
+                        find_names=find_no_names if takes_link_off or text == find else find_names_at(*span),
                     )["requests"]
-                    new_text = parse_write_text(text, first_line_starts_paragraph=at_start)[0]
+                    if is_same:
+                        reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
+                    new_text = full_text[pos : pos + match_len] if is_same else parse_new_text(new, place, at_start=at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
-                    loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts)
+                    loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
                 else:  # comment
                     span = (target.start_index, target.end_index)
@@ -326,6 +371,8 @@ def plan_doc_changes(
             ends_in_link=ends_in_link,
             at_paragraph_start=at_start,
             ends_in_list_item=ends_in_list_item,
+            place=place,
+            find_names=find_names_at(insert_idx, insert_idx),
         )["requests"]
         text_pos = max(0, len(full_text) - 1) if full_text.endswith("\n") else len(full_text)
         plan.located.append(
@@ -335,7 +382,7 @@ def plan_doc_changes(
                 insert_idx,
                 reqs,
                 text_pos=text_pos,
-                new_text=parse_write_text(joined, first_line_starts_paragraph=at_start)[0],
+                new_text=parse_new_text(joined, place, at_start=at_start)[0],
             )
         )
 
@@ -346,12 +393,12 @@ def plan_doc_changes(
         plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
         plan.located = [o for o in plan.located if o.text_pos is None]
         text_changes = []
-    if is_edit and text_changes:
+    if is_edit and any(o.requests for o in text_changes):
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
             if any(_overlaps((stamp_range.start_index, stamp_range.end_index), (o.start, o.end)) for o in text_changes):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_overlap", "stamped": False}), []
-            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes):
+            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes if o.requests):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_header_only", "stamped": False}), []
             else:
                 m = _HEADER_LAST_EDIT_RE.search(full_text)
@@ -372,25 +419,34 @@ def plan_doc_changes(
 
 
 def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
-    # A list item's "- " is no longer in new_text, so look for the bullet request itself.
-    if any("createParagraphBullets" in r for o in located for r in o.requests):
+    # A list item's "- " and a heading's "# " are no longer in new_text, so look for the requests that make them.
+    if any("createParagraphBullets" in r or "updateParagraphStyle" in r for o in located for r in o.requests):
         return False
     return may_edit_header_directly(body, [(o.start, o.end, o.new_text) for o in located])
 
 
-def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], bool]:
-    """The cell's text, each character's start and end index, and whether any of it is a link."""
+def _cell_text(cell: dict[str, Any], *, is_edit: bool) -> tuple[str, list[int], list[int], list[dict[str, Any] | None]]:
+    """The cell's text, and each character's start index, end index and link."""
     text, starts, ends, *_, links = _build_char_index_map_with_links(cell.get("content") or [], skip_suggested_insertions=is_edit)
-    return text, starts, ends, any(links)
+    return text, starts, ends, links
 
 
 def _plan_table_cell_set(
-    body: list[dict[str, Any]], change: dict[str, Any], i: int, *, write_mode: str, is_edit: bool, tab: str | None, char_starts: list[int]
+    body: list[dict[str, Any]],
+    change: dict[str, Any],
+    i: int,
+    *,
+    write_mode: str,
+    is_edit: bool,
+    tab: str | None,
+    char_starts: list[int],
+    find_names_at: Callable[[int, int], NameFinder],
 ) -> _Located | dict[str, Any]:
     """Plan setting one table cell, addressed by its row's first cell and its column's header; refuse unless it reads expect."""
     op, key, column = "table_cell_set", change.get("row_key"), change.get("column")
     if not isinstance(key, str) or not key.strip() or not isinstance(column, str) or not column.strip():
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
+    same = lambda typed, read: read.strip() in (typed.strip(), short_links_as_words(typed).strip())
     hits = []
     for el in body:
         rows = (el.get("table") or {}).get("tableRows") or []
@@ -399,28 +455,36 @@ def _plan_table_cell_set(
         headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
         for row in rows[1:]:
             cells = row.get("tableCells") or []
-            if cells and _cell_text(cells[0], is_edit=is_edit)[0].strip() == key.strip():
+            if cells and same(key, _cell_text(cells[0], is_edit=is_edit)[0]):
                 hits.append((headers, cells))
     if not hits:
         return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
     headers, cells = hits[0]
-    cols = [k for k, h in enumerate(headers) if h.lower() == column.strip().lower()]
+    cols = [k for k, h in enumerate(headers) if same(column.lower(), h.lower())]
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
-    old, starts, ends, has_link = _cell_text(cell, is_edit=is_edit)
+    old, starts, ends, old_links = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
     expect = change.get("expect")
-    if expect is not None and (not isinstance(expect, str) or old_body.strip() != expect.strip()):
+    if expect is not None and (not isinstance(expect, str) or not same(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
+    nothing_to_write = {"index": i, "op": op, "status": "would_apply"}
+    has_link = any(old_links)
     if new_plain == old_body and not links and not has_link:
-        return {"index": i, "op": op, "status": "would_apply"}  # the cell already reads this, so there is nothing to write
+        return nothing_to_write
     if old_body:
         target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
-        reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False)["requests"]
+        find_names = find_names_at(target.start_index, target.end_index)
+        if new_plain == old_body:
+            new_links = [*links, *find_names(new_plain, links)]
+            new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
+            if new_urls == [(link or {}).get("url") for link in old_links[: len(old_body)]]:
+                return nothing_to_write
+        reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False, find_names=find_names)["requests"]
         start, end = target.start_index, target.end_index
     else:
         start = end = int(cell["content"][0]["startIndex"])
@@ -429,13 +493,21 @@ def _plan_table_cell_set(
             reqs.append({"insertText": {"location": {"index": start, **({"tabId": tab} if tab else {})}, "text": new_plain}})
             reqs.extend(
                 _build_inline_link_style_requests(
-                    base_index=start, plain_text=new_plain, inline_links=links, tab_id=tab, ends_in_link=False, preserve_link=False
+                    base_index=start,
+                    plain_text=new_plain,
+                    inline_links=links,
+                    tab_id=tab,
+                    ends_in_link=False,
+                    preserve_link=False,
+                    name_links=find_names_at(start, start)(new_plain, links),
                 )
             )
     return _Located([i], start, end, reqs, text_pos=bisect.bisect_left(char_starts, start), old_len=len(old_body), new_text=new_plain)
 
 
-def _plan_table_row_insert(body: list[dict[str, Any]], at_index: int, cells: list[str], i: int, *, tab: str | None, char_starts: list[int]) -> _Located:
+def _plan_table_row_insert(
+    body: list[dict[str, Any]], at_index: int, cells: list[str], i: int, *, tab: str | None, char_starts: list[int], names: DocNameLinker | None
+) -> _Located:
     """Plan a new table row below the row holding doc index at_index, with its cells filled, as one write."""
     for el in body:
         for r, row in enumerate((el.get("table") or {}).get("tableRows") or []):
@@ -455,9 +527,20 @@ def _plan_table_row_insert(body: list[dict[str, Any]], at_index: int, cells: lis
                 if not plain:
                     continue
                 idx = new_row + 2 + 2 * k
+                # Google gives a new cell the font of the cell above it.
+                above = int(row["tableCells"][k]["content"][0]["startIndex"])
+                find_names = names.at(TextAround(is_code=text_around(body, above, above).is_code)) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
                 reqs.extend(
-                    _build_inline_link_style_requests(base_index=idx, plain_text=plain, inline_links=links, tab_id=tab, ends_in_link=False, preserve_link=False)
+                    _build_inline_link_style_requests(
+                        base_index=idx,
+                        plain_text=plain,
+                        inline_links=links,
+                        tab_id=tab,
+                        ends_in_link=False,
+                        preserve_link=False,
+                        name_links=find_names(plain, links),
+                    )
                 )
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
             return _Located([i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True)
@@ -504,6 +587,7 @@ def _apply_in_one_mode(
     dry_run: bool,
     index_map: list[int],
     resolve_refusals: dict[str, str],
+    names: DocNameLinker,
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
     for attempt in (1, 2):
@@ -519,6 +603,7 @@ def _apply_in_one_mode(
             header_only=header_only,
             index_map=index_map,
             resolve_refusals=resolve_refusals,
+            names=names,
         )
         if dry_run or not plan.requests:
             break
@@ -539,7 +624,7 @@ def _apply_in_one_mode(
             if attempt == 2:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
-                    "Run the same changes again; if it conflicts again, another agent is editing this doc, so wait for it to finish."
+                    "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
                 ) from None
 
     written = not dry_run and bool(plan.requests)
@@ -653,6 +738,10 @@ def apply_doc_changes(
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
+    names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+
+    def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
+        return {**result, "warnings": [*result["warnings"], *names.warnings]}
 
     def run(picked: list[int], *, header_only: bool, first: bool) -> dict[str, Any]:
         return _apply_in_one_mode(
@@ -667,20 +756,23 @@ def apply_doc_changes(
             dry_run=dry_run,
             index_map=[index_map[i] for i in picked],
             resolve_refusals=resolve_refusals,
+            names=names,
         )
 
     everything = list(range(len(changes)))
     direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
     if not direct:
-        return run(everything, header_only=False, first=True)
+        return with_name_warnings(run(everything, header_only=False, first=True))
     rest = [i for i in everything if i not in direct]
-    if any(changes[i].get("op") not in ("reply", "comment") for i in rest):
+    # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
+    first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
+    if any(o.requests and changes[rest[o.indices[0]]]["op"] != "comment" for o in first_write.located):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if all(changes[i]["op"] == "comment" for i in direct):
-        return run(everything, header_only=False, first=True)
+        return with_name_warnings(run(everything, header_only=False, first=True))
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
-        return run(everything, header_only=True, first=True)
+        return with_name_warnings(run(everything, header_only=True, first=True))
 
     suggested = run(rest, header_only=False, first=True)
     failure, conflict = "", False
@@ -705,7 +797,7 @@ def apply_doc_changes(
     if failure:
         state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
     latest = suggested if failure else edited
-    return {
+    mixed = {
         **{k: v for k, v in suggested.items() if k != "cold_read"},
         **({"cold_read": latest["cold_read"]} if latest.get("cold_read") else {}),
         "output_state": state,
@@ -718,6 +810,7 @@ def apply_doc_changes(
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],
     }
+    return with_name_warnings(mixed)
 
 
 def apply_change_list(
@@ -752,13 +845,19 @@ def apply_change_list(
         try:
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
         except ApiNotFoundError as exc:
-            out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())]}
+            out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
-            out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())]}
+            out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except WriteUnconfirmedError as exc:
-            out = {"output_state": "error", "changed": None, "document_id": doc_id, "reasons": [str(exc)]}
+            out = {"output_state": "error", "changed": None, "document_id": doc_id, "reasons": [str(exc)], "warnings": []}
         except Exception as exc:  # noqa: BLE001 - one doc's failure must not hide what the other docs did
-            out = {"output_state": "error", "changed": False, "document_id": doc_id, "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"]}
+            out = {
+                "output_state": "error",
+                "changed": False,
+                "document_id": doc_id,
+                "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"],
+                "warnings": [],
+            }
         docs.append(out)
     states = {d["output_state"] for d in docs}
     if "error" in states:

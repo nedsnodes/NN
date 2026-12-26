@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,14 @@ from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 SETUP_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
 SIGN_IN = Path(".claude/.credentials.json")
 CODEX_TOKEN = Path(".config/nn-codex/github-token")
+# For each review by another AI: the module that runs it, then its GitHub token and its sign-in, in the gate's home.
+REVIEW_LOGINS = {
+    "codex-review": ("nn.design_to_main.code_review.pull_request_codex_review", (CODEX_TOKEN, Path(".codex/auth.json"))),
+    "agy-review": (
+        "nn.design_to_main.code_review.pull_request_agy_review",
+        (Path(".config/nn-agy/github-token"), Path(".gemini/antigravity-cli/antigravity-oauth-token")),
+    ),
+}
 
 
 class FakeRunner:
@@ -93,7 +103,7 @@ def test_merge_runs_merge_tool_as_nn_merge_and_passes_exit_code(tmp_path):
     assert run(tmp_path, ["merge", "7"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == ["nn.design_to_main.merge.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
-    assert kwargs["timeout"] == 600
+    assert kwargs["timeout"] == 2700
 
 
 def test_environment_is_clean(tmp_path, monkeypatch):
@@ -107,12 +117,21 @@ def test_environment_is_clean(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("subcommand", "gets_login"), [("review", True), ("review-replay", True), ("merge", False), ("codex-review", False), ("validate-app-keys", False)]
+    ("subcommand", "gets_login"),
+    [
+        ("review", True),
+        ("review-replay", True),
+        ("merge", False),
+        ("codex-review", False),
+        ("agy-review", False),
+        ("validate-app-keys", False),
+        ("store-agy-token", False),
+    ],
 )
 def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner()
-    run(tmp_path, [subcommand, *{"validate-app-keys": [], "review-replay": ["5", "--head", "a" * 40]}.get(subcommand, ["5"])], runner)
+    run(tmp_path, ARGV[subcommand], runner)
     env = find_tool_call(runner)[1]["env"]
     assert (env.get("CLAUDE_CODE_OAUTH_TOKEN") == "oauth-token-of-the-gate") is gets_login
 
@@ -389,25 +408,26 @@ def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypat
     assert (leftover / "stale.txt").exists()
 
 
-def give_the_gate_codex_credentials(home: Path, token: bool = True, login: bool = True) -> None:
-    for wanted, path in ((token, CODEX_TOKEN), (login, Path(".codex") / "auth.json")):
-        if wanted:
-            (home / path).parent.mkdir(parents=True, exist_ok=True)
-            (home / path).write_text("secret\n")
+def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
+    for path in (path for _, paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
+        (home / path).parent.mkdir(parents=True, exist_ok=True)
+        (home / path).write_text("secret\n")
 
 
-def test_codex_review_runs_main_codex_review_tool_with_the_gates_nn_codex_token(tmp_path):
-    give_the_gate_codex_credentials(tmp_path)
+@pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
+def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path, subcommand):
+    module, (token_file, _) = REVIEW_LOGINS[subcommand]
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner(tool_exit=1)
-    assert run(tmp_path, ["codex-review", "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
+    assert run(tmp_path, [subcommand, "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == [
-        "nn.design_to_main.code_review.pull_request_codex_review",
+        module,
         "9",
         "--repo",
         "nedsnodes/nn-gdocs",
         "--token-file",
-        str(tmp_path / CODEX_TOKEN),
+        str(tmp_path / token_file),
         "--dry-run",
     ]
     assert kwargs["timeout"] == 3600
@@ -415,14 +435,18 @@ def test_codex_review_runs_main_codex_review_tool_with_the_gates_nn_codex_token(
     assert not any("ls-tree" in c for c, _ in runner.calls)
 
 
-@pytest.mark.parametrize(("token", "login", "missing"), [(False, True, "github-token"), (True, False, "auth.json"), (False, False, "github-token")])
-def test_codex_review_without_the_token_or_the_gates_codex_login_runs_nothing(tmp_path, capsys, token, login, missing):
-    give_the_gate_codex_credentials(tmp_path, token=token, login=login)
+@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
+@pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
+def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_runs_nothing(tmp_path, capsys, subcommand, missing):
+    """The other AI's logins are there, and don't help."""
+    _, paths = REVIEW_LOGINS[subcommand]
+    give_the_gate_review_logins(tmp_path, left_out=tuple(paths[i] for i in missing))
     runner = FakeRunner()
-    assert run(tmp_path, ["codex-review", "9"], runner) == 2
+    assert run(tmp_path, [subcommand, "9"], runner) == 2
     assert runner.calls == []
-    reason = json.loads(capsys.readouterr().out)["reasons"][0]
-    assert "can't review as nn-codex yet" in reason and missing in reason
+    output = json.loads(capsys.readouterr().out)
+    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
+    assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in (0, 1)]
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
@@ -451,16 +475,20 @@ ARGV = {
     "merge": ["merge", "5"],
     "review": ["review", "5"],
     "codex-review": ["codex-review", "5"],
+    "agy-review": ["agy-review", "5"],
     "review-replay": ["review-replay", "5", "--head", "a" * 40],
     "validate-app-keys": ["validate-app-keys"],
+    "store-agy-token": ["store-agy-token"],
 }
 
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path, capsys, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     others = [argv for name, argv in ARGV.items() if name != subcommand]
-    if subcommand != "validate-app-keys":
+    if subcommand == "store-agy-token":
+        same_job = [["store-agy-token"]]
+    elif subcommand != "validate-app-keys":
         same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
         others += [[subcommand, "6", *ARGV[subcommand][2:]], [*ARGV[subcommand], "--repo", "nedsnodes/nn-gdocs"]]
     else:
@@ -486,10 +514,19 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
 
 
 @pytest.mark.parametrize(
-    ("subcommand", "limit_s"), [("merge", 600), ("review", 3600), ("codex-review", 3600), ("review-replay", 3600), ("validate-app-keys", 300)]
+    ("subcommand", "limit_s"),
+    [
+        ("merge", 2700),
+        ("review", 3600),
+        ("codex-review", 3600),
+        ("agy-review", 3600),
+        ("review-replay", 3600),
+        ("validate-app-keys", 300),
+        ("store-agy-token", 300),
+    ],
 )
 def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_path, subcommand, limit_s):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     runner = FakeRunner()
     assert run(tmp_path, ARGV[subcommand], runner) == 0
     assert find_tool_call(runner)[1]["timeout"] == limit_s
@@ -499,7 +536,7 @@ def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_pa
 @pytest.mark.parametrize("exit_code", [0, 1, 2])
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_the_tools_exit_code_is_passed_on_and_stdout_is_left_to_the_tool(tmp_path, capfd, subcommand, exit_code):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
 
     class TalkingTool(FakeRunner):
         def __call__(self, cmd, **kwargs):
@@ -514,7 +551,7 @@ def test_the_tools_exit_code_is_passed_on_and_stdout_is_left_to_the_tool(tmp_pat
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, capsys, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
 
     class HangingTool(FakeRunner):
         def __call__(self, cmd, **kwargs):
@@ -577,6 +614,17 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         ["merge", "5", "--token-file", "x"],
         ["merge", "5", "6"],
         ["codex-review", "5", "--token-file", "x"],
+        ["agy-review", "5", "--token-file", "x"],
+        ["agy-review", "5", "--dry"],
+        ["agy-review"],
+        ["store-agy-token", "5"],
+        ["store-agy-token", "nn-agy"],
+        ["store-agy-token", "--dry"],
+        ["store-agy-token", "--token_file", "x"],
+        ["store-agy-token", "--repo", "nedsnodes/NN"],
+        ["validate-agy-sign-in", "5"],
+        ["validate-agy-sign-in", "--dry-run"],
+        ["validate-agy-sign-in", "--repo", "nedsnodes/NN"],
         ["review", "5", "--head", "a" * 40],
         [*ARGV["review-replay"], "--dry-run"],
         [*ARGV["review-replay"], "--effort", "extreme"],
@@ -601,7 +649,7 @@ def test_review_replay_takes_each_effort_level(tmp_path, level):
 
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkeypatch, subcommand):
-    give_the_gate_codex_credentials(tmp_path)
+    give_the_gate_review_logins(tmp_path)
     for name in ("GH_TOKEN", "PYTHONPATH", "UV_INDEX_URL", "GIT_SSH_COMMAND", "SOME_VARIABLE"):
         monkeypatch.setenv(name, "of-the-caller")
     monkeypatch.setenv("PATH", "/of-the-caller")
@@ -612,6 +660,226 @@ def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkey
         assert set(kwargs["env"]) <= allowed and not any("of-the-caller" in value for value in kwargs["env"].values())
 
 
-@pytest.mark.parametrize("subcommand", ["merge", "validate-app-keys"])
+@pytest.mark.parametrize("subcommand", ["merge", "validate-app-keys", "store-agy-token"])
 def test_a_job_that_needs_no_login_runs_without_any(tmp_path, subcommand):
     assert run(tmp_path, ARGV[subcommand], FakeRunner(), claude_login=False) == 0
+
+
+class GateWithAgy(FakeRunner):
+    """Really runs a stand-in for agy, which prints the given text and ends with the given exit code."""
+
+    def __init__(self, home: Path, exit_code: int = 0, stdout: str = "", stderr: str = "") -> None:
+        super().__init__()
+        self.agy = home / ".local" / "bin" / "agy"
+        self.agy.parent.mkdir(parents=True, exist_ok=True)
+        (home / "agy-stdout").write_text(stdout)
+        (home / "agy-stderr").write_text(stderr)
+        self.agy.write_text(f"#!/bin/sh\n/bin/cat '{home}/agy-stdout'\n/bin/cat '{home}/agy-stderr' >&2\nexit {exit_code}\n")
+        self.agy.chmod(0o755)
+
+    def __call__(self, cmd, **kwargs):
+        if str(cmd[0]) != str(self.agy):
+            return super().__call__(cmd, **kwargs)
+        self.calls.append((cmd, kwargs))
+        return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
+
+
+EMAIL = "gate@example.com"
+
+
+def validate_agy_sign_in(home, capfd, runner) -> tuple[int, dict, str]:
+    """The exit code, the JSON, which must be all of stdout, and everything printed.
+
+    When agy says that the sign-in doesn't work, or gives no answer, stderr must have its one line too.
+    """
+    capfd.readouterr()
+    code = run(home, ["validate-agy-sign-in"], runner, claude_login=False)
+    captured = capfd.readouterr()
+    output = json.loads(captured.out)
+    assert output["tool"] == "merge_gate_launch"
+    if output["output_state"] in ("not_signed_in", "no_answer"):
+        [line] = captured.err.splitlines()
+        assert line.startswith("merge_gate_launch") and output["output_state"] in line and output["reasons"][0] in line
+    return code, output, captured.out + captured.err
+
+
+def test_a_working_agy_sign_in_is_signed_in_and_only_agy_is_run(tmp_path, capfd, monkeypatch):
+    """The gate has none of the login files here: agy is asked anyway."""
+    monkeypatch.setenv("GH_TOKEN", "of-the-caller")
+    monkeypatch.setenv("PATH", f"/of-the-caller:{os.environ['PATH']}")
+    runner = GateWithAgy(tmp_path, stdout=f"Signed in as {EMAIL}\n", stderr=f"account: {EMAIL}\n")
+    code, output, printed = validate_agy_sign_in(tmp_path, capfd, runner)
+    assert (code, output["output_state"], output["reasons"]) == (0, "signed_in", [])
+    assert EMAIL not in printed
+    [(cmd, kwargs)] = runner.calls
+    assert [str(part) for part in cmd] == [str(tmp_path / ".local/bin/agy"), "login", "--status"]
+    assert kwargs["timeout"] == 60 and kwargs["env"]["HOME"] == str(tmp_path)
+    assert set(kwargs["env"]) <= {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert not any("of-the-caller" in value for value in kwargs["env"].values())
+
+
+NOT_SIGNED_IN = "Error: not signed in; run 'agy login' to sign in"
+REJECTED = "Error: not signed in (saved credentials are expired or revoked); run 'agy login' to sign in"
+UNREACHABLE = (
+    'Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": dial tcp: lookup '
+    "oauth2.googleapis.com on 127.0.0.53:53: dial udp 127.0.0.53:53: connect: network is unreachable"
+)
+UNREADABLE = "Error: failed to load saved credentials: failed to unmarshal token: invalid character 'g' looking for beginning of value"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "reason"),
+    [
+        ("", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
+        ("", f"{REJECTED}\n", REJECTED),
+        ("", f"{UNREACHABLE}\n{REJECTED}\n\n  \n", REJECTED),
+        (f"checking\n{NOT_SIGNED_IN}\n\n", "", NOT_SIGNED_IN),
+        (NOT_SIGNED_IN, "\n  \n", NOT_SIGNED_IN),
+        (f"{UNREACHABLE}\n", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
+    ],
+)
+def test_an_agy_whose_last_line_says_not_signed_in_is_not_signed_in(tmp_path, capfd, stdout, stderr, reason):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
+    assert (code, output["output_state"]) == (1, "not_signed_in")
+    agys_line, whose_sign_in = output["reasons"]
+    assert agys_line == reason
+    assert "gate" in whose_sign_in and "nn-leader" in whose_sign_in
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "reason"),
+    [
+        ("", f"{UNREACHABLE}\n", UNREACHABLE),
+        ("", f"{UNREADABLE}\n", UNREADABLE),
+        (f"{UNREACHABLE}\n", "\n  \n", UNREACHABLE),
+        ("", f"{NOT_SIGNED_IN}\n{UNREACHABLE}\n\n", UNREACHABLE),
+        (f"{NOT_SIGNED_IN}\n", f"{UNREACHABLE}\n", UNREACHABLE),
+        ("", "not signed in\n", "not signed in"),
+        ("", f"Warning: {NOT_SIGNED_IN}\n", f"Warning: {NOT_SIGNED_IN}"),
+    ],
+)
+def test_an_agy_that_fails_with_any_other_last_line_gives_no_answer(tmp_path, capfd, stdout, stderr, reason):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
+    assert (code, output["output_state"], output["reasons"]) == (2, "no_answer", [reason])
+
+
+@pytest.mark.parametrize("blank", ["", "\n  \n"])
+def test_an_agy_that_fails_and_prints_nothing_gives_no_answer_with_one_reason(tmp_path, capfd, blank):
+    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, blank, blank))
+    assert (code, output["output_state"]) == (2, "no_answer")
+    [reason] = output["reasons"]
+    assert reason.strip()
+
+
+@pytest.mark.parametrize("failure", ["exit 2", "exit 127", "time-out", "missing"])
+def test_an_agy_that_cannot_run_or_ends_oddly_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
+    texts = {"stdout": f"stdout for {EMAIL}\n", "stderr": f"stderr for {EMAIL}\n"}
+
+    class SlowAgy(GateWithAgy):
+        def __call__(self, cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, 60, output=texts["stdout"], stderr=texts["stderr"])
+
+    if failure == "time-out":
+        runner = SlowAgy(tmp_path)
+    else:
+        runner = GateWithAgy(tmp_path, int(failure.split()[1]) if failure.startswith("exit") else 0, **texts)
+    if failure == "missing":
+        runner.agy.unlink()
+    code, output, printed = validate_agy_sign_in(tmp_path, capfd, runner)
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"]
+    assert EMAIL not in printed and "stdout for" not in printed and "stderr for" not in printed
+
+
+def test_only_one_agy_sign_in_check_runs_at_a_time_and_other_jobs_run_beside_it(tmp_path, capfd):
+    give_the_gate_review_logins(tmp_path)
+    codes = {}
+
+    class Outer(GateWithAgy):
+        def __call__(self, cmd, **kwargs):
+            inner = GateWithAgy(tmp_path)
+            code, output, _ = validate_agy_sign_in(tmp_path, capfd, inner)
+            assert (code, output["output_state"], inner.calls) == (2, "error", []) and output["reasons"]
+            codes.update({name: run(tmp_path, argv, FakeRunner()) for name, argv in ARGV.items()})
+            capfd.readouterr()
+            return super().__call__(cmd, **kwargs)
+
+    assert validate_agy_sign_in(tmp_path, capfd, Outer(tmp_path))[0] == 0
+    assert codes == dict.fromkeys(ARGV, 0)
+    assert validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path))[0] == 0  # once the first has ended, it may run again
+
+
+def test_another_user_may_not_check_the_agy_sign_in(tmp_path, capfd):
+    runner = GateWithAgy(tmp_path)
+    assert run(tmp_path, ["validate-agy-sign-in"], runner, user="nedlern") == 2
+    assert runner.calls == [] and json.loads(capfd.readouterr().out)["output_state"] == "error"
+
+
+NEW_TOKEN = "fake-token-of-nn-agy"
+
+
+@pytest.fixture
+def token_on_stdin(monkeypatch):
+    """Makes the token this process's real stdin, as when the user pastes or pipes it into the launcher."""
+    read_end, write_end = os.pipe()
+    os.write(write_end, f"{NEW_TOKEN}\n".encode())
+    os.close(write_end)
+    stdin_before = os.dup(0)
+    os.dup2(read_end, 0)
+    os.close(read_end)
+    with open(0, closefd=False) as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        yield
+        monkeypatch.undo()
+    os.dup2(stdin_before, 0)
+    os.close(stdin_before)
+
+
+class StdinReader(FakeRunner):
+    """For each command, a real process reads all of the stdin that the launcher gives it."""
+
+    def __init__(self, ending: str = "exit 0") -> None:
+        super().__init__(fail_on="sync" if ending == "sync fails" else None, tool_exit=1 if ending == "exit 1" else 0)
+        self.ending = ending
+        self.stdins: list[tuple[str, str]] = []
+
+    def __call__(self, cmd, **kwargs):
+        given = {name: kwargs[name] for name in ("stdin", "input") if name in kwargs}
+        if isinstance(given.get("input"), bytes):
+            given["input"] = given["input"].decode()
+        read = subprocess.run(["cat"], check=True, stdout=subprocess.PIPE, text=True, timeout=10, **given).stdout
+        self.stdins.append(("tool" if "-m" in cmd else " ".join(map(str, cmd)), read))
+        if "-m" in cmd and self.ending == "time-out":
+            self.calls.append((cmd, kwargs))
+            raise subprocess.TimeoutExpired(cmd, 300)
+        return super().__call__(cmd, **kwargs)
+
+
+@pytest.mark.parametrize(("ending", "exit_code"), [("exit 0", 0), ("exit 1", 1), ("time-out", 2), ("sync fails", 2)])
+def test_store_agy_token_gives_the_token_on_stdin_to_the_tool_alone(tmp_path, capfd, token_on_stdin, ending, exit_code):
+    runner = StdinReader(ending)
+    assert run(tmp_path, ["store-agy-token"], runner, claude_login=False) == exit_code
+    names = [name for name, _ in runner.stdins]
+    if ending == "sync fails":
+        assert "tool" not in names
+    else:
+        # The launcher runs commands before the tool and after it.
+        assert names.count("tool") == 1 and names[0] != "tool" and names[-1] != "tool"
+    assert {name: read for name, read in runner.stdins if read} == ({} if ending == "sync fails" else {"tool": f"{NEW_TOKEN}\n"})
+    assert_checkout_deleted(runner)
+    captured = capfd.readouterr()
+    assert NEW_TOKEN not in captured.out + captured.err
+    for cmd, kwargs in runner.calls:
+        assert NEW_TOKEN not in " ".join(map(str, cmd)) and not any(NEW_TOKEN in value for value in kwargs["env"].values())
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_store_agy_token_runs_mains_tool_for_nn_agys_token_file(tmp_path, options):
+    runner = FakeRunner()
+    assert run(tmp_path, ["store-agy-token", *options], runner, claude_login=False) == 0
+    module, *arguments = tool_args(runner)
+    assert module.split(".")[-1] == "github_account_token_store"
+    assert [argument for argument in arguments if argument == "--dry-run"] == options
+    without_options = [argument for argument in arguments if argument != "--dry-run"]
+    assert without_options == ["--token_file", str(tmp_path / ".config/nn-agy/github-token"), "nn-agy"]
+    assert find_tool_call(runner)[1]["timeout"] == 300
+    assert not (tmp_path / ".config" / "nn-agy").exists()  # writing the file is the tool's job

@@ -9,7 +9,7 @@ This module adds what nn-gdocs doesn't know: which entries an agent still needs.
 reads "Last scratchpad entry handled: [HEADER]" from NN NAME__handoff, and holds the first entry addressed to that
 agent after it. An agent whose handoff doc names no cursor holds the first entry addressed to it.
 
-The Mac's agents ("mac_agents": agy and nn-leader) never park and keep no current cursor, and nothing delivers their
+The Mac's agents (agy, in "mac_agents", and nn-leader) never park and keep no current cursor, and nothing delivers their
 entries while the Mac sleeps. So an entry addressed to one of them stays for MAC_AGENT_MIN_AGE, long enough for a weekend.
 
 --post-problems messages agent_systems_manager when the run fails, or when an entry older than STUCK_AFTER still can't
@@ -31,6 +31,7 @@ from typing import Any
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (
     HANDOFF_DOC_CURSOR_PATTERN,
     HANDOFF_DOC_TITLE_TEMPLATE,
+    NAMED_AGENT_NEVER_PARKS,
     find_handoff_doc_ids,
     find_scratchpad_entries_for,
     handoff_doc_first_body_line,
@@ -111,7 +112,7 @@ def find_held_entry_headers(config: dict[str, Any], paths: ScratchpadArchivePath
         if pending:
             held[name] = pending[0]
     entries = split_scratchpad_entries(text)
-    for name in config.get("mac_agents", []):
+    for name in sorted({*config.get("mac_agents", []), *NAMED_AGENT_NEVER_PARKS}):
         # Every sender counts here, unlike above: park and daemon alerts wake no agent, but nn-leader must see them.
         young = [entry.header for entry in entries if name in entry.recipients and now - scratchpad_entry_time(entry.header) < MAC_AGENT_MIN_AGE]
         if young:

@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import sys
 import threading
-from datetime import datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 MODULE = "nn.PIA.prose_review.cold_read.cold_read_change_list_write"
 GLOSSARY = REPO / "src/nn/PIA/glossaries/docs/NN_glossary.md"
-CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming/naming__AA.md"]
+CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming__AA.md"]
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
@@ -45,6 +46,7 @@ class Tool:
         self.out = tmp_path / "out" / "cl.json"
         self.snapshots = tmp_path / "snapshots"
         self.snapshot = self.snapshots / "DOC9.json"
+        self.logs = tmp_path / "cold_read_reports"
         self.read = {"text": TEXT, "title": "a__HLD", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
         self.check_exit = 1
@@ -102,6 +104,9 @@ class Tool:
 
     def doc(self, *argv, records=None):
         return self.run("--doc", "DOC9", *argv, records=records)
+
+    def logged(self):
+        return sorted(path.read_text(encoding="utf-8") for path in self.logs.iterdir())
 
     def changes(self):
         return json.loads(self.out.read_text(encoding="utf-8"))
@@ -182,7 +187,10 @@ def test_the_calls_to_nn_gdocs(tool, argv, account):
     url = "https://docs.google.com/document/d/DOC9/edit?tab=t.second"
     assert tool.run("--doc", url, *argv)[0] == 0
     start = ["/fake/nn-gdocs", "--account", account]
-    assert [[str(word) for word in command] for command in tool.commands] == [[*start, "read", url], [*start, "check_cold_read", "DOC9", "--with_text"]]
+    assert [[str(word) for word in command] for command in tool.commands] == [
+        [*start, "read", url, "--link_addresses"],
+        [*start, "check_cold_read", "DOC9", "--with_text"],
+    ]
     assert tool.timeouts == [120, 120]
 
 
@@ -681,12 +689,121 @@ def test_no_snapshot_of_a_file(tool):
 def test_a_missing_snapshots_directory_is_only_a_warning_and_is_not_created(tool, records, code):
     got, result = tool.doc(records=records)
     assert got == code and "snapshot" in " ".join(result["warnings"]) and not tool.snapshots.exists()
+    assert not tool.logs.exists()
 
 
 def test_a_snapshot_that_cannot_be_saved_is_an_error(tool):
     tool.snapshot.mkdir(parents=True)
     code, result = tool.doc()
     assert code == 2 and tool.snapshot.name in " ".join(result["reasons"])
+
+
+# The log of reports
+
+
+@pytest.fixture
+def far_from_utc(monkeypatch):
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def digits(text):
+    return re.sub(r"\D", "", text)
+
+
+@pytest.mark.parametrize(("source", "title"), [("doc", "a__HLD"), ("file", "doc")])
+def test_each_report_is_logged_under_its_utc_time_title_and_reader(tool, far_from_utc, source, title):
+    tool.snapshots.mkdir()
+    start = datetime.now(UTC)
+    code, result = getattr(tool, source)(*BOTH, records={"fast-clarify": answered(finding("Alpha")), "defect-hunt": answered(result="another reply")})
+    end = datetime.now(UTC)
+    assert code == 1 and "warnings" not in result
+    logs = {path.name: path.read_text(encoding="utf-8") for path in tool.logs.iterdir()}
+    assert len(logs) == 2
+    stamps = set()
+    for reader in ("fast-clarify", "defect-hunt"):
+        (name,) = (name for name in logs if name.endswith(f"__{title}__{reader}.md"))
+        assert logs[name] == tool.beside(reader, "report").read_text(encoding="utf-8")
+        stamps.add(digits(name.removesuffix(f"__{title}__{reader}.md")))
+    (stamp,) = stamps
+    assert f"{start:%Y%m%d%H%M%S%f}" <= stamp <= f"{end:%Y%m%d%H%M%S%f}"
+
+
+def test_later_reads_leave_the_earlier_logs(tool):
+    tool.snapshots.mkdir()
+    replies = [f"reply {number}" for number in range(5)]
+    reports = []
+    for reply in replies:
+        # The fakes answer at once, so some of these reads fall in the same second.
+        tool.doc(records={"fast-clarify": answered(result=reply)})
+        reports.append(tool.beside("fast-clarify", "report").read_text(encoding="utf-8"))
+    assert tool.logged() == sorted(reports) and len(set(reports)) == len(replies)
+
+
+@pytest.mark.parametrize(
+    ("title", "in_name"),
+    [
+        ("a: /b", "a_b"),
+        ("../up", ".._up"),
+        ("/top", "_top"),
+        ("A-1.b__c", "A-1.b__c"),
+        ("x" * 45, "x" * 45),
+        ("y" * 44 + "zz", "y" * 44 + "z"),
+        ("a" + "/" * 300 + "b", "a_b"),
+    ],
+)
+@pytest.mark.parametrize("source", ["doc", "file"])
+def test_the_title_in_a_logs_name_is_cleaned_and_cut(tool, source, title, in_name):
+    tool.snapshots.mkdir()
+    if source == "doc":
+        tool.read["title"] = title
+        code, result = tool.doc()
+    else:
+        code, result = tool.file("--title", title)
+    assert code == 0 and "warnings" not in result
+    (log,) = tool.logs.iterdir()
+    assert re.fullmatch(rf"[^_]+__{re.escape(in_name)}__fast-clarify\.md", log.name)
+    assert tool.logged() == [tool.beside("fast-clarify", "report").read_text(encoding="utf-8")]
+
+
+def test_an_unusable_reply_is_logged_and_a_reader_with_no_reply_is_not(tool):
+    tool.snapshots.mkdir()
+    unusable = {"output_state": "unparsed_answer", "result": "not JSON", "reasons": ["no JSON"]}
+    assert tool.doc(*BOTH, records={"fast-clarify": unusable, "defect-hunt": FAILED})[0] == 2
+    assert tool.logged() == [tool.beside("fast-clarify", "report").read_text(encoding="utf-8")]
+
+
+def test_a_read_of_an_exempt_doc_is_logged(tool):
+    tool.snapshots.mkdir()
+    tool.check["output_state"] = "exempt"
+    assert tool.doc()[0] == 0 and len(tool.logged()) == 1
+
+
+@pytest.mark.parametrize("source", ["doc", "file"])
+@pytest.mark.parametrize(
+    ("records", "code"),
+    [({}, 0), ({"fast-clarify": answered(finding("Alpha"), finding("nowhere"))}, 1), ({"defect-hunt": FAILED}, 2)],
+)
+def test_a_log_that_cannot_be_saved_is_only_a_warning(tool, source, records, code):
+    def outcome():
+        got, result = getattr(tool, source)(*BOTH, records=records)
+        return got, result.pop("warnings", []), result, tool.changes()
+
+    tool.snapshots.mkdir()
+    got, warnings, *expected = outcome()
+    assert got == code and warnings == []
+    shutil.rmtree(tool.logs)
+    tool.snapshot.unlink(missing_ok=True)
+    tool.logs.write_text("a file where the directory should be", encoding="utf-8")
+    got, warnings, *found = outcome()
+    assert got == code and tool.logs.name in " ".join(warnings)
+    replied = [row["reader"] for row in found[0]["readers"] if "report_file" in row]
+    assert replied and all(f"__{reader}.md" in " ".join(warnings) for reader in replied)
+    assert found == expected
+    assert tool.snapshot.exists() == (source == "doc" and code != 2)
 
 
 # What must already be true
@@ -808,7 +925,7 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     [
         "AGENTS.md",
         "src/nn/PIA/glossaries/docs/NN_glossary.md",
-        "src/nn/PIA/naming/naming__AA.md",
+        "src/nn/PIA/naming__AA.md",
         "src/nn/PIA/prose_review/cold_read/cold_read__mini_agent_setup.json",
     ],
 )

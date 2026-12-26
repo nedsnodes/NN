@@ -68,11 +68,13 @@ class NamedAgentStartContextError(Exception):
     """One preload read failed; the message says which, and the prompt tells the agent to do that read itself."""
 
 
-def run_named_agent_start_context_command(command: list[str], run: Runner, environment: Mapping[str, str]) -> str:
+def run_named_agent_start_context_command(
+    command: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
+) -> str:
     arguments = command[3:] if command[1:2] == ["--account"] else command[1:]
     label = " ".join([Path(command[0]).name, *arguments[:2]])
     try:
-        completed = run(command, capture_output=True, text=True, timeout=NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S, env=dict(environment))
+        completed = run(command, capture_output=True, text=True, timeout=timeout, env=dict(environment))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise NamedAgentStartContextError(f"{label} failed to run: {error}") from error
     if completed.returncode != 0:
@@ -80,8 +82,10 @@ def run_named_agent_start_context_command(command: list[str], run: Runner, envir
     return completed.stdout
 
 
-def run_named_agent_start_context_nn_gdocs(nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str]) -> dict:
-    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment)
+def run_named_agent_start_context_nn_gdocs(
+    nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
+) -> dict:
+    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment, timeout)
     try:
         output = json.loads(stdout)
     except json.JSONDecodeError as error:
@@ -186,7 +190,7 @@ def build_named_agent_start_context_prompt(
         opening,
         "",
         *([read_prompt_file(NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE, transcript=crashed_transcript), ""] if crashed_transcript else []),
-        read_prompt_file(NAMED_AGENT_START_CONTEXT_PRELOADED_FILE, snapshot=snapshot),
+        read_prompt_file(NAMED_AGENT_START_CONTEXT_PRELOADED_FILE, name=name, snapshot=snapshot),
         *(["", previous_dialog_prompt] if previous_dialog_prompt else []),
         *(["", read_prompt_file(NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE)] if entries and name not in NAMED_AGENT_NEVER_PARKS else []),
         "",
@@ -272,7 +276,9 @@ def build_named_agent_start_context(
             except NamedAgentStartContextError as error:
                 entries_note = f"Not preloaded ({error}). Read the scratchpad from {cursor} yourself."
     if is_resume:
-        return add_scratchpad_entries([read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=snapshot)], entries, entries_note, provenance)
+        return add_scratchpad_entries(
+            [read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, name=name, snapshot=snapshot)], entries, entries_note, provenance
+        )
     return build_named_agent_start_context_prompt(
         name,
         snapshot=snapshot,
@@ -288,9 +294,9 @@ def build_named_agent_start_context(
     )
 
 
-def build_named_agent_resumed_prompt_or_none(provenance: str) -> str | None:
+def build_named_agent_resumed_prompt_or_none(name: str, provenance: str) -> str | None:
     try:
-        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z"))
+        resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, name=name, snapshot=datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z"))
     except PromptFileError:
         return None
     return add_scratchpad_entries([resumed], None, "Not preloaded. Read the scratchpad from your handoff doc's cursor yourself.", provenance)
@@ -305,4 +311,4 @@ def build_named_agent_start_context_or_none(name: str, account: str, **options) 
         return build_named_agent_start_context(name, account, **options)
     except Exception as error:  # noqa: BLE001 - a preload must never stop an agent from starting
         print(f"named_agent_start: start-up context not preloaded: {type(error).__name__}: {error}", file=sys.stderr)
-        return build_named_agent_resumed_prompt_or_none(options["provenance"]) if options.get("is_resume") else None
+        return build_named_agent_resumed_prompt_or_none(name, options["provenance"]) if options.get("is_resume") else None

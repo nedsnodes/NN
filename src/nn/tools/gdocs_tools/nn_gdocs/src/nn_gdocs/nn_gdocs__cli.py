@@ -6,7 +6,6 @@ import argparse
 import datetime as dt
 import json
 import math
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -35,7 +34,8 @@ from nn_gdocs.coordination_doc_entry_post import (
     post_entry,
     validate_sender,
 )
-from nn_gdocs.doc_read_trim import trim_doc_read
+from nn_gdocs.dead_threads_delete import delete_dead_threads
+from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
@@ -52,6 +52,8 @@ from nn_gdocs.human_edits_watch import (
     resolve_ignored_accounts,
     watch_human_edits,
 )
+from nn_gdocs.link_doc_names import link_doc_names
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -99,7 +101,7 @@ def _edit_write_mode(mode: str) -> str:
 
 
 def _default_folder(explicit: str | None) -> str | None:
-    return explicit or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return explicit or nn_folder()
 
 
 # auth status warns when a refresh token has fewer hours left than this (two days' notice).
@@ -383,6 +385,16 @@ def _run_entry_post(args: argparse.Namespace) -> int:
     return 0
 
 
+def _time_with_zone(value: str) -> dt.datetime:
+    try:
+        time = dt.datetime.fromisoformat(value)
+    except ValueError:
+        time = None
+    if time is None or time.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
+    return time
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nn-gdocs",
@@ -391,6 +403,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if the command succeeded, 1 if the target was not found / check failed / "
             "write was refused, 2 on usage, config, auth, API, or unexpected error "
             "(watch streams events and may exit 130 on Ctrl-C)."
+        ),
+        epilog=(
+            "Read a doc before you change it: read's how_to_change says what its #edit or #suggest tag allows. Before your first change in a "
+            "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
+            "whoever gave you the task."
         ),
     )
     parser.add_argument(
@@ -445,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="List files in a shared Google Drive folder and the folders below it.",
         description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
-    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
     # check-table-widths
     twc = sub.add_parser(
@@ -457,7 +474,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if none, 1 if any (or folder not found), 2 on error."
         ),
     )
-    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
     twc.add_argument(
         "--max-width",
         type=float,
@@ -484,12 +501,24 @@ def build_parser() -> argparse.ArgumentParser:
     # read
     rd = sub.add_parser(
         "read",
-        help="Read doc text, inline suggestions, links, and comments.",
+        help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
-        "whose last message is from a person. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
+        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
+        "to the NN doc with that title, also in text that you write. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
-    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
+    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
+    rd.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="Give closed threads too (resolved comments, accepted or rejected suggestions). With a trimmed read, only the kinds it asks for.",
+    )
+    rd.add_argument(
+        "--link_addresses",
+        action="store_true",
+        help="Give every link's address, also of a link to an NN doc by its title, which otherwise reads as [[TITLE]]. For programs that need the addresses.",
+    )
     trim = rd.add_argument_group(
         "trimmed read",
         "Any of these returns only what is asked for plus counts of open comments and suggestion threads, "
@@ -501,7 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
     narrow.add_argument("--outline-only", action="store_true", help="Only the headings.")
     trim.add_argument("--include-comments", action="store_true", help="Add the open comment threads.")
     trim.add_argument("--include-suggestions", action="store_true", help="Add the open suggestion threads.")
-    trim.add_argument("--include-links", action="store_true", help="Add the link targets.")
+    trim.add_argument("--include-links", action="store_true", help="Add the links with their addresses, and show every address in the text too.")
 
     # probe-doc
     pd = sub.add_parser(
@@ -692,7 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ea.add_argument("doc", help="Document ID or URL.")
     ea.add_argument("--archive-title-prefix", required=True, help="Archive docs are titled 'PREFIX YYYY-MM-DD', by their first entry's date.")
-    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: NN_GDOCS_DEFAULT_FOLDER).")
+    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: the NN folder).")
     ea.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS, help="Move only entries older than this (default: %(default)g).")
     ea.add_argument(
         "--hold-header",
@@ -742,10 +771,12 @@ def build_parser() -> argparse.ArgumentParser:
     cr = sub.add_parser(
         "create",
         help="Create a new Google Doc in a shared folder.",
-        description="Create a new Google Doc. Exit 0 if created, 1 if folder not found, 2 on error.",
+        description="Create a new Google Doc. Exit 0 if created, 1 if the folder or the --beside doc was not found, 2 on error.",
     )
     cr.add_argument("--title", required=True, help="Document title.")
-    cr.add_argument("--folder", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    cr_place = cr.add_mutually_exclusive_group()
+    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
+    cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
     cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
     cr.add_argument(
         "--no-pageless",
@@ -844,7 +875,7 @@ def build_parser() -> argparse.ArgumentParser:
         "edit-replace-all",
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
-            "Replace body below the first horizontal rule in one live edit. "
+            "Replace body below the first horizontal rule (or the whole tab, header included, if it has none) in one live edit. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -937,6 +968,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate inputs and preview the hyperlink (including any #last_edit stamp) without modifying the doc.",
     )
+
+    # link_doc_names
+    ln = sub.add_parser(
+        "link_doc_names",
+        help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
+        description=(
+            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
+            "stay as they are. The result's links list says what was linked. "
+            "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
+        ),
+    )
+    ln.add_argument("doc", help="Document ID or URL.")
+    ln.add_argument("--tab", help="Optional tab ID or title.")
+    ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
 
     # format-tables
     ft = sub.add_parser(
@@ -1033,7 +1078,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Move one doc to Drive Trash. Refuses unless the calling account owns it, created it and is its only "
             "editor in Drive's revision history, and it is in My Drive (not a shared drive). Drive keeps trashed "
-            "files restorable for 30 days. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset), at any depth, it also refuses unless the title starts "
+            "files restorable for 30 days. Inside the NN folder (refused if none is set), at any depth, it also refuses unless the title starts "
             "with 'NN Test \u2014' or '[EXP COPY]', unless the user approved the trash (--approved-by-user with --expect-title). "
             "A doc of yours already in the trash reports trashed with changed false. "
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
@@ -1080,6 +1125,29 @@ def build_parser() -> argparse.ArgumentParser:
         )
         sp.add_argument("doc", help="Document ID or URL.")
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
+
+    # delete-dead-threads
+    ddt = sub.add_parser(
+        "delete-dead-threads",
+        help="Delete dead threads that your account started, for good.",
+        description=(
+            "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
+            "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
+            "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
+            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account or was followed by someone else's edit. "
+            "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
+        ),
+    )
+    ddt.add_argument("doc", help="Document ID or URL.")
+    ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
+    ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
+    ddt.add_argument(
+        "--not-newer-than",
+        type=_time_with_zone,
+        metavar="TIME",
+        help="Refuse a thread in which anything was written or edited after TIME (ISO 8601 with a time zone), such as the newest time in your saved copy.",
+    )
+    ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
 
     return parser
 
@@ -1132,7 +1200,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
-            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab))
+            short_links = not (args.link_addresses or args.include_links)
+            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links))
             trim_args = {
                 "include_comments": args.include_comments,
                 "include_suggestions": args.include_suggestions,
@@ -1141,10 +1210,15 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 "outline_only": args.outline_only,
                 "tail_chars": args.tail_chars,
             }
+            how = result.pop("how_to_change", None)
             if any(v is not None and v is not False for v in trim_args.values()):
-                result = trim_doc_read(result, **trim_args)
+                result = trim_doc_read(result, include_closed=args.include_closed, **trim_args)
+            else:
+                result = drop_closed_threads(result, include_closed=args.include_closed)
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
+            if how:
+                result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
         elif args.command == "check_cold_read":
             checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
@@ -1181,7 +1255,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 _with_output_state(
                     client.create_doc(
                         args.title,
-                        folder_id_or_url=_default_folder(args.folder),
+                        folder_id_or_url=None if args.beside is not None else _default_folder(args.folder),
+                        beside_doc_id_or_url=args.beside,
                         markdown=md,
                         pageless=not args.no_pageless,
                     )
@@ -1237,7 +1312,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             try:
                 changes = json.loads(raw_json)
             except json.JSONDecodeError as exc:
-                parser.error(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.")
+                raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
             out = apply_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
@@ -1252,6 +1327,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "link_doc_names":
+            _print_json(link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run))
         elif args.command == "format-tables":
             _print_json(
                 _with_output_state(
@@ -1319,6 +1396,22 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "delete-suggestion":
             res = client.delete_suggestion(args.doc, suggestion_id=args.suggestion_id)
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "delete-dead-threads":
+            if not (args.comment_ids or args.suggestion_ids):
+                parser.error("Name the threads to delete with --comment-id or --suggestion-id.")
+            report = delete_dead_threads(
+                client,
+                args.doc,
+                is_agent=agent_account_matcher().matches,
+                comment_ids=args.comment_ids,
+                suggestion_ids=args.suggestion_ids,
+                not_newer_than=args.not_newer_than,
+                dry_run=args.dry_run,
+            )
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+            return {"deleted": 0, "would_delete": 0, "error": 2}.get(report["output_state"], 1)
     return 0
 
 

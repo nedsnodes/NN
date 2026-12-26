@@ -1,0 +1,147 @@
+body.doc-content {
+  --ink: #202833;
+  --heading: #121c28;
+  --muted: #536272;
+  --link: #175779;
+  --line: #d9e1e8;
+  --gutter: clamp(1.125rem, 4vw, 3rem);
+  --max-gutter: 12rem;
+  --reading-width: min(
+    calc(100% - var(--gutter) - var(--gutter)),
+    max(
+      calc(34rem + 20vw),
+      calc(100% - var(--max-gutter) - var(--max-gutter))
+    )
+  );
+
+  margin: 0;
+  max-width: none;
+  padding: clamp(1.25rem, 3vw, 2.75rem) 0 clamp(2rem, 5vw, 4.5rem);
+  background: #fff;
+  color: var(--ink);
+  font: 400 clamp(1rem, calc(.95rem + .13vw), 1.125rem) / 1.65
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+body.doc-content > :is(header, main, footer) {
+  inline-size: var(--reading-width);
+  margin-inline: auto;
+}
+
+body.doc-content article > :is(p, h1, h2, h3, ul, ol),
+body.doc-content article li {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+body.doc-content article :is(a, span) {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+body.doc-content article a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: .065em;
+  text-underline-offset: .15em;
+  text-decoration-skip-ink: auto;
+}
+
+body.doc-content a:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 3px;
+  border-radius: .15rem;
+}
+
+body.doc-content article > :is(p, ul, ol) + :is(p, ul, ol) {
+  margin-block-start: 1em;
+}
+
+body.doc-content article > p:first-child {
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+body.doc-content article > .title {
+  margin-block: .55rem 1.35rem;
+  font-size: clamp(2rem, calc(1.4rem + 2vw), 3.25rem);
+  line-height: 1.13;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+
+body.doc-content article > :is(.title, h1, h2, h3) {
+  color: var(--heading);
+  font-weight: 680;
+}
+
+body.doc-content article > :is(.title, h1, h2, h3) :is(a, span) {
+  font-weight: inherit;
+}
+
+body.doc-content article > :is(h1, h2, h3) {
+  margin-block: 1.65em .55em;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+body.doc-content article > h1 { font-size: clamp(1.5rem, calc(1.25rem + .65vw), 2rem); }
+body.doc-content article > h2 { font-size: clamp(1.25rem, calc(1.15rem + .45vw), 1.625rem); }
+body.doc-content article > h3 { font-size: 1.125rem; }
+
+body.doc-content article > :is(ul, ol) {
+  padding-inline-start: 1.35em;
+}
+
+body.doc-content article > ul[class*="-1 start"] {
+  margin-inline-start: 1.2em;
+}
+
+body.doc-content article > :is(ul, ol) + :is(ul, ol) {
+  margin-block-start: .5em;
+}
+
+body.doc-content article li + li {
+  margin-block-start: .5em;
+}
+
+body.doc-content article li.li-bullet-0::before {
+  inline-size: 1.35em;
+  min-inline-size: 1.35em;
+  margin-inline-start: -1.35em;
+}
+
+body.doc-content > header.repo-link-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: clamp(1.25rem, 2vw, 1.75rem);
+}
+
+body.doc-content > footer.repo-link-row {
+  margin-block-start: 2.5rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.repo-link {
+  display: inline-block;
+  padding: .4rem .72rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  color: var(--heading);
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.repo-link:hover {
+  background: #f4f7f9;
+  border-color: #aab7c4;
+}

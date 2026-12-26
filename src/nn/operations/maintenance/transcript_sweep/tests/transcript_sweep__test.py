@@ -94,6 +94,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review 12 --repo nedsnodes/NN"}, []),
         ("Bash", {"command": "sudo -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys"}, []),
+        ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in"}, []),
+        ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay 118 --head " + "a" * 40}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
         (
@@ -386,6 +388,7 @@ GATE_USER = ["command run as nn-merge-gate other than its launcher"]
         (f"{STORED}; $L cat k.pem", GATE_USER),
         (f"{STORED}; $L merge 1; $L bash", GATE_USER),
         (f"{STORED}; $L codex-reviewx 1", GATE_USER),
+        (f"{STORED}; $L store-agy-token", GATE_USER),
         (f"{STORED}; $L", GATE_USER),
         (f"{STORED}; $L $VERB 1", GATE_USER),
         (f"{STORED}\nbash <<EOF\n$L cat k.pem\nEOF", GATE_USER),

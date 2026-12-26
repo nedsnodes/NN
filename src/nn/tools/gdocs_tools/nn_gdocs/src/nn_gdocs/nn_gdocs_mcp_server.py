@@ -20,6 +20,7 @@ from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -105,7 +106,7 @@ def _client() -> GoogleDocsClient:
 
 
 def _folder(folder_id_or_url: str | None) -> str | None:
-    return folder_id_or_url or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return folder_id_or_url or nn_folder()
 
 
 @_tool
@@ -117,7 +118,7 @@ def gdocs_whoami() -> dict[str, Any]:
 
 @_tool
 def gdocs_list_folder(folder_id_or_url: str | None = None, include_links: bool = False) -> dict[str, Any]:
-    """List files in the shared folder (default NN_GDOCS_DEFAULT_FOLDER) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
+    """List files in the shared folder (default: the NN folder) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
     folder = _folder(folder_id_or_url)
     if not folder:
         raise ValueError("Provide folder_id_or_url or set NN_GDOCS_DEFAULT_FOLDER.")
@@ -144,16 +145,19 @@ def gdocs_read(
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on.
     When a count is nonzero and you will act on the doc, read again with include_comments or
-    include_suggestions (open threads only). include_links lists link targets. Narrow the text
+    include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
-    A real list item reads as ``- item`` (a heading as ``# ``); every write tool turns a line-start
-    ``- `` into a real bullet, so text you read can be written back as is.
+    A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
+    back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
+    with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
+    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. code_blocks, given only
+    when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
         doc_ref, from_title = client.resolve_doc_title(doc_id_or_url, _folder(None))
-        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id))
+        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links))
     trimmed = trim_doc_read(
         result,
         include_comments=include_comments,
@@ -228,12 +232,14 @@ def gdocs_create(
     markdown: str | None = None,
     folder_id_or_url: str | None = None,
     pageless: bool = True,
+    beside: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder (Pageless + tables fitted to the fewest lines by default)."""
+    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID or URL) (Pageless + tables fitted to the fewest lines by default)."""
     with _client() as client:
         return client.create_doc(
             title,
-            folder_id_or_url=_folder(folder_id_or_url),
+            folder_id_or_url=folder_id_or_url if beside is not None else _folder(folder_id_or_url),
+            beside_doc_id_or_url=beside,
             markdown=markdown,
             pageless=pageless,
         )
@@ -253,7 +259,8 @@ def gdocs_suggest_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -319,7 +326,9 @@ def gdocs_change_list_apply(
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
-    In text, a line starting ``- `` becomes a real bullet (table cells keep it literal).
+    In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
+    Table cells keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
         return apply_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
@@ -345,7 +354,8 @@ def gdocs_edit_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -415,7 +425,7 @@ def gdocs_edit_append(
 
 
 @_tool
-def gdocs_replace_all(
+def gdocs_overwrite_body_below_rule(
     doc_id_or_url: str,
     text: str,
     expected_revision_id: str,
@@ -423,7 +433,7 @@ def gdocs_replace_all(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Replace body content below the first horizontal rule in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -433,6 +443,23 @@ def gdocs_replace_all(
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         ).model_dump()
+
+
+@_tool
+def gdocs_replace_all(
+    doc_id_or_url: str,
+    text: str | None = None,
+    expected_revision_id: str | None = None,
+    tab_id: str | None = None,
+    mode: str | None = None,
+    dry_run: bool | None = None,
+) -> dict[str, Any]:
+    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_change_list_apply."""
+    reason = (
+        "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
+        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
+    )
+    return {"output_state": "refused", "reasons": [reason]}
 
 
 @_tool
@@ -536,7 +563,7 @@ def gdocs_trash(
     """Move a doc you created, and only you have edited, to Drive Trash (restorable for 30 days).
 
     Refused unless the calling account owns it, every Drive revision is its own, and it is
-    in My Drive. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset) it is also refused unless the title starts with
+    in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
     "NN Test —" or "[EXP COPY]". For a doc the user approved trashing, pass approved_by_user (the user's words,
     quoted) and expect_title (its exact title) together: owner rules still apply, the title must
     match, the throwaway-title and sole-editor rules are skipped, and the trash is logged first.

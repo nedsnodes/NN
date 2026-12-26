@@ -1,12 +1,12 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-25T06:44Z · #last\_fast\_review: 2026-12-25T06:45Z
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T06:45Z
 
-Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (best practices for Git and GitHub) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · the merge skill (.agents/skills/merge/SKILL.md, the git\_and\_github system's runbook)
+Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (best practices for Git and GitHub) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · the merge skill (.agents/skills/merge/SKILL.md, the git\_and\_github subsystem's runbook)
 
 Related: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../code_review/code_review__AA.md)
 
-## 1. What the git\_and\_github System Is
+## 1. What the git\_and\_github Subsystem Is
 
-The Git & GitHub system is how a change gets from an agent's branch onto main. It covers the Git habits every agent follows, the merge gate at GitHub, and the merge tool. Two other systems own what it relies on. Code Review decides whether a change is good. Security decides who holds which GitHub account, App and key ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
+The Git & GitHub subsystem is how a change gets from an agent's branch onto main. It covers the Git habits every agent follows, the merge gate at GitHub, and the merge tool. Two other subsystems own what it relies on. Code Review decides whether a change is good. Security decides who holds which GitHub account, App and key ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
 
 Owners: git\_and\_github\_manager owns branches, worktrees, commits and opening pull requests; design\_to\_main\_manager owns the merge gate, the merge tool and merge\_\_HLD.
 
@@ -28,7 +28,7 @@ The design: a PR's states, computed from facts GitHub already holds; what pull\_
 
 ## 5. Merging a PR (the merge skill)
 
-The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may merge, the one command (on ned-box, sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO), and what to do after. Its master is a Google Doc under agent\_instructions\_\_AA, exported to Git through a reviewed PR. Since it is the runbook, the git\_and\_github system has no separate \_\_runbook page.
+The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may merge, the one command (on ned-box, sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO), and what to do after. Its master is a Google Doc under agent\_instructions\_\_AA, exported to Git through a reviewed PR. Since it is the runbook, the git\_and\_github subsystem has no separate \_\_runbook page.
 
 ## 6. Keeping These Docs Current
 

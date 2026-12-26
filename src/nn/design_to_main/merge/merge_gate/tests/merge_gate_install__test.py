@@ -54,7 +54,7 @@ class FakeMachine:
         self.visudo_exit = 0
         self.checked_rules: list[str] = []
         self.before_call = None
-        for program in ("uv", "claude"):
+        for program in ("uv", "claude", "agy"):
             path = self.caller / ".local" / "bin" / program
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"#!/bin/sh\necho {program}\n")
@@ -174,7 +174,7 @@ def snapshot(folder: Path) -> dict:
 def assert_installed(machine):
     assert machine.users == machine.locked == {GATE, TESTER}
     assert mode(machine.gate) == mode(machine.test) == 0o700
-    for home, programs in ((machine.gate, ["claude", "uv"]), (machine.test, ["uv"])):
+    for home, programs in ((machine.gate, ["agy", "claude", "uv"]), (machine.test, ["uv"])):
         copies = sorted((home / ".local" / "bin").iterdir())
         assert [copy.name for copy in copies] == programs
         assert all(copy.read_bytes() == (machine.caller / ".local" / "bin" / copy.name).read_bytes() and os.access(copy, os.X_OK) for copy in copies)
@@ -206,7 +206,7 @@ def test_a_second_install_has_no_steps_and_changes_nothing(machine):
     assert again.done == [] and snapshot(machine.folder) == before
 
 
-@pytest.mark.parametrize("changed", ["uv", "claude", "launcher"])
+@pytest.mark.parametrize("changed", ["uv", "claude", "agy", "launcher"])
 def test_a_second_install_replaces_only_what_differs_from_its_source(machine, changed):
     machine.installer().install()
     if changed == "launcher":
@@ -219,7 +219,7 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
     assert_installed(machine)
 
 
-@pytest.mark.parametrize("program", ["uv", "claude"])
+@pytest.mark.parametrize("program", ["uv", "claude", "agy"])
 def test_a_program_the_caller_lacks_is_an_error(machine, program):
     (machine.caller / ".local" / "bin" / program).unlink()
     with pytest.raises(FAILURES, match=rf"\b{program}\b"):

@@ -171,6 +171,7 @@ def send_to_one_agent(sender: str, recipient: str, message: str, folder: Path, r
 def send_named_agent_message(sender: str, recipients: list[str], text: str, folder: Path, run: Runner, now: datetime, wake_paths: WakePaths) -> dict[str, Any]:
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / f"{now:%Y-%m-%d_%H%M%S}_{sender}_{uuid.uuid4().hex[:6]}.md"
+    file.touch(mode=0o600)  # the text may hold the user's words
     file.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
     message = read_prompt_file(RECIPIENT_PROMPT_FILE, sender=sender, file=file)
     output: dict[str, Any] = {"changed": True, "message_file": str(file), "sent": [], "refused": {}, "unknown": {}}

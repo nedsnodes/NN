@@ -58,9 +58,10 @@ def test_word_level_typo_diff_is_minimal_and_preserves_mid_paragraph_link(tmp_pa
     assert op.occurrence == 1
 
 
-def test_heading_text_edit_strips_markdown_prefix_and_keeps_heading(tmp_path: Path) -> None:
-    meta, md, _ = _export_sample(tmp_path, "## 2. Desgin\nBody line.\n")
-    md.write_text("## 2. Design\nBody line.\n", encoding="utf-8")
+@pytest.mark.parametrize("marks", ["##", "#####", "######"])
+def test_heading_text_edit_strips_markdown_prefix_and_keeps_heading(tmp_path: Path, marks: str) -> None:
+    meta, md, _ = _export_sample(tmp_path, f"{marks} Desgin\nBody line.\n")
+    md.write_text(f"{marks} Design\nBody line.\n", encoding="utf-8")
 
     plan = plan_bridge_write(meta_path=meta, write_mode="suggest")
     assert plan.output_state == "ready"
@@ -518,28 +519,31 @@ def test_missing_or_empty_revision_id_refuses_to_write(tmp_path: Path) -> None:
     assert calls == []
 
 
-def test_insert_or_append_after_heading_escalates_to_needs_human(tmp_path: Path) -> None:
-    # Inserting immediately after "# Title" escalates to needs_human so it neither inherits
-    # HEADING_1 style nor picks up links/formatting from the next paragraph's first word.
-    meta, md, _ = _export_sample(tmp_path / "mid", "# Title\nBody text.\n")
-    md.write_text("# Title\nNew intro paragraph.\nBody text.\n", encoding="utf-8")
+@pytest.mark.parametrize("marks", ["#", "##", "#####", "######"])
+def test_insert_or_append_after_heading_escalates_to_needs_human(tmp_path: Path, marks: str) -> None:
+    # Inserting immediately after a heading escalates to needs_human so it neither inherits
+    # the heading's style nor picks up links/formatting from the next paragraph's first word.
+    meta, md, _ = _export_sample(tmp_path / "mid", f"{marks} Title\nBody text.\n")
+    md.write_text(f"{marks} Title\nNew intro paragraph.\nBody text.\n", encoding="utf-8")
     plan = plan_bridge_write(meta_path=meta, write_mode="suggest")
     assert plan.output_state == "needs_human"
     assert any("heading style" in r.lower() for r in plan.reasons)
 
     # Appending after a trailing heading also escalates to needs_human.
-    meta_end, md_end, _ = _export_sample(tmp_path / "end", "Intro.\n## End\n")
-    md_end.write_text("Intro.\n## End\nTrailing text.\n", encoding="utf-8")
+    meta_end, md_end, _ = _export_sample(tmp_path / "end", f"Intro.\n{marks} End\n")
+    md_end.write_text(f"Intro.\n{marks} End\nTrailing text.\n", encoding="utf-8")
     plan_end = plan_bridge_write(meta_path=meta_end, write_mode="suggest")
     assert plan_end.output_state == "needs_human"
     assert any("heading style" in r.lower() for r in plan_end.reasons)
 
 
+@pytest.mark.parametrize("marks", ["##", "#####", "######"])
 def test_delete_heading_and_final_line_removes_newline_and_final_heading_or_table_boundary_escalates(
     tmp_path: Path,
+    marks: str,
 ) -> None:
     # Deleting a non-final heading removes its trailing newline too (no empty heading left behind).
-    meta_h, md_h, _ = _export_sample(tmp_path / "h", "## Old Heading\nBody stays.\n")
+    meta_h, md_h, _ = _export_sample(tmp_path / "h", f"{marks} Old Heading\nBody stays.\n")
     md_h.write_text("Body stays.\n", encoding="utf-8")
     plan_h = plan_bridge_write(meta_path=meta_h)
     assert plan_h.output_state == "ready"
@@ -555,7 +559,7 @@ def test_delete_heading_and_final_line_removes_newline_and_final_heading_or_tabl
     assert plan_last.operations[0].replace == ""
 
     # Deleting a final HEADING escalates cleanly to needs_human (avoiding style merge ambiguity).
-    meta_fh, md_fh, _ = _export_sample(tmp_path / "fh", "Normal paragraph.\n## Final Heading\n")
+    meta_fh, md_fh, _ = _export_sample(tmp_path / "fh", f"Normal paragraph.\n{marks} Final Heading\n")
     md_fh.write_text("Normal paragraph.\n", encoding="utf-8")
     plan_fh = plan_bridge_write(meta_path=meta_fh)
     assert plan_fh.output_state == "needs_human"

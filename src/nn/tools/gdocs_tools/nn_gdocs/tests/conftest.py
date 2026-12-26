@@ -17,6 +17,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from email import message_from_bytes
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,8 @@ DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
+SUGGESTION_KEYS = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")  # where a token holds the IDs of suggestions
+PICTURE_ID = "kix.picture"
 Token = dict[str, Any]
 
 
@@ -39,6 +42,10 @@ class BadRequest(Exception):
 
 class NotFound(Exception):
     """A request that Google would answer with HTTP 404."""
+
+
+class Forbidden(Exception):
+    """A request that Google would answer with HTTP 403."""
 
 
 def _units(text: str) -> list[str]:
@@ -61,23 +68,62 @@ def _char(unit: str, *, text_style: dict[str, Any] | None = None, inserted_by: s
         "style_changes": {},
         "paragraph_style": {"namedStyleType": "NORMAL_TEXT"},
         "bullet": False,
+        "paragraph_changes": {},  # on a line break: a suggestion's ID -> the paragraph_style and bullet that it would give the paragraph
     }
 
 
+# A list item's own indent. It stays when the bullet is taken off, unless a write clears it.
+LIST_INDENT = {"indentStart": {"magnitude": 36, "unit": "PT"}, "indentFirstLine": {"magnitude": 18, "unit": "PT"}}
+
+
 def text(
-    content: str, *, link: str | None = None, inserted_by: str | None = None, deleted_by: str | None = None, bullet: bool = False, style: str | None = None
+    content: str,
+    *,
+    link: str | None = None,
+    font: str | None = None,
+    inserted_by: str | None = None,
+    deleted_by: str | None = None,
+    bullet: bool = False,
+    style: str | None = None,
 ) -> list[Token]:
     """Tokens for a piece of a doc. A paragraph ends with a line break, whose token holds the paragraph's bullet and style."""
-    tokens = [_char(u, text_style={"link": {"url": link}} if link else None, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
+    text_style: dict[str, Any] = {"link": {"url": link}} if link else {}
+    text_style |= {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
+    tokens = [_char(u, text_style=text_style, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
     for token in tokens:
         if token["unit"] == "\n":
             token["bullet"] = bullet
-            token["paragraph_style"]["namedStyleType"] = style or "NORMAL_TEXT"
+            token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | (LIST_INDENT if bullet else {})
+    return tokens
+
+
+def from_markdown(markdown: str) -> list[Token]:
+    """What Google makes of a Markdown file, as far as the tests need it: [words](address) is a link, a backslash before a mark goes, and the rest is typed."""
+    tokens = []
+    for part in re.split(r"(\[[^\[\]]*\]\(https?://[^()\s]+\))", markdown.rstrip("\n") + "\n"):
+        link = re.fullmatch(r"\[(.*)\]\((.*)\)", part) if part.endswith(")") else None
+        words, address = link.groups() if link else (part, None)
+        tokens += text(re.sub(r"\\([_\[\]()`*#.-])", r"\1", words), link=address)
     return tokens
 
 
 def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
     return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
+
+
+def picture() -> list[Token]:
+    return [{"kind": "picture"}]
+
+
+def chip(kind: str, words: str) -> list[Token]:
+    """A smart chip: a person, a link to a file (richLink) or a date (dateElement), which shows ``words``."""
+    properties = {
+        "person": {"personProperties": {"name": words, "email": "someone@example.com"}},
+        "email": {"personProperties": {"email": words}},
+        "richLink": {"richLinkProperties": {"title": words, "uri": "https://example.com/file"}},
+        "dateElement": {"dateElementProperties": {"displayText": words, "timestamp": "2026-01-05T12:00:00Z"}},
+    }[kind]
+    return [{"kind": "chip", "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
 
 
 def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
@@ -90,12 +136,69 @@ def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     return [*tokens, {"kind": "table_end", **by}]
 
 
+def _fields(arguments: dict[str, Any]) -> set[str]:
+    """The names in a request's field mask, without their subfields. Google refuses a request whose mask is empty."""
+    if not arguments.get("fields"):
+        raise BadRequest("At least one field must be listed in 'fields'. (Use '*' to indicate all fields.)")
+    return {name.split(".")[0] for name in arguments["fields"].split(",")}
+
+
+def _pending_style(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """A suggested text style as Google gives it: only the fields that it changes, and which ones those are."""
+    changed = [name for name in sorted({*old, *new}) if old.get(name) != new.get(name)]
+    return {"textStyle": copy.deepcopy({n: new[n] for n in changed if n in new}), "textStyleSuggestionState": {f"{n}Suggested": True for n in changed}}
+
+
+def _part_end(tokens: list[Token], start: int) -> int:
+    """Where the part that starts at ``start`` ends: a table, row or cell ends after all that it holds."""
+    kind = tokens[start]["kind"]
+    if kind not in ("table", "row", "cell"):
+        return start + 1
+    next_part = {"table": (), "row": ("row",), "cell": ("cell", "row")}[kind]
+    inner_tables = 0
+    for position in range(start + 1, len(tokens)):
+        found = tokens[position]["kind"]
+        if inner_tables == 0 and found in next_part:
+            return position
+        if found == "table_end":
+            if inner_tables == 0:
+                return position + 1 if kind == "table" else position
+            inner_tables -= 1
+        inner_tables += found == "table"
+    raise AssertionError(f"the {kind} at {start} has no end")
+
+
+def _without(tokens: list[Token], is_removed: Callable[[Token], bool]) -> list[Token]:
+    """The tokens that are left. A table, row or cell that is removed takes all that it holds with it."""
+    left, position = [], 0
+    while position < len(tokens):
+        if is_removed(tokens[position]):
+            position = _part_end(tokens, position)
+        else:
+            left.append(tokens[position])
+            position += 1
+    return left
+
+
 @dataclass
 class FakeTab:
     tab_id: str
     title: str
     tokens: list[Token]
     document_style: dict[str, Any] = field(default_factory=lambda: {"documentFormat": {"documentMode": "PAGELESS"}})
+    parent: str | None = None  # the ID of the tab that this one is under
+    segments: dict[str, str] = field(default_factory=dict)  # the words of its headers, footers and footnotes, by those three names
+    empty_anchors: list[str] = field(default_factory=list)  # comment anchors that Google still lists, with a range that holds nothing
+
+    def segments_as_json(self) -> dict[str, Any]:
+        out = {}
+        for name, words in self.segments.items():
+            segment_id = f"kix.{name}"
+            end = len(_units(words))
+            paragraph = {"elements": [{"startIndex": 0, "endIndex": end, "textRun": {"content": words, "textStyle": {}}}], "paragraphStyle": {}}
+            content = [{"startIndex": 0, "endIndex": end, "paragraph": paragraph}]
+            out[name] = {segment_id: {f"{name.removesuffix('s')}Id": segment_id, "content": content}}
+        return out
 
     def content(self) -> list[dict[str, Any]]:
         elements, position = self._content_from(1)
@@ -104,7 +207,7 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "table"):
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table"):
             read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
             element, position = read(position)
             elements.append(element)
@@ -116,7 +219,13 @@ class FakeTab:
         while True:
             token = self.tokens[position]
             if token["kind"] == "line":
-                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._inserted_by(position)})
+                elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._pending(position)})
+                last_format = None
+            elif token["kind"] == "picture":
+                elements.append({"startIndex": position, "endIndex": position + 1, "inlineObjectElement": {"inlineObjectId": PICTURE_ID, "textStyle": {}}})
+                last_format = None
+            elif token["kind"] == "chip":
+                elements.append({"startIndex": position, "endIndex": position + 1} | copy.deepcopy(token["element"]))
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])
@@ -126,7 +235,8 @@ class FakeTab:
                         if token[key]:
                             run[name] = list(token[key])
                     if token["style_changes"]:
-                        run["suggestedTextStyleChanges"] = copy.deepcopy(token["style_changes"])
+                        changes = token["style_changes"].items()
+                        run["suggestedTextStyleChanges"] = {suggestion: _pending_style(token["text_style"], new) for suggestion, new in changes}
                     elements.append({"startIndex": position, "endIndex": position, "textRun": run})
                     last_format = run_format
                 elements[-1]["textRun"]["units"].append(token["unit"])
@@ -140,11 +250,22 @@ class FakeTab:
         paragraph: dict[str, Any] = {"elements": elements, "paragraphStyle": copy.deepcopy(token["paragraph_style"])}
         if token["bullet"]:
             paragraph["bullet"] = {"listId": "kix.list"}
+        for suggestion, change in token["paragraph_changes"].items():
+            if change["paragraph_style"] != token["paragraph_style"]:
+                old, new = token["paragraph_style"], change["paragraph_style"]
+                state = {f"{name}Suggested": True for name in sorted({*old, *new}) if old.get(name) != new.get(name)}
+                pending = {"paragraphStyle": copy.deepcopy(change["paragraph_style"]), "paragraphStyleSuggestionState": state}
+                paragraph.setdefault("suggestedParagraphStyleChanges", {})[suggestion] = pending
+            if change["bullet"] != token["bullet"]:
+                pending = {"bullet": {"listId": "kix.list"} if change["bullet"] else {}, "bulletSuggestionState": {"listIdSuggested": True}}
+                paragraph.setdefault("suggestedBulletChanges", {})[suggestion] = pending
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
-    def _inserted_by(self, position: int) -> dict[str, Any]:
-        ids = self.tokens[position].get("inserted_by")
-        return {"suggestedInsertionIds": list(ids)} if ids else {}
+    def _pending(self, position: int) -> dict[str, Any]:
+        """The suggestions that would add or delete a horizontal line, or a table, row or cell as a whole."""
+        token = self.tokens[position]
+        names = {"inserted_by": "suggestedInsertionIds", "deleted_by": "suggestedDeletionIds"}
+        return {name: list(token[key]) for key, name in names.items() if token.get(key)}
 
     def _table_from(self, start: int) -> tuple[dict[str, Any], int]:
         position, rows = start + 1, []
@@ -154,11 +275,12 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._inserted_by(cell_start))
-            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._inserted_by(row_start))
+                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._pending(cell_start))
+            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
-        body = {"rows": len(rows), "columns": len(columns), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
-        body |= self._inserted_by(start)
+        # Google can keep widths for columns that were removed, so the cells say how many columns there are.
+        body = {"rows": len(rows), "columns": len(rows[0]["tableCells"]), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
+        body |= self._pending(start)
         return {"startIndex": start, "endIndex": position + 1, "table": body}, position + 1
 
 
@@ -205,6 +327,31 @@ class FakeDoc:
             units.append(token["unit"])
         return _join(units)
 
+    def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
+        """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, bullet, h1 to h6) and its words."""
+        shown = copy.deepcopy(self)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+        found, units = [], []
+        for token in shown.tokens:
+            if token["kind"] != "char":
+                continue
+            if token["unit"] != "\n":
+                units.append(token["unit"])
+                continue
+            style = token["paragraph_style"]["namedStyleType"]
+            kinds = [style.replace("HEADING_", "h")] if style != "NORMAL_TEXT" else []
+            kinds += ["bullet"] if token["bullet"] else []
+            found.append((" ".join(kinds) or "text", _join(units)))
+            units = []
+        return found
+
+    def indented_lines(self) -> list[str]:
+        """The words of the first tab's paragraphs that have an indent, with suggestions accepted."""
+        shown = copy.deepcopy(self)
+        shown._settle_all("deleted_by", "inserted_by", accept=True)
+        ends = [t for t in shown.tokens if t.get("unit") == "\n"]
+        return [words for end, (_, words) in zip(ends, shown.lines(), strict=True) if any(end["paragraph_style"].get(name) for name in LIST_INDENT)]
+
     def snapshot(self) -> str:
         """Everything a reader could notice about the doc, for "nothing was written"."""
         return json.dumps([self.title, self.drive, self.comments, self.suggestions, [[t.title, t.tokens, t.document_style] for t in self.tabs]])
@@ -233,6 +380,29 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
+    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN") -> None:
+        """Add a comment thread on the first ``words`` in the first tab."""
+        units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
+        start = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
+        self.add_thread("comment", thread_id, author, status=status)
+        self._anchor_last_comment(self.tabs[0], start, start + len(wanted))
+
+    def _anchor_last_comment(self, tab: FakeTab, start: int, end: int) -> None:
+        thread = self.comments[-1]
+        thread["anchorId"] = f"kix.{thread['commentId']}"
+        thread["plainTextQuote"] = _join([t["unit"] for t in tab.tokens[start:end] if t["kind"] == "char"])
+        for token in tab.tokens[start:end]:
+            token["anchors"] = [*token.get("anchors", []), thread["anchorId"]]
+
+    def _comment_anchors(self, tab: FakeTab) -> dict[str, Any]:
+        """Where the comments are now: they move with their words."""
+        places: dict[str, list[int]] = {}
+        for position, token in enumerate(tab.tokens):
+            for anchor in token.get("anchors", []):
+                places.setdefault(anchor, []).append(position)
+        ranges = {anchor: (found[0], found[-1] + 1) for anchor, found in places.items()} | dict.fromkeys(tab.empty_anchors, (1, 1))
+        return {anchor: {"anchorId": anchor, "ranges": [{"startIndex": a, "endIndex": b, "tabId": tab.tab_id}]} for anchor, (a, b) in ranges.items()}
+
     # What Google does with a write.
 
     def batch_update(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -248,10 +418,10 @@ class FakeDoc:
                 action = getattr(self, f"_do_{name}", None)
                 assert action, f"the fake Google can't do {name}"
                 action(arguments, suggestion)
-        except (BadRequest, NotFound):
+        except (BadRequest, NotFound, Forbidden):
             self.tabs, self.comments, self.suggestions = before
             raise
-        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in ("inserted_by", "deleted_by", "style_changes")):
+        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in SUGGESTION_KEYS):
             self.add_thread("suggestion", suggestion, AGENT, "")
         self.revision += 1
         return {
@@ -289,20 +459,21 @@ class FakeDoc:
             index = len(tab.tokens) - 1
         else:
             tab, index = self._tab(arguments["location"]), arguments["location"]["index"]
-        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line"):
+        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "chip"):
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         new = [_char(u, text_style=neighbor.get("text_style"), inserted_by=suggestion) for u in _units(arguments["text"])]
         for token in new:
-            token["bullet"], token["paragraph_style"] = paragraph_end["bullet"], dict(paragraph_end["paragraph_style"])
+            paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
+            token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
         tab.tokens[index:index] = new
 
     def _do_deleteContentRange(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         kinds = [t["kind"] for t in tab.tokens[start:end]]
-        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "table")
+        whole_tables = kinds.count("table") == kinds.count("table_end") and tab.tokens[start]["kind"] in ("char", "line", "chip", "table")
         if end == len(tab.tokens) or not whole_tables:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
@@ -317,7 +488,7 @@ class FakeDoc:
     def _do_updateTextStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
-        fields = {name.split(".")[0] for name in arguments["fields"].split(",")}
+        fields = _fields(arguments)
         for token in tab.tokens[start:end]:
             if token["kind"] != "char":
                 continue
@@ -327,15 +498,33 @@ class FakeDoc:
             else:
                 token["text_style"] = style
 
+    def _change_paragraphs(self, place: dict[str, Any], suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Change the paragraphs that a range touches. A suggestion changes its own new paragraphs at once, and is pending on the others."""
+        for token in self._paragraph_ends(place):
+            is_pending = suggestion and suggestion not in token["inserted_by"]
+            now = token["paragraph_changes"].get(suggestion, token) if is_pending else token
+            old = {"paragraph_style": now["paragraph_style"], "bullet": now["bullet"]}
+            new = old | change(old)
+            if not is_pending:
+                token.update(new)
+            elif new != old:
+                token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: new}
+
     def _do_updateParagraphStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
-        for token in self._paragraph_ends(arguments["range"]):
-            if not suggestion or suggestion in token["inserted_by"]:
-                token["paragraph_style"] = token["paragraph_style"] | arguments.get("paragraphStyle", {})
+        new = arguments.get("paragraphStyle", {})
+        fields = _fields(arguments)  # one that has no new value is cleared
+
+        def change(old: dict[str, Any]) -> dict[str, Any]:
+            kept = {name: value for name, value in old["paragraph_style"].items() if name not in fields and "*" not in fields}
+            return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
+
+        self._change_paragraphs(arguments["range"], suggestion, change)
 
     def _set_bullets(self, arguments: dict[str, Any], suggestion: str | None, bullet: bool) -> None:
-        for token in self._paragraph_ends(arguments["range"]):
-            if not suggestion or suggestion in token["inserted_by"]:
-                token["bullet"] = bullet
+        def change(old: dict[str, Any]) -> dict[str, Any]:
+            return {"bullet": bullet, "paragraph_style": old["paragraph_style"] | (LIST_INDENT if bullet else {})}
+
+        self._change_paragraphs(arguments["range"], suggestion, change)
 
     def _do_createParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         self._set_bullets(arguments, suggestion, True)
@@ -364,10 +553,12 @@ class FakeDoc:
         token = self._tab(place).tokens[place["index"]]
         if token["kind"] != "table":
             raise BadRequest("No table starts there.")
+        _fields(arguments)
         for column in arguments.get("columnIndices") or range(len(token["columns"])):
             token["columns"][column] = copy.deepcopy(arguments["tableColumnProperties"])
 
     def _do_updateDocumentStyle(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        _fields(arguments)
         self._tab(arguments).document_style.update(copy.deepcopy(arguments["documentStyle"]))
 
     def _do_insertComment(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
@@ -375,6 +566,7 @@ class FakeDoc:
         self.add_thread("comment", self.new_id("comment"), AGENT, arguments["content"])
         self.comments[-1]["quoted"] = _join([t["unit"] for t in tab.tokens[start:end] if t["kind"] == "char"])
         self.comments[-1]["quoted_from"] = start
+        self._anchor_last_comment(tab, start, end)
 
     def _do_addCommentReply(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         kind = "comment" if "commentId" in arguments else "suggestion"
@@ -384,6 +576,7 @@ class FakeDoc:
         action = post.get("commentAction")
         reply = {"author": author, "content": post.get("content", ""), "createTime": "2026-01-02T00:00:00Z", "postId": self.new_id("post")}
         thread["replies"].append(reply | ({"commentAction": action} if action else {}))
+        thread["headPost"]["updateTime"] = reply["createTime"]  # Google does this for every reply, whoever wrote the first post
         if action in ("RESOLVE", "REOPEN"):
             thread["status"] = "RESOLVED" if action == "RESOLVE" else "OPEN"
 
@@ -397,7 +590,7 @@ class FakeDoc:
         self.suggestions.remove(self._thread("suggestion", suggestion_id))
         removed, cleared = ("deleted_by", "inserted_by") if accept else ("inserted_by", "deleted_by")
         for tab in self.tabs:
-            tab.tokens[:] = [t for t in tab.tokens if suggestion_id not in t.get(removed, [])]
+            tab.tokens[:] = _without(tab.tokens, lambda token: suggestion_id in token.get(removed, []))
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
@@ -405,17 +598,22 @@ class FakeDoc:
                     style = token["style_changes"].pop(suggestion_id, None)
                     if accept and style is not None:
                         token["text_style"] = style
+                    paragraph = token["paragraph_changes"].pop(suggestion_id, None)
+                    if accept and paragraph is not None:
+                        token.update(paragraph)
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:
-            tab.tokens[:] = [t for t in tab.tokens if not t.get(removed)]
+            tab.tokens[:] = _without(tab.tokens, lambda token: bool(token.get(removed)))
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = []
                 if token["kind"] == "char":
                     if accept and token["style_changes"]:
                         token["text_style"] = next(iter(token["style_changes"].values()))
-                    token["style_changes"] = {}
+                    if accept and token["paragraph_changes"]:
+                        token.update(next(iter(token["paragraph_changes"].values())))
+                    token["style_changes"], token["paragraph_changes"] = {}, {}
 
     def _do_acceptSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=True)
@@ -423,7 +621,16 @@ class FakeDoc:
     def _do_rejectSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         self._settle(arguments["suggestionId"], accept=False)
 
-    _do_deleteSuggestion = _do_rejectSuggestion
+    def _do_deleteSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        if not self._thread("suggestion", arguments["suggestionId"])["headPost"]["author"]["me"]:
+            raise Forbidden("Only the author of a suggestion can delete it.")
+        self._settle(arguments["suggestionId"], accept=False)
+
+    def _do_deleteComment(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        thread = self._thread("comment", arguments["commentId"])
+        if not thread["headPost"]["author"]["me"]:
+            raise BadRequest("Only the author of a comment can delete it.")
+        self.comments.remove(thread)
 
     # What Google answers to a read.
 
@@ -440,9 +647,18 @@ class FakeDoc:
         for index, tab in enumerate(self.tabs):
             level = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}]}}
             body = {"body": {"content": tab.content()}, "documentStyle": copy.deepcopy(tab.document_style), "lists": {"kix.list": level}}
+            body |= tab.segments_as_json()
+            if any(token["kind"] == "picture" for token in tab.tokens):
+                body["inlineObjects"] = {PICTURE_ID: {"objectId": PICTURE_ID, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}}}
+            if parameters.get("commentsViewMode"):
+                body["commentAnchors"] = self._comment_anchors(tab)
             tabs.append({"tabProperties": {"tabId": tab.tab_id, "title": tab.title, "index": index}, "documentTab": body})
         if parameters.get("includeTabsContent") == "true":
-            out["tabs"] = tabs
+            by_id = {tab["tabProperties"]["tabId"]: tab for tab in tabs}
+            for tab in self.tabs:
+                if tab.parent:
+                    by_id[tab.parent].setdefault("childTabs", []).append(by_id[tab.tab_id])
+            out["tabs"] = [by_id[tab.tab_id] for tab in self.tabs if not tab.parent]
         else:
             out |= tabs[0]["documentTab"]
         if parameters.get("commentsViewMode"):
@@ -455,7 +671,8 @@ class FakeDoc:
         mine = {"emailAddress": "agent@example.com", "displayName": AGENT, "me": True}
         capabilities = {"canTrash": True, "canRename": True, "canEdit": True}
         base = {"id": self.doc_id, "name": self.title, "mimeType": DOC_MIME_TYPE, "ownedByMe": True, "owners": [mine], "parents": ["root"], "trashed": False}
-        return base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
+        file = base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
+        return {key: value for key, value in file.items() if value is not None}  # Drive leaves out what the account may not see
 
 
 def _error(status: int, message: str, name: str) -> httpx.Response:
@@ -469,20 +686,25 @@ class FakeGoogle:
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
+    chip, picture = staticmethod(chip), staticmethod(picture)
 
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
         self.folders: dict[str, list[str]] = {"root": [], NN_FOLDER_ID: []}  # a folder's ID -> its parents' IDs
+        self.requests_received = 0  # reads and writes
         self.writes_received = 0
+        self.lists_received = 0  # reads of what a Drive folder holds
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        # How Google answers writes: an HTTP status, or an exception for no answer. With write_lands, it carries the write out first.
-        self.write_failure: int | type[httpx.TransportError] | None = None
+        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
+        # With write_lands, it carries the write out first.
+        self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
+        self.list_failure: int | type[httpx.TransportError] | None = None
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -490,18 +712,21 @@ class FakeGoogle:
         self.docs[doc_id] = doc
         return doc
 
-    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second") -> None:
-        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)]))
+    def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second", parent: str | None = None) -> None:
+        doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)], parent=parent))
 
     def answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests_received += 1
         sign_in = request.headers.get("Authorization", "")
         if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
         try:
             return self._answer(request)
-        except AssertionError as error:
-            # The tool may turn this into an ordinary error result, so the test fails when it ends.
-            self.unexpected.append(str(error))
+        except httpx.TransportError:
+            raise
+        except Exception as error:
+            # A mistake in the fake or in a test's before_write. The tool may turn it into an ordinary error result, so the test fails when it ends.
+            self.unexpected.append(repr(error))
             raise
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
@@ -524,7 +749,9 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(self.write_failure, request)
 
-    def _fail(self, failure: int | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if failure == "FULL":
+            return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
@@ -546,6 +773,9 @@ class FakeGoogle:
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/files":
+            self.lists_received += 1
+            if self.list_failure:
+                return self._fail(self.list_failure, request)
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
@@ -577,6 +807,8 @@ class FakeGoogle:
             return _error(400, str(error), "INVALID_ARGUMENT")
         except NotFound as error:
             return _error(404, str(error), "NOT_FOUND")
+        except Forbidden as error:
+            return _error(403, str(error), "PERMISSION_DENIED")
         if host == "www.googleapis.com" and request.method == "PATCH" and path.startswith("/drive/v3/files/"):
             doc = self.docs[path.rsplit("/", 1)[-1]]
             change = json.loads(request.content)
@@ -585,9 +817,11 @@ class FakeGoogle:
             return httpx.Response(200, json=doc.drive_file())
         if host == "www.googleapis.com" and request.method == "POST" and path in ("/drive/v3/files", "/upload/drive/v3/files"):
             new_id = f"NewDoc{len(self.docs)}_abcdefghijklmnopqrstuvwxyz"
-            # A new doc made from Markdown comes as multipart: its first part is the JSON.
+            # A new doc made from Markdown comes as multipart: its first part is the JSON, its second the Markdown.
             described = json.JSONDecoder().raw_decode(request.content.decode()[request.content.decode().index("{") :])[0]
-            doc = self.add(text("\n"), doc_id=new_id, title=described["name"])
+            parts = message_from_bytes(b"Content-Type: " + request.headers["Content-Type"].encode() + b"\r\n\r\n" + request.content).get_payload()
+            markdown = parts[1].get_payload(decode=True).decode() if path.startswith("/upload/") else ""
+            doc = self.add(from_markdown(markdown), doc_id=new_id, title=described["name"])
             doc.drive["parents"] = described.get("parents", ["root"])
             doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
             return httpx.Response(200, json=doc.drive_file())

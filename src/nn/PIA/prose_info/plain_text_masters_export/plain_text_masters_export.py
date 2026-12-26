@@ -64,6 +64,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
     "NN documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
     "NN documentation_expert__refresh_deleted__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
+    "NN documentation_expert__check__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__check__prompt.md",
     "NN mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
@@ -167,7 +168,7 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
         try:
-            read = run_nn_gdocs(paths, docs_account, ["read", ids[title]], run)
+            read = run_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)

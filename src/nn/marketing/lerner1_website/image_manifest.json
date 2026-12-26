@@ -1,0 +1,181 @@
+{
+  "games": [
+    {
+      "file": "ned-lerner-website/assets/game-11416.jpg",
+      "title": "Deep Space: Operation Copernicus",
+      "source_url": "https://en.wikipedia.org/wiki/File:Deep_Space_Operation_Copernicus_cover.jpg",
+      "credit": "Cover artwork: Sir-Tech. Individual cover artist not identified in this image record.",
+      "sha256": "83bd25ef30c005f22c2f3ebb755dd887081547935490836236c474ba29ea90e2"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-4812.png",
+      "title": "Chuck Yeager's Advanced Flight Trainer",
+      "source_url": "https://en.wikipedia.org/wiki/File:Chuck_Yeager%27s_Advanced_Flight_Trainer_Coverart.png",
+      "credit": "Cover artwork: Electronic Arts. Individual cover artist not identified in this image record.",
+      "sha256": "e9d2d94f21445e5b8ba9c6fe2107711314b77f3375f1db00c03c0eeee1f07045"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-1635.jpg",
+      "title": "Space Rogue",
+      "source_url": "https://en.wikipedia.org/wiki/File:Space_rogue_cover.jpg",
+      "credit": "Cover artwork: Origin Systems. Individual cover artist not identified in this image record.",
+      "sha256": "777d7dd010dbfa9d29d54361f2500759240282523591a3decfcae7ed26aa3165"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-15596.jpg",
+      "title": "F-22 Interceptor",
+      "source_url": "https://en.wikipedia.org/wiki/File:F-22_Interceptor_box.jpg",
+      "credit": "Cover artwork: Electronic Arts. Individual cover artist not identified in this image record.",
+      "sha256": "6c5cc2adbcf20942b79b15ec3c0146ebe48461c46b7aa1ac554a405b6100a3c9"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-395.png",
+      "title": "Car and Driver",
+      "source_url": "https://en.wikipedia.org/wiki/File:Car_and_Driver_(1992)_Front_Cover.png",
+      "credit": "Cover artwork: Electronic Arts. Individual cover artist not identified in this image record.",
+      "sha256": "a079fa213064b18ebb0af18d5d68889454693b365d286a4f132bf801b208cbc1"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-690.png",
+      "title": "Ultima Underworld: The Stygian Abyss",
+      "source_url": "https://en.wikipedia.org/wiki/File:Ultima_Underworld_cover.png",
+      "credit": "Cover artwork: Origin Systems. Individual cover artist not identified in this image record.",
+      "sha256": "464f7f1d1a12a8ef1c26d504492a4ae7d08183d2d76fe0e14097b93b8ed38a35"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-15108.jpg",
+      "title": "John Madden Football ’93",
+      "source_url": "https://www.thevideogamecompany.com/products/john-madden-football-93-sega-genesis",
+      "credit": "Cover artwork: Electronic Arts. Individual cover artist not identified in this image record.",
+      "sha256": "09b57e767741339781997e38551b8b43e89130b0689bdc656a36f80fe6855623"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-681.jpg",
+      "title": "System Shock",
+      "source_url": "https://en.wikipedia.org/wiki/File:Sysshock.jpg",
+      "credit": "Cover artwork: Origin Systems. Individual cover artist not identified in this image record.",
+      "sha256": "2ee0206710e223ba14d4ae31249af812458a0cee31a3e0af4a03193327d57c64"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-806.png",
+      "title": "Flight Unlimited",
+      "source_url": "https://en.wikipedia.org/wiki/File:FlightUnlimitedbox.png",
+      "credit": "Cover artwork: Looking Glass Technologies. Individual cover artist not identified in this image record.",
+      "sha256": "6f6bf8bcc45e68b1f70908da0a97b49df878ea1ff2ff6e6ac4cae768d1b03c74"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-6793.jpg",
+      "title": "FireTeam",
+      "source_url": "https://en.wikipedia.org/wiki/File:Fireteam_cover.jpg",
+      "credit": "Cover artwork: Multitude. Individual cover artist not identified in this image record.",
+      "sha256": "7d0a76778c1ba95082872d69fc77cdaab9c114a1540e8ae6cd81aa92ae67e3ce"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-42918.jpg",
+      "title": "Uncharted 2: Among Thieves",
+      "source_url": "https://en.wikipedia.org/wiki/File:Uncharted_2_box_artwork.jpg",
+      "credit": "Cover artwork: Sony Computer Entertainment / Naughty Dog. Individual cover artist not identified in this image record.",
+      "sha256": "86697b6e22595ac70319ec80314bcf61e9740a72c4099a1cefcb80bdce90a6f5"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-45664.jpg",
+      "title": "God of War III",
+      "source_url": "https://en.wikipedia.org/wiki/File:God_of_War_III_cover_art.jpg",
+      "credit": "Cover artwork: Sony Computer Entertainment / Santa Monica Studio. Individual cover artist not identified in this image record.",
+      "sha256": "c43c6ee0a18e799258a042860711d65695deb640dbe47b482fea40fa49fd515c"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-53611.jpg",
+      "title": "Uncharted 3: Drake's Deception",
+      "source_url": "https://en.wikipedia.org/wiki/File:Uncharted_3_Boxart.jpg",
+      "credit": "Cover artwork: Sony Computer Entertainment / Naughty Dog. Individual cover artist not identified in this image record.",
+      "sha256": "9c6b3ccc8d57a846607b07a6fdcb7b12630315dc4c35aa79961df4f2e67ae00d"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-55429.png",
+      "title": "Uncharted: Golden Abyss",
+      "source_url": "https://en.wikipedia.org/wiki/File:Uncharted_Golden_Abyss.png",
+      "credit": "Cover artwork: Sony Computer Entertainment / Bend Studio. Individual cover artist not identified in this image record.",
+      "sha256": "cc847ef1e39be48583447420603127a3e1f3fe800f0e14b5aad1d68b8364cabf"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-62212.jpg",
+      "title": "Gran Turismo 6",
+      "source_url": "https://en.wikipedia.org/wiki/File:GranTurismo6.jpg",
+      "credit": "Cover artwork: Sony Computer Entertainment / Polyphony Digital. Individual cover artist not identified in this image record.",
+      "sha256": "263170c46c9c7c402e5c0bba271820b55b8ea79061360476b37a7dd2e46c968b"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-92275-ps4-cover.png",
+      "title": "MLB 14 The Show",
+      "source_url": "https://gamesdb.launchbox-app.com/games/images/158463-mlb-the-show-14",
+      "credit": "Sony Computer Entertainment / San Diego Studio",
+      "sha256": "1c8fb073dc3a7de7fff5b0ce11cdad43cc4227fb69fa411b40e775f125bfd597"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-67674-ps4-cover.jpg",
+      "title": "The Last of Us Remastered",
+      "source_url": "https://gamesdb.launchbox-app.com/games/images/20551-the-last-of-us-remastered",
+      "credit": "Sony Computer Entertainment / Naughty Dog",
+      "sha256": "3c68a82600f3e67f09ac962989a551d317c0a69bef61aa9f98db996eec3384fa"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-78748.jpg",
+      "title": "Uncharted 4: A Thief's End",
+      "source_url": "https://en.wikipedia.org/wiki/File:Uncharted_4_box_artwork.jpg",
+      "credit": "Cover artwork: Sony / Naughty Dog. Individual cover artist not identified in this image record.",
+      "sha256": "f509c4da39afe99c1be7eceab541c0067c82a70823380f9206f45716abe6a6c6"
+    },
+    {
+      "file": "ned-lerner-website/assets/game-84338.jpg",
+      "title": "Horizon Zero Dawn",
+      "source_url": "https://en.wikipedia.org/wiki/File:Horizon_Zero_Dawn_cover_art.jpg",
+      "credit": "Cover artwork: Sony / Guerrilla Games. Individual cover artist not identified in this image record.",
+      "sha256": "c5c74db66773d79d1b8f9312333c08dc277b7807a93266e4a95823053faedd1b"
+    }
+  ],
+  "features": [
+    {
+      "file": "ned-lerner-website/assets/car-driver-billboard.png",
+      "title": "Car and Driver: Blue Sky billboard",
+      "source_url": "https://www.youtube.com/watch?v=D34qYkaWQBY&t=964s",
+      "credit": "Car and Driver game artwork; frame preserved from damsonn’s recorded playthrough, 16:04.",
+      "sha256": "4f34cb487800bd2b041e9abd1d576d01511a520ff885b17c4f20aca34609b22a"
+    },
+    {
+      "file": "ned-lerner-website/assets/diego-lerner-comparison.png",
+      "title": "Edward Diego and Ned Lerner",
+      "source_url": "https://www.fichier-pdf.fr/2015/04/18/f-22-interceptor-manual-gen/f-22-interceptor-manual-gen.pdf#page=2",
+      "credit": "System Shock game art, preserved by the System Shock fan wiki; Electronic Arts, F-22 Interceptor manual, PDF p. 2.",
+      "sha256": "a6128ce10e0c39f9a6310e518a86e57c896daf5d2d02287380546be0fe208b92"
+    },
+    {
+      "file": "ned-lerner-website/assets/atf-level-editor.png",
+      "title": "Authoring Tools Framework: LevelEditor",
+      "source_url": "https://github.com/SonyWWS/ATF/wiki/ATF-Gallery",
+      "credit": "Sony Worldwide Studios / ATF project gallery.",
+      "sha256": "f8b38bc7327f572e5ff96aaf8dba116f543a9e81aee64090bb1d581c4755b334"
+    },
+    {
+      "file": "ned-lerner-website/assets/hearo-app-icon.jpg",
+      "title": "Hearo: Multiplayer TV",
+      "source_url": "https://apps.apple.com/us/app/hearo-watch-together/id1385627895",
+      "credit": "Hearo, via the Apple App Store",
+      "sha256": "36e3333244f9e5f7748495f9fbb46c0313903afb659de87e5ff76a7d5cff326e"
+    }
+  ],
+  "photos": [
+    {
+      "file": "ned-lerner-website/assets/ned-lerner-1987.jpg",
+      "sha256": "e69ee62f53ab594665f9c3a13ed9aef00a84d3d8564faff93f5babb4afbf32e6"
+    },
+    {
+      "file": "ned-lerner-website/assets/chuck-yeager-and-ned-lerner-1987.jpg",
+      "sha256": "28acdec0c10ec929c84f9e2cc10299a8ab9d1bf0a1661529216d60ee780fceb4"
+    },
+    {
+      "file": "ned-lerner-website/assets/ned-lerner-profile.jpg",
+      "sha256": "5f37edd7d0481c40bf4e2432aa959795d82a8f03f56940d4b8ed107c4a3516d9"
+    }
+  ]
+}

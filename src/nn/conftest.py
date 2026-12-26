@@ -2,7 +2,8 @@
 
 This runs before any test module is imported, so paths that a module builds from the home folder are covered too:
 - HOME is a new empty folder, and only the variables in KEPT_VARIABLES stay, so no login, token or socket path is left.
-- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message, and git reaches only local repositories.
+- The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message. Git reaches only local repositories.
+- Git starts no background maintenance, unless a test gives it an environment without GIT_CONFIG_SYSTEM and the GIT_CONFIG_COUNT variables.
 - Connecting to another machine raises an error. Loopback and Unix sockets still work.
 
 A program that a test starts inherits everything but the connection check. This catches mistakes and isn't a sandbox:
@@ -16,6 +17,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import signal
 import socket
 import tempfile
 from pathlib import Path
@@ -43,6 +45,7 @@ def is_outside_dependency_test_run(args: list[str]) -> bool:
 def protect_machine() -> None:
     folder = Path(tempfile.mkdtemp(prefix="nn-tests-"))
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    delete_when_stopped(folder)
     home, programs = folder / "home", folder / "programs"
     home.mkdir()
     programs.mkdir()
@@ -57,8 +60,24 @@ def protect_machine() -> None:
     os.environ["HOME"] = str(home)
     os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+    # Otherwise git commit, merge, fetch and push start a background process that writes to the test's repository at any moment.
+    # The variables outrank a repository's own setting. git push removes them for the receiving side, which still reads the file.
+    system_config = folder / "gitconfig"
+    system_config.write_text("[maintenance]\n\tauto = false\n", encoding="utf-8")
+    os.environ.update(GIT_CONFIG_SYSTEM=str(system_config), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
     socket.socket.connect = local_only(socket.socket.connect)
     socket.socket.connect_ex = local_only(socket.socket.connect_ex)
+
+
+def delete_when_stopped(folder: Path) -> None:
+    """Delete folder also when SIGTERM ends pytest, as timeout does, because atexit doesn't run then."""
+
+    def stop(*_: object) -> None:
+        shutil.rmtree(folder, ignore_errors=True)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)  # not sys.exit: in a test, pytest would count that as a failure and go on
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, stop)
 
 
 def local_only(connect):

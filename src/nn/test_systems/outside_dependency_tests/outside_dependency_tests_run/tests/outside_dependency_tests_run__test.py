@@ -6,12 +6,21 @@ from pathlib import Path
 
 import pytest
 
+import nn.conftest
 from nn.test_systems.outside_dependency_tests.outside_dependency_tests_run.outside_dependency_tests_run import (
     OutsideDependencyPaths,
     main,
 )
 
-OUTSIDE_DEPENDENCY_TEST_FILES = [f"{name}__outside_dependency_test.py" for name in ("claude_cli", "github_tokens", "google_docs", "end_to_end_test_stamps")]
+CHECK_FILES = ["a__outside_dependency_test.py", "one/b__outside_dependency_test.py", "one/two/tests/a__outside_dependency_test.py"]
+OTHER_FILES = [
+    ".venv/lib/c__outside_dependency_test.py",
+    "one/.venv/d__outside_dependency_test.py",
+    "one/e__test.py",
+    "one/outside_dependency_test__common.py",
+    "one/f__outside_dependency_test.pyc",
+    "one/g__outside_dependency_test.py.txt",
+]
 PASS = '<testcase classname="github_tokens__outside_dependency_test" name="test_github_token[mac-claude]" />'
 FAIL = '<testcase classname="x.github_tokens__outside_dependency_test" name="test_github_token[x]"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: token gone">tb</failure></testcase>'
 NO_ANSWER = '<testcase classname="end_to_end_test_stamps__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
@@ -44,9 +53,9 @@ class FakePytestAndGdocs:
 
 @pytest.fixture
 def paths(tmp_path: Path) -> OutsideDependencyPaths:
-    folder = tmp_path / "outside_dependency_tests"
-    folder.mkdir()
-    for name in OUTSIDE_DEPENDENCY_TEST_FILES:
+    folder = tmp_path / "checks"
+    for name in (*CHECK_FILES, *OTHER_FILES):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("", encoding="utf-8")
     return OutsideDependencyPaths(outside_dependency_folder=folder, results_folder=tmp_path / "results")
 
@@ -65,10 +74,6 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
     code, out = _run(paths, fake, capsys)
     assert code == 0 and out["output_state"] == "pass"
     assert out["checks"] == {"github_tokens__outside_dependency_test::test_github_token[mac-claude]": "pass"}
-    command = fake.pytest_calls[0]
-    assert sorted(arg for arg in command if arg.endswith("__outside_dependency_test.py")) == sorted(
-        str(paths.outside_dependency_folder / name) for name in OUTSIDE_DEPENDENCY_TEST_FILES
-    )
     assert _lines(paths)[0]["output_state"] == "pass" and (paths.results_folder / "outside_dependency_tests.last-run").is_file()
     assert not fake.posts and not (paths.results_folder / "alerts").exists()
 
@@ -100,6 +105,54 @@ def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, caps
     assert (code, out["output_state"]) == (1, "fail") and len(out["reasons"]) == 2, out
 
 
+def _skipped(reason: str, name: str = "s") -> str:
+    """One skipped test, as pytest writes it."""
+    return (
+        f'<testcase classname="c" name="{name}"><skipped type="pytest.skip" message="{reason}">/x__outside_dependency_test.py:2: {reason}</skipped></testcase>'
+    )
+
+
+NOT_DUE = _skipped("not due: it ran 2 days ago", "weekly")
+
+
+@pytest.mark.parametrize("cases", [(NOT_DUE,), (PASS, NOT_DUE), (NOT_DUE, _skipped("not due: x", "monthly"))], ids=["alone", "beside a passed one", "two"])
+def test_a_check_that_isnt_due_is_shown_and_neither_fails_the_run_nor_alerts(paths, capsys, cases) -> None:
+    fake = FakePytestAndGdocs(cases=cases)
+    code = main([], paths=paths, run=fake, python="PY")
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert (code, out["output_state"], out["reasons"], out["warnings"]) == (0, "pass", [], []), out
+    assert len(out["checks"]) == len(cases) and out["checks"]["c::weekly"] == "not_due"
+    assert _lines(paths)[0]["checks"] == out["checks"]
+    assert not fake.posts and not (paths.results_folder / "alerts").exists()
+
+
+@pytest.mark.parametrize(
+    ("other", "pytest_exit", "expected"),
+    [(FAIL, 1, (1, "fail")), (NO_ANSWER, 1, (2, "no_answer")), (SKIPPED, 0, (1, "fail"))],
+    ids=["failed", "no answer", "skipped for another reason"],
+)
+def test_a_check_that_isnt_due_hides_no_other_result(paths, capsys, other, pytest_exit, expected) -> None:
+    fake = FakePytestAndGdocs(exit_code=pytest_exit, cases=(NOT_DUE, other, PASS))
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"]) == expected and out["checks"]["c::weekly"] == "not_due", out
+    assert len(out["reasons"]) == 1 and "weekly" not in out["reasons"][0] and len(fake.posts) == 1, out
+
+
+@pytest.mark.parametrize("reason", ["not due", "not due today", "gh is missing, so not due: x", "no reason"])
+def test_a_skip_whose_reason_doesnt_start_with_not_due_is_a_failure(paths, capsys, reason) -> None:
+    fake = FakePytestAndGdocs(cases=(PASS, _skipped(reason)))
+    code, out = _run(paths, fake, capsys)
+    assert (code, out["output_state"], out["checks"]["c::s"]) == (1, "fail", "fail"), out
+    assert len(out["reasons"]) == 1 and "skipped" in out["reasons"][0] and len(fake.posts) == 1
+
+
+def test_a_failure_whose_message_says_not_due_is_still_a_failure(paths, capsys) -> None:
+    case = '<testcase classname="c" name="s"><failure message="not due: x">tb</failure></testcase>'
+    code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(case,)), capsys)
+    assert (code, out["output_state"], out["checks"]) == (1, "fail", {"c::s": "fail"}), out
+
+
 @pytest.mark.parametrize(
     ("fake"),
     [
@@ -110,7 +163,8 @@ def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, caps
         (FakePytestAndGdocs(report="<testsuites />")),
         (FakePytestAndGdocs(exit_code=0, cases=(FAIL,))),
         (FakePytestAndGdocs(exit_code=1, cases=(PASS,))),
-        (FakePytestAndGdocs(raises=subprocess.TimeoutExpired("pytest", 600))),
+        (FakePytestAndGdocs(exit_code=1, cases=(PASS, NOT_DUE))),
+        (FakePytestAndGdocs(raises=subprocess.TimeoutExpired("pytest", 1200))),
         (FakePytestAndGdocs(raises=RuntimeError("boom"))),
     ],
 )
@@ -120,11 +174,52 @@ def test_no_verdict_from_pytest_is_an_error_and_alerts(paths, capsys, fake) -> N
     assert _lines(paths)[0]["output_state"] == "error" and fake.posts
 
 
-def test_a_missing_outside_dependency_file_is_an_error(paths, capsys) -> None:
-    (paths.outside_dependency_folder / OUTSIDE_DEPENDENCY_TEST_FILES[0]).unlink()
+def test_it_runs_every_check_file_in_the_folder_and_below_but_not_in_a_venv(paths, capsys) -> None:
     fake = FakePytestAndGdocs()
-    code, out = _run(paths, fake, capsys)
-    assert code == 2 and out["reasons"] and not fake.pytest_calls
+    _run(paths, fake, capsys)
+    (command,) = fake.pytest_calls
+    named = [arg for arg in command if str(paths.outside_dependency_folder) in arg]
+    assert sorted(named) == sorted(str(paths.outside_dependency_folder / name) for name in CHECK_FILES)
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--no_record"]])
+def test_a_folder_without_a_check_file_is_an_error(paths, capsys, options) -> None:
+    for name in CHECK_FILES:
+        (paths.outside_dependency_folder / name).unlink()
+    fake = FakePytestAndGdocs()
+    code, out = _run(paths, fake, capsys, *options)
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"] and not fake.pytest_calls, out
+    assert not options or not paths.results_folder.exists()
+
+
+def test_a_dry_run_names_each_file_it_would_run(paths, capsys) -> None:
+    _, out = _run(paths, FakePytestAndGdocs(), capsys, "--dry-run")
+    planned = "\n".join(out["planned_actions"])
+    assert all(name in planned for name in CHECK_FILES), out
+    assert planned.count("a__outside_dependency_test.py") == 2, "two files with one name, in different folders"
+    assert not any(Path(name).name in planned for name in OTHER_FILES), out
+
+
+def test_the_default_folder_is_all_of_nn(capsys) -> None:
+    nn_folder = Path(nn.conftest.__file__).parent
+    expected = [path for path in nn_folder.rglob("*__outside_dependency_test.py") if ".venv" not in path.relative_to(nn_folder).parts]
+    fake = FakePytestAndGdocs()
+    code = main(["--dry-run"], run=fake, python="PY")
+    planned = "\n".join(json.loads(capsys.readouterr().out)["planned_actions"])
+    assert code == 0 and not fake.pytest_calls and len(expected) > 4
+    assert [path.name for path in expected if str(path.relative_to(nn_folder)) not in planned] == []
+
+
+def test_a_run_gets_20_minutes(paths, capsys) -> None:
+    timeouts, fake = [], FakePytestAndGdocs()
+
+    def run(cmd, **kwargs):
+        if "pytest" in cmd:
+            timeouts.append(kwargs["timeout"])
+        return fake(cmd, **kwargs)
+
+    _run(paths, run, capsys)
+    assert timeouts == [20 * 60]
 
 
 def test_an_alert_that_cant_be_posted_is_a_warning_and_the_alert_file_stays(paths, capsys) -> None:

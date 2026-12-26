@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/coordination/coordination\_\_AA.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/coordination/coordination\_\_AA.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T08:15Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md) · [prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md) · [named\_agent\_lifecycle\_\_HLD](../named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md)
 
@@ -42,4 +42,4 @@ Another agent starts cold, with none of your chat context and none of your instr
 ## Async Messaging Between Interactive Agents
 
   - See agent\_messaging\_\_HLD: Claude agents message each other with Claude Code's ListAgents and SendMessage.
-  - Warm-start note (for the NN wrapper port): See [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) §7 for the empirically proven per-harness warm-start primitives to wire into the ported wrappers (Claude: stateless --system-prompt-file, 33.5%–50.7% lower cost for 1h; Codex: codex exec fork \<base\_id\>, 51.3%–68.3% faster; agy: keep stateless until CLI caching/forking exists).
+  - Warm-start note (for the NN wrapper port): See [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) section 4 for the measured ways to reuse a fixed opening text in each harness, to wire into the ported wrappers (Claude: stateless --system-prompt-file, 33.5%–50.7% lower cost for 1h; Codex: codex exec fork \<base\_id\>, 51.3%–68.3% faster; agy: keep stateless until CLI caching/forking exists).

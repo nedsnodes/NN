@@ -1,0 +1,5 @@
+import sys
+
+from nn.identity_and_security.github_account_token_store.github_account_token_store import run_github_account_token_store_cli
+
+sys.exit(run_github_account_token_store_cli())

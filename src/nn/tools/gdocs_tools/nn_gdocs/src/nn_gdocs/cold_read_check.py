@@ -19,15 +19,14 @@ from typing import Any
 
 from nn_gdocs.doc_header_edit import header_lines
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _first_horizontal_rule_index, _flatten_tabs, _has_rule_near_top
+from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 30
-# Holds scratchpad_id. NN's repo is public, so no private doc's ID goes in the code.
-AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 # The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc:
 # documentation__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 
@@ -84,16 +83,8 @@ def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -
     return limit + 1
 
 
-def _scratchpad_id() -> str | None:
-    try:
-        scratchpad_id: str | None = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8")).get("scratchpad_id")
-    except FileNotFoundError:
-        return None  # a machine without NN's agents
-    return scratchpad_id
-
-
 def _is_exempt(raw: dict[str, Any]) -> bool:
-    if raw.get("documentId") == _scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
+    if raw.get("documentId") == scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     # Accepted text only: a suggested tag doesn't count until the user accepts it.
     header = _split_header(_tab_bodies(raw)[0])[0]

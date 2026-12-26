@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -31,6 +32,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    GH_TIMEOUT_S,
     PullRequestReviewError,
     PullRequestReviewResult,
     Reviewer,
@@ -89,6 +91,36 @@ class SecondFamilyReviewResult:
 
     def to_json(self) -> dict:
         return asdict(self)
+
+
+def read_second_family_review_token(tool: SecondFamilyReviewTool, path: Path) -> str:
+    """The GitHub token of the user the tool posts as, from the merge gate's file."""
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SecondFamilyReviewError(
+            f"can't read the {tool.github_login} token {path} ({type(exc).__name__}); only the merge gate holds it, so run this through the launcher"
+        ) from None
+    if not token or any(c.isspace() for c in token):
+        raise SecondFamilyReviewError(f"{path} doesn't hold one token; tell nn-leader")
+    return token
+
+
+def build_second_family_review_gh(token: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> GhRunner:
+    """A gh runner that authenticates with this token and nothing else: the token goes in a minimal environment."""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(Path.home()), "GH_TOKEN": token, "GH_PROMPT_DISABLED": "1", "LANG": "C.UTF-8"}
+
+    def gh(args: list[str]) -> bytes:
+        try:
+            done = run(["gh", *args], check=False, capture_output=True, timeout=GH_TIMEOUT_S, env=env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {exc}") from exc
+        if done.returncode != 0:
+            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {lines[-1] if lines else 'no output'}")
+        return done.stdout
+
+    return gh
 
 
 def build_second_family_review_marker(tool: SecondFamilyReviewTool, marker: SecondFamilyReviewMarker) -> str:

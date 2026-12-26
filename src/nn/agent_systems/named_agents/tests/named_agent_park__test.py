@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import subprocess
 
 import pytest
@@ -11,6 +13,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     report_named_agent_park_helper_failure,
     run_named_agent_park_helper,
 )
+from nn.agent_systems.named_agents.named_agent_start import main as start_main
 
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 
@@ -620,6 +623,30 @@ def test_a_restart_that_fails_leaves_the_agent_ended_and_its_handoff_doc_as_it_i
     before = ready.docs[HANDOFF_ID]
     assert helper(hand_off=hand_off)[0] == 2 and ready.docs[HANDOFF_ID] == before
     assert NAME not in ready.tmux and [sender for sender, _ in ready.alerts] == [PARK]
+
+
+@pytest.mark.parametrize("failing", ["new-session", "kill-session"], ids=["the restart fails", "the session won't end"])
+@pytest.mark.parametrize("project", ["-worktrees-trial", "it's a project; $HOME", None], ids=["plain path", "path to quote", "no transcript"])
+def test_after_a_failed_hand_off_the_alert_gives_a_command_that_starts_the_agent(ready, helper, capsys, failing, project):
+    if project:
+        ready.transcript = ready.transcript.parent.rename(ready.transcript.parent.with_name(project)) / ready.transcript.name
+    else:
+        ready.transcript.unlink()
+    busy(ready, 0, 5)
+    set_status(ready, "active")
+    ready.answers.insert(0, fail(lambda command: command[:2] == ["tmux", failing] and command[-1] != f"={PARK}"))
+    assert helper(hand_off=True)[0] == 2
+    [(_, alert)] = ready.alerts
+    options = ["--previous_transcript", str(ready.transcript)] if project else []
+    command = f"named_agent_start {shlex.join([NAME, ACCOUNT, *options])}"
+    assert re.search(re.escape(command) + r"(?![\w./-])", alert), alert  # nothing is stuck to its end
+    assert project or "--previous_transcript" not in alert
+
+    ready.answers.clear()
+    ready.tmux.clear()
+    assert start_main(shlex.split(command)[1:], ready.start_paths, run=ready.run) == 0
+    [started] = [command for command in ready.started() if command[command.index("-s") + 1] == NAME][-1:]
+    assert json.loads(capsys.readouterr().out)["resumed"] is False and (str(ready.transcript) in started) is bool(project)
 
 
 @pytest.mark.parametrize("arrives", [10, 70])

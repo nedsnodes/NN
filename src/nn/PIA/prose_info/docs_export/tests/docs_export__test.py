@@ -192,10 +192,10 @@ def test_no_nn_gdocs_anywhere_is_an_error_for_export_but_not_for_the_gate_alone(
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2)])
-def test_help_exits_0_and_a_bad_argument_2_with_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_exits_0_and_a_bad_argument_2_with_no_json(setup: Setup, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
-        run_docs_export_cli(arguments)
-    assert stopped.value.code == code and not capsys.readouterr().out.startswith("{")
+        setup.run(*arguments)
+    assert stopped.value.code == code and not setup.capsys.readouterr().out.startswith("{")
 
 
 def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
@@ -280,7 +280,7 @@ def test_the_gate_alone_runs_without_a_config_but_not_with_a_bad_one(setup: Setu
     write(setup.repo / "src/nn/a.md", "[Gone](./gone.md)\n")
     setup.manifest("src/nn/a.md")
     code, output = setup.run("--verify-gate")
-    assert code == 1 and all("src/nn/a.md" in reason for reason in output["reasons"])
+    assert code == 1 and any("src/nn/a.md" in reason for reason in output["reasons"])
     assert setup.run("--verify-gate", "--check-drive-suggestions")[0] == 2
     assert setup.run("--export")[0] == 2
     write(setup.config, "{")
@@ -340,11 +340,15 @@ def test_when_the_last_doc_cannot_be_read_nothing_has_changed(setup: Setup, prob
     assert snapshot(setup.repo) == before
 
 
-@pytest.mark.parametrize("problem, words", [({"fails": ["export"]}, "no access"), ({"refuses": ["the doc is locked"]}, "the doc is locked")], ids=str)
+@pytest.mark.parametrize(
+    "problem, words",
+    [({"fails": ["export"]}, "no access"), ({"refuses": ["the doc is locked", "Nothing was written."]}, "the doc is locked; Nothing was written.")],
+    ids=str,
+)
 def test_the_reason_says_why_nn_gdocs_failed(setup: Setup, problem: dict[str, Any], words: str) -> None:
     setup.docs({A: {"markdown": "# A\n"}, B: {"markdown": "# B\n", **problem}})
     code, output = setup.run("--export")
-    assert code == 2 and any(words in reason for reason in output["reasons"])
+    assert code == 2 and any(all(part in reason for part in words.split("; ")) for reason in output["reasons"])
 
 
 def test_accepted_only_and_never_overwrite_files_are_never_written(setup: Setup) -> None:

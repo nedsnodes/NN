@@ -84,6 +84,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__common.py",
+    # Stores nn-agy's token in the merge gate, run by its launcher.
+    "src/nn/identity_and_security/github_account_token_store/",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
@@ -127,10 +129,11 @@ PULL_REQUEST_MERGE_TOKEN_PERMISSIONS = {"checks": "read", "contents": "write", "
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
 PULL_REQUEST_MERGE_COMMAND = "uv run python -m nn.design_to_main.merge.pull_request_merge"
 PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
-# The merge gate's launcher stops a merge after 600 seconds, so waiting, testing and merging share a shorter limit.
-PULL_REQUEST_MERGE_LIMIT_S = 540
-PULL_REQUEST_MERGE_RESERVE_S = 60  # for the last checks and the merge itself, after the test
-PULL_REQUEST_MERGE_TEST_MINIMUM_S = 150  # NN's combined test takes a little over a minute
+# The wait for the merge lock has its own limit, so a long queue never shortens a test. Both limits, with time to spare for
+# the checks before and after, must fit in the launcher's limit for a merge (MERGE_GATE_TIMEOUT_S).
+PULL_REQUEST_MERGE_WAIT_LIMIT_S = 1800
+PULL_REQUEST_MERGE_TEST_LIMIT_S = 480  # NN's pytest alone took 145 to 263 seconds on 2026-12-25
+PULL_REQUEST_MERGE_TEST_MINIMUM_S = 300  # with less left, a second test, after the base moved, isn't started
 
 
 class GhError(Exception):
@@ -276,13 +279,12 @@ def merge_pull_request(
     """
     env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
-    test_deadline = time.monotonic() + PULL_REQUEST_MERGE_LIMIT_S - PULL_REQUEST_MERGE_RESERVE_S
     try:
         pr, result.reasons = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
         if result.reasons:
             result.output_state = "blocked"
             return result
-        with hold_merge_lock(repo, test_deadline - PULL_REQUEST_MERGE_TEST_MINIMUM_S) as is_held:
+        with hold_merge_lock(repo, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
             if not is_held:
                 result.output_state = "blocked"
                 result.reasons = [f"another merge into {repo} is still running; run this again"]
@@ -293,7 +295,7 @@ def merge_pull_request(
                 result.output_state = "blocked"
                 result.reasons = [f"the merge gate's own files changed on NN's main since this run started ({', '.join(newer)}); run this again"]
                 return result
-            return merge_tested_pull_request(result, pr, env, gh, test_deadline, checks_required=checks_required)
+            return merge_tested_pull_request(result, pr, env, gh, time.monotonic() + PULL_REQUEST_MERGE_TEST_LIMIT_S, checks_required=checks_required)
     except (GhError, CombinedTestNotRunError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
@@ -323,7 +325,10 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
-    """The latest run of every check on the head commit; GitHub gives 30 per page."""
+    """The latest run of every check on the head commit; GitHub gives 30 per page.
+
+    GitHub itself leaves out older runs only within one check suite, and reopening a PR starts CI in a new suite.
+    """
     checks: list[dict] = []
     page = 1
     while True:
@@ -332,10 +337,16 @@ def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> 
         found = answer.get("check_runs", [])
         checks += found
         if len(checks) >= answer.get("total_count", 0):
-            return checks
+            break
         if not found:
             raise GhError(f"GitHub listed only {len(checks)} of the {answer['total_count']} check runs on {head[:7]}. Run the merge check again.")
         page += 1
+    latest: dict[tuple[int | None, str], dict] = {}
+    for check in checks:
+        key = ((check.get("app") or {}).get("id"), check["name"])  # GitHub allows a null app.
+        if key not in latest or check["id"] > latest[key]["id"]:  # A later run has a higher ID.
+            latest[key] = check
+    return list(latest.values())
 
 
 @contextmanager
@@ -366,7 +377,7 @@ def run_combined_test_on_latest_base(repo: str, pr: dict, env: dict[str, str], g
         tested = run_pull_request_combined_test(repo, pr["number"], pr["head"]["sha"], base, left_s)
         if tested.output_state == "not_run" or read_branch_commit(repo, base, env, gh) == tested.base_sha:
             return tested
-    return CombinedTestResult("not_run", reasons=[f"{base} moved during the test, or waiting for another merge left too little time to test; run this again"])
+    return CombinedTestResult("not_run", reasons=[f"{base} moved during the test, then moved again or left too little time for another test; run this again"])
 
 
 def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner) -> str:

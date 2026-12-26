@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 
 from nn_gdocs.doc_text_index import (
-    ParagraphPlace,
     body_end_index,
     find_needle_positions,
     find_text_range,
@@ -1478,12 +1477,16 @@ def test_find_needle_positions_prefers_a_literal_dash_and_checks_every_marked_li
 
 def test_paragraph_at_reports_paragraph_start_and_bullet() -> None:
     raw = _list_doc(("Intro\n", False), ("alpha\n", True))
-    assert paragraph_at(raw, 1) == ParagraphPlace(at_start=True, at_text_end=False, bulleted=False)
-    assert paragraph_at(raw, 3) == ParagraphPlace(at_start=False, at_text_end=False, bulleted=False)
-    assert paragraph_at(raw, 6) == ParagraphPlace(at_start=False, at_text_end=True, bulleted=False)
-    assert paragraph_at(raw, 7) == ParagraphPlace(at_start=True, at_text_end=False, bulleted=True)
-    assert paragraph_at(raw, 12) == ParagraphPlace(at_start=False, at_text_end=True, bulleted=True)
-    assert paragraph_at(raw, 99) == ParagraphPlace()
+    expected = {
+        1: (True, False, False),
+        3: (False, False, False),
+        6: (False, True, False),
+        7: (True, False, True),
+        12: (False, True, True),
+        99: (False, False, False),
+    }
+    places = {index: paragraph_at(raw, index) for index in expected}
+    assert {index: (place.at_start, place.at_text_end, place.bulleted) for index, place in places.items()} == expected
 
 
 def test_find_prefers_a_list_item_over_a_mid_line_dash_but_keeps_mid_line_finds() -> None:

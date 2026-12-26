@@ -12,9 +12,9 @@ must pin it to Haiku.
 
 Isolation (NN Test Systems__hld §4.4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
 SHA under test (default: origin/main); the test config (--config) names a test Drive folder and test
-scratchpad, which the trial agent's park, its helper and the resume daemon all use; the resume daemon runs
---once with its own state file; one run at a time (a lock file); teardown kills tmux sessions NAME and
-NAME-park whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
+scratchpad, which the trial agent's park, its helper and the resume daemon all use; the resume daemon runs in
+tmux session NAME-resume-daemon with its own state file, so the real one never sees the test's requests; one run at
+a time (a lock file); teardown kills tmux sessions NAME, NAME-park and NAME-resume-daemon whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
 The driver plays nn-leader's part on the test scratchpad. Before each park or hand-off it rewrites the first
 line of the trial agent's handoff doc (Status and cursor) itself, then types the exact named_agent_park command
@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, wake_requests_folder
 from nn.agent_systems.named_agents.named_agent_park import (
     HANDOFF_DOC_TITLE_TEMPLATE,
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
@@ -54,6 +56,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     find_handoff_doc_ids,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
+from nn.agent_systems.named_agents.send_named_agent_message import SEND_COMMAND_TIMEOUT_S
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_KINDS,
     read_alert_scratchpad_id,
@@ -70,6 +73,8 @@ END_TO_END_TEST_SENDER = "named-agent-lifecycle-end-to-end-test"
 # posted in the same minute would have the same header as the cursor, and named_agent_park would never see it as late.
 END_TO_END_TEST_LATE_SENDER = "named-agent-lifecycle-end-to-end-test-late"
 END_TO_END_TEST_NAME_SUFFIX = "-trial"
+END_TO_END_TEST_DAEMON_SUFFIX = "-resume-daemon"
+END_TO_END_TEST_DAEMON_START_TIMEOUT_S = 60
 END_TO_END_TEST_EXIT_CODES = {"pass": 0, "fail": 1}
 END_TO_END_TEST_RUN_TIMEOUT_S = 30 * 60
 END_TO_END_TEST_FIRST_TURN_TIMEOUT_S = 120
@@ -87,6 +92,15 @@ END_TO_END_TEST_POLL_S = 5
 # Between typing a request and pressing Enter, so claude doesn't take the Enter as part of pasted text.
 END_TO_END_TEST_TYPING_PAUSE_S = 1
 END_TO_END_TEST_TRIAL_MODEL = "haiku"
+# send_named_agent_message has no options for a test's config and requests folder, so this calls its main with them.
+END_TO_END_TEST_SEND_CODE = """
+import sys
+from pathlib import Path
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.agent_systems.named_agents.send_named_agent_message import main
+config, requests, folder, *arguments = sys.argv[1:]
+sys.exit(main(arguments, folder=Path(folder), wake_paths=WakePaths(config=Path(config), requests=Path(requests))))
+"""
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -116,6 +130,10 @@ class EndToEndTestPaths:
     def lock(self) -> Path:
         return self.results_folder / f"{END_TO_END_TEST_SUITE}.lock"
 
+    def messages_folder(self) -> Path:
+        """Always the same one, because the headless claude that sends a message runs in it, and Claude Code keeps a project folder for each."""
+        return self.results_folder / f"{END_TO_END_TEST_SUITE}_messages"
+
     def alerts_folder(self) -> Path:
         return self.results_folder / "alerts"
 
@@ -127,6 +145,10 @@ class EndToEndTestPaths:
 
     def session_record(self, name: str) -> Path:
         return self.park_log_folder / f"{name}-session.json"
+
+    def messaging_socket(self, name: str, pid: str) -> Path:
+        """Where claude puts its socket when its CLAUDE_CODE_TMPDIR is the folder that named_agent_start gives name."""
+        return self.park_log_folder / "claude_tmp" / name / "cc-socks" / f"{pid}.sock"
 
 
 @dataclass(frozen=True)
@@ -251,6 +273,14 @@ class EndToEndTestRun:
         self.session_id = new
         return True
 
+    def count_received(self, text: str) -> int:
+        """How many times a message holding text reached session_id, by its transcript."""
+        transcript = find_session_transcript(self.session_id, self.paths.claude_projects_folder)
+        if transcript is None:
+            return 0
+        with transcript.open("rb") as lines:
+            return sum(is_delivered_text(line, text) for line in lines)
+
     # --- scratchpad and handoff doc ------------------------------------------
 
     def post(self, body: str, sender: str = END_TO_END_TEST_SENDER) -> str:
@@ -311,6 +341,25 @@ def is_finished_model_turn(line: bytes) -> bool:
     return message["model"] != "<synthetic>" and message["stop_reason"] == "end_turn"
 
 
+def is_delivered_text(line: bytes, text: str) -> bool:
+    """Whether a transcript line is text that reached the session from outside and holds text.
+
+    Between turns it arrives as a user turn, and during a turn as a queued command. Claude Code also writes a
+    queue-operation line for the same message, which doesn't count. A tool's result is a user turn whose content is a list.
+    """
+    try:
+        entry = json.loads(line)
+    except ValueError:  # the last line may be half written
+        return False
+    if entry.get("type") == "user":
+        content = entry["message"]["content"]
+    elif entry.get("type") == "attachment" and entry["attachment"].get("type") == "queued_command":
+        content = entry["attachment"].get("prompt")
+    else:
+        return False
+    return isinstance(content, str) and text in content
+
+
 # --- preflight ---------------------------------------------------------------
 
 
@@ -369,7 +418,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
         )
     if not (paths.checkout / ".git").exists():
         raise EndToEndTestInputError(f"no test checkout {paths.checkout}; create it with: git clone https://github.com/nedsnodes/NN.git {paths.checkout}")
-    for session in (settings.name, f"{settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"):
+    for session in end_to_end_test_sessions(settings.name):
         if live.session_exists(session):
             raise EndToEndTestInputError(
                 f"tmux session {session} is already running; a run left it behind or someone is using it. Kill it: tmux kill-session -t ={session}"
@@ -402,10 +451,15 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
         "kill claude, start it again, and check that it resumes its session and finishes a turn",
         "ask it to park, post a late entry while the park helper waits, and wait for the new session's first finished turn",
         "ask it to park; check it stays parked",
-        "post an entry and run named_agent_resume_daemon --once; wait for the new session's first finished turn",
+        "send it a message while named_agent_resume_daemon runs; check that it starts, gets the message once and finishes a turn",
         "ask it to hand off; wait for the new session's first finished turn",
         "ask it to park; check it and its park helper are gone and it stays parked",
     ]
+
+
+def end_to_end_test_sessions(name: str) -> tuple[str, ...]:
+    """Every tmux session a run can start. The daemon comes first, so that teardown leaves nothing that could start NAME again."""
+    return (f"{name}{END_TO_END_TEST_DAEMON_SUFFIX}", f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}", name)
 
 
 def move_end_to_end_test_checkout(live: EndToEndTestRun) -> None:
@@ -444,7 +498,11 @@ def run_end_to_end_test_start(live: EndToEndTestRun) -> None:
     live.timings["start_first_turn_s"] = live.wait_until(
         f"a finished first turn from {live.settings.name}", lambda: live.has_finished_turn(live.session_id), END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
     )
-    check_end_to_end_test_claude_alive(live)
+    messaging_socket = live.paths.messaging_socket(live.settings.name, check_end_to_end_test_claude_alive(live))
+    if not messaging_socket.is_socket():
+        raise EndToEndTestStepFailed(
+            f"claude's messaging socket isn't at {messaging_socket}, so its temporary files aren't in {live.settings.name}'s own folder"
+        )
 
 
 def run_end_to_end_test_crash(live: EndToEndTestRun) -> None:
@@ -571,24 +629,62 @@ def run_end_to_end_test_park(live: EndToEndTestRun, step: str) -> None:
     check_end_to_end_test_park_log(live, offset)
 
 
-def run_end_to_end_test_resume(live: EndToEndTestRun, state_file: Path) -> None:
+def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
+    """Send the parked NAME a message, as a program does; the wake hook and the resume daemon must start NAME and deliver it once."""
     live.step = "resume"
-    daemon = ["--once", "--config", str(live.settings.config), "--state-file", str(state_file), "--account", live.settings.docs_account]
-    # The first pass records every entry already there as seen, so only the wake entry below counts as new.
-    seeded = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon)
-    if seeded.returncode != 0:
-        raise EndToEndTestStepFailed(f"named_agent_resume_daemon --once (first pass) exited {seeded.returncode}: {seeded.stderr.strip()[-300:]}")
-    live.post("Wake up: the resume daemon should start you for this entry. It needs no other action.")
-    woke = live.nn_tool("nn.agent_systems.named_agents.named_agent_resume_daemon", daemon, timeout=300)
-    if woke.returncode != 0:
-        raise EndToEndTestStepFailed(f"named_agent_resume_daemon --once exited {woke.returncode}: {woke.stderr.strip()[-300:]}")
     name = live.settings.name
-    if not live.session_exists(name):
-        raise EndToEndTestStepFailed(f"named_agent_resume_daemon --once finished, but tmux session {name} isn't running: {woke.stdout.strip()[-300:]}")
-    live.timings["resume_first_turn_s"] = live.wait_until(
-        f"a finished first turn from {name} after the resume daemon's wake", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
+    state_file = folder / "resume-daemon-state.json"
+    requests = wake_requests_folder(state_file)
+    log = folder / "resume-daemon.log"
+    daemon = f"{name}{END_TO_END_TEST_DAEMON_SUFFIX}"
+    command = ["uv", "run", "--project", str(live.paths.checkout), "python", "-m", "nn.agent_systems.named_agents.named_agent_resume_daemon"]
+    command += ["--config", str(live.settings.config), "--state-file", str(state_file), "--account", live.settings.docs_account]
+    # Not --once, with which the daemon serves no requests to start an agent.
+    started = live.command(["tmux", "new-session", "-d", "-s", daemon, f"exec {shlex.join(command)} >{shlex.quote(str(log))} 2>&1"])
+    if started.returncode != 0:
+        raise EndToEndTestStepFailed(f"tmux couldn't start session {daemon}: {started.stderr.strip()[-300:]}")
+
+    def is_daemon_ready() -> bool:
+        if (requests / DAEMON_PID_FILE_NAME).exists():
+            return True
+        if not live.session_exists(daemon):
+            raise EndToEndTestStepFailed(f"named_agent_resume_daemon ended at once: {read_end_to_end_test_log(log)}")
+        return False
+
+    live.wait_until("named_agent_resume_daemon to take requests", is_daemon_ready, END_TO_END_TEST_DAEMON_START_TIMEOUT_S)
+    sent = live.command(
+        ["uv", "run", "--project", str(live.paths.checkout), "python", "-c", END_TO_END_TEST_SEND_CODE]
+        + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name]
+        + ["This message woke you. It needs no action."],
+        timeout=SEND_COMMAND_TIMEOUT_S,
     )
+    try:
+        output = json.loads(sent.stdout)
+    except json.JSONDecodeError:
+        output = {}
+    if output.get("output_state") != "sent":
+        unknown = output.get("unknown") or {}
+        problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
+        kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
+        raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
+    live.timings["resume_first_turn_s"] = live.wait_until(
+        f"a finished first turn from {name}, started by a message", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
+    )
+    file = output["message_file"]
+    live.wait_until(f"the message in {name}'s transcript", lambda: live.count_received(file) > 0, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S)
+    live.clock.sleep(END_TO_END_TEST_STAYS_PARKED_S)  # time for a second copy to arrive
+    received = live.count_received(file)
+    if received != 1:
+        raise EndToEndTestStepFailed(f"{name} got the message that woke it {received} times, expected once; see session {live.session_id}")
     check_end_to_end_test_claude_alive(live)
+    live.command(["tmux", "kill-session", "-t", f"={daemon}"])
+
+
+def read_end_to_end_test_log(log: Path) -> str:
+    try:
+        return " ".join(log.read_text(encoding="utf-8").split())[-300:] or "it printed nothing"
+    except OSError:
+        return "it left no log"
 
 
 def run_end_to_end_test_hand_off(live: EndToEndTestRun) -> None:
@@ -606,9 +702,9 @@ def run_end_to_end_test_hand_off(live: EndToEndTestRun) -> None:
 
 
 def teardown_end_to_end_test(live: EndToEndTestRun) -> list[str]:
-    """Kill NAME and NAME-park whatever happened, so no orphaned claude session keeps spending; return any session that survived."""
+    """Kill every session of the run whatever happened, so no orphaned claude session keeps spending; return any session that survived."""
     survivors = []
-    for session in (f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}", live.settings.name):
+    for session in end_to_end_test_sessions(live.settings.name):
         try:
             live.run(["tmux", "kill-session", "-t", f"={session}"], capture_output=True, text=True, timeout=NAMED_AGENT_PARK_COMMAND_TIMEOUT_S)
             if (
@@ -664,7 +760,7 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
                 run_end_to_end_test_crash(live)
                 run_end_to_end_test_late_entry(live)
                 run_end_to_end_test_park(live, "park")
-                run_end_to_end_test_resume(live, Path(folder) / "resume-daemon-state.json")
+                run_end_to_end_test_resume(live, Path(folder))
                 run_end_to_end_test_hand_off(live)
                 run_end_to_end_test_park(live, "final_park")
             output.update(output_state="pass")
@@ -739,7 +835,7 @@ def main(arguments: Sequence[str], paths: EndToEndTestPaths | None = None, run: 
             {"output_state": "busy", "suite": END_TO_END_TEST_SUITE, "changed": False, "reasons": [str(error)]}, f"busy: {error}"
         )
     except Exception as error:  # noqa: BLE001 - the required top-level catch
-        reason = f"unexpected {type(error).__name__}: {error}. Check tmux ls for {args.name} and {args.name}-park and kill any left running"
+        reason = f"unexpected {type(error).__name__}: {error}. Check tmux ls for sessions named {args.name} or {args.name}-SOMETHING and kill any left running"
         output = {
             "output_state": "error",
             "suite": END_TO_END_TEST_SUITE,

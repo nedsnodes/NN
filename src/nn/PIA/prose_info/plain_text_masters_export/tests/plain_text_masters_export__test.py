@@ -335,7 +335,7 @@ def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments:
     setup.run(*arguments)
     program = str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs")
     assert setup.calls[0] == [program, "--account", account, "list-folder", "FOLDER"]
-    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path]] for path in FILES)
+    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path], "--link_addresses"] for path in FILES)
 
 
 FAKE_NN_GDOCS = """#!{python}

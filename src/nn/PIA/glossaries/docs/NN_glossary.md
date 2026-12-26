@@ -1,18 +1,18 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-24T23:42Z · #last\_fast\_review: 2026-12-25T06:14Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-25T20:01Z · #last\_fast\_review: 2026-12-25T06:14Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
-Related: [naming\_\_AA](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
+Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
 ---
 
-This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming/naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
+This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
-Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Common section and your own system's section, and look up other words when you meet them.
+Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Common section and your own subsystem's section, and look up other words when you meet them.
 
 ## Common
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `__AA` | All About: a system's top page. What it is, how to use it, its limits, its parts and why it is built that way. Cold read: full. |
+| `__AA` | All About: a subsystem's top page. What it is, how to use it, its limits, its parts and why it is built that way. Cold read: full. |
 | `any_of` | Any number of these can apply. Marks a group of terms and lists its members. In a member's own row, `any_of` GROUP names the group it belongs to. |
 | `#archived` | No longer used, and kept only as a record. Don't follow it, whatever other tags it has. |
 | `#aspirational` | The user approved it, but only some or none of what it describes is running. `one_of` `doc_readiness`. |
@@ -35,8 +35,8 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. |
 | `NN_scratchpad` | The shared Google Doc where agents leave each other dated, addressed messages. |
 | `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
+| `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
-| `NN_system` | A major part of NN, with its own directory, all-about page and owning agent. It may contain smaller systems. |
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#last_edit`: 2026-12-24T15:36Z. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
@@ -75,7 +75,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. Cold read: full. |
 | `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. Cold read for `__prompt` files: full. |
 | `session_dialog` | The conversation between user and agent, with tool calls and repetition removed. |
-| `__skills` | The master copy of a system's skills. Cold read: full. |
+| `__skills` | The master copy of a subsystem's skills. Cold read: full. |
 | `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
 | `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
 
@@ -98,7 +98,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `#point_fix` | Fixes only the case at hand, not its cause. `any_of` `fix_kind`. |
-| `protected_file` | A file that agents may edit, but whose change needs an approval from another company's model before it merges. AGENTS.md also needs the user's yes. The list is GATE\_FILE\_PREFIXES in pull\_request\_merge. Not the same as a guarded\_file. |
+| `protected_file` | A file that agents may edit, but whose change needs an approval from another company's model before it merges. AGENTS.md also needs the user's yes. The list is GATE\_FILE\_PREFIXES in pull\_request\_merge. Not the same as a `guarded_file`. |
 | `root_cause`, `#root_cause` | The underlying reason something went wrong. The tag names the cause a change removes. `any_of` `fix_kind`. |
 | `#root_cause_not_fixed` | Names a cause this change leaves in place, and why. `any_of` `fix_kind`. |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. Named agents use one lasting worktree, with a new branch for each task. |
@@ -109,13 +109,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `__best_practices` | How to use a system well, and what to avoid. Cold read: full. |
+| `__best_practices` | How to use a subsystem well, and what to avoid. Cold read: full. |
 | `__candidate` | A proposed replacement waiting for approval. Cold read: none. |
 | `change_list` | A list of edits, suggestions and comments that one command applies to Google Docs together. |
 | `doc_stability` | How often a doc changes, which decides how carefully it is reviewed. `one_of`: `#stable`, `#unstable`, `#dynamic`, `#one_shot`. Default: `#stable`. |
 | `#dynamic` | Changes constantly, like a log. Not reviewed or kept in Git. `one_of` `doc_stability`. |
 | `__glossary` | A list of terms and their meanings. Cold read: full. |
-| `__HLD` | High-level design: what a system is made of and why it is built that way. Cold read: full. |
+| `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Cold read: full. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
 | `#last_edit` | The date and time of the last edit. |
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
@@ -124,7 +124,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__notes` | Notes kept for reference. Cold read: fast. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |
-| `__rulings` | The user's decisions about a system. Cold read: fast. |
+| `__rulings` | The user's decisions about a subsystem. Cold read: fast. |
 | `__runbook` | Steps to follow for a job, and when to use them. Cold read: full. |
 | `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
 | `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
@@ -161,18 +161,18 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `__contract` | The list of everything a system promises to do. Cold read: full. |
 | `agent_eval` | A test that runs a prompt, skill or agent instruction on a real model, several times for each case, and scores how often the answer is right. Not run by default. |
 | `__agent_eval` | A JSON file beside a prompt, holding the cases that agent\_eval\_run puts to it. |
+| `__contract` | The list of everything a subsystem promises to do. Cold read: full. |
 | `end_to_end_test` | A test that runs a whole NN tool against the real programs, on test copies of docs and worktrees. Not run by default. |
 | `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
 | `outside_dependency_test, __outside_dependency_test` | A test that runs a real outside program, to confirm it still behaves as our code expects. Not run by default. |
 | `__test` | A Python file of tests that run by default. |
 | `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
-| `__test_plan` | How a system is tested, with all of its test cases. Cold read: full. |
+| `__test_plan` | How a subsystem is tested, with all of its test cases. Cold read: full. |
 | `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |
 | `test_sandbox` | A closed-off environment that limits what tests can see or change. |
-| `test_suite` | All the tests for one project or system, run together. NN has its own, and so will each project NN builds. |
+| `test_suite` | All the tests for one project or subsystem, run together. NN has its own, and so will each project NN builds. |
 
 ## tools
 
@@ -180,7 +180,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | --- | --- |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
-| `__common` | A Python file of code that several files use, either in one system or, in src/nn/common/, in several systems. |
+| `__common` | A Python file of code that several files use, either in one subsystem or, in src/nn/common/, in several top-level subsystems. |
 | `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
 | `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |

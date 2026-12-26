@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -122,8 +123,11 @@ def test_a_message_goes_through_while_the_agent_waits_to_park(sender):
 # --- it is denied at once
 
 
+@pytest.mark.parametrize("is_starting", [False, True])
 @pytest.mark.parametrize("pid", [None, "", "not a number", DEAD_PID])
-def test_without_a_running_daemon_the_send_is_denied(sender, pid):
+def test_without_a_running_daemon_the_send_is_denied(sender, pid, is_starting):
+    if is_starting:
+        sender.box.tmux.add(NAME)
     if pid is not None:
         sender.requests.mkdir()
         (sender.requests / "daemon.pid").write_text(pid)
@@ -319,6 +323,28 @@ def test_the_request_names_the_sender_given_or_the_last_folder_of_cwd(sender, op
     assert set(names) == {name}
 
 
+@pytest.mark.parametrize(("options", "name"), [([], "unknown"), (["--sender", "a_timer"], "a_timer")])
+def test_the_request_of_wake_names_the_sender_given_or_unknown(sender, command, monkeypatch, options, name):
+    """The command has no fake for tmux, so a tmux on PATH plays the daemon: it keeps each request and refuses it."""
+    sender.run_daemon()
+    programs, seen = sender.box.folder / "programs", sender.box.folder / "seen.json"
+    programs.mkdir()
+    (programs / "tmux").write_text(
+        f"""#!/bin/sh
+for request in {shlex.quote(str(sender.requests))}/*.request.json; do
+    [ -e "$request" ] || continue
+    cp "$request" {shlex.quote(str(seen))}
+    echo '{{"reason": "no"}}' > "${{request%.request.json}}.reply.json"
+done
+exit 1
+"""
+    )
+    (programs / "tmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    code, out = command("--wake", NAME, *options)
+    assert (code, json.loads(out)["output_state"]) == (1, "refused") and json.loads(seen.read_text())["sender"] == name
+
+
 def test_wake_reports_an_unexpected_failure_as_an_error(command, monkeypatch):
     def break_down(*arguments, **options):
         raise OSError("disk full")
@@ -337,6 +363,136 @@ def test_the_hook_runs_as_a_script(sender):
     assert_denied(json.loads(denied.stdout)["hookSpecificOutput"])
     allowed = subprocess.run(script, input=hook_json("main"), capture_output=True, text=True, check=False)
     assert (allowed.returncode, allowed.stdout) == (0, "")
+
+
+# --- a send to nn-leader, which runs on the Mac
+# Set mac_ssh_destination only here, where decide gets a fake run. The real program would open nn-leader on the user's Mac.
+
+OPEN_NN_LEADER = ["-m", "nn.identity_and_security.mac_requests.open_nn_leader_on_mac"]
+EXIT_CODES = {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}
+NOT_AGAIN = re.compile(r"(not|n't|never) (to )?(send|try)", re.IGNORECASE)
+
+
+class Mac:
+    """Stands in for run: answers for open_nn_leader_on_mac, and leaves the other commands to the temporary machine."""
+
+    def __init__(self, sender) -> None:
+        self.sender = sender
+        self.error: Exception | None = None
+        self.opened_with: list[dict] = []  # the keyword arguments of each run of the program
+        self.answers_with("opened", "session_01AbC")
+        sender.box.write_config(mac_ssh_destination="user@mac")
+
+    def answers_with(self, state, bridge_session_id="", *reasons) -> None:
+        self.prints(json.dumps({"output_state": state, "bridge_session_id": bridge_session_id, "reasons": list(reasons)}), EXIT_CODES[state])
+
+    def prints(self, stdout, exit_code=0) -> None:
+        self.stdout, self.exit_code = stdout, exit_code
+
+    def run(self, command, **options):
+        if list(command[1:]) != OPEN_NN_LEADER:
+            return self.sender.box.run(command, **options)
+        self.opened_with.append(options)
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(command, self.exit_code, self.stdout, "")
+
+    def decide(self, to="nn-leader", **options):
+        return self.sender.decide(to, run=self.run, **options)
+
+    def denial(self, **options) -> str:
+        """The reason for a denied send, after one run of the program."""
+        decision = self.decide(**options)
+        assert decision["permissionDecision"] == "deny" and "updatedInput" not in decision and len(self.opened_with) == 1
+        return decision["permissionDecisionReason"]
+
+
+@pytest.fixture
+def mac(sender):
+    return Mac(sender)
+
+
+@pytest.mark.parametrize("to", ["nn-leader", "nn-leader [3fa9c1]"])
+@pytest.mark.parametrize("state", ["opened", "already_open"])
+def test_with_bypass_permissions_a_message_to_nn_leader_goes_to_its_bridge(mac, to, state):
+    mac.answers_with(state, "session_01AbC")
+    assert mac.decide(to, mode="bypassPermissions") == {"updatedInput": {"to": "bridge:session_01AbC", "message": "hi", "summary": "s"}}
+    assert [options["timeout"] for options in mac.opened_with] == [150]
+
+
+@pytest.mark.parametrize("mode", ["default", "auto", None])
+@pytest.mark.parametrize("state", ["opened", "already_open"])
+def test_in_any_other_mode_the_sender_is_given_nn_leaders_address(mac, mode, state):
+    mac.answers_with(state, "session_01AbC")
+    assert "bridge:session_01AbC" in mac.denial(mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize("state", ["opened", "already_open"])
+def test_nn_leader_without_remote_control_is_for_coordination_manager(mac, mode, state):
+    mac.answers_with(state)
+    reason = mac.denial(mode=mode)
+    assert "Remote Control" in reason and "coordination_manager" in reason and NOT_AGAIN.search(reason)
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize(("state", "again"), [("not_opened", True), ("refused", False), ("error", False)])
+def test_when_nn_leader_was_not_opened_the_sender_is_told_why_and_whether_to_send_again(mac, mode, state, again):
+    mac.answers_with(state, "", "The Mac sleeps.", "It is late.")
+    reason = mac.denial(mode=mode)
+    assert "The Mac sleeps." in reason and "It is late." in reason and "coordination_manager" in reason
+    assert "again" in reason and bool(NOT_AGAIN.search(reason)) is not again
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize("error", [FileNotFoundError("python"), PermissionError("python"), subprocess.TimeoutExpired("python", 150)])
+def test_a_program_that_cannot_run_or_hangs_denies_the_send(mac, mode, error):
+    mac.error = error
+    assert "coordination_manager" in mac.denial(mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize("stdout", ["", "Traceback", "[]", "null", "{}", '{"output_state": "asleep", "bridge_session_id": "session_1", "reasons": []}'])
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_anything_but_the_agreed_json_denies_the_send(mac, mode, stdout, exit_code):
+    mac.prints(stdout, exit_code)
+    assert "coordination_manager" in mac.denial(mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize("bridge_session_id", ["session_", "session_a-b", "session_a b", "session_a\n", "bridge:session_a", "x_session_a", "a", 5, None])
+def test_an_id_of_another_form_denies_the_send_and_is_not_given_as_an_address(mac, mode, bridge_session_id):
+    mac.answers_with("opened", bridge_session_id)
+    reason = mac.denial(mode=mode)
+    assert "coordination_manager" in reason and f"bridge:{bridge_session_id}" not in reason
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+@pytest.mark.parametrize("destination", [None, ""])
+def test_without_a_mac_to_ask_a_message_to_nn_leader_goes_ahead_unchanged(mac, mode, destination):
+    mac.sender.box.write_config(mac_ssh_destination=destination)
+    assert mac.decide(mode=mode) is None and mac.opened_with == []
+
+
+@pytest.mark.parametrize(
+    ("to", "message"), [("nn-leader", ""), ("nn-leader", None), ("nn-leader [xyz]", "hi"), ("nn-leader2", "hi"), ("stranger", "hi"), ("main", "hi")]
+)
+def test_no_other_send_opens_nn_leader(mac, to, message):
+    assert mac.decide(to, message=message, mode="bypassPermissions") is None and mac.opened_with == []
+
+
+def test_nn_leader_in_agents_is_treated_like_any_other_agent(mac):
+    mac.sender.box.write_config(mac_ssh_destination="user@mac", agents={"nn-leader": {"github_account": "test-account"}})
+    assert_denied(mac.decide())  # it isn't running, and neither is the daemon
+    socket_path = mac.sender.box.start_session("nn-leader")
+    assert mac.decide(mode="bypassPermissions")["updatedInput"]["to"] == f"uds:{socket_path}"
+    assert mac.opened_with == []
+
+
+def test_waking_nn_leader_never_opens_it(mac):
+    box = mac.sender.box
+    result = wake_named_agent("nn-leader", "sender_b", mac.sender.paths, run=mac.run, clock=lambda: EPOCH + box.now, sleep=box.sleep)
+    assert result.refusal and mac.opened_with == []
 
 
 # --- on a Mac, where the hook asks ned-box over ssh
