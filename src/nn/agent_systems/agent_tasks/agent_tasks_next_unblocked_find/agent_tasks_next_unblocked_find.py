@@ -1,4 +1,4 @@
-"""Find the open, unblocked NN Agent Tasks, best benefit-to-cost ratio first (NN Agent Tasks__hld §2, §4).
+"""Find the open, unblocked NN Agent Tasks, best NN_savings-to-NN_cost ratio first (NN Agent Tasks__hld §2, §4).
 
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
@@ -7,7 +7,7 @@ ID user, meaning "waits on the user's answer", always blocks), optionally only t
 one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
-another owner's task stays blocked. Order: priced tasks by benefit/cost ratio descending, ties broken by
+another owner's task stays blocked. Order: priced tasks by NN_savings/NN_cost ratio descending, ties broken by
 how many open tasks each one blocks, then by ID; tasks with no price yet come last.
 
 The doc ID comes from ~/.config/nn-agents/nn-agents.json, key "agent_tasks_id" (Drive IDs stay out of
@@ -45,15 +45,16 @@ AGENT_TASK_STATES = (
     "agent_task_dropped",
 )
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
+AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", "agent_task_dropped")
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
 # Reserved #blocked_by ID for "waits on the user's answer" (NN Agent Tasks__hld §2): always blocks, never a task ID.
 AGENT_TASK_BLOCKER_USER = "user"
 # "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
-AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "benefit $/day", "cost $/day", "next step")
+AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "nn_savings", "nn_cost", "next step")
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_PRICE_RE = re.compile(r"^(?P<about>about\s+)?\$?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
+_PRICE_RE = re.compile(r"^(?P<about>about\s+)?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
 _NO_BLOCKERS = ("", "none", "-", "—")
 
@@ -73,16 +74,16 @@ class AgentTask:
     owner: str
     state: str  # without the $, e.g. "agent_task_priced"
     blocked_by: tuple[str, ...]
-    benefit_per_day: float | None
-    cost_per_day: float | None
+    nn_savings: float | None
+    nn_cost: float | None
     price_is_estimate: bool
     next_step: str
 
     @property
     def ratio(self) -> float | None:
-        if self.benefit_per_day is None or self.cost_per_day is None:
+        if self.nn_savings is None or self.nn_cost is None:
             return None
-        return self.benefit_per_day / self.cost_per_day
+        return self.nn_savings / self.nn_cost
 
 
 @dataclass
@@ -126,8 +127,8 @@ def _parse_price(cell: str, task_id: str, column: str) -> tuple[float, bool] | N
     match = _PRICE_RE.match(cell)
     if not match:
         raise AgentTasksError(
-            f'Task {task_id}: {column} "{cell}" is not a price. Write a number of dollars per day, '
-            'with "about" in front when it is an estimate (for example "about 3" or "0.5"), then run this tool again.'
+            f'Task {task_id}: {column} "{cell}" is not a price. Write a number of minutes over 1,000 days, as NN_glossary defines {column}, '
+            'with "about" in front when it is an estimate (for example "about 300" or "0.5"), then run this tool again.'
         )
     return float(match.group("amount")), bool(match.group("about"))
 
@@ -138,7 +139,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
             f"Line {line_number} of the NN Agent Tasks table has {len(cells)} cells, not {len(AGENT_TASKS_TABLE_HEADER)}. "
             "Fix that row in the doc (a stray | or a missing cell), then run this tool again."
         )
-    raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_benefit, raw_cost, next_step = cells
+    raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_savings, raw_cost, next_step = cells
     task_id = _unlink(raw_id)
     if not _TASK_ID_RE.match(task_id):
         raise AgentTasksError(
@@ -155,25 +156,25 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         blocked_by: tuple[str, ...] = ()
     else:
         blocked_by = tuple(part.strip().removeprefix("#") for part in blocked_by_cell.split(",") if part.strip())
-    benefit = _parse_price(_unlink(raw_benefit), task_id, "Benefit $/day")
-    cost = _parse_price(_unlink(raw_cost), task_id, "Cost $/day")
-    if (benefit is None) != (cost is None):
-        raise AgentTasksError(f"Task {task_id}: fill in both Benefit $/day and Cost $/day, or leave both blank. Fix it in the doc.")
-    if benefit is None and state != "agent_task_proposed":
+    savings = _parse_price(_unlink(raw_savings), task_id, "NN_savings")
+    cost = _parse_price(_unlink(raw_cost), task_id, "NN_cost")
+    if (savings is None) != (cost is None):
+        raise AgentTasksError(f"Task {task_id}: fill in both NN_savings and NN_cost, or leave both blank. Fix it in the doc.")
+    if savings is None and state not in AGENT_TASK_MAYBE_UNPRICED_STATES:
         raise AgentTasksError(
-            f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs Benefit $/day and Cost $/day. Fill them in."
+            f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs NN_savings and NN_cost, unless it was dropped. Fill them in."
         )
     if cost is not None and cost[0] <= 0:
-        raise AgentTasksError(f"Task {task_id}: Cost $/day is 0; every task costs something to maintain. Write a small positive cost (for example about 0.05).")
+        raise AgentTasksError(f"Task {task_id}: NN_cost is 0; every task costs something to maintain. Write a small positive cost (for example about 10).")
     return AgentTask(
         task_id=task_id,
         title=title,
         owner=owner,
         state=state,
         blocked_by=blocked_by,
-        benefit_per_day=benefit[0] if benefit else None,
-        cost_per_day=cost[0] if cost else None,
-        price_is_estimate=bool((benefit and benefit[1]) or (cost and cost[1])),
+        nn_savings=savings[0] if savings else None,
+        nn_cost=cost[0] if cost else None,
+        price_is_estimate=bool((savings and savings[1]) or (cost and cost[1])),
         next_step=next_step,
     )
 
@@ -258,8 +259,8 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
                 "state": task.state,
                 "blocked_by": list(task.blocked_by),
                 "blocking": blocking[task.task_id],
-                "benefit_per_day": task.benefit_per_day,
-                "cost_per_day": task.cost_per_day,
+                "nn_savings": task.nn_savings,
+                "nn_cost": task.nn_cost,
                 "price_is_estimate": task.price_is_estimate,
                 "ratio": round(task.ratio, 2) if task.ratio is not None else None,
                 "next_step": task.next_step,
@@ -327,7 +328,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find",
         description=(
-            "List the open, unblocked tasks in NN Agent Tasks, best benefit-to-cost ratio first. "
+            "List the open, unblocked tasks in NN Agent Tasks, best NN_savings-to-NN_cost ratio first. "
             "Exit 0 if at least one was found, 1 if none, 2 if it could not tell."
         ),
     )
