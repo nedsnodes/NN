@@ -1077,6 +1077,36 @@ def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program,
     assert len(calls()) == 1 and (tmp_path / "fake-claude" / "sleeping").exists()
 
 
+ANSWER_TIME_LIMIT = 2  # seconds: enough for a fake to start and print its answer before it hangs
+
+
+def test_claude_run_that_times_out_after_its_answer_keeps_its_cost_and_tokens(program, run_variant):
+    program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached, record.turns) == ("timed_out", 0.5, 100, 1)
+    assert record.error and record.quality.value is None
+
+
+def test_claude_fork_that_times_out_after_its_answer_keeps_only_its_own_cost_and_tokens(program, run_variant):
+    base = reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 9000)))
+    program("claude", [base, reply(claude_answer("fork", total_cost_usd=0.75), logs=claude_log("fork", ("BASE_TIME", 9000), ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("timed_out", 0.5, 100)
+
+
+def test_claude_fork_that_times_out_after_printing_its_bases_id_has_no_cost(program, run_variant):
+    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert record.status != "ok" and record.cost_usd is None
+
+
+def test_claude_base_session_that_times_out_after_its_answer_makes_the_run_an_error_with_only_its_cost(program, run_variant):
+    calls = program("claude", [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)), sleep=25)])
+    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
+    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
+    assert len(calls()) == 1
+
+
 def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(program, run_variant):
     program("claude", [reply(claude_answer("base", is_error=True, total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)))])
     (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
