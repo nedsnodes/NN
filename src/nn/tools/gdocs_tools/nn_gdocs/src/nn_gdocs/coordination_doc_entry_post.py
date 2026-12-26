@@ -140,7 +140,9 @@ def format_entry(
     clean_body = normalize_entry_body(body)
     timestamp = format_entry_timestamp(now)
     header = f"[{timestamp} — {clean_sender} → {', '.join(clean_recipients)}]"
-    entry_text = f"{header} {clean_body}"
+    # A code fence opens only at the start of a line; after the header, its closing line would open one for all later entries.
+    separator = "\n" if clean_body.startswith(("```", "~~~")) else " "
+    entry_text = f"{header}{separator}{clean_body}"
     return header, timestamp, clean_sender, clean_recipients, entry_text
 
 

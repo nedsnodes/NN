@@ -81,5 +81,8 @@ Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error.
 
 - For NN, run `git -C ~/NN pull --ff-only` on each machine that runs the code (the Mac and ned-box).
 - If the merged branch is checked out in your own named-agent worktree, run `git fetch origin && git switch --detach origin/main` there, or your next session starts on old code. If you made a separate worktree for this PR, remove it: `git -C ~/NN worktree remove PATH`. Leave every other worktree alone, above all another agent's.
+- Then delete the branches that this PR has finished with; the merge tool deletes only the PR's own branch on GitHub. Run `git fetch origin && git fetch origin refs/pull/NUMBER/head`, which makes FETCH_HEAD the PR's last commit. Delete a branch only if `git merge-base --is-ancestor BRANCH FETCH_HEAD` exits 0, which means that all its commits are in the PR. Leave any other branch to the agent it is named for: it may hold work that isn't on main.
+- If your own local branch for the PR passes that check, delete it: `git branch -D BRANCH`.
+- On GitHub, delete each tester's branch that was merged into the PR. Check it with the same command, as origin/BRANCH. If it passes, and `gh pr list --head BRANCH` and `gh pr list --base BRANCH` both list no open PR, run `git push origin --delete BRANCH`.
 
 Details: merge__HLD (src/nn/design_to_main/merge/docs/merge__HLD.md).

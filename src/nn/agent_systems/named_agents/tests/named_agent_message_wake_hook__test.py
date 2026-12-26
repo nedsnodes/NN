@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -122,8 +123,11 @@ def test_a_message_goes_through_while_the_agent_waits_to_park(sender):
 # --- it is denied at once
 
 
+@pytest.mark.parametrize("is_starting", [False, True])
 @pytest.mark.parametrize("pid", [None, "", "not a number", DEAD_PID])
-def test_without_a_running_daemon_the_send_is_denied(sender, pid):
+def test_without_a_running_daemon_the_send_is_denied(sender, pid, is_starting):
+    if is_starting:
+        sender.box.tmux.add(NAME)
     if pid is not None:
         sender.requests.mkdir()
         (sender.requests / "daemon.pid").write_text(pid)
@@ -317,6 +321,28 @@ def test_the_request_names_the_sender_given_or_the_last_folder_of_cwd(sender, op
 
     assert_denied(sender.decide(run=run, **options))
     assert set(names) == {name}
+
+
+@pytest.mark.parametrize(("options", "name"), [([], "unknown"), (["--sender", "a_timer"], "a_timer")])
+def test_the_request_of_wake_names_the_sender_given_or_unknown(sender, command, monkeypatch, options, name):
+    """The command has no fake for tmux, so a tmux on PATH plays the daemon: it keeps each request and refuses it."""
+    sender.run_daemon()
+    programs, seen = sender.box.folder / "programs", sender.box.folder / "seen.json"
+    programs.mkdir()
+    (programs / "tmux").write_text(
+        f"""#!/bin/sh
+for request in {shlex.quote(str(sender.requests))}/*.request.json; do
+    [ -e "$request" ] || continue
+    cp "$request" {shlex.quote(str(seen))}
+    echo '{{"reason": "no"}}' > "${{request%.request.json}}.reply.json"
+done
+exit 1
+"""
+    )
+    (programs / "tmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    code, out = command("--wake", NAME, *options)
+    assert (code, json.loads(out)["output_state"]) == (1, "refused") and json.loads(seen.read_text())["sender"] == name
 
 
 def test_wake_reports_an_unexpected_failure_as_an_error(command, monkeypatch):

@@ -28,7 +28,7 @@ WARNING_LEVELS = (80, 90)  # percent
 # systemd lets each user fill only 80% of a tmpfs /tmp, and statvfs doesn't show that limit. Nearly all of /tmp is one user's.
 TMP_SPACE_PER_USER_PERCENT = 80
 LARGEST_FOLDERS_LISTED = 8
-FOLDER_DEPTH = 4  # deep enough to name one session's folder, /tmp/claude-1000/s/ID, or /home/USER/.claude/projects
+FOLDER_DEPTH = 7  # deep enough to name one named agent's temporary folder, /home/USER/.local/state/nn-agents/claude_tmp/NAME
 LIST_FOLDERS_TIMEOUT_S = 600
 
 Runner = Callable[..., subprocess.CompletedProcess]
