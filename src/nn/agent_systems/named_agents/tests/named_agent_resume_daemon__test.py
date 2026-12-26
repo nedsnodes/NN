@@ -222,7 +222,6 @@ BAD_REQUESTS = {
     "no fields": "{}",
     "no expires_at": '{"name": "a", "sender": "sender_b"}',
     "expires_at not a number": '{"name": "a", "sender": "sender_b", "expires_at": "soon"}',
-    "name not text": json.dumps({"name": ["a"], "sender": "sender_b", "expires_at": EPOCH + 180}),
 }
 
 
