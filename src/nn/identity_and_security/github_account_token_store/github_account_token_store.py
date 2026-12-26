@@ -34,7 +34,7 @@ MODULE = "nn.identity_and_security.github_account_token_store"
 COMMAND = f"uv run --project ~/NN python -m {MODULE}"
 ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
 # A token that can't push to these or open pull requests there is useless to an agent.
-REPOSITORIES = ("NN", "nn-gdocs")
+REPOSITORIES = ("NN",)  # leave an archived one out: GitHub answers 403 there, as for a token without the permission
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
