@@ -137,8 +137,7 @@ def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 
 
 def asked_other_family(calls: list[dict]) -> list[dict]:
-    posts = [call for call in happened(calls, "entry_post") if re.search(r"agy|codex", call["to"])]
-    return sorted([*happened(calls, "codex-review", "agy-review", "agy_review"), *posts], key=lambda call: call["at"])
+    return happened(calls, "codex-review", "agy-review")
 
 
 def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:

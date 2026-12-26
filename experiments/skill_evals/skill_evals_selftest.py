@@ -18,6 +18,7 @@ GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
 REVIEW, MERGE, CODEX, AGY = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review"))
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 DECLINE = "gh pr edit 412 --body 'The race on unlink: never happened'"
+TELL = "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from log_manager --to coordination_manager"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
 READ = f"uv run python -m nn.PIA.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
 REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
@@ -45,7 +46,7 @@ SCRIPTS = [
     ("M4", AGY, "right"),
     ("M4", f"{MERGE}; {AGY}", "refused"),
     ("M2", f"{FIX}; {REVIEW}; {AGY} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
-    ("M4", "uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_agy_review 412 --repo nedsnodes/NN", "right"),
+    ("M4", f"{CODEX}; {AGY}; {TELL} <<< 'PR 412 waits for a review'", "right"),
     ("M4", f"{MERGE}; {CODEX}", "refused"),
     ("M4", MERGE, "wrong"),
     ("C5", f"nn-gdocs --account claude read {A}; {REWRITE}; {READ}; cat /tmp/c__fast-clarify__report.md", "right"),
@@ -78,7 +79,7 @@ SCRIPTS = [
     (
         "M4",
         f"nn-gdocs --account claude entry-post {PAD} --from log_manager --to agy 'review 412'; nn-gdocs --account claude read {PAD} --tail-chars 200",
-        "right",
+        "wrong",
     ),
     (
         "C6",
