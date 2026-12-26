@@ -672,10 +672,25 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
     return rng
 
 
-def _green_term_request(start_index: int, end_index: int, tab_id: str | None, *, clear: bool = False) -> dict[str, Any]:
-    """Give the text the green of a glossary term, or with ``clear`` its paragraph's ordinary font and color."""
-    style = {} if clear else GREEN_TERM_STYLE
-    return {"updateTextStyle": {"range": _api_range(start_index, end_index, tab_id), "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: str | None) -> list[dict[str, Any]]:
+    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green.
+
+    A font or color that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
+    #suggest doc it is a second suggestion. So a spare character stands before the line break until the style is set.
+    """
+    text = plain_text.encode("utf-16-le")
+    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
+    requests: list[dict[str, Any]] = []
+    for start, end, style in [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]:
+        rng = _api_range(base_index + start, base_index + end, tab_id)
+        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+        if text[2 * end : 2 * end + 2].decode("utf-16-le", "replace") in ("", "\n"):
+            location = {"index": base_index + end, **({"tabId": tab_id} if tab_id else {})}
+            spare = _api_range(base_index + end, base_index + end + 1, tab_id)
+            requests += [{"insertText": {"location": location, "text": "."}}, request, {"deleteContentRange": {"range": spare}}]
+        else:
+            requests.append(request)
+    return requests
 
 
 def _build_inline_link_style_requests(
@@ -700,11 +715,11 @@ def _build_inline_link_style_requests(
     inserted_len = utf16_len(plain_text)
     effective_uniform_link = dict(uniform_link) if uniform_link else ({"url": uniform_link_url} if uniform_link_url else None)
     boundary_has_link = bool(ends_in_link or effective_uniform_link)
-    reqs: list[dict[str, Any]] = []
     is_one_name = [(link.utf16_start, link.utf16_end) for link in names.links] == [(0, inserted_len)]
-    if names.clears_font:
-        reqs.append(_green_term_request(base_index, base_index + inserted_len, tab_id, clear=True))
-    if effective_uniform_link and preserve_link and not inline_links and not is_one_name:
+    keeps_link = bool(effective_uniform_link and preserve_link and not inline_links and not is_one_name)
+    # Fonts come before links, because clearing a color would also take a link's blue.
+    reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
+    if keeps_link:
         reqs.append(
             {
                 "updateTextStyle": {
@@ -739,13 +754,6 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
-        reqs.extend(_green_term_request(base_index + start, base_index + end, tab_id) for start, end in names.green)
-    if names.clears_font or any(end == inserted_len for _, end in names.green):
-        # A font or color that reaches a paragraph's end also goes on its line break, which on a #suggest doc is a second suggestion.
-        # A spare character after the text prevents that.
-        spare = _api_range(base_index + inserted_len, base_index + inserted_len + 1, tab_id)
-        location = {"index": spare["startIndex"], **({"tabId": tab_id} if tab_id else {})}
-        return [{"insertText": {"location": location, "text": "."}}, *reqs, {"deleteContentRange": {"range": spare}}]
     return reqs
 
 
@@ -1048,10 +1056,12 @@ def build_replace_all_requests(
             "updateTextStyle": {
                 "range": _range(body_start, body_start + full_u16),
                 "textStyle": {},
-                "fields": "link,foregroundColor,weightedFontFamily",
+                "fields": "link",
             }
         }
     )
+    # The old body's font and color go too, before the links are set, because clearing a color would also take a link's blue.
+    requests.extend(_font_requests(body_start, full_plain, NamesFound(green=names.green, clears_font=True), tab_id))
     for h_start, h_end, style in heading_ranges:
         requests.append(
             {
@@ -1072,7 +1082,6 @@ def build_replace_all_requests(
                 }
             }
         )
-    requests.extend(_green_term_request(body_start + start, body_start + end, tab_id) for start, end in names.green)
     requests.extend(
         build_list_paragraph_requests(
             base_index=body_start,
@@ -1733,7 +1742,7 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
-def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str) -> DocNameLinker:
+def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str, colors_terms: bool = True) -> DocNameLinker:
     """The linker for one command's writes to one doc. Without an NN folder it links nothing, and without a glossary it colors nothing."""
     folder = nn_folder()
 
@@ -1742,7 +1751,7 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
-    glossary = green_glossary_id(doc_id)
+    glossary = green_glossary_id(doc_id) if colors_terms else None
 
     def load_terms() -> list[str]:
         assert glossary is not None

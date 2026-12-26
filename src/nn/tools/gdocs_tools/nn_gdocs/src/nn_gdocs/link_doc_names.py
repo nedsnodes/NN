@@ -118,7 +118,7 @@ def link_doc_names(client: GoogleDocsClient, doc_id_or_url: str, *, tab_id: str 
         raise ValueError("No NN folder is set (NN_GDOCS_DEFAULT_FOLDER, or folder_id in ~/.config/nn-agents/nn-agents.json), so no names are known.")
     doc_tab, resolved_tab_id = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
-    names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+    names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""), colors_terms=False)
     links = _plan_links(body, names)
     if names.load_error:
         raise ValueError(f"No name was linked in {doc_id}, because {names.load_error}. Try again.")
