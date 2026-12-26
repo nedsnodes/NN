@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -756,18 +757,83 @@ def test_a_quote_with_quotation_marks_or_a_hyphen_first(
         assert (exit_code, output["quote"].strip(), output["spots"][0]["line"]) == (0, quote, 2)
 
 
-def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.CaptureFixture[str]) -> None:
+def help_part_on_the_user(capsys: pytest.CaptureFixture[str]) -> str:
     with pytest.raises(SystemExit) as stop:
         run_citation_check_cli(["--help"])
     assert stop.value.code == 0
-    _, start, part = " ".join(capsys.readouterr().out.split()).partition("to check that the user said something")
+    _, start, part = capsys.readouterr().out.partition("to check that the user said something")
     assert start
-    in_a_chat = ["--only_user", "pasted", "up to 5 minutes"]
-    in_a_comment = ["comment_id", "the user's own account"]
-    in_a_docs_text = ["grep ", "~/.local/state/nn-agents/mac-transcripts/", "coalesced_with_agent_edit"]
-    places, end, _ = part.rpartition("you have no approval")
-    assert end
-    assert [words for words in in_a_chat + in_a_comment + in_a_docs_text if words not in places] == []
+    return part
+
+
+def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.CaptureFixture[str]) -> None:
+    text = " ".join(help_part_on_the_user(capsys).split())
+    parts = [  # how each part begins, and what it must name
+        ("In a chat", ["--only_user", "--since DATE", "pasted"]),
+        ("In a comment on a Google Doc", ["comment_id", "the user's own account"]),
+        ("In a Google Doc's text", ["DOC_ID", "coalesced_with_agent_edit", "only the newest report counts", "more than one question"]),
+        ("look again for up to 5 minutes", ["must clearly cover what you are about to do"]),
+        ("you have no approval", ["ask nn-leader"]),
+    ]
+    starts = [text.find(begin) for begin, _ in parts]
+    assert -1 not in starts
+    assert starts == sorted(starts)
+    missing = [words for (_, named), start, end in zip(parts, starts, [*starts[1:], len(text)], strict=True) for words in named if words not in text[start:end]]
+    assert missing == []
+
+
+def answer_report(answer: str, document_id: str = DOC_ID, **more: object) -> dict[str, object]:
+    time = "2026-12-26T23:00:00Z"
+    return {"kind": "answer", "document_id": document_id, "item_title": "Q1", "answer": answer, "timestamp_utc": time} | more
+
+
+def user_record(content: object) -> str:
+    return json.dumps({"type": "user", "message": {"content": content}})
+
+
+def tool_result(content: object) -> str:
+    return user_record([{"type": "tool_result", "content": content}])
+
+
+def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    part = help_part_on_the_user(capsys)
+    start = part.rindex("\n", 0, part.index("~/.local/state/nn-agents/mac-transcripts/"))
+    last_line = part.index("DOC_ID", start)
+    shell_command = part[start : part.index("\n", last_line)].replace("DOC_ID", DOC_ID)
+
+    in_a_result = answer_report("yes")
+    after_other_output = answer_report('use {a} and "b" }, then {', item_title=None, coalesced_with_agent_edit=True)
+    in_a_text_block = answer_report("caf\u00e9\nand a second line")
+    in_a_notification = answer_report("no } yet")
+    in_another_session = answer_report("later")
+    shown = [in_a_result, after_other_output, in_a_text_block, in_a_notification, in_another_session]
+    quoted = json.dumps(answer_report("only quoted"))
+
+    records = tmp_path / ".local/state/nn-agents/mac-transcripts"
+    session, other_session = records / "-Users-x-nn-leader/one.jsonl", records / "-Users-x-NN-worktrees-nn-leader-2/two.jsonl"
+    lines = {
+        session: [
+            tool_result(json.dumps(in_a_result)),
+            tool_result(f"Watching.\n{json.dumps(after_other_output)}\nDone."),
+            tool_result([{"type": "text", "text": "Watching."}, {"type": "text", "text": json.dumps(in_a_text_block)}]),
+            user_record(f"<task-notification>\n<event>{json.dumps(in_a_notification)}</event>\n</task-notification>"),
+            user_record(f"<cross-session-message>\n{quoted}\n</cross-session-message>"),
+            json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": quoted}]}}),
+            tool_result(json.dumps(answer_report("another doc", "1AnotherDoc"))),
+        ],
+        other_session: [tool_result(json.dumps(in_another_session))],
+        session.parent / "one/subagents/agent-1.jsonl": [tool_result(quoted)],
+        records / "-Users-x-prose-info/three.jsonl": [tool_result(quoted)],
+    }
+    for path, texts in lines.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{line}\n" for line in texts))
+
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
+    done = subprocess.run(["bash", "-c", shell_command], check=False, env=env, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (0, "")
+    printed = [json.loads(line) for line in done.stdout.splitlines()]
+    assert sorted(printed, key=str) == sorted(shown, key=str)
 
 
 def test_the_command_searches_a_file_at_a_commit(capsys: pytest.CaptureFixture[str], repo: tuple[Path, str]) -> None:
