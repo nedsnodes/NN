@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -39,8 +40,9 @@ def page(
 
 def real_links(markdown: str) -> list[tuple[str, str]]:
     """Each link's label and address, without what only looks like a link: escaped text, and links inside code."""
-    without_code = re.sub(r"```.*?```|`[^`\n]*\]\([^`\n]*`", "", markdown, flags=re.DOTALL)
-    return re.findall(r"(?<!\\)\[([^\]]*)\]\((http[^)]*)\)", without_code)
+    escaped, code, link = r"\\.", r"(?P<marks>`+)(?!`).*?(?<!`)(?P=marks)(?!`)", r"\[(?P<label>(?:\\.|[^\]\\])*)\]\((?P<url>http[^)]*)\)"
+    found = re.finditer(f"{escaped}|{code}|{link}", markdown, flags=re.DOTALL)
+    return [(match["label"], match["url"]) for match in found if match["url"]]
 
 
 class Drive:
@@ -56,7 +58,7 @@ class Drive:
         self.dry_run_answers: dict[str, dict[str, Any]] = {}  # replaces fields of what a dry run prints
         self.write_moves_the_time = True  # False: Drive's list still shows the time from before the write
         self.write_lands_but_fails = False
-        self.skipped_tabs: dict[str, list[str]] = {}
+        self.other_tabs: dict[str, dict[str, str]] = {}  # the text of each tab after the first, by doc and tab ID
         self.when_called: Callable[[], None] = lambda: None
         self.calls: list[tuple[str, str]] = []
         self.add("NN__AA", page("nn-leader", parent="NN__AA"), "")
@@ -90,8 +92,14 @@ class Drive:
             pending = self.with_suggestions.get(title, self.texts[title])
             assert arguments[0] == "export" or "--link_addresses" in arguments, "without it, a read shows links to NN docs without their addresses"
             if arguments[0] == "export":
-                markdown = pending if arguments[-1] == "apply" else self.texts[title]
-                return {"export_mode": "x", "markdown": markdown, "applied_suggestion_ids": [], "skipped_tabs": self.skipped_tabs.get(title, [])}
+                other_tabs = self.other_tabs.get(title, {})
+                if "--tab" in arguments:
+                    tab = arguments[arguments.index("--tab") + 1]
+                    self._fail_if_told("tab", tab)
+                    return {"export_mode": "x", "markdown": other_tabs[tab], "applied_suggestion_ids": [], "skipped_tabs": []}
+                skipped = [{"tab_id": tab, "title": f"Title of {tab}"} for tab in other_tabs]
+                markdown = pending if "apply" in arguments else self.texts[title]
+                return {"export_mode": "x", "markdown": markdown, "applied_suggestion_ids": [], "skipped_tabs": skipped}
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
             header, line, _ = text.partition("\n---\n")
             links = [{"text": name, "url": url} for name, url in real_links(text)]
@@ -1181,6 +1189,13 @@ def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
         (f"See {link_to('b__HLD')}.", True),
         (f"| Page |\n| --- |\n| {link_to('b__HLD', 'the design', '/edit?tab=t.0#heading=h.1')} |", True),
         (f"See {link_to('b__HLD', '`b__HLD`')}.", True),
+        (f"See [b](https://www.google.com/url?q={ADDRESS}&sa=D&source=editors).", True),
+        (f"See [b](https://www.google.com/url?q={quote(ADDRESS, safe='')}&sa=D).", True),
+        (f"See \\`{link_to('b__HLD')}\\`.", True),
+        (f"See \\\\{link_to('b__HLD')}.", True),
+        (f"See ``{link_to('b__HLD')}``.", False),
+        (f"See ``a ` {link_to('b__HLD')} ` b``.", False),
+        (f"````\n```\n{link_to('b__HLD')}\n```\n````", False),
         ("See b__HLD.", False),
         (f"See {ADDRESS}.", False),
         (f"See `{ADDRESS}`.", False),
@@ -1215,12 +1230,26 @@ def test_a_parent_whose_label_is_code_is_a_link(sweep: Sweep) -> None:
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-def test_a_missing_link_is_not_reported_if_the_export_leaves_out_tabs_of_the_parent_page(sweep: Sweep) -> None:
-    new_docs(sweep, {"b__HLD": page(), "none__HLD": no_parent()})
+@pytest.mark.parametrize("linked", [True, False])
+def test_every_tab_of_the_parent_page_is_searched(sweep: Sweep, linked: bool) -> None:
+    new_docs(sweep, {"b__HLD": page()})
     sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
-    sweep.drive.skipped_tabs["tools__AA"] = ["Tab 2"]
-    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == ["none__HLD"]
-    assert "[b__HLD]" not in sweep.messages[0]
+    sweep.drive.other_tabs["tools__AA"] = {"t.two": "Nothing here.", "t.three": link_to("b__HLD") if linked else "See b__HLD."}
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (0, 1, [] if linked else ["b__HLD"])
+
+
+def test_a_new_doc_is_checked_by_the_next_run_if_a_tab_of_its_parent_page_cannot_be_read(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": page()})
+    sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
+    sweep.drive.other_tabs["tools__AA"] = {"t.two": link_to("b__HLD")}
+    sweep.drive.failures["tab", "t.two"] = ["no access"] * 9
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"], sweep.messages) == (2, {"checked": 0, "waiting": 0, "problems": []}, [])
+    reason_with(output, "Not checked: b__HLD")
+    sweep.drive.failures.clear()
+    code, output = check(sweep)
+    assert (code, output["new_docs"]) == (0, {"checked": 1, "waiting": 0, "problems": []})
 
 
 @pytest.mark.parametrize("slow_run, wait, counts", [("first", SETTLED, (1, 0)), ("second", SETTLED - timedelta(seconds=1), (0, 1))])
@@ -1343,19 +1372,31 @@ def test_only_runs_with_the_option_list_new_docs(sweep: Sweep) -> None:
     assert check(sweep, after=SETTLED)[1]["new_docs"]["waiting"] == 1
 
 
-@pytest.mark.parametrize("count", [20, 21])
-def test_more_than_20_new_docs_at_once_are_all_recorded_as_old(sweep: Sweep, count: int) -> None:
-    check(sweep)
-    for number in range(count):
-        sweep.drive.add(f"doc_{number}__HLD", no_parent())
-    code, output = check(sweep)
-    if count > 20:
-        assert (code, output["new_docs"]["waiting"]) == (2, 0)
-        reason = reason_with(output, str(count))
-        assert all(re.search(rf"(?<!id-)doc_{number}__HLD", reason) and f"id-doc_{number}__HLD" in reason for number in range(count))
+def test_every_new_doc_is_checked_however_many_there_are(sweep: Sweep) -> None:
+    docs = {f"doc_{number}__HLD": no_parent() for number in range(45)}
+    new_docs(sweep, docs)
     code, output = check(sweep, after=SETTLED)
-    found = 0 if count > 20 else count
-    assert (code, output["new_docs"]["checked"], len(output["new_docs"]["problems"]), len(sweep.messages)) == (0, found, found, min(found, 1))
+    assert (code, output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (0, 45, sorted(docs))
+    (message,) = sweep.messages
+    assert all(f"[{title}]" in message for title in docs) and len(alerts(sweep)) == 45
+
+
+@pytest.mark.parametrize("problem", [True, False])
+@pytest.mark.parametrize("dry_run", [(), ("--dry_run",)])
+def test_a_message_makes_changed_true_though_no_header_is_written(sweep: Sweep, problem: bool, dry_run: tuple[str, ...]) -> None:
+    new_docs(sweep, {"b__HLD": page() if problem else page(parent="a__HLD"), "b__prompt": page()})
+    sweep.drive.edit("a__HLD", page(text=link_to("b__HLD")))
+    output = check(sweep, *dry_run, after=SETTLED)[1]
+    assert (output["written"], output["changed"]) == ([], problem)
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_after_a_failed_message_changed_is_true_only_if_a_header_was_written(sweep: Sweep, written: bool) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    sweep.drive.edit("a__HLD", page("tools-manager" if written else "tools_manager"))
+    sweep.message_exit = 1
+    output = check(sweep, after=SETTLED)[1]
+    assert (titles(output["written"]), output["changed"]) == (["a__HLD"] if written else [], written)
 
 
 def test_after_a_failed_message_the_docs_are_checked_and_sent_again(sweep: Sweep) -> None:
