@@ -524,7 +524,8 @@ def test_the_command_runs_as_a_module():
 
 
 def assert_names_the_missing_second_approval(reasons):
-    assert any(all(name in reason for name in ("nn-agy", "nn-codex", HEAD[:7])) for reason in reasons), reasons
+    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate needed-reviews 7")  # the last is the command that gets the review
+    assert any(all(name in reason for name in names) for reason in reasons), reasons
 
 
 @pytest.mark.parametrize(
