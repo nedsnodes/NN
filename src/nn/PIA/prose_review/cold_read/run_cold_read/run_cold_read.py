@@ -1,15 +1,15 @@
-"""Cold-read one doc with reader mini-agents and write their findings as a change list of comments.
+"""Cold-read one doc with reader mini-agents and write their findings as a doc_change_list of comments.
 
 Usage:
-    uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write (--doc DOC | --file PATH) --change-list-file OUT
+    uv run python -m nn.PIA.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
         [--reader fast-clarify] [--reader defect-hunt] [--title TITLE] [--zero-context] [--account claude] [--model MODEL] [--dry-run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text: inline links keep only their
-text and heading marks are dropped, because the change-list applier matches anchors against visible text. --file
+text and heading marks are dropped, because the doc_change_list applier matches anchors against visible text. --file
 reviews a local text file as it stands. Each --reader (default: fast-clarify) is one mini-agent cold read with the
 cold-read setup (src/nn/PIA/prose_review/cold_read/), run in parallel. Their findings become
 {"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, in document order, for nn-gdocs
-change-list-apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
+doc_change_list_apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
 from the text or occurs more than once are listed under unplaced instead.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
@@ -21,7 +21,7 @@ By default each reader gets the Minimal-Context pack (the setup's files: AGENTS.
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as the pack's own docs.
 
-Each reader's whole report is also written next to the change list, as OUT-STEM__READER__report.md, after the doc's
+Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
 text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
 sentence, so the author can check what the reader understood, even when the doc read clean.
 
@@ -40,8 +40,8 @@ On such a machine each report, of a --file too, is also saved in the log of all 
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
 docs that aren't public, so never put them in Git.
 
-The change list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
-Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
+The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
+Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
 including a reader that failed (a lost answer is never a clean read).
 """
 
@@ -76,8 +76,8 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.prompt_file__common import read_prompt_file
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
-COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
-COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
+RUN_COLD_READ_TOOL_NAME = "run_cold_read"
+RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
 REPO_ROOT = Path(__file__).resolve().parents[6]
 COLD_READ_DIR = Path(__file__).resolve().parents[1]
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
@@ -92,7 +92,7 @@ COLD_READ_ZERO_CONTEXT_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__zero_context__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
 }
-COLD_READ_ZERO_CONTEXT_PACK_FILE = COLD_READ_DIR / "cold_read__zero_context_pack__prompt.md"
+COLD_READ_ZERO_CONTEXT_READER_FILE = COLD_READ_DIR / "cold_read_zero_context_reader__prompt.md"
 COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 GLOSSARY_FILE = REPO_ROOT / "src/nn/PIA/glossaries/docs/NN_glossary.md"
@@ -116,7 +116,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
 
 
-class ColdReadChangeListWriteError(ValueError):
+class RunColdReadError(ValueError):
     """An input (doc, file, reader, setup) is unusable; the message says which and what to do."""
 
 
@@ -150,7 +150,7 @@ def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str
     }
 
 
-def accepted_visible_text(text: str) -> str:
+def visible_text_without_suggestions(text: str) -> str:
     """The visible text as it stands until its pending suggestions are accepted."""
     return visible_text_from_gdocs_read(remove_suggestion_markers(text))
 
@@ -181,7 +181,7 @@ def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) 
     # Titles join a kind to a name with __, so try the last part only: cold_read__fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
     raw = target.text if target.gdocs_text is None else target.gdocs_text
-    header = find_header(accepted_visible_text(raw), None if target.before_rule is None else accepted_visible_text(target.before_rule))
+    header = find_header(visible_text_without_suggestions(raw), None if target.before_rule is None else visible_text_without_suggestions(target.before_rule))
     tags = list(dict.fromkeys(TAG.findall(LINK_TARGET.sub("]", header or ""))))
     return ColdReadAbout(
         title=target.title,
@@ -243,7 +243,7 @@ def read_reader_prompt(path: Path) -> str:
 
 
 def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
-    text = read_prompt_file(COLD_READ_ZERO_CONTEXT_PACK_FILE) + "\n"
+    text = read_prompt_file(COLD_READ_ZERO_CONTEXT_READER_FILE) + "\n"
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
@@ -260,7 +260,7 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
     try:
         proc = runner([str(nn_gdocs_bin), "--account", args.account, *command], capture_output=True, text=True, timeout=120, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ColdReadChangeListWriteError(f"{shown} failed to run: {exc}; check {nn_gdocs_bin} and try once more") from exc
+        raise RunColdReadError(f"{shown} failed to run: {exc}; check {nn_gdocs_bin} and try once more") from exc
     try:
         data = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -268,9 +268,7 @@ def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, r
     if not isinstance(data, dict) or not isinstance(data.get(needs), str):
         # check_cold_read exits 1 or 2 when a doc is due or has no snapshot yet, so only the output tells whether it worked.
         tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
-        raise ColdReadChangeListWriteError(
-            f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok"
-        )
+        raise RunColdReadError(f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok")
     return data
 
 
@@ -281,7 +279,7 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
     if data["output_state"] == "exempt":
         return None
     if not all(isinstance(data.get(key), str) for key in ("doc_id", "text")):
-        raise ColdReadChangeListWriteError(
+        raise RunColdReadError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
     return {"doc_id": data["doc_id"], "title": target.title, "read_at": read_at, "revision_id": target.revision_id, "text": data["text"]}
@@ -304,15 +302,15 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
     )
 
 
-def cold_read_report_file(change_list_file: Path, reader: str) -> Path:
-    """Where a reader's report goes: next to the change list, named after it."""
-    resolved = change_list_file.resolve()
+def cold_read_report_file(doc_change_list_file: Path, reader: str) -> Path:
+    """Where a reader's report goes: next to the doc_change_list, named after it."""
+    resolved = doc_change_list_file.resolve()
     return resolved.with_name(f"{resolved.stem}__{reader}__report.md")
 
 
-def cold_read_brief_file(change_list_file: Path, reader: str) -> Path:
-    """Where a reader's context pack and brief go: next to the change list, so another company's model can be given both."""
-    resolved = change_list_file.resolve()
+def cold_read_brief_file(doc_change_list_file: Path, reader: str) -> Path:
+    """Where a reader's context pack and brief go: next to the doc_change_list, so another company's model can be given both."""
+    resolved = doc_change_list_file.resolve()
     return resolved.with_name(f"{resolved.stem}__{reader}__brief.md")
 
 
@@ -328,7 +326,7 @@ def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> s
     return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
 
 
-def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
+def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
     """Comment changes in document order (overlapping spans merged) and the findings that could not be placed."""
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
@@ -358,19 +356,19 @@ def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdRea
     return changes, unplaced
 
 
-def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
+def build_run_cold_read_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write",
+        prog="uv run python -m nn.PIA.prose_review.cold_read.run_cold_read",
         description=(
-            "Cold-read one doc with reader mini-agents and write their findings as a change list of comments. "
-            "Exit 0 if the doc read clean, 1 if findings were written to the change list, 2 on any error."
+            "Cold-read one doc with reader mini-agents and write their findings as a doc_change_list of comments. "
+            "Exit 0 if the doc read clean, 1 if findings were written to the doc_change_list, 2 on any error."
         ),
     )
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--doc", help="Google Doc ID or URL to cold-read (read through nn-gdocs as --account)")
     src.add_argument("--file", type=Path, help="local text or Markdown file to cold-read instead of a Google Doc")
     p.add_argument("--title", help="the doc's title, for a --file whose name isn't its title (default: the Google Doc's title, or the file name without .md)")
-    p.add_argument("--change-list-file", type=Path, required=True, help="where to write the change list (a JSON list)")
+    p.add_argument("--doc_change_list_file", type=Path, required=True, help="where to write the doc_change_list (a JSON list)")
     p.add_argument("--reader", action="append", choices=sorted(COLD_READ_READERS), help="reader prompt; repeat for several (default: fast-clarify)")
     p.add_argument(
         "--zero-context",
@@ -410,9 +408,9 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if cold_read_text_snapshot else None
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
-        planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.change_list_file, r)}" for r in readers]
-        planned += [f"write the {r} reader's report to {cold_read_report_file(args.change_list_file, r)}" for r in readers]
-        planned.append(f"write the change list to {args.change_list_file}")
+        planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
+        planned += [f"write the {r} reader's report to {cold_read_report_file(args.doc_change_list_file, r)}" for r in readers]
+        planned.append(f"write the doc_change_list to {args.doc_change_list_file}")
         if snapshots_dir.is_dir():
             planned.append(f"save a copy of each report in {snapshots_dir.with_name('cold_read_reports')}")
         if snapshot_file:
@@ -436,12 +434,12 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "findings": None if findings is None else len(findings),
             "cost_usd": record.get("cost_usd"),
             "wall_s": record.get("wall_s"),
-            "brief_file": str(cold_read_brief_file(args.change_list_file, reader)),
+            "brief_file": str(cold_read_brief_file(args.doc_change_list_file, reader)),
         }
-        _write_mini_agent_file_atomically(cold_read_brief_file(args.change_list_file, reader), f"{pack.text.rstrip()}\n\n{briefs[reader]}")
+        _write_mini_agent_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{pack.text.rstrip()}\n\n{briefs[reader]}")
         reply = record.get("result")
         if isinstance(reply, str) and reply.strip():
-            report_file, report = cold_read_report_file(args.change_list_file, reader), build_cold_read_report(reader, target, reply)
+            report_file, report = cold_read_report_file(args.doc_change_list_file, reader), build_cold_read_report(reader, target, reply)
             _write_mini_agent_file_atomically(report_file, report)
             if snapshots_dir.is_dir():
                 _write_mini_agent_file_atomically(cold_read_log_file(snapshots_dir, read_at, target.title, reader), report)
@@ -450,19 +448,19 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         if findings is None:
             why = "; ".join(record.get("reasons") or []) or "it gave no answer"
             reasons.append(
-                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --change-list-file, "
+                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --doc_change_list_file, "
                 "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_system_manager."
             )
         else:
             findings_by_reader[reader] = findings
-    changes, unplaced = build_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
-    _write_mini_agent_file_atomically(args.change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
+    changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
+    _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
     result = {
         **base,
         "readers": reader_rows,
         "changes": len(changes),
         "unplaced": unplaced,
-        "change_list_file": str(args.change_list_file.resolve()),
+        "doc_change_list_file": str(args.doc_change_list_file.resolve()),
     }
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
         saved = {
@@ -483,20 +481,20 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": check}
     if target.doc:
-        apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} change-list-apply {target.doc} --changes {args.change_list_file}`."
+        apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} doc_change_list_apply {target.doc} --changes {args.doc_change_list_file}`."
     else:
         apply = (
             f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
             "If the file is exported from a Google Doc, change that doc instead."
         )
     result["next"] = (
-        f"{check} Then triage the change list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"{check} Then triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
         f"ones, and turn clear fixes into replace changes. {apply}"
     )
     return {**result, "output_state": "findings_listed"}
 
 
-def run_cold_read_change_list_write_cli(
+def run_cold_read_cli(
     argv: Sequence[str] | None = None,
     *,
     runner: Runner = subprocess.run,
@@ -505,7 +503,7 @@ def run_cold_read_change_list_write_cli(
     pack_dir: Path = MINI_AGENT_PACK_DIR,
     snapshots_dir: Path = COLD_READ_SNAPSHOTS_DIR,
 ) -> int:
-    parser = build_cold_read_change_list_write_parser()
+    parser = build_run_cold_read_parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.title and args.doc:
         parser.error("--title is for --file; a Google Doc's own title is used")
@@ -513,16 +511,16 @@ def run_cold_read_change_list_write_cli(
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     try:
         result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir)
-    except (ColdReadChangeListWriteError, MiniAgentStartError) as exc:
+    except (RunColdReadError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
     if result["output_state"] == "error":
-        print(f"{COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME}: error: {result['reasons'][0]}", file=sys.stderr)
+        print(f"{RUN_COLD_READ_TOOL_NAME}: error: {result['reasons'][0]}", file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False))
-    return COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES[result["output_state"]]
+    return RUN_COLD_READ_EXIT_CODES[result["output_state"]]
 
 
 if __name__ == "__main__":
-    print("run this tool as: uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write", file=sys.stderr)
+    print("run this tool as: uv run python -m nn.PIA.prose_review.cold_read.run_cold_read", file=sys.stderr)
     sys.exit(2)

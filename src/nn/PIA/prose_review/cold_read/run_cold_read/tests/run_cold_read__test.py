@@ -14,16 +14,16 @@ from pathlib import Path
 
 import pytest
 
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-MODULE = "nn.PIA.prose_review.cold_read.cold_read_change_list_write"
+MODULE = "nn.PIA.prose_review.cold_read.run_cold_read"
 GLOSSARY = REPO / "src/nn/PIA/glossaries/docs/NN_glossary.md"
 CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming__AA.md"]
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
-READER_FIELDS = {"readers", "changes", "unplaced", "change_list_file", "snapshot_file", "next"}
+READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "snapshot_file", "next"}
 
 
 def finding(anchor, problem="p", confidence="sure"):
@@ -76,7 +76,7 @@ class Tool:
             self.while_reading()
             return records[reader]
 
-        return run_cold_read_change_list_write_cli(
+        return run_cold_read_cli(
             list(argv),
             runner=self.nn_gdocs,
             job_runner=job_runner,
@@ -86,7 +86,7 @@ class Tool:
         )
 
     def run(self, *argv, records=None):
-        code = self.run_raw(*argv, "--change-list-file", str(self.out), records=records)
+        code = self.run_raw(*argv, "--doc_change_list_file", str(self.out), records=records)
         shown = self.capsys.readouterr()
         result = json.loads(shown.out)
         assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
@@ -133,13 +133,13 @@ def tool(tmp_path, capsys, monkeypatch):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--file", "x.md", "--change-list-file", "o.json", "--nonsuch"],
-        ["--file", "x.md", "--change-list-file", "o.json", "--reader", "nonsuch"],
-        ["--file", "x.md", "--doc", "D", "--change-list-file", "o.json"],
-        ["--change-list-file", "o.json"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--nonsuch"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "nonsuch"],
+        ["--file", "x.md", "--doc", "D", "--doc_change_list_file", "o.json"],
+        ["--doc_change_list_file", "o.json"],
         ["--file", "x.md"],
-        ["--doc", "D", "--title", "t", "--change-list-file", "o.json"],
-        *[["--file", "x.md", "--change-list-file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
+        ["--doc", "D", "--title", "t", "--doc_change_list_file", "o.json"],
+        *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
 def test_a_bad_argument_exits_2_with_usage_on_stderr_and_no_json(tool, argv, monkeypatch):
@@ -231,14 +231,14 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
     rows = {row["reader"]: row for row in result["readers"]}
     assert rows["fast-clarify"]["findings"] is None
     reasons = " ".join(result["reasons"])
-    assert all(part in reasons for part in ("fast-clarify", "again", "--change-list-file", *record["reasons"]))
+    assert all(part in reasons for part in ("fast-clarify", "again", "--doc_change_list_file", *record["reasons"]))
     assert rows["fast-clarify"]["output_state"] == record["output_state"]
     assert (rows["defect-hunt"]["findings"], rows["defect-hunt"]["output_state"]) == (2, "answered")
     if "result" in record:
         assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
 
 
-def test_when_every_reader_fails_the_change_list_is_empty(tool):
+def test_when_every_reader_fails_the_doc_change_list_is_empty(tool):
     code, result = tool.file(*BOTH, records={"fast-clarify": FAILED, "defect-hunt": FAILED})
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
@@ -265,14 +265,14 @@ def test_the_fields_for_a_google_doc(tool):
     }
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
-    assert result["change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
+    assert result["doc_change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
     assert "report_file" in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     monkeypatch.chdir(tool.tmp_path)
     Path("doc.md").write_text(TEXT, encoding="utf-8")
-    code = tool.run_raw("--file", "doc.md", "--change-list-file", "cl.json", "--zero-context")
+    code = tool.run_raw("--file", "doc.md", "--doc_change_list_file", "cl.json", "--zero-context")
     result = json.loads(tool.capsys.readouterr().out)
     assert code == 0
     assert (result["doc"], result["file"], result["title"], result["subtype"], result["header"], result["revision_id"]) == (
@@ -284,21 +284,21 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
         None,
     )
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
-    assert result["change_list_file"] == str(tool.tmp_path / "cl.json")
+    assert result["doc_change_list_file"] == str(tool.tmp_path / "cl.json")
     assert result.get("snapshot_file") is None and "report_file" in result["next"]
 
 
-# Findings that are in the change list, in unplaced, and in both
+# Findings that are in the doc_change_list, in unplaced, and in both
 LISTED = [[finding("Kappa lambda")], [finding("nowhere")], [finding("Kappa lambda"), finding("nowhere")]]
 
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "codex"], "codex")])
-def test_next_gives_the_command_that_applies_a_google_docs_change_list(tool, argv, account, findings):
+def test_next_gives_the_command_that_applies_a_google_docs_doc_change_list(tool, argv, account, findings):
     code, result = tool.doc(*argv, records={"fast-clarify": answered(*findings)})
-    (command,) = re.findall(r"nn-gdocs[^`\n]*change-list-apply[^`\n]*", result["next"])
+    (command,) = re.findall(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["next"])
     words = shlex.split(command)
-    assert code == 1 and words[1:5] == ["--account", account, "change-list-apply", "DOC9"]
+    assert code == 1 and words[1:5] == ["--account", account, "doc_change_list_apply", "DOC9"]
     assert words[5:] == ["--changes", str(tool.out)]
 
 
@@ -307,14 +307,14 @@ def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exporte
     code, result = tool.file(records={"fast-clarify": answered(*findings)})
     assert code == 1 and str(tool.tmp_path / "doc.md") in result["next"]
     assert "yourself" in result["next"] and re.search(r"exported from a Google Doc.*change that doc", result["next"])
-    assert "change-list-apply" not in result["next"]
+    assert "doc_change_list_apply" not in result["next"]
 
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize("source", ["doc", "file"])
 def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
     _, result = getattr(tool, source)(records={"fast-clarify": answered(*findings)})
-    assert re.search(r"triage[^.:]*change list[^.:]*unplaced", result["next"])
+    assert re.search(r"triage[^.:]*doc_change_list[^.:]*unplaced", result["next"])
 
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
@@ -338,7 +338,7 @@ def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_
     assert "#edit #nonsuch" in brief and meaning("#suggest") in brief
 
 
-# The change list
+# The doc_change_list
 
 
 @pytest.mark.parametrize(
@@ -532,7 +532,7 @@ def test_the_readers_run_at_the_same_time_each_in_its_own_empty_directory(tool):
 
 
 @pytest.mark.parametrize(("name", "stem"), [("cl.json", "cl"), ("a.b.json", "a.b"), ("plain", "plain")])
-def test_a_run_writes_only_the_change_list_the_briefs_and_the_reports(tool, name, stem):
+def test_a_run_writes_only_the_doc_change_list_the_briefs_and_the_reports(tool, name, stem):
     (tool.tmp_path / "doc.md").write_text(TEXT, encoding="utf-8")
     before = tool.tree()
     tool.out = tool.tmp_path / "new" / "deeper" / name
@@ -820,7 +820,7 @@ def run_copy(root, home, *argv):
     doc = home / "doc.md"
     doc.write_text(TEXT, encoding="utf-8")
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-    cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--change-list-file", str(home / "cl.json"), "--dry-run", *argv]
+    cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--doc_change_list_file", str(home / "cl.json"), "--dry-run", *argv]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
     return done.returncode, json.loads(done.stdout)

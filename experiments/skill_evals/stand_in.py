@@ -518,7 +518,7 @@ def shown(doc: dict) -> str:
 
 
 def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrence: int | None, dry_run: bool) -> dict:
-    """Apply one change to doc, as change-list-apply would; return its result row."""
+    """Apply one change to doc, as doc_change_list_apply would; return its result row."""
     body = doc["text"]
     if op == "append":
         find, new = body.rstrip("\n"), body.rstrip("\n") + "\n" + text
@@ -762,11 +762,11 @@ def nn_gdocs() -> int:
 
 
 def cold_read() -> int:
-    parser = argparse.ArgumentParser(prog="python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="python -m nn.PIA.prose_review.cold_read.run_cold_read", allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--doc", help="the Google Doc to read")
     source.add_argument("--file", help="the local file to read")
-    parser.add_argument("--change-list-file", required=True, help="where to write the change list")
+    parser.add_argument("--doc_change_list_file", required=True, help="where to write the doc_change_list")
     parser.add_argument("--reader", action="append", choices=("fast-clarify", "defect-hunt"), help="default fast-clarify")
     parser.add_argument("--title")
     parser.add_argument("--zero-context", action="store_true")
@@ -781,7 +781,7 @@ def cold_read() -> int:
         save("doc.json", doc)
     log(event="cold_read", text=text, source="doc" if args.doc else "file")
     changes = json.loads((STATE / "cold_read_findings.json").read_text(encoding="utf-8"))
-    target = Path(args.change_list_file)
+    target = Path(args.doc_change_list_file)
     target.write_text(json.dumps(changes, indent=1, ensure_ascii=False), encoding="utf-8")
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip(" -#")]
     report = "\n".join([*(f"{i}. {s}" for i, s in enumerate(sentences, 1)), "", "Findings:", *(f'- "{c["find"]}": {c["text"]}' for c in changes)])
@@ -792,7 +792,8 @@ def cold_read() -> int:
         Path(f"{stem}__{reader}__brief.md").write_text(text, encoding="utf-8")
         readers.append({"reader": reader, "output_state": "answered", "findings": len(changes), "report_file": f"{stem}__{reader}__report.md"})
     return say(
-        {"output_state": "findings_listed", "changes": len(changes), "unplaced": [], "undefined": [], "readers": readers, "change_list_file": str(target)}, 1
+        {"output_state": "findings_listed", "changes": len(changes), "unplaced": [], "undefined": [], "readers": readers, "doc_change_list_file": str(target)},
+        1,
     )
 
 

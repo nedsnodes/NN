@@ -95,8 +95,10 @@ RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # Folders outside $HOME that can hold the user's files: temporary folders, /run, and mounted disks such as a backup of $HOME.
 REVIEWER_JAIL_HIDDEN_FOLDERS = ("/tmp", "/var/tmp", "/run", "/mnt", "/media")
 REVIEWER_JAIL_PATH = "/usr/local/bin:/usr/bin:/bin"
-# agy's sign-in, relative to the home folder.
-AGY_SIGN_IN_FILE = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
+# agy's sign-in, relative to the home folder: antigravity-oauth-token, or, where antigravity-oauth-token-unified-session
+# exists, antigravity-oauth-token-unified (agy 1.6.4). agy needs to see that marker too.
+AGY_SIGN_IN_FOLDER = Path(".gemini") / "antigravity-cli"
+AGY_SIGN_IN_FILES = "antigravity-oauth-token*"
 
 # runner(argv, stdin_text, env, cwd, timeout_s) -> (exit code or None on timeout, stdout, stderr)
 ReviewerRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[int | None, str, str]]
@@ -292,7 +294,8 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     if sys.platform == "linux":  # macOS has no bwrap; there only agy's settings limit what it reads, and they let it read /tmp
         agy = shutil.which("agy", path=env.get("PATH")) or agy
         # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
-        mounts = [arg for path in (agy, str(Path.home() / AGY_SIGN_IN_FILE)) for arg in ("--ro-bind", path, path)]
+        sign_in = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))
+        mounts = [arg for path in (agy, *map(str, sign_in)) for arg in ("--ro-bind", path, path)]
         jail, env = build_reviewer_jail(review_dir, review_dir, mounts, {}), {"PATH": REVIEWER_JAIL_PATH}
     argv = [*jail, agy, "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
     argv += ["--output-format", "json", "--json-schema", str(schema)]

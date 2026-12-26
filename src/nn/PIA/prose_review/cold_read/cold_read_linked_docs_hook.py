@@ -8,7 +8,7 @@ When an agent finishes a reply, it:
      folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks and test folders stay silent);
   2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. It leaves out a link on a line that
      mentions a suggestion, because agents link those only so that the user can accept or reject it. The command compares
-     the doc with the snapshot its last cold read left (cold_read_change_list_write saves it), and decides which docs
+     the doc with the snapshot its last cold read left (run_cold_read saves it), and decides which docs
      are exempt;
   3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. It leaves out a

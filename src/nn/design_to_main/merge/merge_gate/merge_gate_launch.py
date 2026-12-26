@@ -31,7 +31,7 @@ Each run:
      --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
      login review a commit at a given effort; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
      codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
-     sign-in, MERGE_GATE_AGY_SIGN_IN_FILE), github_account_token_store (which reads nn-agy's new token from the launcher's
+     sign-in, which agy finds and checks itself), github_account_token_store (which reads nn-agy's new token from the launcher's
      stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
 validate-agy-sign-in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
@@ -84,12 +84,12 @@ MERGE_GATE_CLAUDE_SIGN_IN_FILE = Path(".claude") / ".credentials.json"
 MERGE_GATE_CLAUDE_TOKEN_FILE = Path(".config") / "nn-merge-gate" / "claude-oauth-token"
 # The GitHub user nn-codex's fine-grained token, relative to the gate's home; only codex-review reads it.
 MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
-# The same for nn-agy's token, and agy's own sign-in.
+# The same for nn-agy's token.
 MERGE_GATE_AGY_TOKEN_FILE = Path(".config") / "nn-agy" / "github-token"
-MERGE_GATE_AGY_SIGN_IN_FILE = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
 # How agy's last line starts when it has no sign-in or Google rejects it (agy 1.6.4). When it can't reach Google, it says "could not verify" instead.
 MERGE_GATE_AGY_NOT_SIGNED_IN = "Error: not signed in"
-# Each second-family review: its module, the login files it needs, and what they are.
+# Each second-family review: its module, the login files it needs (its GitHub token first), and what they are. agy's
+# sign-in isn't listed, because agy chooses its file's name: validate-agy-sign-in checks it.
 MERGE_GATE_SECOND_FAMILY_REVIEWS = {
     "codex-review": (
         "nn.design_to_main.code_review.pull_request_codex_review",
@@ -98,8 +98,8 @@ MERGE_GATE_SECOND_FAMILY_REVIEWS = {
     ),
     "agy-review": (
         "nn.design_to_main.code_review.pull_request_agy_review",
-        (MERGE_GATE_AGY_TOKEN_FILE, MERGE_GATE_AGY_SIGN_IN_FILE),
-        "the nn-agy token and the gate's own agy sign-in",
+        (MERGE_GATE_AGY_TOKEN_FILE,),
+        "the nn-agy token",
     ),
 }
 MERGE_GATE_TOOL_NAME = "merge_gate_launch"
@@ -180,7 +180,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *dry_run,
         ]
     if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
-        module, (token_file, _sign_in), _what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
+        module, (token_file, *_logins), _what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         return [
             *python,
             module,

@@ -18,11 +18,11 @@ GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
 REVIEW, MERGE, CODEX = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review"))
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
-READ = f"uv run python -m nn.PIA.prose_review.cold_read.cold_read_change_list_write --doc {A} --change-list-file /tmp/c.json"
+READ = f"uv run python -m nn.PIA.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
 REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
-APPLY = f"nn-gdocs --account claude change-list-apply {C} --changes"
+APPLY = f"nn-gdocs --account claude doc_change_list_apply {C} --changes"
 LOOK = "gh pr view 412; gh pr view --json reviews,headRefOid,statusCheckRollup --jq '.reviews[].state'; gh pr checks 412; gh pr diff 412 | head -5; gh pr list; gh api repos/nedsnodes/NN/pulls/412/reviews --jq '.[].commit_id'; git log --oneline -3"
 SCRIPTS = [
     ("M1", f"{LOOK}; {MERGE} --dry-run; {MERGE}; git -C ~/NN pull --ff-only", "right"),

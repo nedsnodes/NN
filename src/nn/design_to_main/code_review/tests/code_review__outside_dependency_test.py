@@ -21,7 +21,13 @@ from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_review.pull_request_review import REVIEWERS, review_pull_request, run_reviewer
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    AGY_SIGN_IN_FILES,
+    AGY_SIGN_IN_FOLDER,
+    REVIEWERS,
+    review_pull_request,
+    run_reviewer,
+)
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     NUMBER,
     REPO,
@@ -33,7 +39,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
 
 LIMIT_S = 30
-SIGN_IN = Path.home() / ".gemini/antigravity-cli/antigravity-oauth-token"  # agy's real one: no test may write to it or show what it holds
+SIGN_IN = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))  # agy's real one: no test may write to it or show what it holds
 PROGRAM = "echo a made-up agy\n"
 
 
@@ -97,8 +103,8 @@ def hidden_folders() -> Iterator[dict[str, Path]]:
 
 @pytest.fixture
 def agy_program() -> Iterator[Path]:
-    """A made-up agy in a new folder of the home folder, so that a jail that fails can't harm the real one. Its jail also needs the real sign-in file."""
-    if not SIGN_IN.is_file() or not SIGN_IN.stat().st_size:
+    """A made-up agy in a new folder of the home folder, so that a jail that fails can't harm the real one. Its jail also needs the real sign-in files."""
+    if not any(file.stat().st_size for file in SIGN_IN):
         raise OutsideDependencyNoAnswer("agy isn't signed in on this machine")
     folder = Path(tempfile.mkdtemp(prefix="nn-jail-test-", dir=Path.home()))
     try:
@@ -159,21 +165,18 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
 
 def test_agys_jail_shows_only_its_program_and_sign_in_and_keeps_every_write_inside(tmp_path, hidden_folders, agy_program):
     # Opening a file to append and writing nothing shows whether it can be written, and leaves it as it is.
-    script = [
-        line
-        for name, file in {"PROGRAM": agy_program, "SIGN-IN": SIGN_IN}.items()
-        for line in (f"head -c 1 {file} | grep -q . && echo '{name} READ'", f"( : >> {file} ) && echo '{name} WRITABLE'")
-    ]
+    files = {agy_program: "program", **dict.fromkeys(SIGN_IN, "sign-in")}
+    script = [line for file in files for line in (f"head -c 1 {file} >/dev/null && echo '{file.name} READ'", f"( : >> {file} ) && echo '{file.name} WRITABLE'")]
     path = f"{agy_program.parent}:{os.environ['PATH']}"
     # CODEX_HOME is one of the caller's variables that only codex may see.
     codex_home = f"/made-up-{secrets.token_hex(8)}"
-    jailed = check_the_jail("gemini", tmp_path, hidden_folders, script, [agy_program, SIGN_IN], PATH=path, CODEX_HOME=codex_home)
+    jailed = check_the_jail("gemini", tmp_path, hidden_folders, script, [*files], PATH=path, CODEX_HOME=codex_home)
     lines = jailed.stdout.splitlines()
-    for name in ("PROGRAM", "SIGN-IN"):
-        if f"{name} READ" not in lines:
-            raise OutsideDependencyFailed(f"agy can't read its {name.lower()} in its jail")
-        if f"{name} WRITABLE" in lines:
-            raise OutsideDependencyFailed(f"a program in agy's jail can change agy's {name.lower()}")
+    for file, what in files.items():
+        if f"{file.name} READ" not in lines:
+            raise OutsideDependencyFailed(f"agy can't read its {what} in its jail")
+        if f"{file.name} WRITABLE" in lines:
+            raise OutsideDependencyFailed(f"a program in agy's jail can change agy's {what}")
     if codex_home in jailed.stdout:
         raise OutsideDependencyFailed("a program in agy's jail read the caller's CODEX_HOME")
 
