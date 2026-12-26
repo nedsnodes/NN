@@ -17,9 +17,10 @@ def test_missing_or_changed_image_stops_the_build(tmp_path, content):
     shutil.copy(SCRIPT, tmp_path)
     image = {"file": "ned-lerner-website/assets/game.jpg", "sha256": hashlib.sha256(b"original").hexdigest()}
     (tmp_path / "image_manifest.json").write_text(json.dumps({"games": [image], "features": [], "photos": []}))
-    old_archive = tmp_path / "build/lerner1-cloudflare-pages.zip"
-    old_archive.parent.mkdir()
-    old_archive.write_bytes(b"old")
+    build = tmp_path / "build"
+    build.mkdir()
+    for name in ("lerner1-cloudflare-pages.zip", "lerner1-doc-sync-pages.zip"):
+        (build / name).write_bytes(b"old")
     if content:
         path = tmp_path / "pages/assets/game.jpg"
         path.parent.mkdir(parents=True)
@@ -27,4 +28,4 @@ def test_missing_or_changed_image_stops_the_build(tmp_path, content):
     run = subprocess.run([sys.executable, tmp_path / SCRIPT.name], capture_output=True, text=True, check=False)
     assert run.returncode == 2
     assert "Missing or changed image" in json.loads(run.stdout)["reasons"][0]
-    assert not old_archive.exists()
+    assert not list(build.iterdir())
