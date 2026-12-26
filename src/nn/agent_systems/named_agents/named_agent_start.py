@@ -81,6 +81,7 @@ from nn.agent_systems.named_agents.named_agent_session_note import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
+from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
     write_named_agent_worktree_git_author,
@@ -118,6 +119,7 @@ class NamedAgentStartPaths:
     nn_gdocs_bin_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin")
     state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
+    transcript_links_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "NN_logs" / "agent_systems" / "session_records")
     github_app_folder: Path = GITHUB_APP_FOLDER
     github_app_state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 
@@ -354,6 +356,10 @@ def start_named_agent(
                 f"could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
                 f"Delete {paths.session_record(name)} if it exists: it names an older session"
             )
+        try:
+            link_transcripts([paths.claude_projects_folder, paths.state_folder / "mac-transcripts"], paths.transcript_links_folder)
+        except OSError as error:  # such as a transcript that Claude Code deleted meanwhile; the next start links the rest
+            warnings.append(f"could not link every transcript into {paths.transcript_links_folder}: {error}. The next start of any agent links the rest")
     return NamedAgentStartResult(
         presets_written=presets_written,
         tmux_command=tmux_command,

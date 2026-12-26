@@ -1397,6 +1397,183 @@ def test_a_start_that_fails_in_tmux_adds_no_line_to_the_session_list(box, start)
     assert start("--fresh")[0] == 2 and box.session_list() == before
 
 
+# --- transcript links: a second name for each transcript
+
+
+STAMPED, NAMED = {"type": "user", "timestamp": "2026-12-26T15:59:30.000Z"}, {"type": "agent-name", "agentName": "some_agent"}
+LINK_NAME = f"2026-12-26_0759__some_agent__{OLD_ID}.jsonl"
+
+
+def write_nn_transcript(box, *records, session_id=OLD_ID, folder="projects/-home-someone-NN-worktrees-some-agent"):
+    """Replaces the whole file, as a newer copy from the Mac does."""
+    file = box.folder / folder / f"{session_id}.jsonl"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    new = file.with_suffix(".new")
+    new.write_text("".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records))  # without spaces, as Claude Code writes it
+    return new.replace(file)
+
+
+@pytest.fixture
+def start_again(box, start):
+    """Starts a new session. Returns the names in the folder of transcript links, and the start's JSON object."""
+
+    def run_start(*options):
+        box.tmux.clear()
+        code, output, _ = start("--fresh", *options)
+        assert code == 0
+        folder = box.start_paths.transcript_links_folder
+        return sorted(file.name for file in folder.iterdir()) if folder.is_dir() else [], output
+
+    return run_start
+
+
+UNSTAMPED = {"type": "summary"}
+LINK_NAMES = {
+    "neither in the first line": ([UNSTAMPED, NAMED, STAMPED], "2026-12-26_0759__some_agent"),
+    "the first of several": (
+        [STAMPED, NAMED, {**STAMPED, "timestamp": "2026-12-26T20:00:00.000Z"}, {**NAMED, "agentName": "later"}],
+        "2026-12-26_0759__some_agent",
+    ),
+    "no agentName": ([STAMPED], "2026-12-26_0759__unnamed"),
+    "only names that can't be used": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "müller"}], "2026-12-26_0759__unnamed"),
+    "a usable name after one that isn't": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "Agent-2_b"}], "2026-12-26_0759__Agent-2_b"),
+    "both in line 60": ([UNSTAMPED] * 59 + [{**STAMPED, **NAMED}], "2026-12-26_0759__some_agent"),
+    "agentName in line 61": ([STAMPED] + [UNSTAMPED] * 59 + [NAMED], "2026-12-26_0759__unnamed"),
+    "the last minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T07:59:59.999Z"}], "2026-12-26_2359__unnamed"),
+    "the first minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T08:00:00.000Z"}], "2026-12-27_0000__unnamed"),
+    "summer time": ([{**STAMPED, "timestamp": "2026-07-01T06:59:59.000Z"}], "2026-06-30_2359__unnamed"),
+}
+
+
+@pytest.mark.parametrize(("records", "name"), LINK_NAMES.values(), ids=LINK_NAMES)
+def test_a_transcript_link_is_named_by_its_time_agent_and_session(box, start_again, records, name):
+    write_nn_transcript(box, *records)
+    names, output = start_again()
+    assert names == [f"{name}__{OLD_ID}.jsonl"] and output["warnings"] == []
+
+
+def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_again):
+    write_nn_transcript(box, NAMED, *[UNSTAMPED] * 59, STAMPED)  # it is in line 61
+    names, output = start_again()
+    assert names == [] and output["warnings"] == []
+    write_nn_transcript(box, NAMED, STAMPED)
+    assert start_again()[0] == [LINK_NAME]
+
+
+NN_FOLDERS = ["-home-someone-NN", "-home-someone-NN-worktrees", "-home-someone-NN-worktrees-x", "-Users-someone-NN", "-Users-someone-NN-worktrees-x"]
+OTHER_FOLDERS = [  # these could hold the user's private conversations
+    "-Users-someone-private-NN",
+    "-home-someone-private-NN-worktrees-x",
+    "-Users-someone-NNother",
+    "-home-someone-NN-src",
+    "-home-someone-NN-worktreesother",
+    "-Users-someone-other",
+    "-srv-home-someone-NN",
+    "-srv-someone-NN",
+    "NN",
+]
+
+
+@pytest.mark.parametrize("parent", ["projects", "state/mac-transcripts"])
+def test_only_transcripts_of_nn_folders_get_a_link(box, start_again, parent):
+    ids = [f"{number:02}{OLD_ID[2:]}" for number in range(len(NN_FOLDERS + OTHER_FOLDERS))]
+    for session_id, folder in zip(ids, NN_FOLDERS + OTHER_FOLDERS, strict=True):
+        write_nn_transcript(box, STAMPED, NAMED, session_id=session_id, folder=f"{parent}/{folder}")
+    assert start_again()[0] == [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids[: len(NN_FOLDERS)]]
+
+
+def test_two_sessions_whose_ids_begin_alike_both_keep_their_links(box, start_again):
+    ids = sorted([OLD_ID, OLD_ID[:-1] + "0"])
+    files = [write_nn_transcript(box, STAMPED, NAMED, session_id=session_id) for session_id in ids]
+    names = [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids]
+    for _ in range(2):
+        assert start_again()[0] == names
+        assert all((box.start_paths.transcript_links_folder / name).samefile(file) for name, file in zip(names, files, strict=True))
+
+
+def test_a_resumed_session_gets_its_link_too(box, start):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    box.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": None}))
+    code, output, _ = start()
+    assert (code, output["resumed"], output["warnings"]) == (0, True, [])
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+def test_a_transcript_link_follows_its_transcript_and_outlives_it(box, start_again):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    assert start_again()[0] == [LINK_NAME]
+    with file.open("a") as stream:
+        stream.write("WRITTEN LATER\n")
+    assert start_again()[0] == [LINK_NAME]  # and no second link
+    whole = file.read_text()
+    file.unlink()
+    assert start_again()[0] == [LINK_NAME]
+    assert "WRITTEN LATER" in whole and (box.start_paths.transcript_links_folder / LINK_NAME).read_text() == whole
+
+
+@pytest.mark.parametrize("older", [[STAMPED, NAMED], [STAMPED]], ids=["same name", "the older copy had no agentName"])
+def test_a_newer_copy_from_the_mac_takes_over_the_link(box, start_again, older):
+    folder = "state/mac-transcripts/-Users-someone-NN"
+    write_nn_transcript(box, *older, folder=folder)
+    assert len(start_again()[0]) == 1
+    newer = write_nn_transcript(box, STAMPED, NAMED, {"type": "user", "text": "NEWER"}, folder=folder)
+    assert start_again()[0] == [LINK_NAME]
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(newer)
+
+
+def test_a_transcript_with_a_hard_link_elsewhere_still_gets_its_own(box, start_again):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    (box.folder / "pushed.jsonl").hardlink_to(file)  # as mac_files_push makes on the Mac
+    for _ in range(2):
+        assert start_again()[0] == [LINK_NAME]
+        assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+@pytest.mark.parametrize("newer", [0, 1], ids=["first folder newer", "second folder newer"])
+def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_again, newer):
+    agents = ["some_agent", "forked"]
+    files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-worktrees-{agent}") for agent in agents]
+
+    def check_link(expected):
+        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID}.jsonl"
+        assert start_again()[0] == [name]
+        assert (box.start_paths.transcript_links_folder / name).samefile(files[expected])
+
+    changed_at = files[0].stat().st_mtime - 1000
+    os.utime(files[1 - newer], (changed_at, changed_at))
+    os.utime(files[newer], (changed_at + 100, changed_at + 100))
+    check_link(newer)
+    check_link(newer)
+    with files[1 - newer].open("a") as stream:
+        stream.write("WRITTEN LATER\n")
+    check_link(1 - newer)
+
+
+def test_an_unnamed_link_gets_the_name_that_its_transcript_gets_later(box, start_again):
+    file = write_nn_transcript(box, STAMPED)
+    assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
+    with file.open("a") as stream:
+        stream.write(json.dumps(NAMED, separators=(",", ":")) + "\n")
+    assert start_again()[0] == [LINK_NAME]
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):
+    write_nn_transcript(box, STAMPED, NAMED)
+    box.start_paths.transcript_links_folder.write_text("a file where the folder should be")
+    _, output = start_again()
+    assert output["output_state"] == "started" and len(output["warnings"]) == 1 and box.tmux == {NAME}
+
+
+@pytest.mark.parametrize("case", ["--dry-run", "tmux fails"])
+def test_without_a_started_session_nothing_is_linked(box, start, case):
+    write_nn_transcript(box, STAMPED, NAMED)
+    if case == "tmux fails":
+        box.answers.append(answer(is_new_session))
+    assert start(*(["--dry-run"] if case == "--dry-run" else []))[0] == (0 if case == "--dry-run" else 2)
+    assert not box.start_paths.transcript_links_folder.exists()
+
+
 # --- an agent with session notes
 
 

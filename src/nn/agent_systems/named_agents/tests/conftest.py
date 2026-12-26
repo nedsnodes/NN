@@ -53,7 +53,7 @@ class Machine:
         }
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
-        self.start_paths = NamedAgentStartPaths(**shared)
+        self.start_paths = NamedAgentStartPaths(**shared, transcript_links_folder=folder / "transcript-links")
         self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder, nn_gdocs=folder / "gdocs-bin" / "nn-gdocs")
         for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects"):
             (folder / path).mkdir()
