@@ -167,21 +167,23 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
     if not always_read and has_new_hash and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
         record = old
     else:
+        # Someone may edit the doc while it is read. The record gets the time from before the export, so the next run sees that Drive's time
+        # has moved on, and reads the doc again. An edit is dated with the time from after it, which is never older than the edit.
+        # Drive's list won't do for either, since it can lag behind a change.
+        time_before = run(["probe-doc", doc.doc_id])["modified_time"]
         markdown = run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"]
-        # Asked after the export: the time is then never older than the text. An older one, as Drive's list can give, would record an
-        # edit's text without its time, and the edit would be missed for good.
-        doc = replace(doc, modified_time=run(["probe-doc", doc.doc_id])["modified_time"])
+        time_after = run(["probe-doc", doc.doc_id])["modified_time"]
         header_text, text = split_doc_header(markdown)
         new_hash = _WITHOUT_DOC_LINKS + hash_text(split_doc_header(drop_doc_link_addresses(markdown))[1])
         owner = OWNER_RE.search(header_text)
         record = {
-            "modified_time": doc.modified_time,
+            "modified_time": time_before,
             "text_sha256": new_hash,
             "owner_text": owner[0] if owner else "",
         }
         last_edit = _LAST_EDIT_RE.search(header_text)
         if "last_edit" in fields and last_edit and old and old["text_sha256"] != (new_hash if has_new_hash else hash_text(text)):
-            edited = find_edit_time(datetime.fromisoformat(doc.modified_time), old["modified_time"], header_text)
+            edited = find_edit_time(datetime.fromisoformat(time_after), old["modified_time"], header_text)
             time, waiting = compare_last_edit(last_edit["value"], edited)
             if time:
                 changes.append(HeaderChange("last_edit", last_edit[0], last_edit["tag"] + time))
