@@ -461,7 +461,7 @@ def test_after_claude_repeats_its_request_nn_leader_decides_and_codexs_still_has
 def test_when_the_tie_break_does_not_approve_nn_leader_decides(run, repeats, other, does):
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
-    assert_says(result, "push nothing", "nn-leader")
+    assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
 
 
 def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
@@ -476,19 +476,14 @@ REQUEST_BESIDE_A_FAILURE = {
     "agy asks, codex fails": ([], {"agy": NO, "codex": FAILS}, ["codex"]),
     "claude asks, codex fails and agy stands in": ([posted("claude", YES, OLD), posted("codex", YES, OLD)], {"claude": NO, "codex": FAILS}, ["codex"]),
     "claude asks, codex and agy fail": ([], {"claude": NO, "codex": FAILS, "agy": FAILS}, ["codex", "agy"]),
-    "codex had repeated its request, and the tie-breaker fails": (
-        [posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)],
-        {"agy": FAILS},
-        ["agy"],
-    ),
 }
 
 
 @pytest.mark.parametrize("case", REQUEST_BESIDE_A_FAILURE)
-def test_beside_an_open_request_the_next_step_names_who_could_not_review(run, case):
+def test_beside_a_first_request_the_next_step_names_who_could_not_review(run, case):
     earlier, does, failed = REQUEST_BESIDE_A_FAILURE[case]
     _, result, _ = run(*earlier, **does)
-    assert result["output_state"] == NO
+    assert result["output_state"] == NO and not says(result, "nn-leader")
     assert_says(result, "push", "run this command again", "couldn't review", *failed)
 
 
@@ -505,7 +500,7 @@ NEITHER_CODEX_NOR_AGY = {
 def test_when_neither_codex_nor_agy_can_review_the_pr_stays_open_and_nn_leader_decides(run, case):
     earlier, branch = NEITHER_CODEX_NOR_AGY[case]
     _, result, _ = run(*earlier, github=FakeGitHub(branch=branch), codex=FAILS, agy=FAILS)
-    assert result["output_state"] == "incomplete"
+    assert result["output_state"] == "incomplete" and not says(result, "merge skill")
     assert_says(result, "nn-leader", "leave the pull request open")
 
 
