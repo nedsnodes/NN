@@ -939,6 +939,17 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, p
     assert text.splitlines()[-1] == last_line
 
 
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("handoff_is_long", [False, True])
+def test_the_prompt_says_when_the_scratch_folder_is_emptied_and_where_to_keep_files(box, prompt, is_resume, handoff_is_long):
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    if handoff_is_long:
+        box.docs[HANDOFF_ID] += "x" * 30_000
+    text = " ".join(prompt(session=SessionPlan(OLD_ID, is_resume=is_resume)).split())
+    assert "scratch folder" in text and "90 minutes" in text
+    assert re.search(rf"~/\.local/state/nn-agents/{NAME}(?![\w-])", text)
+
+
 def test_entries_follow_the_last_entry_that_has_the_cursors_header(box, prompt):
     box.docs[SCRATCHPAD_ID] = f"{CURSOR} one\n[2026-12-08 15:50 PST — other → trial] BETWEEN\n{CURSOR} two\n[2026-12-08 15:51 PST — agy → trial] AFTER\n"
     text = prompt()
