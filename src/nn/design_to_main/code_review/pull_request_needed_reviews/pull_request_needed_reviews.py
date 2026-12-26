@@ -243,11 +243,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
         return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
     if "claude" in failed:
         return CLAUDE_FAILED_STEP
+    if "claude" in state.on_head and all(n in failed for n in state.seconds):
+        return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
         return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask nn-leader to decide."
-    if "claude" not in state.on_head or not all(n in failed for n in state.seconds):
-        return "Do what the reasons say, then run this command again."
-    return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
+    return "Do what the reasons say, then run this command again."
 
 
 def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = subprocess.run) -> None:
