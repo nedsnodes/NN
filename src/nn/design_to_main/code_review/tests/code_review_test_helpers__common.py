@@ -113,6 +113,7 @@ class FakeGitHub:
     head: str = HEAD
     base: str = "main"
     branch: str = "some_agent/a-task"
+    opened_by: str = "nn-claude"
     state: str = "open"
     draft: bool = False
     title: str = "Set x to 1"
@@ -149,6 +150,7 @@ class FakeGitHub:
         if any("application/vnd.github.diff" in arg for arg in args):
             return self.diff
         pr = {"number": NUMBER, "state": self.state, "draft": self.draft, "title": self.title, "body": self.body}
+        pr["user"] = {"login": self.opened_by, "type": "User"}
         pr |= {"changed_files": len(self.files), "additions": 1, "deletions": 1}
         return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": {"ref": self.base}}).encode()
 
