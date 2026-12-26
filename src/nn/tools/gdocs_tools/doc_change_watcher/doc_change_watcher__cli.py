@@ -27,9 +27,10 @@ def run_subprocess(command: list[str], *, timeout_s: float) -> CommandResult:
 
 
 def send_to_named_agent(recipient: str, text: str) -> None:
+    """Raises RuntimeError if the message isn't delivered."""
     outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, subprocess.run)
     if not outcome.reached:
-        print(f"{TOOL_NAME}: couldn't tell {recipient}: {outcome.problem}. The message was: {text}", file=sys.stderr, flush=True)
+        raise RuntimeError(outcome.problem)
 
 
 def print_json(value: dict[str, Any]) -> None:

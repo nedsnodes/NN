@@ -322,7 +322,10 @@ class DocChangeWatcher:
             return
         self._state.messaged[kind] = format_time(now)
         self.save()  # before the send, so that a crash can't make it send again and again
-        self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}")
+        try:
+            self._send_message(MESSAGES_RECIPIENT, f"{TOOL_NAME}: {text}")
+        except RuntimeError as error:
+            print(f"{TOOL_NAME}: couldn't tell {MESSAGES_RECIPIENT}: {error}. The message was: {text}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
