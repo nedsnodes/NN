@@ -686,12 +686,13 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
-        output.update(output_state="error", reasons=[str(error)])
+        output.update(output_state="error", reasons=[str(error)], warnings=[])
         return print_named_agent_park_output(output, f"error: {error}")
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update(
             output_state="error",
             changed=None,
+            warnings=[],
             reasons=[f"unexpected {type(error).__name__}: {error}; check tmux ls for {args.name}-park and {args.name}-quiet-park before retrying"],
         )
         return print_named_agent_park_output(output, f"error: unexpected {type(error).__name__}: {error}")
