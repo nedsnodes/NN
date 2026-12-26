@@ -102,6 +102,7 @@ NOT_THE_SAME = {  # in prose and in any other file
 NOT_THE_SAME_IN_PROSE = {
     "the start of a number with a comma": ("5", "at most 5,000 tokens"),
     "the end of a number with a comma": ("000", "at most 5,000 tokens"),
+    "the middle of a number with commas": ("000", "at most 5,000,000 tokens"),
     "the opposite": ("you can", "Here you can't stop"),
     "the opposite, curly": ("you can", "Here you can\u2019t stop"),
     "a word cut at a mark": ("root", "see `root`_cause here"),
@@ -294,6 +295,19 @@ def test_a_spot_in_a_page_has_its_words_path_line_and_heading(tmp_path: Path) ->
     assert check_file(page, "2. the read command")["spots"][0]["heading"] == "2. The read command"
 
 
+@pytest.mark.parametrize(
+    "text, words, before, after",
+    [
+        ("so **No tool** then", "No tool", "so **", "** then"),
+        ("so [No tool](x) then", "No tool", "so [", "](x) then"),
+        ("so No **tool** then", "No **tool", "so ", "** then"),
+    ],
+)
+def test_marks_and_brackets_outside_the_quoted_words_are_beside_them(tmp_path: Path, text: str, words: str, before: str, after: str) -> None:
+    (spot,) = check_file(write(tmp_path / "page.md", text), "No tool")["spots"]
+    assert (spot["words"], spot["before"], spot["after"]) == (words, before, after)
+
+
 @pytest.mark.parametrize("fence", ["```", "~~~", "```python"])
 def test_a_line_in_a_code_block_is_no_heading(tmp_path: Path, fence: str) -> None:
     page = write(tmp_path / "page.md", f"# Real\n\n{fence}\n# a remark\nrun it\n{fence[:3]}\n\nThe end.\n")
@@ -357,7 +371,13 @@ def test_a_file_that_cannot_be_read_as_text_is_an_error(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "source",
-    ["https://github.com/nedsnodes/NN/pull/12", "https://github.com/nedsnodes/NN/blob/main/README.md", "bd6334b1-2aa5-4538-89a3-e809b433400a", "tools_manager"],
+    [
+        "https://github.com/nedsnodes/NN/pull/12",
+        "https://github.com/nedsnodes/NN/issues/12",
+        "https://github.com/nedsnodes/NN/commit/abc1234",
+        "bd6334b1-2aa5-4538-89a3-e809b433400a",
+        "tools_manager",
+    ],
 )
 def test_a_kind_of_source_that_cannot_be_searched_yet_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
     monkeypatch.chdir(tmp_path)
@@ -365,7 +385,9 @@ def test_a_kind_of_source_that_cannot_be_searched_yet_is_an_error(tmp_path: Path
     assert output["output_state"] == "error" and "yet" in " ".join(output["reasons"])
 
 
-@pytest.mark.parametrize("source", ["https://example.com/page.md", f"https://docs.google.com/spreadsheets/d/{DOC_ID}/edit"])
+@pytest.mark.parametrize(
+    "source", ["https://example.com/page.md", "https://github.com/nedsnodes/NN/blob/main/README.md", f"https://docs.google.com/spreadsheets/d/{DOC_ID}/edit"]
+)
 def test_another_kind_of_link_is_an_error(source: str) -> None:
     assert check_file(source, "No tool")["output_state"] == "error"
 
@@ -605,6 +627,7 @@ NOT_FOUND = {  # the doc, the quote, and the suggestions that would bring it, or
     "only suggested words": (["No tool.\n", ins("Every rule.\n")], "every rule", [I]),
     "a replacement": (["at most ", dele("2"), ins("3"), " rounds\n"], "most 3 rounds", [D, I]),
     "words on both sides of a deletion": (["No tool ", dele("ever "), "uses it.\n"], "tool uses", [D]),
+    "a new word beside the one it replaces": (["at most ", dele("2"), ins("3"), " rounds\n"], "3", [D, I]),
     "a longer name": (["see root", ins("_cause"), " here\n"], "root_cause", [I]),
     "a shorter name": (["see root", dele("_cause"), " here\n"], "see root", [D]),
     "words inserted and deleted again": (["No ", run_of("ever ", ins=["s.1"], dele=["s.2"]), "tool\n"], "No ever tool", None),
@@ -626,6 +649,32 @@ def test_words_that_need_a_suggestion_are_not_found(runs: list[Any], quote: str,
     assert DOC_ID in place["link"] and [entry["type"] for entry in place["pending_suggestions"]] == bring
     assert all(entry["ids"] and entry["text"] for entry in place["pending_suggestions"])
     assert place.get("tab") == ("Title 1" if tabs == 2 else None) and (tabs == 1 or "t.1" in place["link"])
+
+
+CLASHES = {  # the doc's own text has a marker with the words of a real suggestion
+    "before it": ["Write [+SUGGESTED_INS:new] here. And ", ins("new"), " there.\n"],
+    "after it": ["And ", ins("new"), " there. Write [+SUGGESTED_INS:new] here.\n"],
+    "for a deletion": ["Write [-SUGGESTED_DEL:new] here. And ", dele("new"), " there.\n"],
+}
+
+
+@pytest.mark.parametrize("runs", CLASHES.values(), ids=CLASHES.keys())
+def test_a_tab_whose_own_marker_looks_like_a_real_suggestion_counts_as_unreadable(runs: list[Any]) -> None:
+    for quote in ("Write here", "And there", "Nobody wrote this"):
+        assert Doc(Tab(*runs)).check(quote)["output_state"] == "error"
+    doc = Doc(Tab("No tool.\n"), Tab(*runs), comments=(comment("C1", post("Ned", "Some remark.")),))
+    for quote in ("No tool", "Some remark"):
+        output = doc.check(quote)
+        assert output["output_state"] == "found" and ("Title 1" in " ".join(output["warnings"]) or "t.1" in " ".join(output["warnings"]))
+    output = doc.check("Write here")
+    assert output["output_state"] == "error" and ("Title 1" in " ".join(output["reasons"]) or "t.1" in " ".join(output["reasons"]))
+
+
+def test_equal_suggestions_and_a_marker_in_another_tab_are_no_clash() -> None:
+    twice = Tab("One ", ins("new ", "s.1"), "tool. Two ", ins("new ", "s.2"), "tools.\n")
+    output = Doc(twice, Tab("Write [+SUGGESTED_INS:new ] here.\n")).check("Two tools")
+    assert (output["output_state"], output["warnings"]) == ("found", [])
+    assert output["spots"][0]["pending_suggestions"][0]["ids"] == ["s.2"]
 
 
 def test_only_the_spot_with_a_suggestion_lists_it() -> None:
