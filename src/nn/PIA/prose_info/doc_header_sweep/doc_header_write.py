@@ -3,7 +3,7 @@
   - owner: every difference that doc_header_sweep calls a "fix", where the header has an Owner to replace.
   - last_edit: when the text below the header differs from the last run's, the tag moves forward to the time Drive says the doc
     was last modified, in UTC to the minute (2026-12-24T15:36Z). It catches what nn-gdocs can't see: the user's own edits, and
-    suggestions the user accepts. Header edits, comments and pending suggestions don't count. The time never moves back, a plain
+    suggestions the user accepts. Header edits, comments, pending suggestions and links to Google Docs don't count. The time never moves back, a plain
     date stays until the text next changes, and a header with no such tag is left alone. A value this tool can't read is left
     too: the doc is listed in waiting and keeps its old record, so the change stays on file.
 
@@ -24,6 +24,7 @@ that can't be direct would become a new suggestion on every run.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import re
@@ -31,8 +32,8 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,7 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     read_doc_tree,
     split_doc_header,
 )
-from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
+from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIRECT_RE, INLINE_LINK_RE, DocsExportError, unwrap_google_redirect
 
 WRITABLE_FIELDS = ("owner", "last_edit")
 # A mistake in this tool must not reach every doc in one run. The docs left over wait for the next run.
@@ -64,6 +65,7 @@ _REVIEW_TIME_RE = re.compile(r"#last[-_](?:fast[-_]review|full[-_]review|user[-_
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _UTC_MINUTE_FORMAT = "%Y-%m-%dT%H:%MZ"
 _READ_OWNER_AGAIN = "read the Owner again"  # as a record's owner_text: read the doc next time, whatever Drive's list says
+_WITHOUT_DOC_LINKS = "without_doc_links:"  # starts a hash of text without the addresses of links to Google Docs; older hashes include them
 _RECORD_KEYS = {"modified_time", "text_sha256", "owner_text"}
 
 
@@ -132,21 +134,48 @@ def compare_last_edit(value: str, edited: datetime) -> tuple[str, str]:
     return (edited.astimezone(UTC).strftime(_UTC_MINUTE_FORMAT) if is_later else ""), ""
 
 
-def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...]) -> DocPlan:
-    """What to write in one doc, reading it only if Drive says it was modified since its record."""
+def hash_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def drop_doc_link_addresses(markdown: str) -> str:
+    """nn-gdocs link_doc_names adds such links without setting #last_edit, since no words change."""
+    unwrapped = GOOGLE_REDIRECT_RE.sub(lambda redirect: unwrap_google_redirect(redirect[0]), markdown)
+    return INLINE_LINK_RE.sub(lambda link: link[1] if DOC_URL_RE.match(link[2]) else link[0], unwrapped)
+
+
+@contextmanager
+def hold_state_lock(state_path: Path) -> Iterator[None]:
+    """Wait for another run on this state file to finish, since each run writes the whole file."""
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = state_path.with_suffix(".lock").open("w")
+    except OSError:  # then the records can't be saved either, so there is nothing to protect; the save reports it
+        yield
+        return
+    with lock:  # closing the file releases the lock
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...], *, always_read: bool) -> DocPlan:
+    """What to write in one doc. Unless always_read, it is read only if Drive says it was modified since its record, or the record's hash is an old one."""
     changes, waiting = [], ""
-    if old and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
+    has_new_hash = bool(old) and old["text_sha256"].startswith(_WITHOUT_DOC_LINKS)
+    if not always_read and has_new_hash and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
         record = old
     else:
-        header_text, text = split_doc_header(run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"])
+        markdown = run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"]
+        header_text, text = split_doc_header(markdown)
+        new_hash = _WITHOUT_DOC_LINKS + hash_text(split_doc_header(drop_doc_link_addresses(markdown))[1])
         owner = OWNER_RE.search(header_text)
         record = {
             "modified_time": doc.modified_time,
-            "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "text_sha256": new_hash,
             "owner_text": owner[0] if owner else "",
         }
         last_edit = _LAST_EDIT_RE.search(header_text)
-        if "last_edit" in fields and last_edit and old and old["text_sha256"] != record["text_sha256"]:
+        if "last_edit" in fields and last_edit and old and old["text_sha256"] != (new_hash if has_new_hash else hash_text(text)):
             edited = find_edit_time(datetime.fromisoformat(doc.modified_time), old["modified_time"], header_text)
             time, waiting = compare_last_edit(last_edit["value"], edited)
             if time:
@@ -187,18 +216,31 @@ def find_refusal(run: GdocsRunner, command: list[str]) -> str:
     return ""
 
 
-def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...], state_path: Path, *, dry_run: bool) -> dict[str, Any]:
+def write_doc_headers(
+    run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...], state_path: Path, *, dry_run: bool, doc_ids: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """doc_ids: only these docs, or all if empty."""
+    with nullcontext() if dry_run else hold_state_lock(state_path):
+        return write_headers_and_records(run, config, fields, state_path, dry_run=dry_run, doc_ids=doc_ids)
+
+
+def write_headers_and_records(
+    run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...], state_path: Path, *, dry_run: bool, doc_ids: tuple[str, ...]
+) -> dict[str, Any]:
     old_records = load_header_records(state_path)
     tree = read_doc_tree(run, config)
+    chosen = [doc for doc_id, doc in tree.docs.items() if not doc_ids or doc_id in doc_ids]
     errors: list[str] = []
 
     def try_plan(doc: Doc) -> DocPlan | str:
         try:
-            return plan_doc(run, doc, tree, old_records.get(doc.doc_id), fields)
+            if doc_ids:  # Drive's list can lag behind a change, and an old time would record the new text without moving last_edit
+                doc = replace(doc, modified_time=run(["probe-doc", doc.doc_id])["modified_time"])
+            return plan_doc(run, doc, tree, old_records.get(doc.doc_id), fields, always_read=bool(doc_ids))
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             return f"Not read: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again."
 
-    ordered = sorted(tree.docs.values(), key=lambda doc: (doc.folder, doc.name))
+    ordered = sorted(chosen, key=lambda doc: (doc.folder, doc.name))
     with ThreadPoolExecutor(PARALLEL_READS) as pool:
         planned = list(pool.map(try_plan, ordered))
     errors += [plan for plan in planned if isinstance(plan, str)]
@@ -250,6 +292,7 @@ def write_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "left_over": left_over,
         "waiting": [{"doc": plan.doc.name, "doc_id": plan.doc.doc_id, "why": plan.waiting} for plan in plans if plan.waiting],
         "reasons": errors,
+        **({"not_covered": [doc_id for doc_id in dict.fromkeys(doc_ids) if doc_id not in tree.docs]} if doc_ids else {}),
     }
 
 

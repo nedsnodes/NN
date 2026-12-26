@@ -46,6 +46,9 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
     choices = tuple(dict.fromkeys((*HEADER_FIELDS, *WRITABLE_FIELDS)))
     parser.add_argument("--field", action="append", choices=choices, help="Only this field (repeatable; the report's default is all; --apply needs it).")
     parser.add_argument("--apply", action="store_true", help="Write the fields given by --field.")
+    parser.add_argument(
+        "--doc", action="append", default=[], metavar="ID", help="With --apply: only this doc (repeatable), read even if Drive's list shows no change."
+    )
     parser.add_argument("--dry_run", action="store_true", help="With --apply: list what would be written, and write nothing.")
     parser.add_argument("--post_problems", action="store_true", help=f"With --apply: message {PROBLEMS_RECIPIENT} when the run could not finish.")
     parser.add_argument(
@@ -73,8 +76,10 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         parser.error(f"--apply writes only the fields named with --field, and only these: {', '.join(WRITABLE_FIELDS)}")
     if not args.apply and "last_edit" in given:
         parser.error("the report can't show last_edit, which is judged against the last --apply run: use --apply --dry_run --field last_edit")
-    if not args.apply and (args.dry_run or args.post_problems or args.check_new_docs):
-        parser.error("--dry_run, --post_problems and --check_new_docs go with --apply; the report never writes")
+    if not args.apply and (args.doc or args.dry_run or args.post_problems or args.check_new_docs):
+        parser.error("--doc, --dry_run, --post_problems and --check_new_docs go with --apply; the report never writes")
+    if args.doc and args.check_new_docs:
+        parser.error("--check_new_docs looks at all docs, so it can't go with --doc")
 
 
 def send_new_docs_message(recipient: str, text: str, run_message: Callable[..., subprocess.CompletedProcess]) -> str | None:
@@ -98,7 +103,7 @@ def run_doc_header_sweep_cli(
         run = wait_out_quota(runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account), sleep)
         if args.apply:
             fields = tuple(name for name in WRITABLE_FIELDS if name in args.field)
-            output = write_doc_headers(run, config, fields, args.state, dry_run=args.dry_run)
+            output = write_doc_headers(run, config, fields, args.state, dry_run=args.dry_run, doc_ids=tuple(args.doc))
         else:
             fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
             output = sweep_doc_headers(run, config, fields)
