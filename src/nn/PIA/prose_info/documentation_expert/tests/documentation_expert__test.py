@@ -558,7 +558,7 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
-    assert "Search the docs yourself" in reasons
+    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
     assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
@@ -821,6 +821,15 @@ def test_help_exits_0_and_a_bad_argument_2_with_no_json(
     captured = capsys.readouterr()
     assert stopped.value.code == code and named in captured.err
     assert bool(captured.out) is (code == 0) and not captured.out.startswith("{")
+
+
+@pytest.mark.parametrize("argument", ["--help", "--no-such-option"])
+def test_the_usage_line_and_the_help_name_ask_docs_instead_of_the_long_command(argument: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        documentation_expert_ask.main([argument])
+    shown = "".join(capsys.readouterr())
+    (usage,) = [line for line in shown.splitlines() if line.startswith("usage:")]
+    assert "ask_docs" in usage and "documentation_expert_ask" not in usage and "python -m" not in shown
 
 
 FAKE_CLAUDE = """#!{python}

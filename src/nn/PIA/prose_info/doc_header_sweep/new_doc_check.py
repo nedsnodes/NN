@@ -1,7 +1,8 @@
 """Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
 
-A new doc has one of four problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, it is a handoff outside
-HANDOFFS_FOLDER, or the parent page doesn't link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
+A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
+Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
+The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
 Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
@@ -18,6 +19,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from itertools import chain
@@ -28,11 +30,13 @@ from nn.agent_systems.named_agents.named_agent_github_app import write_file_atom
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     SPECIAL_SUBTYPES,
     Doc,
+    DocHeader,
     DocHeaderSweepConfig,
     DocHeaderSweepError,
     DocTree,
     GdocsRunner,
     compare_parent,
+    extract_header_text,
     normalize_agent_name,
     parse_doc_header,
     read_doc_tree,
@@ -46,6 +50,7 @@ TEMP_FOLDER = "temp"
 HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
+_MASTER_OF_RE = re.compile(r"master of:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 
 
@@ -105,13 +110,48 @@ def find_linked_doc_ids(markdown: str) -> set[str]:
     return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
 
 
+def name_drive_folder(folder: str) -> str:
+    return f"the Drive folder {folder}/" if folder else "the top of the NN Drive folder"
+
+
+def find_folder_of_git_path(header: DocHeader, header_text: str) -> str | None:
+    """The Drive folder that matches the src/nn/ path in the header; None without one, or if it lies in a package with its own src/, as nn_gdocs has."""
+    master = _MASTER_OF_RE.search(header_text)
+    path = header.exports_to or (master[1] if master else "")
+    below_nn = path.removeprefix("src/nn/")
+    if below_nn == path or "/src/" in below_nn:
+        return None
+    return below_nn.rpartition("/")[0]
+
+
+def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
+    """compare_parent's difference, or None if the Parent is right or may be."""
+    difference = compare_parent(doc, header, tree)
+    parent = tree.docs.get(header.parent_id)
+    # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
+    if difference and difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title):
+        return None
+    return difference
+
+
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    header = parse_doc_header(unwrap_links(export_tab(doc.doc_id)["markdown"]))
+    markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
+    header = parse_doc_header(markdown)
+    right_folder = find_folder_of_git_path(header, extract_header_text(markdown))
     parent = tree.docs.get(header.parent_id)
-    difference = compare_parent(doc, header, tree)
-    # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
-    if difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
+    difference = find_parent_difference(doc, header, tree)
+    if right_folder is not None and doc.folder != right_folder:
+        moved = replace(doc, folder=right_folder)
+        moved_tree = replace(tree, docs={**tree.docs, doc.doc_id: moved})
+        parent_fits = parent and not find_parent_difference(moved, header, moved_tree)
+        expected_page = parent if parent_fits else moved_tree.find_expected_parent(moved)
+        expected = expected_page.name if expected_page else ""
+        missing = (
+            f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "
+            "move the doc there, or correct the path if that is what's wrong"
+        )
+    elif difference:
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
     elif doc.subtype == "handoff" and doc.folder not in (HANDOFFS_FOLDER, LIFECYCLE_TEST_FOLDER):
@@ -148,7 +188,7 @@ def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told:
             "",
             *lines,
             "",
-            'The rule is in PIA__runbook, "What Is on a Subsystem\'s Page". If a doc is listed by mistake, tell prose_info_manager.',
+            'The rules are in PIA__runbook, "What Is on a Subsystem\'s Page", and for a doc\'s folder in directory_structure__AA, "Inside the repo". If a doc is listed by mistake, tell prose_info_manager.',
         ]
     )
 
