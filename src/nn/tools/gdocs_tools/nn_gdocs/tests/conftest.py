@@ -877,8 +877,9 @@ class FakeGoogle:
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
         self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
-        # A doc's ID and what is asked of Drive about it (file, export, revisions or comments) -> how that alone fails.
+        # A doc's ID and what is asked of Drive about it (file, export, revisions or comments), or "changes" and a page's token -> how that alone fails.
         self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
+        self.changes: list[dict[str, Any]] = []  # Drive's list of changes. A token is the number of changes that come before it
         self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
         self.folder_names: dict[str, str] = {}  # a folder's ID -> its name, when that isn't its ID
         self.page_limit = 1000  # Drive may put fewer items on a page than were asked for
@@ -950,6 +951,19 @@ class FakeGoogle:
         page = {name: copy.deepcopy(items[start:end])} | ({"nextPageToken": str(end)} if end < len(items) else {})
         return httpx.Response(200, json=_masked(page, _field_mask(asked.get("fields", default_fields))))
 
+    def _answer_changes(self, request: httpx.Request) -> httpx.Response:
+        """A page of the changes after a token. The last page has the token for the next call."""
+        asked, last = request.url.params, len(self.changes)
+        token = asked.get("pageToken", "")
+        if ("changes", token) in self.drive_failures:
+            return self._fail(self.drive_failures["changes", token], request)
+        if not token.isdigit() or int(token) > last:
+            return _error(400, "Invalid Value", "INVALID_ARGUMENT")
+        end = min(int(token) + min(int(asked.get("pageSize", 100)), self.page_limit), last)
+        page = {"changes": copy.deepcopy(self.changes[int(token) : end])} | {"nextPageToken" if end < last else "newStartPageToken": str(end)}
+        default_fields = "nextPageToken,newStartPageToken,changes(removed,fileId,file(id,name,mimeType))"
+        return httpx.Response(200, json=_masked(page, _field_mask(asked.get("fields", default_fields))))
+
     def _unexpected(self, request: httpx.Request) -> httpx.Response:
         self.unexpected.append(f"{request.method} {request.url}")
         return _error(404, "The fake Google doesn't know this address.", "NOT_FOUND")
@@ -970,6 +984,12 @@ class FakeGoogle:
         if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:
             user = self.users.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
             return httpx.Response(200, json={"user": user}) if user else _error(401, "Invalid Credentials", "UNAUTHENTICATED")
+        if host == "www.googleapis.com" and path == "/drive/v3/changes/startPageToken":
+            if ("changes", "start") in self.drive_failures:
+                return self._fail(self.drive_failures["changes", "start"], request)
+            return httpx.Response(200, json={"startPageToken": str(len(self.changes))})
+        if host == "www.googleapis.com" and path == "/drive/v3/changes":
+            return self._answer_changes(request)
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             self.lists_received += 1
             if self.list_failure:

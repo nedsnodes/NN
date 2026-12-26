@@ -1544,7 +1544,7 @@ def _linked_names(doc, tab: int, before: list[dict]) -> list[tuple[str, str]]:
 @pytest.fixture
 def link_names(google, run_ok):
     """Run link_doc_names three times, and give the real run's result: a dry run lists the same links and writes nothing, the real run changes only links
-    and lists them, and the run after it finds nothing to do. For docs without #last_edit, which would change too."""
+    and lists them, and the run after it finds nothing to do."""
 
     def run(*argv: str, tab: int = 0) -> dict:
         doc = google.docs[google.doc_id]
@@ -1895,27 +1895,13 @@ def test_a_failed_write_of_link_doc_names_says_whether_it_may_have_landed(google
 OLD_TIME = "2020-01-02T03:04Z"
 
 
-@pytest.mark.parametrize(
-    ("field", "body", "is_stamped"),
-    [
-        ("tools__contract", "Plain words.", False),
-        ("nobody", f"See {CONTROL}.", True),
-        ("tools__contract", f"See {CONTROL}.", True),
-    ],
-    ids=["only_the_header", "only_the_text", "both"],
-)
-def test_last_edit_is_set_only_when_the_text_below_the_header_gets_a_link(google, titles, run_ok, field, body, is_stamped) -> None:
+@pytest.mark.parametrize("field", ["nobody", "tools__contract"])
+@pytest.mark.parametrize("body", ["Plain words.", f"See {CONTROL}."], ids=["plain_text", "name_in_the_text"])
+def test_link_doc_names_never_sets_last_edit(google, titles, run_ok, field, body) -> None:
     doc = google.add(google.text(f"Parent: {field} · Owner: x · #edit · #last_edit: {OLD_TIME}\n{body}\n"), title=OWN_TITLE)
-    before = doc.snapshot()
-    dry = run_ok("link_doc_names", "--dry-run")
-    assert doc.snapshot() == before and (dry["last_edit"]["action"] == "would_stamp") == is_stamped, dry
-    out = run_ok("link_doc_names")
-    time = re.search(r"#last_edit: (\S+)\n", doc.view())[1]
-    assert (time != OLD_TIME) == is_stamped == out["last_edit"]["stamped"] and google.writes_received == 1, out
-    expected = f"Parent: {field} · Owner: x · #edit · #last_edit: {time}\n{body}\n".replace("tools__contract", "<tools__contract>")
-    assert doc.view() == real(expected.replace(CONTROL, f"<{CONTROL}>"))
-    after = doc.snapshot()
-    assert run_ok("link_doc_names")["changed"] is False and doc.snapshot() == after
+    before = doc.view()
+    assert run_ok("link_doc_names", "--dry-run")["last_edit"] is None and run_ok("link_doc_names")["last_edit"] is None
+    assert doc.view() == real(before.replace("tools__contract", "<tools__contract>").replace(CONTROL, f"<{CONTROL}>"))
 
 
 # Section 8: links in pending suggestions, in a read.
