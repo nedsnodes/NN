@@ -1010,8 +1010,9 @@ _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
 # Ends the mode_reason when the doc's tag chose suggestions, also when none was made, as in a dry run. Google can join a new
 # suggestion, or a part of it, to the one beside it, which may be another agent's.
 CHECK_FOR_PAC = (
-    "If a change is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, make it with --mode edit instead. If it was already "
-    "suggested, first withdraw all its suggestions with delete-suggestion, but if any of them also holds other changes, leave them all as they are."
+    "If a change in this call is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, make it with --mode edit instead. If this "
+    "call has suggested it, first withdraw all the suggestions it made for it with delete-suggestion, but if any of them also holds other changes, "
+    "leave them all as they are."
 )
 
 
