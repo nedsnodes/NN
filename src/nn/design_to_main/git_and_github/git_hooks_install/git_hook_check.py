@@ -271,11 +271,12 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
         + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
         "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:\n"
         f"  git reset --soft {before}\n"
-        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, and rename a file that is named after it. Then:\n"
+        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, and rename a file that is named after it. Then\n"
+        "(the second command only for files you renamed):\n"
         "  git add --update\n"
-        "  git add NEW_NAME, for each file you renamed\n"
+        "  git add -- NEW_NAMES\n"
         "  git commit\n"
-        "with a message that doesn't hold it either. If you had merged another branch after that commit, such as origin/main, merge it again.\n"
+        "with a message that doesn't hold it either. If you had merged origin/main after that commit, merge it again.\n"
         "Then push again. The git-and-github skill says more."
     )
 
