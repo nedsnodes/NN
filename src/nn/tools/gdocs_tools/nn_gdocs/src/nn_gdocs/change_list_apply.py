@@ -225,8 +225,7 @@ def plan_doc_changes(
         elif not isinstance(text, str) or (op not in ("replace", "table_cell_set") and not text):
             plan.results.append(_refuse(i, op, "invalid", 'text must be a string, non-empty except for replace and table_cell_set, where "" deletes'))
             continue
-        typed_text = text
-        if names and op not in ("comment", "reply"):
+        if names and op not in ("comment", "reply", "replace"):  # a replace first has to know whether it changes anything
             try:
                 text = names.write_out_short_links(text) if isinstance(text, str) else text
                 cells = [names.write_out_short_links(c) for c in cells] if op == "table_row_insert" else cells
@@ -314,21 +313,22 @@ def plan_doc_changes(
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
                     place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
                     is_same = replace_changes_nothing(
-                        find, typed_text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
+                        find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
+                    new = names.write_out_short_links(text) if names and not is_same else text
                     reqs = build_replace_requests(
                         target,
-                        text,
+                        new,
                         write_mode=write_mode,
                         preserve_link=change.get("preserve_link", True),
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_no_names if typed_text in (find, short_links_as_words(find)) else find_names_at(*span),
+                        find_names=find_no_names if text in (find, short_links_as_words(find)) else find_names_at(*span),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
-                    new_text = parse_new_text(text, place, at_start=at_start)[0]
+                    new_text = full_text[pos : pos + match_len] if is_same else parse_new_text(new, place, at_start=at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
