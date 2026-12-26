@@ -526,7 +526,7 @@ def test_a_session_is_reminded_at_its_first_script_change_only(run_command, home
     assert not reminds(run_command(script_call(home, program)), program)
     assert not reminds(run_command(script_call(home, program, f"{THEIRS}/b.sh")), program)
     assert reminds(run_command(script_call(home, program, session="s2")), program)
-    records = list((home / ".local/state/nn-agents/agent_tool_call_check_reminded").iterdir())
+    records = list((home / ".local/state/agent_tool_call_check").iterdir())
     assert len(records) == 2 and not any(record.read_bytes() for record in records)
 
 
@@ -568,8 +568,8 @@ def test_without_a_session_id_or_a_record_the_call_goes_ahead_with_no_reminder(r
     call = script_call(home, program)
     del call["conversationId" if program == "agy" else "session_id"]
     assert run_command(call) is None
-    (home / ".local/state/nn-agents").mkdir(parents=True, exist_ok=True)
-    (home / ".local/state/nn-agents/agent_tool_call_check_reminded").write_text("a file where the folder should be")
+    (home / ".local/state").mkdir(parents=True, exist_ok=True)
+    (home / ".local/state/agent_tool_call_check").write_text("a file where the folder should be")
     assert run_command(script_call(home, program)) is None
     assert run_command(script_call(home, program)) is None
     assert [line for line in log_lines(home) if line["event"] == "reminded"] == []
@@ -584,6 +584,7 @@ def test_without_a_session_id_or_a_record_the_call_goes_ahead_with_no_reminder(r
         "echo x | tee -a {}/a.py",
         "sed -i s/x/y/ a.py",
         "perl -i -pe s/x/y/ {}/a.py",
+        "perl -0pi -e s/x/y/ a.py",
         """python3 -c 'from pathlib import Path; Path("a.py").write_text("x")'""",
         """python3 -c 'open("{}/a.py", "w").write("x")'""",
         """python3 -c 'open("a.py", "a").write("x")'""",
@@ -602,6 +603,8 @@ def test_a_shell_command_that_changes_a_script_brings_the_reminder(home, page, c
         "uv run a.py > out.txt",
         "sed -n 1,5p a.py",
         "sed -i s/x/y/ a.md",
+        "perl -Ilib a.py",
+        "perl -MList::Util=sum a.py",
         """python3 -c 'print(open("a.py").read())'""",
         "echo x > {}/a.py",
     ],
