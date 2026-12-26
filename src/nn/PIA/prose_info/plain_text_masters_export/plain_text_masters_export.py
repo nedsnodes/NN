@@ -64,6 +64,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "NN documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
     "NN documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
     "NN documentation_expert__refresh_deleted__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
+    "NN documentation_expert__check__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__check__prompt.md",
     "NN mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",

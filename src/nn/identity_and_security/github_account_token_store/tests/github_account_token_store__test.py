@@ -897,6 +897,15 @@ def test_check_does_not_see_other_users_processes(checked_machine: Machine):
     assert check(checked_machine)["output_state"] == "unused"
 
 
+def test_check_goes_on_past_a_process_it_cannot_read(checked_machine: Machine):
+    for number in (70101, 70202, 70303):
+        checked_machine.add_process(number, {"GH_TOKEN": STRAY})
+    (checked_machine.processes / "70202" / "environ").chmod(0o000)
+    result = check(checked_machine)
+    assert result["output_state"] == "still_used"
+    assert [number for number in ("70101", "70202", "70303") if number in " ".join(result["reasons"])] == ["70101", "70303"]
+
+
 @pytest.mark.parametrize("in_file", [True, False])
 def test_check_lists_a_different_login_saved_by_gh(checked_machine: Machine, in_file: bool):
     checked_machine.gh.sign_in(ACCOUNT, GH_SAVED, in_file=in_file)
