@@ -7,7 +7,6 @@ import re
 import resource
 import subprocess
 import sys
-from collections.abc import Callable
 
 import pytest
 
@@ -24,6 +23,10 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
 
 TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z"
 OPEN_REQUEST = f"open {DOC_ID}"
+
+
+def log_line(outcome: str, request: str = OPEN_REQUEST, **ago: float) -> str:
+    return f"{log_time(**(ago or {'minutes': 10}))} {outcome} {request!r}\n"
 
 
 def assert_reason_on_stderr(result: subprocess.CompletedProcess[str]) -> None:
@@ -162,52 +165,10 @@ def test_a_wake_folder_that_cannot_be_created_exits_6(mac: Mac) -> None:
     assert (result.returncode, result.stdout, mac.outcomes()) == (6, "", ["accepted", "wake-failed"])
 
 
-# The hourly limit
-
-
-def log_line(outcome: str, request: str = OPEN_REQUEST, **ago: float) -> str:
-    return f"{log_time(**(ago or {'minutes': 10}))} {outcome} {request!r}\n"
-
-
-def nine() -> str:
-    return log_line("accepted") * 9
-
-
-@pytest.mark.parametrize(
-    ("make_log", "opens"),  # a function, so that the times are those of the test and not of its collection
-    [
-        pytest.param(lambda: nine(), True, id="9 opens"),
-        pytest.param(lambda: nine() + log_line("accepted"), False, id="10 opens"),
-        pytest.param(lambda: nine() + log_line("accepted") * 3, False, id="12 opens"),
-        pytest.param(lambda: nine() + log_line("accepted", minutes=59), False, id="the tenth 59 minutes ago"),
-        pytest.param(lambda: nine() + log_line("accepted", minutes=61), True, id="the tenth 61 minutes ago"),
-        pytest.param(lambda: log_line("accepted", minutes=61) * 20 + nine(), True, id="many old ones first"),
-        pytest.param(lambda: (log_line("accepted") + log_line("open-failed")) * 10, False, id="10 that then failed"),
-        pytest.param(lambda: (log_line("accepted") + log_line("opened")) * 9, True, id="9 that opened, each logged twice"),
-        pytest.param(lambda: nine() + log_line("refused") * 5, True, id="refused ones"),
-        pytest.param(lambda: nine() + log_line("accepted", "wake agy") * 5, True, id="wakes"),
-        pytest.param(lambda: nine() + "\nnot a log line\n", True, id="other lines"),
-        pytest.param(lambda: nine() + log_line("accepted").replace(" accepted ", "  accepted  "), True, id="two spaces"),
-        pytest.param(lambda: nine() + log_line("accepted").replace("'", ""), True, id="no quotes"),
-        pytest.param(lambda: nine() + re.sub(r"\S+", "yesterday", log_line("accepted"), count=1), True, id="no time"),
-        pytest.param(lambda: nine().encode() + b"\xff\xfe\n", True, id="bytes that aren't text"),
-        pytest.param(lambda: nine() + log_line("refused", f"x\n{log_line('accepted')}"), True, id="a refused request that holds an accepted line"),
-    ],
-)
-def test_an_open_is_refused_when_10_were_accepted_in_the_last_hour(mac: Mac, make_log: Callable[[], str | bytes], opens: bool) -> None:
-    mac.write_log(make_log())
-    result = mac.run(OPEN_REQUEST)
-    assert (result.returncode, len(mac.open_calls())) == ((0, 1) if opens else (2, 0)), result.stderr
-    if not opens:
-        assert_reason_on_stderr(result)
-        assert result.stdout == "" and "hour" in result.stderr and "give the user the link" in result.stderr
-        assert mac.outcomes()[-1] == "refused"
-
-
-def test_a_loop_opens_10_docs_and_wakes_still_work(mac: Mac) -> None:
-    assert [mac.run(OPEN_REQUEST).returncode for _ in range(12)] == [0] * 10 + [2] * 2
-    assert len(mac.open_calls()) == 10
-    assert mac.run("wake agy").returncode == 0
+def test_there_is_no_limit_on_how_many_docs_may_be_opened(mac: Mac) -> None:
+    mac.write_log(log_line("accepted") * 1000)
+    assert [mac.run(OPEN_REQUEST).returncode for _ in range(12)] == [0] * 12
+    assert len(mac.open_calls()) == 12
 
 
 # The log
@@ -228,6 +189,19 @@ def test_the_accepted_line_is_written_before_open_runs(mac: Mac) -> None:
     mac.run(OPEN_REQUEST)
     (line,) = seen.read_text().splitlines()
     assert re.fullmatch(f"{TIME} accepted {OPEN_REQUEST!r}", line)
+
+
+@pytest.mark.parametrize(
+    ("request_text", "exit_code", "outcomes"),
+    [("wake agy", 0, ["accepted", "woken"]), (OPEN_REQUEST, 0, ["accepted", "opened"]), ("wake codex", 2, ["refused"])],
+)
+def test_a_log_that_can_be_added_to_but_not_read_is_enough(mac: Mac, request_text: str, exit_code: int, outcomes: list[str]) -> None:
+    mac.write_log("")
+    mac.log.chmod(0o200)
+    result = mac.run(request_text)
+    mac.log.chmod(0o600)
+    assert (result.returncode, mac.outcomes()) == (exit_code, outcomes), result.stderr
+    assert len(mac.open_calls()) == (request_text == OPEN_REQUEST)
 
 
 READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER = "a read-only log", "a folder at the log's path", "a file at its folder's path"
