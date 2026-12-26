@@ -63,7 +63,9 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
         "--created_docs", type=Path, default=DEFAULT_CREATED_DOCS_PATH, help="With --check_new_docs: where nn-gdocs create records each doc's author."
     )
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="With --apply: the JSON file that remembers each doc's text.")
-    parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
+    parser.add_argument(
+        "--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id, scratchpad_id and agents."
+    )
     parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
     parser.add_argument("--settled_owners", type=Path, default=SETTLED_OWNERS_PATH, help="JSON of docs whose owner differs from their folder's on purpose.")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
