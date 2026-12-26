@@ -14,7 +14,15 @@
       ]
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.4vm6xb5g0g18",
+        "suggest.7gkpv4dwc2eg",
+        "suggest.dmdozb8eypqc",
+        "suggest.dyrm8a7i3v2d",
+        "suggest.n9y180h9y9py",
+        "suggest.qq7hsnc8kqxh",
+        "suggest.s079qqq4ib3t"
+      ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
       "applied_suggestion_ids": []
@@ -28,18 +36,8 @@
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/PIA/naming/docs/file_subtypes__glossary.md": {
+    "src/nn/PIA/naming__AA.md": {
       "applied_suggestion_ids": []
-    },
-    "src/nn/PIA/naming/docs/tags__glossary.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/PIA/naming/naming__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.eolnm1b7a36m",
-        "suggest.ohk2ykvg7mfm",
-        "suggest.ojuwbohh258l"
-      ]
     },
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
       "applied_suggestion_ids": []

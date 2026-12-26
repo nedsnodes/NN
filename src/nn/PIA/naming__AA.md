@@ -1,8 +1,8 @@
 # naming\_\_AA
 
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) *· Exports To: src/nn/PIA/naming/naming\_\_AA.md* · Owner: pia\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](./PIA_prose_information_architecture__AA.md) *· Exports To: src/nn/PIA/naming\_\_AA.md* · Owner: pia\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
 
-**Related:** [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
+**Related:** [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 
 ---
 
@@ -16,7 +16,7 @@ Someone who has never seen the thing can guess what it is or does from its name 
 
 ## 2. One name, one meaning
 
-Different things get different names, and the same thing has the same name everywhere. Two kinds of thing need two names only if we treat them differently. If we plan, use and report on them the same way, one name is enough. Search before you coin a name, and define each new term, a word or phrase with its own meaning in NN, once, in [NN\_glossary](../glossaries/docs/NN_glossary.md).
+Different things get different names, and the same thing has the same name everywhere. Two kinds of thing need two names only if we treat them differently. If we plan, use and report on them the same way, one name is enough. Search before you coin a name, and define each new term, a word or phrase with its own meaning in NN, once, in [NN\_glossary](./glossaries/docs/NN_glossary.md).
 
 When a second thing of the same kind appears, check whether the first one's name is still specific enough. For example, review was clear while we only reviewed code. Once we also review prose, we need two names: code\_review and prose\_review.
 
