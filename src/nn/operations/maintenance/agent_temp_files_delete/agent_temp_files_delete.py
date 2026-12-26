@@ -1,9 +1,8 @@
 """Delete named agents' temporary files on ned-box once their session is over and a Timeshift snapshot holds them.
 
-named_agent_start gives each named agent the folder ~/.local/state/nn-agents/claude_tmp/NAME. Each run
-- empties the folder of an agent whose tmux session has been closed for 90 minutes, if nothing in it changed in that time
-  and a finished snapshot started after the last change; and
-- deletes, in the folder of an agent whose session runs, only what nobody has created, changed or read for 7 days.
+named_agent_start gives each named agent the folder ~/.local/state/nn-agents/claude_tmp/NAME. Each run deletes
+the folder of an agent whose tmux session has been closed for 90 minutes, if nothing in it changed in that time and a
+finished snapshot started after the last change. The folder of an agent whose session runs is left alone.
 
 With no snapshot from the last 6 hours, it deletes nothing and exits 2. It never follows a link or leaves claude_tmp.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
@@ -30,7 +29,6 @@ from nn.operations.maintenance.instructions_export_drift_check.worktree_instruct
 _TOOL_NAME = "agent_temp_files_delete"
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
-UNUSED_IN_RUNNING_SESSION = "7d"
 DELETING_PREFIX = ".deleting-"
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
@@ -97,13 +95,6 @@ def delete_folder(folder: Path) -> None:
             if not path.is_symlink():
                 path.chmod(0o700)  # else what is in a read-only folder can't be deleted
     shutil.rmtree(folder)
-
-
-def delete_unused_files(folders: list[Path], run: Runner) -> None:
-    lines = "".join(f"e {folder} - - - {UNUSED_IN_RUNNING_SESSION}\n" for folder in folders)
-    done = run(["systemd-tmpfiles", "--user", "--clean", "-"], input=lines, capture_output=True, text=True, timeout=600)
-    if done.returncode != 0:
-        raise OSError(f"systemd-tmpfiles exit {done.returncode}: {done.stderr.strip()[:200]}")
 
 
 def read_closed(path: Path) -> dict[str, datetime]:
@@ -188,11 +179,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
                 delete_folder(folder)
             except OSError as error:
                 reasons.append(f"couldn't delete {folder} ({type(error).__name__}: {error}); the next run will retry")
-        if running and backed_up:
-            try:
-                delete_unused_files([paths.claude_tmp / name for name in running], run)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                reasons.append(f"couldn't delete unused files of running sessions ({type(error).__name__}: {error}); the next run will retry")
 
     result: dict[str, Any] = {
         "output_state": "error" if reasons else "deleted" if (due if dry_run else deleted) else "nothing_due",
@@ -208,7 +194,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         result["planned_actions"] = [f"delete everything in {paths.claude_tmp / name}" for name in due]
         if backed_up:
             result["planned_actions"] += [f"delete {folder}, left by an unfinished run" for folder in unfinished]
-            result["planned_actions"] += [f"delete what was unused for {UNUSED_IN_RUNNING_SESSION} in {paths.claude_tmp / name}" for name in running]
     return result
 
 
@@ -221,8 +206,8 @@ def run_agent_temp_files_delete_cli(
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.operations.maintenance.agent_temp_files_delete",
         description=(
-            "Delete the temporary files of named agents whose session has been closed for 90 minutes, once a Timeshift snapshot holds them, "
-            "and files unused for 7 days in the folders of running sessions. Exit 0 if that worked, 2 if something couldn't be checked or deleted."
+            "Delete the temporary files of named agents whose session has been closed for 90 minutes, once a Timeshift snapshot holds them. "
+            "Exit 0 if that worked, 2 if something couldn't be checked or deleted."
         ),
         allow_abbrev=False,
     )
