@@ -15,7 +15,11 @@ COMMANDS = [
     "pull_request_review_rounds_report",
     "pull_request_needed_reviews",
 ]
-LAUNCHER_COMMANDS = {"pull_request_codex_review": "codex-review", "pull_request_agy_review": "agy-review"}  # run by the merge gate's launcher
+LAUNCHER_COMMANDS = {  # run by the merge gate's launcher
+    "pull_request_codex_review": "codex-review",
+    "pull_request_agy_review": "agy-review",
+    "pull_request_needed_reviews": "needed-reviews",
+}
 
 
 @pytest.mark.parametrize("command", COMMANDS)
