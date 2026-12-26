@@ -197,7 +197,7 @@ class Sweep:
 
 def recipient(message: str) -> str:
     match = re.search(r"--to[ =](\S+)", message)
-    assert match and "send_named_agent_message" in message
+    assert match and "send_named_agent_message" in message and re.search(r"--from[ =]doc_header_sweep ", message)
     return match[1]
 
 
@@ -883,6 +883,15 @@ def test_a_time_just_before_the_approval_is_not_rewritten(sweep: Sweep) -> None:
     sweep.run(*LAST_EDIT)
     approved = START + timedelta(hours=5)
     text = page(edited=tag(approved - timedelta(minutes=1)), text="New.", more=f" · #last_user_approval: {tag(approved)}")
+    sweep.drive.edit("a__HLD", text)
+    assert sweep.run(*LAST_EDIT)[1]["changed"] is False
+    assert sweep.drive.texts["a__HLD"] == text
+
+
+def test_a_review_earlier_than_the_time_in_the_header_does_not_move_it_back(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    reviewed, now = START + timedelta(hours=5), START + timedelta(hours=10)
+    text = page(edited=tag(now), text="New.", more=f" · #last_full_review: {tag(reviewed)}")
     sweep.drive.edit("a__HLD", text)
     assert sweep.run(*LAST_EDIT)[1]["changed"] is False
     assert sweep.drive.texts["a__HLD"] == text

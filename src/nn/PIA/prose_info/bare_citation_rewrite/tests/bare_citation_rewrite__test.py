@@ -62,6 +62,8 @@ def rewrite(text: str, repo: str | None = "o/r", github: GitHub | None = None) -
         ("pr #12", PR),
         ("Pull Request 12", PR),
         ("GHI 7", GHI),
+        ("GHI #7", GHI),
+        ("issue 7", GHI),
         ("issue #7", GHI),
         ("Issue #7", GHI),
         ("commit 1a2b3c4", COMMIT),

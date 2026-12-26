@@ -440,6 +440,12 @@ def test_a_link_to_an_exported_or_redirected_doc_becomes_relative(from_path: str
     assert link_goes_to(out, from_path) == path
 
 
+def test_a_link_to_a_doc_that_is_exported_and_redirected_goes_to_its_exported_file() -> None:
+    link = f"[The Doc]({DOC_URL}{A}/edit)\n"
+    out = rewrite_links(link, from_repo_rel="src/nn/x/from.md", doc_export_map={A: "src/nn/x/near.md"}, redirect_map={A: "top.md"})
+    assert link_goes_to(out) == "src/nn/x/near.md"
+
+
 @pytest.mark.parametrize(
     "address",
     [
@@ -579,6 +585,7 @@ SECRETS = {
     "Claude Code Volumes": "-Volumes-disk-x",
     "Claude Code home": "-home-bob-x",
     "email": "alice+tag@example.com",
+    "email in capitals": "ALICE@EXAMPLE.COM",
     "another noreply address": "noreply@example.com",
     "Claude Code home with a dot": "-home-bob.smith-NN",
     "forbidden text": "hUsH-hush",

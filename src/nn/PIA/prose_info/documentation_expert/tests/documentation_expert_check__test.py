@@ -73,6 +73,7 @@ class World:
         self.paths = DocumentationExpertPaths(home=self.home, repo=self.repo, claude_projects=self.projects)
         self.now = CLOCK
         self.answer: Any = "[]"
+        self.answer_kind = "answered"
         self.sessions = 0
         self.asked: list[dict[str, Any]] = []  # each call to claude: command, prompt, timeout
         self.log: list[str] = []  # the programs called, in order
@@ -175,7 +176,7 @@ class World:
             lines.append(COMPACTED)
         self.transcripts.mkdir(parents=True, exist_ok=True)
         (self.transcripts / f"{session}.jsonl").write_text("\n".join(lines) + "\n")
-        kind = {"kind": "answered", "answer": self.answer if isinstance(self.answer, str) else json.dumps(self.answer), "citations": []}
+        kind = {"kind": self.answer_kind, "answer": self.answer if isinstance(self.answer, str) else json.dumps(self.answer), "citations": []}
         return 0, json.dumps({"session_id": session, "is_error": False, "duration_ms": 1200, "structured_output": None if self.answer is None else kind})
 
     def nn_gdocs(self, words: list[str]) -> tuple[int, str]:
@@ -552,6 +553,13 @@ def test_only_the_first_five_findings_count(world: World) -> None:
     _, output = world.check("--apply")
     assert [entry["quote"][:6] for entry in output["findings"]] == [f"Rule {number}" for number in range(5)]
     assert len(world.posted) == len(world.recorded()) == 5
+
+
+@pytest.mark.parametrize("kind", ["not-in-docs", "docs-conflict"])
+def test_the_kind_of_the_answer_does_not_matter(world: World, kind: str) -> None:
+    world.answer, world.answer_kind = [finding()], kind
+    code, output = world.check("--apply")
+    assert (code, statuses(output), len(world.posted)) == (0, ["posted"], 1)
 
 
 def test_the_cut_to_five_comes_before_any_finding_is_dropped(world: World) -> None:
