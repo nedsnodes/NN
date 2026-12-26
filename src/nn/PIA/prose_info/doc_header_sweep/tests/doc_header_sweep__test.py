@@ -57,6 +57,7 @@ class Drive:
         self.list_lags: dict[str, datetime] = {}  # the old times that the folder's list still shows
         self.hidden: set[str] = set()  # docs that the folder's list doesn't show at the moment
         self.just_before: dict[tuple[str, str], Callable[[], Any]] = {}  # what the user does before the next such call, by its name and doc
+        self.just_after: dict[tuple[str, str], Callable[[], Any]] = {}
         self.other_tabs: dict[str, dict[str, str]] = {}  # the text of each tab after the first, by doc and tab ID
         self.when_called: Callable[[], None] = lambda: None
         self.calls: list[tuple[str, str]] = []
@@ -74,6 +75,13 @@ class Drive:
 
     def __call__(self, arguments: list[str]) -> dict[str, Any]:
         self.when_called()
+        call = (arguments[0], arguments[1].removeprefix("id-"))
+        self.just_before.pop(call, lambda: None)()
+        answer = self._answer(arguments)
+        self.just_after.pop(call, lambda: None)()
+        return answer
+
+    def _answer(self, arguments: list[str]) -> dict[str, Any]:
         if arguments[0] == "list-folder":
             self._fail_if_told("list-folder", "")
             stamp = {title: time.isoformat().replace("+00:00", "Z") for title, time in {**self.modified, **self.list_lags}.items()}
@@ -86,7 +94,6 @@ class Drive:
                 + [{"id": "id-sheet", "name": "sheet", "mimeType": "application/vnd.google-apps.spreadsheet", "folder": "tools", "modifiedTime": tag(START)}]
             }
         title = arguments[1].removeprefix("id-")
-        self.just_before.pop((arguments[0], title), lambda: None)()
         if arguments[0] == "probe-doc":
             self._fail_if_told("probe", title)
             if title not in self.texts:
@@ -1167,21 +1174,26 @@ def test_an_edit_after_the_docs_were_listed_is_dated_by_the_same_run(sweep: Swee
 
 
 @pytest.mark.parametrize("arguments", [(), ("--doc", "id-a__HLD")])
-@pytest.mark.parametrize("before", ["new words", "a comment", "no record"])
-def test_an_edit_between_the_export_and_the_probe_is_not_lost(sweep: Sweep, before: str, arguments: tuple[str, ...]) -> None:
+@pytest.mark.parametrize(
+    "before, moment",
+    [("new words", "after the export"), ("a comment", "after the export"), ("no record", "after the export"), ("new words", "before the write")],
+)
+def test_an_edit_after_the_export_is_found_by_the_next_run(sweep: Sweep, before: str, moment: str, arguments: tuple[str, ...]) -> None:
     """The first of the two runs reads the doc because of new words or a comment, or because it has no record yet."""
     if before != "no record":
         sweep.run(*LAST_EDIT)
         sweep.drive.edit("a__HLD", page(text="New." if before == "new words" else "Text."))
     second = timedelta(days=1, hours=5)
-    sweep.drive.just_before["probe-doc", "a__HLD"] = lambda: sweep.drive.edit("a__HLD", page(text="Newer."), second)
+    hooks, call = (sweep.drive.just_after, "export") if moment == "after the export" else (sweep.drive.just_before, "change-list-apply")
+    hooks[call, "a__HLD"] = lambda: sweep.drive.edit("a__HLD", page(text="Newer."), second)
     assert sweep.run(*LAST_EDIT, *arguments)[0] == 0
-    assert not sweep.drive.just_before, "the doc was never probed"
+    assert not hooks, "the edit was never made"
     assert sweep.run(*LAST_EDIT)[0] == 0
     text = sweep.drive.texts["a__HLD"]
     match = re.search(r"#last_edit: (\S+)", text)
     assert match and text == page(edited=match[1], text="Newer.")
     assert datetime.strptime(match[1], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC) >= START + second - timedelta(minutes=2)
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
 
 
 @pytest.mark.parametrize("named", [False, True])
