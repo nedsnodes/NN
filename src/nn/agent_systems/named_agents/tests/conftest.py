@@ -75,7 +75,6 @@ class Machine:
         self.commands: list[list[str]] = []
         self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
-        self.posts: list[tuple[str, str]] = []  # the entry-posts that stand in for a failed alert
         self.answers = []  # functions that may answer a command, or raise, before the machine does
         self.now = 0.0
         self.events: list[tuple[float, object]] = []
@@ -249,10 +248,6 @@ class Machine:
             if old not in self.docs[document]:
                 return 1, "", "not found"
             self.docs[document] = self.docs[document].replace(old, new, 1)
-            return 0, "{}"
-        if verb == "entry-post":
-            assert arguments[1] == SCRATCHPAD_ID and arguments[arguments.index("--to") + 1] == "nn-leader"
-            self.posts.append((arguments[arguments.index("--from") + 1], arguments[-1]))
             return 0, "{}"
         raise AssertionError(f"the contract lists no such nn-gdocs command: {arguments}")
 
