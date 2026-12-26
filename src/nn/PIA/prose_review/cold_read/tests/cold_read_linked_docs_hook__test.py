@@ -227,6 +227,13 @@ def test_a_doc_whose_title_ends_in_list_never_stops_a_reply(home, title, stops):
     assert bool(home.stop(link("DOC1"))) == stops
 
 
+def test_a_link_on_a_line_about_a_suggestion_does_not_count_but_one_on_another_line_does(home):
+    about = f"{link('DOC1')}: accept the suggestion.\nSuggestions to reject: {link('DOC2')}"
+    assert home.stop(about) is None and home.calls == []
+    text = home.stop(f"{about}\n{link('DOC2')}")
+    assert "DOC2" in text and "DOC1" not in text
+
+
 # Once for each version of a doc
 
 
