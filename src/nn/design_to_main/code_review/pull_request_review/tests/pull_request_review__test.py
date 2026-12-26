@@ -125,6 +125,7 @@ def test_a_reviewer_runs_again_with_its_findings_and_only_the_second_answer_coun
     assert (outcome.output_state, outcome.summary, outcome.findings, outcome.candidates) == ("approve", "Checked.", second["findings"], 2)
     assert outcome.usage == {"gpt": {"input_tokens": 400, "output_tokens": 28}, "gemini": {"total_tokens": 18}}[family]
     assert len(reviewers.calls) == 2
+    assert RULES.strip() not in reviewers.calls[0].request
     request = reviewers.calls[1].request
     assert "Suspect one." in request and "Suspect two." in request and "11" in request and "docs/a.md" in request
     assert RULES.strip() in request
