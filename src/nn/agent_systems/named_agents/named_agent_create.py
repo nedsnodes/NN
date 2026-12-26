@@ -53,6 +53,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
+from nn.agent_systems.named_agents.named_agent_instructions_export import (
+    INSTRUCTIONS_DOC_TITLE_TEMPLATE,
+    TRIAL_DOC_TITLE_PREFIX,
+    InstructionsExportError,
+    export_instructions,
+)
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
@@ -84,17 +90,9 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
-INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
-# Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
-TRIAL_DOC_TITLE_PREFIX = "NN Test — "
 INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER = "HANDOFF-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
-# Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
-# Code spans and fenced blocks are left as they are: their backslashes are meant.
-GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
-MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
-MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
 HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: agents_roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last_edit: {date}
 
@@ -190,24 +188,6 @@ def roster_has_row(roster_text: str, name: str) -> bool:
     return any(re.match(rf"\|\s*{re.escape(name)}\s*\|", line.strip()) for line in roster_text.splitlines())
 
 
-def strip_google_markdown_escapes(text: str) -> str:
-    """Remove Google's punctuation escapes from prose, keeping code spans and fenced code blocks exactly as exported."""
-    lines = []
-    in_fence = False
-    for line in text.splitlines(keepends=True):
-        if MARKDOWN_FENCE_PATTERN.match(line):
-            in_fence = not in_fence
-        if in_fence or MARKDOWN_FENCE_PATTERN.match(line):
-            lines.append(line)
-            continue
-        pieces, end = [], 0
-        for span in MARKDOWN_CODE_SPAN_PATTERN.finditer(line):
-            pieces += [GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end : span.start()]), span.group(0)]
-            end = span.end()
-        lines.append("".join([*pieces, GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end:])]))
-    return "".join(lines)
-
-
 def build_named_agent_handoff_doc_markdown(name: str, cursor: str, timestamp: str) -> str:
     return HANDOFF_DOC_MARKDOWN_TEMPLATE.format(name=name, date=timestamp[:10], timestamp=timestamp, cursor=cursor)
 
@@ -221,23 +201,6 @@ def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: N
     if not isinstance(document_id, str) or not document_id:
         raise NamedAgentCreateError(f"nn-gdocs create printed no document_id for {title!r}; check the folder for it before running this again")
     return document_id
-
-
-def export_instructions(document_id: str, target: Path, paths: NamedAgentCreatePaths, docs_account: str, run: Runner) -> bool:
-    """Export the instructions doc to target, replacing it atomically; return whether its content changed."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-        exported = Path(folder) / target.name
-        # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
-        nn_gdocs(paths, docs_account, ["export", document_id, "-o", str(exported)], run)
-        content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
-        if not content.strip():
-            raise NamedAgentCreateError(f"the export of instructions doc {document_id} is empty; {target} was left as it was")
-        if target.is_file() and target.read_text(encoding="utf-8") == content:
-            return False
-        exported.write_text(content, encoding="utf-8")
-        os.replace(exported, target)
-    return True
 
 
 def create_named_agent(
@@ -338,10 +301,15 @@ def create_named_agent(
     target = paths.instructions(name)
     if dry_run:
         progress.planned.append(f"export the instructions doc to {target}")
-    elif export_instructions(progress.instructions_doc_id or "", target, paths, docs_account, run):
-        progress.done.append(f"export the instructions doc to {target}")
     else:
-        progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
+        try:
+            changed = export_instructions(progress.instructions_doc_id or "", target, lambda arguments: nn_gdocs(paths, docs_account, arguments, run))
+        except InstructionsExportError as error:
+            raise NamedAgentCreateError(str(error)) from error
+        if changed:
+            progress.done.append(f"export the instructions doc to {target}")
+        else:
+            progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
 
     if not start:
         progress.skipped.append(f"start {name} (--no-start)")

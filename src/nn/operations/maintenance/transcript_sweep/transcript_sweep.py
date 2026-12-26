@@ -98,7 +98,8 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
-_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|validate-app-keys)\b"
+# store-agy-token isn't here: only the user runs it.
+_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|validate-app-keys|validate-agy-sign-in)\b"
 _MERGE_GATE_LAUNCH = re.compile(rf"^{_LAUNCHER_PATH}\s+{_LAUNCHER_VERB}")
 # A whole command that only stores the launcher, without a verb, in a quoted shell variable: L="sudo ... nn-merge-gate".
 _LAUNCHER_VARIABLE = re.compile(
