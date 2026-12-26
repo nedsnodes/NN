@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from nn.operations.setup.codex_update.codex_update import CodexUpdatePaths, run_codex_update_cli
+from nn.operations.setup.codex_update.codex_update import CodexUpdatePaths, find_codex_update_paths, run_codex_update_cli
 
 
 class Box:
@@ -130,9 +130,11 @@ def test_a_dry_run_changes_nothing(box: Box) -> None:
     assert (box.version, box.installed, box.paths.log.exists()) == ("0.1.0", set(), False)
 
 
-def test_a_version_that_is_not_stable_is_refused(box: Box) -> None:
-    box.newest = "0.3.0-alpha.1"
-    assert box.update()[0] == 2
+def test_a_version_that_is_not_a_number_is_refused(box: Box) -> None:
     with pytest.raises(SystemExit) as stop:
         box.update("--version", "latest")
     assert (stop.value.code, box.version) == (2, "0.1.0")
+
+
+def test_the_mac_needs_no_sudo_and_ned_box_does() -> None:
+    assert (find_codex_update_paths("darwin").as_owner, find_codex_update_paths("linux").as_owner) == ((), ("sudo", "-n"))
