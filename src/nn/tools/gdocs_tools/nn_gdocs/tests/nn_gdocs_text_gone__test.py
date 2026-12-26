@@ -177,7 +177,7 @@ def test_a_read_of_part_of_the_doc_still_looks_in_all_of_it(google, run_command)
     assert _text_gone(google, run_command, "--tail-chars", "4", "--include-comments") is True
 
 
-# Section 5: the sweep may close a thread sooner when the text is gone.
+# Section 5: the sweep may close more threads, and sooner, when the text is gone.
 
 
 def _reply(content: str = "Done: fixed.", hours_ago: float = 1, author: str = AGENT, post_id: str = "post.last", **more) -> dict:
@@ -204,9 +204,11 @@ def _assert_refused(google, run_sweep_resolve, doc) -> None:
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before and google.writes_received == 0, result
 
 
-@pytest.mark.parametrize("content", ["Done: fixed.", "Suggested: suggest.a"])
-def test_the_sweep_takes_a_young_reply_when_the_text_is_gone(google, run_sweep_resolve, gone_doc, content) -> None:
+@pytest.mark.parametrize("starter", [USER, AGENT])
+@pytest.mark.parametrize("content", ["Done: fixed.", "Suggested: suggest.a", "I moved this to the other doc."])
+def test_the_sweep_takes_a_young_reply_when_the_text_is_gone(google, run_sweep_resolve, gone_doc, content, starter) -> None:
     (thread,) = gone_doc.comments
+    thread["headPost"]["author"] = {"displayName": starter, "me": starter == AGENT}
     thread["replies"].append(_reply(content))
     result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("ok", 0), result
@@ -243,12 +245,12 @@ def test_a_question_mark_makes_a_reply_wait_48_hours(google, run_sweep_resolve, 
         [],
         [{"author": USER}],
         [{"content": "Question: which"}],
-        [{"content": "Donec"}],
+        [{"content": "Is this still needed?", "hours_ago": 49}],
         [{"post_id": "post.other"}],
         [{}, {"author": USER, "post_id": "post.newer"}],
         [{"commentAction": "REOPEN"}],
     ],
-    ids=["no_reply", "user_wrote_it", "question", "other_word", "other_id", "user_answered", "reopened_the_thread"],
+    ids=["no_reply", "user_wrote_it", "question", "old_question_without_done", "other_id", "user_answered", "reopened_the_thread"],
 )
 def test_the_sweeps_other_refusals_stay_when_the_text_is_gone(google, run_sweep_resolve, gone_doc, replies) -> None:
     gone_doc.comments[0]["replies"].extend(_reply(**reply) for reply in replies)
@@ -259,6 +261,37 @@ def test_the_sweep_refuses_a_closed_thread_when_the_text_is_gone(google, run_swe
     gone_doc.comments[0]["replies"].append(_reply())
     gone_doc.comments[0]["status"] = "RESOLVED"
     _assert_refused(google, run_sweep_resolve, gone_doc)
+
+
+def _sweep_without_a_reply_id(google, run_sweep_resolve):
+    return run_sweep_resolve(google.doc_id, "--comment_id", "comment.a", "--text", "Auto-resolved by comment-thread-sweep: settled.")
+
+
+def test_without_replies_an_agents_first_post_counts_as_the_last(google, run_sweep_resolve, gone_doc) -> None:
+    (thread,) = gone_doc.comments
+    thread["headPost"] |= _reply("This repeats the line above.", post_id="comment.a.0")
+    result = _sweep_without_a_reply_id(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("ok", 0), result
+    assert thread["status"] == "RESOLVED" and len(thread["replies"]) == 1 and google.writes_received == 1
+
+
+@pytest.mark.parametrize(
+    ("first_post", "replies"),
+    [
+        ({"author": USER}, []),
+        ({"content": "Is this right?"}, []),
+        ({"content": "Question: which"}, []),
+        ({}, [{}]),
+    ],
+    ids=["user_wrote_it", "question_mark", "question", "someone_replied_since"],
+)
+def test_without_a_reply_id_the_sweep_refuses(google, run_sweep_resolve, gone_doc, first_post, replies) -> None:
+    (thread,) = gone_doc.comments
+    thread["headPost"] |= _reply(**{"content": "This repeats the line above.", "post_id": "comment.a.0"} | first_post)
+    thread["replies"].extend(_reply(**reply) for reply in replies)
+    before = gone_doc.snapshot()
+    result = _sweep_without_a_reply_id(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("refused", 1) and gone_doc.snapshot() == before and google.writes_received == 0, result
 
 
 @pytest.mark.parametrize("option", [["--text_gone"], ["--text-gone"], ["--text_gone", "true"]], ids=" ".join)
