@@ -1632,8 +1632,6 @@ def close(noted):
             noted.name,
             ACCOUNT,
             hand_off=hand_off,
-            cursor="",
-            docs_account="claude",
             paths=noted.park_paths,
             run=noted.run,
             sleep=noted.sleep,
