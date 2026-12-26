@@ -125,7 +125,9 @@
     "src/nn/code_to_design/code_to_design__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/common/docs/NN_principles.md": [],
+    "src/nn/common/docs/NN_principles.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
         "suggest.hzy4p3pzottr"
