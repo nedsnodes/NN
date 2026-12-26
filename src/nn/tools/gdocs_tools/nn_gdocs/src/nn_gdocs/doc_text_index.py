@@ -389,7 +389,7 @@ def fence_after(line: str, fence: str | None) -> str | None:
     if fence is None:
         # As in Markdown, a line that closes its own backticks, such as ```uv sync```, opens no fence.
         return mark if mark == "~~~" or (mark == "```" and "`" not in stripped.lstrip("`")) else None
-    return None if mark == fence else fence
+    return None if mark == fence and not stripped.strip(f"{fence[0]} \t\r\n") else fence
 
 
 def split_heading_marks(text: str, *, first_line: bool = True, last_line: bool = True, fence: str | None = None) -> tuple[str, dict[int, int]]:
@@ -410,16 +410,15 @@ def split_heading_marks(text: str, *, first_line: bool = True, last_line: bool =
     return "\n".join(lines), levels
 
 
-def split_list_markers(text: str, *, headings: Collection[int] = ()) -> tuple[str, frozenset[int]]:
+def split_list_markers(text: str, *, headings: Collection[int] = (), fence: str | None = None) -> tuple[str, frozenset[int]]:
     """Strip a line-start ``- `` list marker from each line outside code fences.
 
     Returns the text without those markers and the 0-based numbers of the lines that
     carried one. The write paths turn those lines into real bullets; a line inside a
-    fence, a bare ``-``, an indented ``  - `` (nesting) and the lines in ``headings`` stay literal text.
+    fence (``fence`` is the one open where the text lands), a bare ``-``, an indented ``  - `` (nesting) and the lines in ``headings`` stay literal text.
     """
     lines = text.split("\n")
     list_lines: set[int] = set()
-    fence: str | None = None
     for n, line in enumerate(lines):
         if n in headings:
             continue
@@ -463,12 +462,17 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
-    in_heading: bool = False
+    starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
+    paragraph_start: int = -1
     named_style: str = ""  # of the paragraph, such as HEADING_2
-    first_line_style: str | None = None  # the style that a line written here with its own line break needs, if not the paragraph's
+    replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
+
+    @property
+    def in_heading(self) -> bool:
+        return self.named_style in _HEADING_STYLES
 
 
 def paragraph_at(
@@ -481,23 +485,28 @@ def paragraph_at(
     """Say where ``index`` sits in its paragraph, and what kind of paragraph and doc that is."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
+    above_is_list_item = False
     for block in body:
         for el in _iter_paragraph_elements([block]):
+            bulleted = isinstance(el["paragraph"].get("bullet"), dict)
+            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
+                above_is_list_item = bulleted and named_style not in _HEADING_STYLES
                 continue
             in_table = "table" in block
-            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
-            in_heading = named_style in _HEADING_STYLES
+            blocks = _code_block_ranges(body)
+            # A code block's closing edge can start the paragraph below the block; that paragraph's text starts after it.
+            at_start = index == start or (index == start + 1 and any(last == start for _, last in blocks))
             return ParagraphPlace(
-                at_start=start == index,
+                at_start=at_start,
                 at_text_end=index == end - 1,
-                bulleted=isinstance(el["paragraph"].get("bullet"), dict),
-                in_heading=in_heading,
+                bulleted=bulleted,
+                starts_list=bulleted and not above_is_list_item,
+                paragraph_start=start,
                 named_style=named_style,
-                first_line_style="NORMAL_TEXT" if in_heading and start == index < end - 1 else None,
                 in_table=in_table,
-                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in _code_block_ranges(body)),
+                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
                 fence=_open_fence_at(body, index),
             )
     return ParagraphPlace()
