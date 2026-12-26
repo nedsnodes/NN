@@ -76,6 +76,7 @@ USERINFO_API = "https://www.googleapis.com/oauth2/v2/userinfo"
 NN_FOLDER_TRASHABLE_TITLE_PREFIXES = ("NN Test \u2014", "[EXP COPY]")
 # trash's user-approved path appends one JSON line here before each trash it makes.
 TRASH_APPROVED_BY_USER_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "trash-approved-by-user.jsonl"
+TRASH_JUNK_LOG = TRASH_APPROVED_BY_USER_LOG.with_name("trash-junk.jsonl")
 # One line for each doc that create made. Most agents share a Google account, so Drive can't say which agent made a doc.
 CREATED_DOCS_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 _MAX_FOLDER_DEPTH = 32
@@ -2859,6 +2860,7 @@ class GoogleDocsClient:
         *,
         dry_run: bool = False,
         approved_by_user: str | None = None,
+        junk: str | None = None,
         expect_title: str | None = None,
     ) -> dict[str, Any]:
         """Move a doc the calling account created, and only it has edited, to Drive Trash.
@@ -2873,16 +2875,21 @@ class GoogleDocsClient:
         one of ``NN_FOLDER_TRASHABLE_TITLE_PREFIXES``: every Claude agent shares one account,
         so the title stands in for "an agent made it as a throwaway".
 
-        user-approved path: pass ``approved_by_user`` (The user's words approving the trash, quoted) and
-        ``expect_title`` (the doc's exact current title) together. The doc must still be a Google Doc in
+        A doc that nobody needs any more (trash_junk in NN_glossary, which the user pre-approved): pass ``junk``, the reason, and
+        ``expect_title``, the doc's exact current title. A doc whose trashing the user approved: pass ``approved_by_user``, the
+        user's words, and ``expect_title``. In both cases the doc must still be a Google Doc in
         My Drive that the caller owns and can trash, and its title must match exactly; the NN-folder
-        title rule and the sole-editor check are skipped, since the user may have edited it. Each real trash
-        on this path first appends a line to ``TRASH_APPROVED_BY_USER_LOG``.
+        title rule and the sole-editor check are skipped, since others may have edited it. Each real trash
+        of these two kinds first appends a line to ``TRASH_JUNK_LOG`` or ``TRASH_APPROVED_BY_USER_LOG``.
         """
-        if (approved_by_user is None) != (expect_title is None):
-            raise ValueError("approved_by_user and expect_title go together: pass both or neither.")
+        if approved_by_user is not None and junk is not None:
+            raise ValueError("Pass junk or approved_by_user, not both.")
+        if (approved_by_user is None and junk is None) != (expect_title is None):
+            raise ValueError("expect_title goes with junk or approved_by_user: pass it with one of them, and neither of them without it.")
         if approved_by_user is not None and not approved_by_user.strip():
             raise ValueError("approved_by_user must quote the user's approval; it is empty.")
+        if junk is not None and not junk.strip():
+            raise ValueError("junk must say why nobody needs the doc any more; it is empty.")
         doc_id = extract_doc_id(doc_id_or_url)
         meta = self._request(
             "GET",
@@ -2904,7 +2911,9 @@ class GoogleDocsClient:
         if expect_title is not None:
             if name != expect_title:
                 raise SoleEditorRefusedError(f"Refusing trash on {doc_id}: its title is {name!r}, not the expected {expect_title!r}.")
-            return self._trash_approved_by_user(doc_id, meta, approved_by_user=str(approved_by_user).strip(), dry_run=dry_run)
+            if junk is not None:
+                return self._trash_with_log(doc_id, meta, {"junk": junk.strip()}, TRASH_JUNK_LOG, dry_run=dry_run)
+            return self._trash_with_log(doc_id, meta, {"approved_by_user": str(approved_by_user).strip()}, TRASH_APPROVED_BY_USER_LOG, dry_run=dry_run)
         folder = nn_folder()
         if not folder:
             raise SoleEditorRefusedError(
@@ -2914,7 +2923,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
                 + " or ".join(repr(p) for p in NN_FOLDER_TRASHABLE_TITLE_PREFIXES)
-                + ". Ask the user to trash it through NN User Tasks."
+                + ". If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON with --expect-title TITLE."
             )
         result = self._trash_result(doc_id, meta, dry_run=dry_run)
         if meta.get("trashed"):
@@ -2950,25 +2959,25 @@ class GoogleDocsClient:
                 json={"trashed": True},
             )
 
-    def _trash_approved_by_user(self, doc_id: str, meta: dict[str, Any], *, approved_by_user: str, dry_run: bool) -> dict[str, Any]:
-        """Trash a doc the user approved trashing: owner rules only, logged before the write."""
+    def _trash_with_log(self, doc_id: str, meta: dict[str, Any], why: dict[str, str], log_path: Path, *, dry_run: bool) -> dict[str, Any]:
+        """Trash a junk doc, or one the user approved trashing: owner rules only, with ``why`` logged before the write."""
         name = meta.get("name")
-        result = {**self._trash_result(doc_id, meta, dry_run=dry_run), "approved_by_user": approved_by_user, "log": str(TRASH_APPROVED_BY_USER_LOG)}
+        result = {**self._trash_result(doc_id, meta, dry_run=dry_run), **why, "log": str(log_path)}
         if meta.get("trashed"):
             return {**result, "output_state": "trashed", "changed": False}
         if (meta.get("capabilities") or {}).get("canTrash") is not True:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
         if dry_run:
             return result
-        TRASH_APPROVED_BY_USER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "account": self.account,
             "document_id": doc_id,
             "name": name,
-            "approved_by_user": approved_by_user,
+            **why,
         }
-        with TRASH_APPROVED_BY_USER_LOG.open("a", encoding="utf-8") as log:
+        with log_path.open("a", encoding="utf-8") as log:
             log.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._patch_trashed(doc_id)
         return result
