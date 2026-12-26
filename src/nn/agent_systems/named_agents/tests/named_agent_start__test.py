@@ -1077,9 +1077,10 @@ def test_a_preloaded_prompt_does_not_tell_the_agent_to_do_the_reads_itself(box, 
     preloaded = prompt()
     box.answers.clear()
     build_fails(box, is_gdocs)
-    # Every first prompt says where to keep files, so that line is in both.
-    without_preload = [line for line in prompt().splitlines()[1:-1] if line.strip() and f"nn-agents/{NAME}" not in line]
-    assert without_preload and not [line for line in without_preload if line in preloaded]
+    told = " ".join(prompt().split("\n", 1)[1].splitlines()[:-1]).strip()
+    # Both prompts say when the scratch folder is emptied, where to keep files, and to send no hello.
+    sentences = [sentence for sentence in re.split(r"(?<=[.:;])\s+", told) if sentence and not re.search(r"scratch folder|nn-agents/|hello", sentence)]
+    assert len(sentences) > 3 and not [sentence for sentence in sentences if sentence in " ".join(preloaded.split())]
 
 
 def test_after_a_hand_off_a_prompt_that_could_not_be_built_still_names_the_previous_dialog(box, prompt):
