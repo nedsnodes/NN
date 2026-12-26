@@ -199,6 +199,13 @@ def test_any_other_name_is_refused_and_not_sent(ned_box: NedBox, name: str) -> N
     assert ned_box.requests_sent() == []
 
 
+@pytest.mark.parametrize(("name", "names_it"), [("nn-leader", True), ("codex", False), ("nn-leader-2", False)])
+def test_only_a_refused_nn_leader_is_pointed_to_the_command_that_opens_it(ned_box: NedBox, name: str, names_it: bool) -> None:
+    code, result, _ = ned_box.run(WAKE, name)
+    assert (code, result["output_state"], ned_box.requests_sent()) == (1, "refused", [])
+    assert ("nn.identity_and_security.mac_requests.open_nn_leader_on_mac" in " ".join(result["reasons"])) == names_it
+
+
 GOOD_LINKS = {
     **{form: DOC_ID for form in (DOC_ID, DOC_URL, f"{DOC_URL}/", f"{DOC_URL}/edit", f"{DOC_URL}?usp=sharing", f"{DOC_URL}#heading=h.a1")},
     f"{DOC_URL}/edit?tab=t.0#heading=h.abc123": DOC_ID,
