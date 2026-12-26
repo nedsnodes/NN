@@ -30,9 +30,10 @@ from typing import Any, NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
+from nn.agent_systems.named_agents.send_named_agent_message import TOOL_NAME as SEND_TOOL_NAME
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import OWNER_RE, normalize_agent_name
-from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH, DocsExportError, load_export_config, resolve_nn_gdocs_bin
+from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH, DRIVE_ONLY_SUFFIX, DocsExportError, load_export_config, resolve_nn_gdocs_bin
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE,
     DOCUMENTATION_EXPERT_CONFIG,
@@ -66,7 +67,10 @@ REPEAT_AFTER = timedelta(days=60)
 FINDING_TEXTS = ("doc", "quote", "other_doc", "other_quote", "problem", "fix")
 STATUSES = ("waiting", "posted", "messaged", "dropped", "failed")
 _LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^()\s]*\)")
-_LINE_MARK_RE = re.compile(r"^(?:#+|[-*])\s+")
+_CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
+_LINE_MARK_RE = re.compile(r"^(?:(?:#+|[-*]|\d+\.)\s+)+")
+_SUGGESTION_RE = re.compile(r"\[[+-]SUGGESTED_(?:INS|DEL):.*?\]", re.DOTALL)
+_EMPHASIS_RE = re.compile(r"(?<!\\)(?:\*+|`)|</?(?:strong|em)>")
 _CONFIG = DOCUMENTATION_EXPERT_CONFIG
 
 Finding = dict[str, Any]
@@ -83,11 +87,12 @@ def show_links_as_text(text: str) -> str:
     return _LINK_RE.sub(r"\1", text)
 
 
-def split_quote(quote: str) -> list[str]:
-    """The quote's lines and table cells as a reader of the Google Doc sees them, without Markdown marks and link addresses."""
-    pieces = re.split(r"[|\n]", show_links_as_text(quote.replace("\\", "")))
-    plain = [_LINE_MARK_RE.sub("", piece.strip()).replace("**", "").replace("`", "").strip() for piece in pieces]
-    return [piece for piece in plain if re.search(r"\w", piece)]
+def split_quote(quote: str) -> list[list[str]]:
+    """The quote's lines, each as its table cells, as a reader of the Google Doc sees them: without what the export to Markdown added."""
+    rows = [_CELL_BORDER_RE.split(line) for line in show_links_as_text(_EMPHASIS_RE.sub("", quote)).replace(DRIVE_ONLY_SUFFIX, "").splitlines()]
+    lines = [[_LINE_MARK_RE.sub("", cell.replace("\\", "").strip()).strip() for cell in row] for row in rows]
+    with_words = [[cell for cell in line if re.search(r"\w", cell)] for line in lines]
+    return [line for line in with_words if line]
 
 
 def find_in_live_text(piece: str, live_text: str) -> str | None:
@@ -100,19 +105,19 @@ def find_in_live_text(piece: str, live_text: str) -> str | None:
     return match.group(0) if match else None
 
 
-def is_in_pending_suggestion(found: str, live_text: str) -> bool:
-    """Whether every place that has these words is inside text that a pending suggestion adds or deletes."""
-    settled = re.sub(r"\[[+-]SUGGESTED_(?:INS|DEL):.*?\]", "\0", live_text, flags=re.DOTALL)
-    return found not in settled
-
-
 def find_anchor(quote: str, live_text: str) -> str | None:
     """The words to attach a comment to, the quote's longest line or cell; None if any part of the quote isn't there unchanged."""
-    text = show_links_as_text(live_text)
-    found = [find_in_live_text(piece, text) for piece in split_quote(quote)]
-    if not found or any(words is None or is_in_pending_suggestion(words, text) for words in found):
-        return None
-    return max(found, key=len)
+    settled = _SUGGESTION_RE.sub("\0", live_text)  # text that a pending suggestion adds or deletes can't be matched
+    live_lines = show_links_as_text(settled).replace("\\|", "|").split("\n")
+    found: list[str] = []
+    for cells in split_quote(quote):
+        # All cells must be in one live line: a value that was corrected in this row may still stand in another.
+        places = ([find_in_live_text(cell, line) for cell in cells] for line in live_lines)
+        place = next((words for words in places if all(words)), None)
+        if place is None:
+            return None
+        found.extend(place)
+    return max(found, key=len, default=None)
 
 
 # --- The run ---
@@ -288,13 +293,17 @@ def find_new_findings(check: _Check, state: dict, old: str, new: str, changed: l
 # --- Posting ---
 
 
+def name_finding(finding: Finding) -> str:
+    """What a comment says about where it comes from, and what find_posted_comment looks for."""
+    return f"Found by documentation-expert, finding {finding['id']}"
+
+
 def build_comment(finding: Finding) -> str:
-    """The comment's text. The ID makes it unique, so that find_posted_comment can't take one finding's comment for another's."""
     other = "This doc also says" if finding["other_doc"] == finding["doc"] else f"{Path(finding['other_doc']).stem} says"
     return (
         f"{finding['owner']}: {' '.join(finding['problem'].split())}\n{other}: “{' '.join(show_links_as_text(finding['other_quote'].replace(chr(92), '')).split())}”\n"
         f"Suggested fix: {' '.join(finding['fix'].split())}\n"
-        f"(Found by documentation-expert, finding {finding['id']}. Please fix it and reply Done, or reply Declined with the reason, and resolve this thread.)"
+        f"({name_finding(finding)}. Please fix it and reply Done, or reply Declined with the reason, and resolve this thread.)"
     )
 
 
@@ -332,11 +341,11 @@ def check_live_docs(check: _Check, finding: Finding) -> str | None:
     return anchor
 
 
-def find_posted_comment(doc: dict[str, Any], text: str) -> str | None:
-    """The ID of this account's open comment with exactly this text."""
+def find_posted_comment(doc: dict[str, Any], finding: Finding) -> str | None:
+    """The ID of this account's open comment about this finding."""
     for comment in doc.get("comments") or []:
         post = comment.get("headPost") or {}
-        if (post.get("author") or {}).get("me") is True and str(post.get("content") or "").strip() == text.strip():
+        if (post.get("author") or {}).get("me") is True and name_finding(finding) in str(post.get("content") or ""):
             return comment.get("commentId")
     return None
 
@@ -344,7 +353,7 @@ def find_posted_comment(doc: dict[str, Any], text: str) -> str | None:
 def post_comment(check: _Check, finding: Finding, anchor: str) -> None:
     """Post the finding, and believe only a new read of the doc, so that a run cut short or an unclear result never leads to a second comment."""
     doc_id, text = check.doc_ids[finding["doc"]], build_comment(finding)
-    comment_id = find_posted_comment(check.read_live_doc(finding["doc"]), text)
+    comment_id = find_posted_comment(check.read_live_doc(finding["doc"]), finding)
     if comment_id is None:
         refused = False
         try:
@@ -355,7 +364,7 @@ def post_comment(check: _Check, finding: Finding, anchor: str) -> None:
         except (OSError, subprocess.TimeoutExpired) as error:
             said = f"nn-gdocs comment: {type(error).__name__}: {error}"
         try:
-            comment_id = find_posted_comment(check.read_live_doc(finding["doc"], again=True), text)
+            comment_id = find_posted_comment(check.read_live_doc(finding["doc"], again=True), finding)
         except DocumentationExpertError as error:
             note_failure(check, finding, f"{said}; and then {error}, so it may be there", final=not refused)
             return
@@ -386,7 +395,7 @@ def deliver(check: _Check, waiting: list[Finding]) -> None:
             if outcome.reached:
                 finding["status"] = "messaged"
             else:  # exit 1 means that it was surely not sent
-                note_failure(check, finding, outcome.problem or "", final=" exit 1:" not in (outcome.problem or ""))
+                note_failure(check, finding, outcome.problem or "", final=not (outcome.problem or "").startswith(f"{SEND_TOOL_NAME} exit 1:"))
         check.save()
 
 
