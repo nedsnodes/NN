@@ -50,9 +50,12 @@ def fetch_pages(path: str, run: Runner) -> list[Any]:
         reason = " ".join([line for line in lines if line.startswith("gh: ")] or lines)[:400]  # gh can add hints
         raise CitationCheckError(f"gh couldn't read {path}: {reason or f'exit code {done.returncode}'}")
     try:
-        return json.loads(done.stdout)
+        pages = json.loads(done.stdout)
     except ValueError as error:
         raise CitationCheckError(f"gh gave output for {path} that isn't JSON") from error
+    if not isinstance(pages, list) or not pages:  # a list without entries still has one page
+        raise CitationCheckError(f"gh gave output for {path} that isn't a list of pages")
+    return pages
 
 
 def build_post(part: str, item: dict[str, Any], text_key: str = "body") -> _Post:
@@ -115,7 +118,7 @@ def search_github(source: str, quote: str, run: Runner) -> Findings:
         matches = find_quote(quote, post.text, is_prose=True)
         findings.count += len(matches)
         for start, end in matches[: MAX_SPOTS - len(findings.spots)]:
-            spot = {"link": post.link, "part": post.part, "author": post.author, "time": post.time}
+            spot = {"link": post.link, "part": post.part, "author": post.author, "time": post.time or None}
             findings.spots.append({**spot, **describe_spot(post.text, start, end)})
     return findings
 
