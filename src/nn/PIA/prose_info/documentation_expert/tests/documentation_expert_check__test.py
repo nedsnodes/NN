@@ -58,7 +58,8 @@ def live(markdown: str) -> str:
 
 
 def visible(text: str) -> str:
-    """The words a reader of the Google Doc sees: links only by their text."""
+    """The words that nn-gdocs can attach a comment to: links only by their text, suggested words like any others, and a break where a suggestion deletes something."""
+    text = re.sub(r"\[-SUGGESTED_DEL:[^\]]*\]", "\0", re.sub(r"\[\+SUGGESTED_INS:([^\]]*)\]", r"\1", text))
     return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text).replace("\\|", "|")
 
 
@@ -665,7 +666,8 @@ def make_waiting(world: World) -> None:
 
 
 def make_failed(world: World) -> None:
-    world.unreadable = lambda doc_id: bool(world.posted) and doc_id == "DOC_RULES"
+    """A message fails at once if nobody can tell whether it arrived."""
+    world.answer[0]["broken_now"], world.message_exit = True, 2
 
 
 def make_messaged(world: World) -> None:
@@ -677,7 +679,6 @@ def test_a_finding_that_was_not_dropped_makes_the_next_one_a_repeat(world: World
     world.answer = [finding(problem="The first of two.")]
     prepare(world)
     assert statuses(world.check("--apply")[1]) == [status]
-    world.unreadable = lambda doc_id: False
     world.change()
     world.answer = [finding("a code above 2")]
     last = world.check("--apply")[1]["findings"][-1]
@@ -754,6 +755,72 @@ def test_a_suggestion_elsewhere_in_the_doc_does_not_matter(world: World) -> None
     world.docs["DOC_RULES"] = world.doc("page", RULES + "\nMore [+SUGGESTED_INS:words].\n", ({"ids": ["suggest.1"], "type": "insertion", "text": "words"},))
     world.answer = [finding()]
     assert statuses(world.check("--apply")[1]) == ["posted"]
+
+
+STOPS = ("It never stops. Agents must restart it by hand.", "It never stops.[+SUGGESTED_INS: Agents must restart it by hand.]")
+BACKUP = "The backup runs at [-SUGGESTED_DEL:noon each day][+SUGGESTED_INS:midnight on Sundays] on the Mac."
+SUNDAYS, NOON = "The backup runs at midnight on Sundays on the Mac.", "The backup runs at noon each day on the Mac."
+SUGGESTED = {  # what the file has, what nn-gdocs reads from the Google Doc, the quote, and the words that get the comment (None: the finding is dropped)
+    "only suggested words": (*STOPS, "Agents must restart it by hand.", "Agents must restart it by hand."),
+    "words on both sides of where a suggestion starts": (*STOPS, "It never stops. Agents must restart it", "It never stops. Agents must restart it"),
+    "a replacement": (SUNDAYS, BACKUP, SUNDAYS, "midnight on Sundays on the Mac."),
+    "the longest part is before the deletion": (SUNDAYS, BACKUP, "The backup runs at midnight", "The backup runs at"),
+    "the words that are replaced": (NOON, BACKUP, NOON, None),
+    "only words that are replaced": (NOON, BACKUP, "noon each day", None),
+    "a new value in a cell": ("| Doors | 6 |", "| Doors | [-SUGGESTED_DEL:5][+SUGGESTED_INS:6] |", "| Doors | 6 |", "Doors"),
+    "the old value in a cell": ("| Doors | 5 |", "| Doors | [-SUGGESTED_DEL:5][+SUGGESTED_INS:6] |", "| Doors | 5 |", None),
+}
+
+
+@pytest.mark.parametrize("as_other", [False, True])
+@pytest.mark.parametrize("case", SUGGESTED)
+def test_a_quote_is_compared_with_the_live_doc_as_if_its_suggestions_were_accepted(world: World, case: str, as_other: bool) -> None:
+    in_git, in_doc, quote, commented = SUGGESTED[case]
+    path = "pages/guide.md" if as_other else "pages/rules.md"
+    world.change({path: f"{FILES[path]}\n{in_git}\n"})
+    kinds = {"INS": "insertion", "DEL": "deletion"}
+    found = re.findall(r"SUGGESTED_(INS|DEL):([^\]]*)\]", in_doc)
+    suggestions = tuple({"ids": [f"suggest.{number}"], "type": kinds[kind], "text": text} for number, (kind, text) in enumerate(found))
+    header = HEADER.format(owner="tools_manager")
+    world.docs[DOC_IDS[path]] = world.doc(path, f"{header}{FILES[path]}\n{in_doc}\n", suggestions)
+    world.answer = [finding(other_quote=quote) if as_other else finding(quote)]
+    if commented is None:
+        assert_dropped(world, "changed_in_live_doc")
+        assert world.posted == []
+        return
+    code, output = world.check("--apply")
+    assert (code, statuses(output), len(world.comments())) == (0, ["posted"], 1), output["findings"]
+    assert [words.strip() for _, words, _ in world.posted] == [QUOTE if as_other else commented]
+
+
+@pytest.mark.parametrize(
+    "in_git, in_doc",
+    [
+        ("Clean up `~/NN-worktrees/*` first.", "Clean up ~/NN-worktrees/* first."),
+        ("Run `ls *.md` to see them.", "Run ls *.md to see them."),
+        ("Multiply 5 \\* 3 by hand.", "Multiply 5 * 3 by hand."),
+        ("Use `~/NN-worktrees/*` or `ls *.md` **every** day.", "Use ~/NN-worktrees/* or ls *.md every day."),
+        ("`~/NN-worktrees/*`", "~/NN-worktrees/*"),
+    ],
+)
+def test_an_asterisk_that_is_part_of_the_text_hides_no_quote(world: World, in_git: str, in_doc: str) -> None:
+    world.change({"pages/rules.md": f"{RULES}\n{in_git}\n"})
+    world.docs["DOC_RULES"]["text"] += f"\n{in_doc}\n"
+    world.answer = [finding(in_git)]
+    code, output = world.check("--apply")
+    assert (code, statuses(output), len(world.comments())) == (0, ["posted"], 1), output["findings"]
+
+
+@pytest.mark.parametrize(
+    "number, quote, status",
+    [("1.", "{} Install", "posted"), ("1.", "| {} Install | Run the script |", "posted"), ("2.", "| {} Install | Run the script |", "dropped")],
+)
+def test_a_number_at_the_start_of_a_table_cell_counts(world: World, number: str, quote: str, status: str) -> None:
+    world.change({"pages/rules.md": f"{RULES}\n| {number} Install | Run the script |\n"})
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", f"{RULES}\n| 1. Install | Run the script |\n")
+    world.answer = [finding(quote.format(number))]
+    code, output = world.check("--apply")
+    assert (code, statuses(output), len(world.comments())) == (0, [status], int(status == "posted")), output["findings"]
 
 
 @pytest.mark.parametrize("kept", [True, False])
@@ -1010,17 +1077,29 @@ def test_a_failed_delivery_does_not_stop_the_check_of_new_changes(world: World) 
     assert (code, output["asked"], statuses(output), world.checks()["checked_commit"]) == (2, True, ["waiting", "messaged"], head)
 
 
-@pytest.mark.parametrize("says, lands, status", [(0, True, "failed"), (0, False, "failed"), (2, True, "failed"), (2, False, "failed"), (1, False, "waiting")])
-def test_when_the_doc_cannot_be_read_after_the_comment_it_is_not_posted_again_unless_it_surely_failed(
-    world: World, says: int, lands: bool, status: str
-) -> None:
+@pytest.mark.parametrize("says, lands", [(0, True), (0, False), (2, True), (2, False), (1, False)])
+def test_when_the_doc_cannot_be_read_after_the_comment_the_next_run_looks_for_it_first(world: World, says: int, lands: bool) -> None:
     world.answer, world.comment_exit, world.lands = [finding()], says, lands
-    world.unreadable = lambda doc_id: bool(world.posted) and doc_id == "DOC_RULES"
+    world.unreadable = lambda doc_id: "comment DOC_RULES" in world.log  # in this run
     code, output = world.check("--apply")
-    assert (code, statuses(output)) == (2, [status])
+    assert (code, statuses(output), output["findings"][0]["tries"]) == (2, ["waiting"], 1)
     world.unreadable, world.comment_exit, world.lands = lambda doc_id: False, 0, True
-    world.check("--apply")
-    assert len(world.posted) == (2 if status == "waiting" else 1) and len(world.comments()) <= 1
+    code, output = world.check("--apply")
+    assert (code, statuses(output), output["findings"][0]["comment_id"]) == (0, ["posted"], "comment-1")
+    assert (len(world.posted), len(world.comments()), len(world.asked)) == (1 if lands else 2, 1, 1)
+
+
+@pytest.mark.parametrize("says", [0, 2])
+@pytest.mark.parametrize("before_too, lands, calls", [(False, False, 3), (True, False, 1), (True, True, 1)])
+def test_a_comment_whose_result_stays_unclear_fails_after_three_tries(world: World, says: int, before_too: bool, lands: bool, calls: int) -> None:
+    """before_too: from the first comment on, the doc can't be read at all, so no run can look for the comment and none may post it again."""
+    world.answer, world.comment_exit, world.lands = [finding()], says, lands
+    world.unreadable = lambda doc_id: doc_id == "DOC_RULES" and (bool(world.posted) if before_too else "comment DOC_RULES" in world.log)
+    for tries, status in ((1, "waiting"), (2, "waiting"), (3, "failed")):
+        code, output = world.check("--apply")
+        assert (code, statuses(output), output["findings"][0]["tries"]) == (2, [status], tries)
+    world.unreadable = lambda doc_id: False
+    assert (world.check("--apply")[1]["output_state"], len(world.posted), len(world.comments())) == ("current", calls, int(lands))
 
 
 def test_a_doc_that_cannot_be_read_leaves_its_finding_waiting(world: World) -> None:
