@@ -346,3 +346,13 @@ def test_nothing_is_run_or_written_off_the_mac(records: Records, argv: list[str]
     assert code == 2
     assert records.runs == 0
     assert list(records.home.iterdir()) == []
+
+
+def test_folder_that_cannot_be_listed_without_apply_is_named_and_the_others_are_listed(records: Records) -> None:
+    records.failing = SESSIONS
+    code, output = records.run()
+    assert code == 2
+    assert SESSIONS in " ".join(output["reasons"])
+    planned = output["planned_actions"]
+    assert all(any(folder in line for line in planned) for folder in {*CHANGING, *OLD_LOGS} - {SESSIONS})
+    assert list(records.home.iterdir()) == []
