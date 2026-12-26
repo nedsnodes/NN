@@ -101,7 +101,7 @@ class NedBox:
     def environment(self, **changes: str) -> dict[str, str]:
         return {"PATH": os.environ["PATH"], "HOME": str(self.home), "NN_MAC_SSH_PROGRAM": str(self.ssh), **changes}
 
-    def run_raw(self, command: Command, *arguments: str | bytes, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
+    def run_raw(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
         start = ["-m", f"nn.identity_and_security.mac_requests.{command.name}"]
         if time_limit is not None:
             package = "nn.identity_and_security.mac_requests"
@@ -118,7 +118,7 @@ class NedBox:
             input=b"input that is not for ssh\n",
         )
 
-    def run(self, command: Command, *arguments: str | bytes, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
+    def run(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
         """Return (exit code, the JSON on stdout, stderr)."""
         result = self.run_raw(command, *arguments, time_limit=time_limit, **environment)
         stderr = result.stderr.decode(errors="replace")
