@@ -47,6 +47,7 @@ from nn_gdocs.doc_text_index import (
     bulleted_paragraph_starts,
     find_needle_positions,
     find_text_range,
+    header_block_elements,
     paragraph_at,
     resolve_write_mode,
     select_tab,
@@ -342,9 +343,8 @@ def plan_doc_changes(
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
                 if op in ("insert_after", "insert_before"):
-                    if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts
-                        in_link = bool(target.link or target.link_url)
-                        target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=in_link)
+                    if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts; no link beside it spreads to it
+                        target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=True)
                         match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
@@ -776,8 +776,12 @@ def _apply_in_one_mode(
     }
 
 
-def _header_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> str:
-    return _tab_header_text(select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0])
+def _header_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> list[str]:
+    """The header's lines and links, without its line breaks: a line suggested right below the header takes the last one over."""
+    doc_tab = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0]
+    header = header_block_elements(doc_tab.get("body", {}).get("content", []))
+    *_, links = _build_char_index_map_with_links(header, skip_suggested_deletions=False, skip_suggested_insertions=True)
+    return [line.strip() for line in _tab_header_text(doc_tab).split("\n") if line.strip()] + [str(link) for link in links if link]
 
 
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:

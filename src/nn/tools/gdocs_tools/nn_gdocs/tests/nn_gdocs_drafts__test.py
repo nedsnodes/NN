@@ -437,9 +437,14 @@ def test_a_comment_for_another_doc_is_refused(google, run_command, draft) -> Non
 
 
 def test_a_row_goes_below_one_whose_cells_hold_links_and_several_paragraphs(google, run_command, draft) -> None:
-    google.add(google.text(HEADER), google.table(["a", "b"], ["foo\nbar", "c"]), google.text("End.\n"))
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["foo\nbar", "c"]), google.text("End.\n"))
+    link = {"link": {"url": "https://example.com/a"}}
+    for token in doc.tokens:
+        if token.get("unit") in ("f", "o"):
+            token["text_style"] = link
     file = draft()
-    _edit(file, ("| foo bar | c |\n", "| foo bar | c |\n| new | d |\n"))
+    row = "| [foo](https://example.com/a) bar | c |\n"
+    _edit(file, (row, row + "| new | d |\n"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert draft("again").read_text() == file.read_text()
 
@@ -465,3 +470,97 @@ def test_a_write_without_a_clear_answer_is_not_made_twice(google, run_command, d
     google.write_failure = None
     again = run_command("doc_draft_apply", str(file))
     assert again.exit_code == 2 and "applied already" in again.reasons and doc.text().count("and more") == 1, again
+
+
+@pytest.mark.parametrize("beside", ["", "Some new text.\n"])
+def test_lines_stay_when_the_table_instead_of_them_can_not_be_added(google, run_command, draft, beside) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("a: 1\nb: 2\n", bullet=True), google.text("Below.\n"))
+    file = draft()
+    _edit(file, ("- a: 1\n- b: 2\n", beside + "| k | v |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == ("partly_applied" if beside else "refused") and result.out["not_made"], result
+    assert "a: 1\nb: 2\n" in doc.text() and beside in doc.text(), doc.text()
+
+
+def test_a_line_stays_when_the_row_instead_of_it_can_not_be_added(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("The last line.\n", "| gamma | on | extra |\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "refused"
+    assert "The last line." in doc.text()
+
+
+def test_text_inserted_before_a_link_is_not_part_of_it(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text("Page", link="https://example.com/a"), google.text(" explains.\n"))
+    change = {"op": "insert_before", "find": "Page explains", "text": "New line.\n"}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    assert "New line.\n[Page](https://example.com/a) explains." in doc.view(), doc.view()
+
+
+def test_a_header_edit_goes_with_a_new_line_right_below_the_header(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: Bob · #suggest\nOne two three.\n"))
+    file = draft()
+    _edit(file, ("Bob · #suggest\n", "Jane · #suggest\nNew line.\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Jane" in doc.text() and "New line." in doc.text(accepted=True), (result, doc.text())
+
+
+def test_an_empty_line_above_a_table_that_can_not_be_deleted_is_reported(google, run_command, draft) -> None:
+    google.add(google.text(HEADER + "Above.\n\n"), google.table(["a", "b"], ["1", "2"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("Above.\n\n", "Above.\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "refused" and result.out["not_made"], result
+
+
+def test_a_mail_link_shows_as_its_words(google, draft) -> None:
+    google.add(google.text(HEADER + "Ask "), google.text("Anna", link="mailto:anna@example.com"), google.text(".\n"))
+    assert draft().read_text() == HEADER + "Ask Anna.\n"
+
+
+@pytest.mark.parametrize("theirs", ["removes", "changes"])
+def test_a_moved_line_that_someone_removed_or_changed_does_not_come_back(google, run_command, draft, theirs) -> None:
+    doc = google.add(google.text(HEADER + "Alpha one.\nBravo two.\nCharlie three.\nDelta four.\n"))
+    file = draft()
+    _edit(file, ("Charlie three.\n", ""), ("Alpha one.\n", "Charlie three.\nAlpha one.\n"))
+    if theirs == "removes":
+        doc.someone_deletes("Charlie three.\n")
+    else:
+        doc.someone_inserts("three", "times ")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["conflicts"] and "Charlie three." not in doc.text(), (result, doc.text())
+    assert ("Charlie times three." in doc.text()) == (theirs == "changes")
+
+
+def test_words_put_in_front_of_a_line_leave_the_line_itself_alone(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Budget approved.\n"), google.text("Plan\n", bullet=True))
+    file = draft()
+    _edit(file, ("Budget", "New Budget"), ("- Plan", "- Old Plan"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and {c["op"] for c in result.out["changes"]} == {"insert_before"}, result
+    assert doc.lines()[1:3] == [("text", "New Budget approved."), ("bullet", "Old Plan")], doc.lines()
+
+
+def test_text_instead_of_a_linked_line_below_a_table_has_no_link(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["1", "2"]), google.text("QQQ", link="https://example.com/a"), google.text("\nEnd.\n"))
+    file = draft()
+    _edit(file, ("[QQQ](https://example.com/a)\n", "Alpha beta.\nMore of it.\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "Alpha beta.\nMore of it.\nEnd." in doc.view() and "example.com" not in doc.view(), doc.view()
+
+
+def test_a_header_link_that_someone_changes_between_the_two_writes_stays(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: Bob · Parent: "), google.text("Page", link="https://example.com/a"), google.text(" · #suggest\nOne two three.\n"))
+    file = draft()
+    _edit(file, ("Bob", "Jane"), ("two", "2"))
+
+    def change_link() -> None:
+        if google.writes_received == 1:
+            for token in doc.tokens:
+                if token.get("text_style", {}).get("link"):
+                    token["text_style"] = {"link": {"url": "https://example.com/b"}}
+            doc.revision += 1
+
+    google.after_write = change_link
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "Jane" not in doc.text() and "https://example.com/b" in doc.view(accepted=False), (result, doc.view())

@@ -88,6 +88,7 @@ def _runs_as_line(runs: list[dict[str, Any]], is_short_link: IsShortLink) -> tup
     n = 0
     while n < len(runs):
         url = ((runs[n]["textRun"].get("textStyle") or {}).get("link") or {}).get("url")
+        can_be_written = bool(url and re.match("https?://", url))  # nn-gdocs makes no other link, such as mailto:, out of brackets
         words, places = "", []
         while n < len(runs) and ((runs[n]["textRun"].get("textStyle") or {}).get("link") or {}).get("url") == url:
             index = int(runs[n]["startIndex"])
@@ -96,7 +97,7 @@ def _runs_as_line(runs: list[dict[str, Any]], is_short_link: IsShortLink) -> tup
                     words, places = words + char, [*places, index]
                 index += utf16_len(char)
             n += 1
-        before, after = ("", "") if not url or not words.strip() else ("[[", "]]") if is_short_link(words, url) else ("[", f"]({url})")
+        before, after = ("", "") if not can_be_written or not words.strip() else ("[[", "]]") if is_short_link(words, url) else ("[", f"]({url})")
         text += before + words + after
         at += [_NO_MARK] * len(before) + places + [_NO_MARK] * len(after)
     return text, at
@@ -224,6 +225,8 @@ def merge_texts(
     """Merge two changed copies of base. Where both changed the same items, theirs stays, and the three versions are in the second result."""
     find_parts = _changed_lines if are_lines else _changed_parts
     parts = sorted([(*p, 0) for p in find_parts(base, theirs)] + [(*p, 1) for p in find_parts(base, ours)])
+    # A line that ours moved and theirs removed or changed must not come back at its new place.
+    gone = {line for line in base if line.strip()} - set(theirs) if are_lines else set()
     merged: list[str] = []
     clashes: list[tuple[list[str], list[str], list[str]]] = []
     done = 0
@@ -244,7 +247,9 @@ def merge_texts(
             whole: list[str] = []
             at = start
             for b1, b2, s1, s2, _ in mine:
-                whole += [*base[at:b1], *items[s1:s2]]
+                back = [item for item in items[s1:s2] if side and b1 == b2 and item in gone]
+                clashes += [([item], [], [item]) for item in back]
+                whole += [*base[at:b1], *(item for item in items[s1:s2] if item not in back)]
                 at = b2
             versions.append([*whole, *base[at:end]])
         their_part, our_part = versions
@@ -339,7 +344,7 @@ class _ChangeFinder:
             if a1 == a2 and a1:
                 a1, op = a1 - 1, "insert_after"
             elif a1 == a2:
-                a2, text = 1, text + tokens[0]
+                a2, op = 1, "insert_before"
             part_of_line = DraftLine(old.text[offsets[a1] : offsets[a2]], old.at[offsets[a1] : offsets[a2]])
             had_link = op == "replace" and any(_LINK_TOKEN_RE.fullmatch(t) for t in tokens[a1:a2])
             self._add(op, part_of_line.start, part_of_line.words, new, text=text, **({"preserve_link": False} if had_link else {}))
@@ -421,11 +426,12 @@ class _ChangeFinder:
         if below and below.newline_at is not None and place in self.removed and not below.mark and not below.holds_more:
             # The old line's paragraph takes the new text, which would get the style of the line below it otherwise.
             self.removed.discard(place)
-            self._add("replace" if below.words else "insert_before", below.start, below.words or "\n", new[0], text=text)
+            had_link = {"preserve_link": False} if below.words else {}
+            self._add("replace" if below.words else "insert_before", below.start, below.words or "\n", new[0], text=text, **had_link)
             return
         after = next((line for m, line in enumerate(self.lines) if m > place and m not in self.removed), None)
         if below and place in self.removed and below.mark == LIST_MARKER and after and after.mark not in ("", LIST_MARKER):
-            self.removed.discard(place)  # the new text would become part of the heading below, so the item stays
+            # The new text would become part of the heading below.
             self.not_made(new[0], f"The list item {below.words!r} can't become this text here. Add the text elsewhere, and delete the item by itself.")
             return
         if (
@@ -437,7 +443,6 @@ class _ChangeFinder:
             first_word = _TOKEN_RE.match(below.words)
             self._add("insert_before", below.start, first_word[0] if first_word else "\n", new[0], text=text + "\n")
             return
-        self.removed.discard(place)  # an old line stays when the one instead of it can't be placed
         self.not_made(new[0], "There is no text just above or below this place to put the new lines beside. Add them to a line that has text.")
 
     def _add_table_lines(self, above: DraftLine | None, new: list[str]) -> list[str]:
@@ -495,6 +500,8 @@ class _ChangeFinder:
                 self._add("replace", line.start, line.words + "\n", line.text, text="")
             elif line.words:  # the last line, or one above a table
                 self._add("replace", line.start, line.words, line.text, text="")
+            else:
+                self.not_made(line.text, "The empty line above a table, or at the end of the doc, stays.")
 
 
 def _without_added_blank_lines(old: Sequence[str], new: list[str]) -> list[str]:
@@ -519,18 +526,36 @@ def find_draft_changes(
     """The changes that turn the doc's lines into the new ones, and those that can't be made this way, with the reason."""
     old = [line.text for line in lines]
     new = _without_added_blank_lines(old, new)
-    finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab_id, tab_id_only=tab_id_only)
-    parts = _changed_lines(old, new, in_place=True)
-    finder.removed = {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2}
-    for a1, a2, b1, b2 in parts:
-        if a1 == a2:
-            finder.add_lines(a1, new[b1:b2])
-        elif b1 == b2:
-            continue
+    stretches: list[list[tuple[int, int, int, int]]] = []  # parts with no unchanged line between them
+    for part in _changed_lines(old, new, in_place=True):
+        if stretches and stretches[-1][-1][1::2] == part[::2]:
+            stretches[-1].append(part)
         else:
-            finder.change_line(a1, new[b1])
-    for n in sorted(finder.removed):
-        finder.remove_line(n)
+            stretches.append([part])
+    removed = [{a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2} for parts in stretches]
+    # Where a new line can't be made, the lines that it may stand for stay. Then the others may need other places, so all of it is done again.
+    kept: set[int] = set()
+    while True:
+        finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab_id, tab_id_only=tab_id_only)
+        finder.removed = set().union(*removed) - kept
+        failed: set[int] = set()
+        for parts, gone in zip(stretches, removed, strict=True):
+            reported = len(finder.found.not_made)
+            for a1, a2, b1, b2 in parts:
+                if a1 == a2:
+                    finder.add_lines(a1, new[b1:b2])
+                elif b1 < b2:
+                    finder.change_line(a1, new[b1])
+            if len(finder.found.not_made) > reported:
+                failed |= gone
+        if failed <= kept:
+            break
+        kept |= failed
+    for n in sorted(finder.removed | kept):
+        if n not in kept or lines[n].newline_at is None:
+            finder.remove_line(n)
+        elif old[n].strip():
+            finder.not_made(old[n], "This line stays, because a change right beside it couldn't be made. If it is to go, delete it by itself.")
     return finder.found
 
 
@@ -626,7 +651,9 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             break
         except RevisionConflictError:
             if attempt == _ATTEMPTS:
-                raise
+                raise RevisionConflictError(
+                    f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
+                ) from None
         except WriteUnconfirmedError:
             base_file.write_text(json.dumps({**base, "applied": True}), encoding="utf-8")
             raise
