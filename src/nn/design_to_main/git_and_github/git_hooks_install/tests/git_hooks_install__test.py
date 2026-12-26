@@ -593,13 +593,22 @@ def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *se
     kept = machine.git(machine.worktree, "rev-list", "HEAD").stdout.split()
     assert not set(secret_commits) & set(kept) and (not pushed or pushed in kept)
     assert not machine.git(machine.worktree, "diff", tip).stdout and not machine.git(machine.worktree, "diff", "--cached", tip).stdout
-    for path in machine.worktree.iterdir():
+    renamed = []
+    for path in list(machine.worktree.iterdir()):
         if path.is_file() and path.name != ".git":
             path.write_text(path.read_text().replace(SECRET, "clean"))
-    machine.git(machine.worktree, "add", "-A")
+            if SECRET in path.name:
+                renamed.append(path.name.replace(SECRET, "clean"))
+                path.rename(machine.worktree / renamed[-1])
+    run_step(machine, done, r"git add --update", machine.worktree)
+    if renamed:
+        machine.git(machine.worktree, "add", *renamed)
     machine.git(machine.worktree, "commit", "-qm", "clean", agent=ME)
     machine.push(f"{ME}/task")
-    assert machine.remote() == machine.head(machine.worktree)
+    head = machine.head(machine.worktree)
+    assert machine.remote() == head and not machine.git(machine.worktree, "status", "--porcelain").stdout
+    published = [f"{pushed}..{head}"] if pushed else [head]
+    assert SECRET not in machine.git(machine.worktree, "log", "-m", "-p", "--stat=999", *published).stdout
 
 
 @pytest.mark.parametrize("kind", ["GitHub", "Google", "Anthropic", "OpenAI"])
@@ -667,6 +676,53 @@ def test_a_file_is_named_whatever_its_name_holds(machine):
     quoted = {'quo"te.txt': r'"quo\"te.txt"', "back\\slash.txt": r'"back\\slash.txt"', "ta\tb.txt": r'"ta\tb.txt"'}
     commit_files(machine, **dict.fromkeys([*plain, *quoted], SECRET), **{f"{SECRET}.txt": SECRET})
     assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), *plain, *quoted.values(), "<secret>.txt")
+
+
+def test_a_token_in_a_file_name_is_never_shown_and_can_be_renamed_away(machine):
+    keys = [start + characters[:least] for _, start, least, characters in SHAPES if "/" not in start]
+    commit = commit_files(machine, **{f"backup{key}.json": SECRET for key in keys})
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, commit[:7]) and done.stderr.count("backup<secret>") == len(set(keys))
+    assert not [key for key in keys if key[-12:] in done.stderr]
+    machine.git(machine.worktree, "reset", "-q", "--hard", "main")
+    commit = commit_files(machine, **{f"backup{SECRET}.json": SECRET, f"{SECRET}.txt": "x\n"})
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, commit[:7])
+    take_out_the_secret(machine, done, commit)
+
+
+def test_the_end_of_a_token_with_dots_is_not_shown(machine):
+    key = "ghs_" + NARROW[:36] + ".tail1tail2tail3"
+    commit = commit_files(machine, **{f"{key}.json": f"x={key}\n"})
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, commit[:7], "<secret>") and "tail" not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("reason", ["another agent's branch", "drops commits"])
+def test_a_token_in_a_branch_name_is_not_shown_in_any_refusal(machine, reason):
+    commit_files(machine, a="x\n")
+    branch = f"{OTHER}/x{SECRET}"
+    if reason == "drops commits":
+        branch = f"{ME}/x{SECRET}"
+        machine.push(f"HEAD:refs/heads/{branch}")
+        machine.git(machine.worktree, "commit", "-q", "--amend", "-m", "y", agent=ME)
+    done = machine.push("--force", f"HEAD:refs/heads/{branch}", check=False)
+    assert refused_for_a_secret(done, "x<secret>") and SECRET[:20] not in done.stderr
+
+
+def test_a_secret_committed_before_a_merge_of_the_remote_branch_can_be_taken_out_and_keeps_the_remote_commit(machine):
+    machine.push(f"{ME}/task")
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/elsewhere")
+    theirs = commit_files(machine, theirs="x\n")
+    machine.push(f"HEAD:{ME}/task")
+    machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
+    commit = commit_files(machine, a=SECRET)
+    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"origin/{ME}/task", agent=ME)
+    assert machine.git(machine.worktree, "rev-parse", "HEAD^2").stdout.strip() == theirs == machine.remote()
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, commit[:7])
+    take_out_the_secret(machine, done, commit)
+    assert machine.remote_has(theirs)
 
 
 def test_a_branch_name_that_cannot_be_decoded_does_not_hide_a_secret(machine):
@@ -852,11 +908,11 @@ def test_a_secret_that_a_merge_commit_itself_adds_is_refused(machine, sides, pla
 
 
 def test_when_the_search_for_secrets_fails_the_push_is_refused(machine):
-    commit_files(machine, a="harmless\n")
-    blob = machine.git(machine.worktree, "rev-parse", "HEAD:a").stdout.strip()
+    commit_files(machine, **{SECRET: "harmless\n"})
+    blob = machine.git(machine.worktree, "rev-parse", f"HEAD:{SECRET}").stdout.strip()
     (machine.nn / ".git/objects" / blob[:2] / blob[2:]).unlink()
     done = machine.push(f"{ME}/task", check=False)
-    assert refused(done, "pre-push") and "2.36" in done.stderr
+    assert refused_for_a_secret(done) and "2.36" in done.stderr
 
 
 def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(machine, tmp_path):
