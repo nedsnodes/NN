@@ -1,0 +1,106 @@
+"""Tell each doc's owner which of the user's comments and suggestions in it nobody has answered.
+
+A thread counts when it is open, its last post is the user's, and that post is more than WAIT old. nn-gdocs read already lists the open
+threads whose last post isn't an agent's (threads_awaiting_agent). It posts nothing in the docs.
+
+Each owner gets one message per run. The state file keeps when each thread was last reported, so that a second run on the same day doesn't
+repeat it; the next day's run does, for as long as nobody has answered.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import is_named_agent
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import normalize_agent_name, parse_doc_header
+
+WAIT = timedelta(hours=2)
+# The job runs daily, but not at exactly the same second: a full day here would skip every other run.
+REPEAT_AFTER = timedelta(hours=20)
+NO_OWNER_RECIPIENT = "pia_manager"
+SENDER = "comment_thread_sweep"
+
+
+def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, now: datetime) -> list[dict[str, str]]:
+    """doc is what nn-gdocs read printed."""
+    block = doc.get("header_before_first_hr") or ""
+    header = parse_doc_header(f"{block}\n---\n" if block.strip() else doc.get("text") or "")
+    return [
+        {
+            "doc_id": doc_id,
+            "doc_title": doc_title,
+            "owner": header.owner,
+            **{key: thread[key] for key in ("kind", "id", "on", "last_message", "time")},
+        }
+        for thread in doc.get("threads_awaiting_agent") or []
+        if not thread["time"] or now - datetime.fromisoformat(thread["time"]) > WAIT
+    ]
+
+
+def build_unanswered_message(threads: list[dict[str, str]]) -> str:
+    lines = [
+        f"- [{thread['doc_title']}](https://docs.google.com/document/d/{thread['doc_id']}/edit), {thread['kind']} {thread['id']}, waiting since "
+        f"{thread['time']}\n  On: {thread['on'] or '(no text)'}\n  The user's last words: {' '.join(thread['last_message'].split()) or '(a suggested edit without words)'}"
+        for thread in threads
+    ]
+    return "\n".join(
+        [
+            "The user is waiting for an answer in these Google Docs threads. Please do what each one asks, and answer it in its thread.",
+            "",
+            *lines,
+            "",
+            "Start each answer with Done, Suggested, Question or Deferred, and leave the thread open. A thread is listed again each day until it is answered.",
+            "You get this because you own the doc, or because it has no live owner. If a thread is listed by mistake, tell prose_info_manager.",
+        ]
+    )
+
+
+def tell_owners_of_unanswered_threads(
+    threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess]
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Return the threads that were reported, each with its recipient in to, and what went wrong."""
+    try:
+        told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        recent = {thread_id: time for thread_id, time in told.items() if now - datetime.fromisoformat(time) < REPEAT_AFTER}
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        return [], [
+            f"Can't use the state file {state_path}: {error}. No owner was told. prose_info_manager: delete it; the next run then reports every thread."
+        ]
+
+    by_recipient: dict[str, list[dict[str, str]]] = {}
+    for thread in threads:
+        if thread["id"] not in recent:
+            owner = normalize_agent_name(thread["owner"])
+            recipient = owner if owner and is_named_agent(owner, agents_config) else NO_OWNER_RECIPIENT
+            by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
+
+    reported, errors = [], []
+    for recipient, found in sorted(by_recipient.items()):
+        outcome = run_send_named_agent_message(SENDER, recipient, build_unanswered_message(found), run)
+        if outcome.reached:
+            reported += found
+        else:
+            errors.append(f"{recipient} wasn't told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
+    if reported:
+        time = now.astimezone(UTC).isoformat()
+        try:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            with state_path.with_suffix(".alerts.jsonl").open("a", encoding="utf-8") as log:
+                log.writelines(json.dumps({"told_at": time, **thread}, ensure_ascii=False) + "\n" for thread in reported)
+            write_file_atomically(state_path, json.dumps(recent | {thread["id"]: time for thread in reported}, indent=1) + "\n", 0o600)
+        except OSError as error:
+            errors.append(f"Couldn't save {state_path} or its log: {error}. The next run may repeat the messages.")
+    return reported, errors
+
+
+if __name__ == "__main__":
+    sys.stderr.write("unanswered_comments: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep --apply --tell-owners\n")
+    sys.exit(2)

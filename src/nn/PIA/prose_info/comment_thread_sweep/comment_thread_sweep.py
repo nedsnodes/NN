@@ -25,6 +25,8 @@ thread if anything changed, posts an audit reply stamped from the real system cl
 active timezone (e.g. PST/PDT or UTC fallback), and caps closes per run at --max-close
 (default 20).
 
+The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell-owners`` sends them to the docs' owners.
+
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
     uv run comment-thread-sweep --apply
@@ -47,7 +49,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import find_unanswered_threads, tell_owners_of_unanswered_threads
+
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
+DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
 DEFAULT_MIN_AGE_HOURS = 48.0
 MIN_AGE_HOURS_FLOOR = 48.0
 DEFAULT_MAX_CLOSE = 20
@@ -634,6 +640,7 @@ def sweep_comment_threads(
     errors: list[dict[str, str]] = []
     docs_scanned = 0
     human_open_threads = 0
+    unanswered: list[dict[str, str]] = []
 
     for doc_id, doc_title in docs_to_scan:
         if _is_skipped_doc(doc_id, doc_title, config):
@@ -655,6 +662,7 @@ def sweep_comment_threads(
             continue
 
         docs_scanned += 1
+        unanswered += find_unanswered_threads(doc, doc_id, effective_title, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
@@ -782,7 +790,9 @@ def sweep_comment_threads(
             "aborted": len(aborted),
             "skipped": len(skipped),
             "errors": len(errors),
+            "unanswered": len(unanswered),
         },
+        "unanswered": unanswered,
         "candidates": candidates,
         "capped_candidates": capped_candidates,
         "closed": closed,
@@ -857,6 +867,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Resolve eligible threads after live pre-resolve re-check.",
     )
     parser.add_argument(
+        "--tell-owners",
+        action="store_true",
+        help="With --apply: message the owner of each doc about the user's threads in it that nobody has answered.",
+    )
+    parser.add_argument(
+        "--unanswered-state",
+        type=Path,
+        default=DEFAULT_UNANSWERED_STATE_PATH,
+        help=f"With --tell-owners: the JSON file that remembers when each thread was reported (default: {DEFAULT_UNANSWERED_STATE_PATH}).",
+    )
+    parser.add_argument(
+        "--agents-config",
+        type=Path,
+        default=None,
+        help="With --tell-owners: the JSON file whose agents field names the live agents (default: ~/.config/nn-agents/nn-agents.json).",
+    )
+    parser.add_argument(
         "--nn-gdocs-bin",
         default=None,
         help="Optional path to nn-gdocs CLI executable.",
@@ -864,10 +891,12 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
+def run_comment_thread_sweep_cli(argv: list[str] | None = None, run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int:
     parser = _build_parser()
     # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
     args = parser.parse_args(argv)
+    if args.tell_owners and not args.apply:
+        parser.error("--tell-owners goes with --apply; a dry run only lists the unanswered threads")
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     try:
@@ -884,6 +913,15 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None) -> int:
             tz_name=args.tz,
             closed_out=closed_so_far,
         )
+        if args.tell_owners:
+            told, problems = tell_owners_of_unanswered_threads(
+                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, resolve_now(tz_name=args.tz), run_message
+            )
+            result["told"] = told
+            if problems:
+                result["errors"] += [{"error": problem} for problem in problems]
+                result["counts"]["errors"] = len(result["errors"])
+                result["output_state"] = "error"
     except SweepNotFoundError as exc:
         print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
         print(
