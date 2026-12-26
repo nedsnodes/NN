@@ -69,9 +69,10 @@ def find_quote(quote: str, source: str, *, is_prose: bool) -> list[tuple[int, in
     if not wanted:
         return []
     visible = show_visible_text(source, is_prose=is_prose)
-    # 5 and 50 aren't whole words in 5.50, nor in prose 5 and 000 in 5,000, and "you can" isn't in "you can't".
+    # 5, 50 and .50 aren't whole words in 5.50, nor in prose 5 and 000 in 5,000, and "you can" isn't in "you can't".
     separator = "[.,]" if is_prose else r"\."
     start = (r"(?<!\w)" if re.match(r"\w", wanted) else "") + (rf"(?<!\d{separator})" if re.match(r"\d", wanted) else "")
+    start += r"(?<!\d)" if re.match(rf"{separator}\d", wanted) else ""
     end = (r"(?!\w)" if re.search(r"\w$", wanted) else "") + (rf"(?!{separator}?\d)" if re.search(rf"\d{separator}?$", wanted) else "")
     if is_prose and wanted[-1].isalpha():
         end += r"(?!'t\b)"

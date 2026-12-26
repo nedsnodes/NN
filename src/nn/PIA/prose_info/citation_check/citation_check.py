@@ -14,10 +14,10 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -136,16 +136,13 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
     """
     now, accepted = _Version(), _Version()
     done = 0
-    patterns: Counter[str] = Counter()
     for index, entry in enumerate(suggestions):
         kind, words = entry["type"], entry["text"].removesuffix("\n")
         following = suggestions[index + 1] if index + 1 < len(suggestions) else {}
         is_deleted_insertion = kind == "insertion" and following.get("type") == "deletion" and following.get("start") == entry.get("start")
         if not words or is_deleted_insertion or (kind == "style" and not words.strip()):  # such an entry has no marker of its own
             continue
-        pattern = build_marker_pattern(kind, words)
-        patterns[pattern] += 1
-        found = re.compile(pattern).search(text, done)
+        found = re.compile(build_marker_pattern(kind, words)).search(text, done)
         if found is None:
             raise CitationCheckError(f"the pending suggestion {', '.join(entry['ids'])} couldn't be found in the text that nn-gdocs read gave")
         previous = suggestions[index - 1] if index else {}
@@ -157,9 +154,6 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
             if kind != "style":  # it changes only a link's address
                 version.changes.append(_Change(start, len(version.text), kind, tuple(entry["ids"]), words))
         done = found.end()
-    for pattern, count in patterns.items():
-        if len(re.findall(pattern, text)) > count:
-            raise CitationCheckError("the doc's own text has the same words in a suggestion marker as a pending suggestion, so the two can't be told apart")
     for version in (now, accepted):
         version.text += text[done:]
     return now, accepted
@@ -255,10 +249,13 @@ def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Seq
     is_session = not google_doc and not is_file and (SESSION_ID_RE.fullmatch(source) or AGENT_NAME_RE.fullmatch(source))
     if options.commit is not None and google_doc:
         raise CitationCheckError("--commit works only with a file; leave it out for a Google Doc")
+    if options.commit is not None and not options.commit.strip():  # git would read the file as it is staged
+        raise CitationCheckError("--commit is empty; give a commit, or leave it out")
     if (options.since or options.only_user) and not is_session:
         raise CitationCheckError("--since and --only_user work only with a session ID or an agent's name; leave them out")
     if google_doc:
-        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", "claude"]), run)
+        account = os.environ.get("NN_GDOCS_ACCOUNT") or "claude"
+        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run)
     if is_file:
         return search_file(path, quote, options.commit, run)
     if is_session:
