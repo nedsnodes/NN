@@ -1,7 +1,7 @@
 """Session notes: what a named agent's next session gets instead of a handoff doc.
 
-An agent uses them if ~/.config/nn-agents/nn-agents.json has "session_note": true in its entry under "agents". Coders and
-test_coders always use them. Then:
+Every agent uses them, unless ~/.config/nn-agents/nn-agents.json has "session_note": false in its entry under "agents".
+Coders and test_coders use them even then. So:
   - named_agent_park reads and changes no handoff doc and doesn't read the scratchpad, and tells the agent to end with its
     session note: the last message of the session, so nothing has to store it;
   - the first prompt of its next new session holds that note, the path of the old session's dialog, and what this module
@@ -55,9 +55,9 @@ def does_agent_use_session_notes(name: str, config: Path) -> bool:
     if is_coder(name):
         return True
     try:
-        return json.loads(config.read_text(encoding="utf-8"))["agents"][name].get("session_note") is True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the callers report an unusable config themselves
-        return False
+        return json.loads(config.read_text(encoding="utf-8"))["agents"][name].get("session_note") is not False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # such as a new agent, which isn't in the config yet
+        return True
 
 
 def add_session_list_line(session_list: Path, event: str, **fields: object) -> None:
