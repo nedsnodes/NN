@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-26T11:22Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: #raw · #edit · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
 
 Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (best practices for Git and GitHub) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · git\_and\_github\_\_test\_plan (Drive only) (how the testers test them) · git\_and\_github\_risky\_cases\_\_list (Drive only) (the cases most likely to go wrong; testers read it only after working out their own) · the merge skill (.agents/skills/merge/SKILL.md, the git\_and\_github subsystem's runbook)
 
@@ -20,7 +20,7 @@ Owners: git\_and\_github\_manager owns branches, worktrees, commits and opening 
 
 ## 3. Rules for Git and GitHub ([git\_and\_github\_rules](./git_and_github_rules.md))
 
-The day-to-day rules: read-only reference checkouts, one worktree and branch per task, forward-only branches, syncing with main only on conflict, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the mechanisms worth porting from nedsnodes v1, NN's predecessor.
+The day-to-day rules: read-only reference checkouts, one worktree and branch per task, forward-only branches, syncing with main only on conflict, how worktrees stay current with main, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the mechanisms worth porting from nedsnodes v1, NN's predecessor.
 
 ## 4. How Merging Works ([merge\_\_HLD](../merge/docs/merge__HLD.md))
 
@@ -32,7 +32,7 @@ The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may m
 
 ## 6. Keeping These Docs Current
 
-The user, 2026-12-10: keep the GitHub rules, overview, best practices, design and runbook up to date as the setup changes. Those are [git\_and\_github\_rules](./git_and_github_rules.md) (rules and best practices), this page (overview), [merge\_\_HLD](../merge/docs/merge__HLD.md) (design) and the merge skill (runbook). git\_and\_github\_\_contract (Drive only) and [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) are kept up to date in the same way. Two rules do it:
+Keep the GitHub rules, overview, best practices, design and runbook up to date as the setup changes. Those are [git\_and\_github\_rules](./git_and_github_rules.md) (rules and best practices), this page (overview), [merge\_\_HLD](../merge/docs/merge__HLD.md) (design) and the merge skill (runbook). git\_and\_github\_\_contract (Drive only) and [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) are kept up to date in the same way. Two rules do it:
 
 - Before a PR that changes how NN uses Git or GitHub merges, its author corrects each of these docs that the change makes wrong, and names them in the PR's description. Editing the live Google Doc is enough: its export to Git can follow later. The merge skill is the exception: agents read it from Git, so a change to it reaches them only through a PR. The review tool blocks such a PR unless its description names an update of [git\_and\_github\_rules](./git_and_github_rules.md), [merge\_\_HLD](../merge/docs/merge__HLD.md) or [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), or the PR itself updates the merge skill.
 - A GitHub admin change outside a PR (rulesets, Apps, keys) is made by the user, and comes with an update of these docs. The agent that asked for the change, or that the user told about it, updates them.
