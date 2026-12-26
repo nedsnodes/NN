@@ -1,9 +1,9 @@
 """Say whether a source contains a quote, and where.
 
 Usage:
-    uv run --project ~/NN python -m nn.PIA.prose_info.citation_check SOURCE --quote "TEXT" [--commit HASH]
+    uv run --project ~/NN python -m nn.PIA.prose_info.citation_check SOURCE --quote "TEXT" [--commit HASH] [--since DATE] [--only_user]
 
-SOURCE is a file path or a link to a Google Doc. Plain code: it asks no AI model and changes nothing.
+SOURCE is a file path, a link to a Google Doc, a Claude Code session ID, or the name of a named agent, for all its sessions. Plain code: it asks no AI model and changes nothing.
 
 Output is one JSON object on stdout: output_state "found" (exit 0), "not_found" (exit 1) or "error" (exit 2: it couldn't tell).
 The promises are in prose_info__contract, section 12. Design: citation_check__HLD.
@@ -14,76 +14,47 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
 import subprocess
 import sys
-from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
-from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_links_as_text, show_visible_text
+from nn.PIA.prose_info.citation_check.citation_check__common import (
+    MAX_SPOTS,
+    CitationCheckError,
+    Findings,
+    Runner,
+    Spot,
+    describe_spot,
+    refuse_empty_quote,
+    run_reader,
+)
+from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_links_as_text
+from nn.PIA.prose_info.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
 from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
 
 CITATION_CHECK_TOOL_NAME = "citation_check"
 CITATION_CHECK_COMMAND = "uv run --project ~/NN python -m nn.PIA.prose_info.citation_check"
 CITATION_CHECK_EXIT_CODES = {"found": 0, "not_found": 1, "error": 2}
-WORDS_AROUND_QUOTE = 100
-MAX_SPOTS = 10
-READ_TIMEOUT_S = 120
 
-Runner = Callable[..., subprocess.CompletedProcess]
-Spot = dict[str, Any]
-
-_NOT_BUILT_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/(?:pull|issues|commit)/|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+_NOT_BUILT_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/(?:pull|issues|commit)/")
 _HEADING_RE = re.compile(r"^#{1,6} +(\S.*)$", re.MULTILINE)
 _FENCED_CODE_RE = re.compile(r"^ {0,3}(```+|~~~+).*?(?:^ {0,3}\1[`~]*\s*?$|\Z)", re.MULTILINE | re.DOTALL)
 _MARKER_PATTERNS = {"insertion": r"\[\+SUGGESTED_INS:", "deletion": r"\[-SUGGESTED_DEL:", "style": r"\[[+-]SUGGESTED_LINK:"}
 
 
-class CitationCheckError(Exception):
-    """The tool can't tell whether the source contains the quote."""
-
-
-@dataclass
-class Findings:
-    """What a search of one source found."""
-
-    count: int = 0
-    spots: list[Spot] = field(default_factory=list)  # the first MAX_SPOTS, or a few more
-    unread: list[str] = field(default_factory=list)  # each part of the source that couldn't be read, and why
-    if_accepted: list[Spot] = field(default_factory=list)  # suggestions that would bring the quote in
-
-
-# --- What every kind of source shares ---
-
-
-def cut_words(text: str) -> str:
-    """The first WORDS_AROUND_QUOTE words, with their line breaks, and what is left of a word that the quote ends in."""
-    return re.match(rf"\S*(?:\s+\S+){{0,{WORDS_AROUND_QUOTE}}}", text)[0]
-
-
-def describe_spot(text: str, start: int, end: int) -> Spot:
-    return {"words": text[start:end], "before": cut_words(text[:start][::-1])[::-1], "after": cut_words(text[end:])}
+# --- Headings ---
 
 
 def find_heading(text: str, position: int, code_blocks: Sequence[Sequence[int]]) -> str | None:
     """The last heading that starts at or before position. A # line in a code block is a comment."""
     headings = [m for m in _HEADING_RE.finditer(text) if m.start() <= position and not any(start <= m.start() < end for start, end in code_blocks)]
     return re.sub(r"[*`\\]", "", show_links_as_text(headings[-1][1])).strip() if headings else None
-
-
-def refuse_empty_quote(quote: str, *, is_prose: bool) -> None:
-    if not show_visible_text(quote, is_prose=is_prose).text:
-        raise CitationCheckError("the quote is empty; give the source's exact words")
-
-
-def run_reader(command: list[str], run: Runner, **options: Any) -> subprocess.CompletedProcess:
-    try:
-        return run(command, capture_output=True, timeout=READ_TIMEOUT_S, **options)
-    except subprocess.TimeoutExpired as error:
-        raise CitationCheckError(f"{Path(command[0]).name} took longer than {READ_TIMEOUT_S} seconds") from error
 
 
 # --- Files ---
@@ -165,16 +136,13 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
     """
     now, accepted = _Version(), _Version()
     done = 0
-    patterns: Counter[str] = Counter()
     for index, entry in enumerate(suggestions):
         kind, words = entry["type"], entry["text"].removesuffix("\n")
         following = suggestions[index + 1] if index + 1 < len(suggestions) else {}
         is_deleted_insertion = kind == "insertion" and following.get("type") == "deletion" and following.get("start") == entry.get("start")
         if not words or is_deleted_insertion or (kind == "style" and not words.strip()):  # such an entry has no marker of its own
             continue
-        pattern = build_marker_pattern(kind, words)
-        patterns[pattern] += 1
-        found = re.compile(pattern).search(text, done)
+        found = re.compile(build_marker_pattern(kind, words)).search(text, done)
         if found is None:
             raise CitationCheckError(f"the pending suggestion {', '.join(entry['ids'])} couldn't be found in the text that nn-gdocs read gave")
         previous = suggestions[index - 1] if index else {}
@@ -186,9 +154,6 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
             if kind != "style":  # it changes only a link's address
                 version.changes.append(_Change(start, len(version.text), kind, tuple(entry["ids"]), words))
         done = found.end()
-    for pattern, count in patterns.items():
-        if len(re.findall(pattern, text)) > count:
-            raise CitationCheckError("the doc's own text has the same words in a suggestion marker as a pending suggestion, so the two can't be told apart")
     for version in (now, accepted):
         version.text += text[done:]
     return now, accepted
@@ -268,30 +233,58 @@ def search_google_doc(doc_id: str, quote: str, nn_gdocs: list[str], run: Runner)
 # --- The command ---
 
 
-def search_source(source: str, quote: str, commit: str | None, nn_gdocs: Sequence[str] | None, run: Runner) -> Findings:
-    if google_doc := DOC_URL_RE.match(source):
-        if commit:
-            raise CitationCheckError("--commit works only with a file; leave it out for a Google Doc")
-        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", "claude"]), run)
+@dataclass(frozen=True)
+class SearchOptions:
+    """What the caller asked for beside the source and the quote."""
+
+    commit: str | None = None  # for a file
+    since: date | None = None  # for sessions
+    only_user: bool = False  # for sessions
+
+
+def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Sequence[str] | None, folders: SessionFolders, run: Runner) -> Findings:
     path = Path(source).expanduser()
-    if _NOT_BUILT_RE.match(source) and not path.exists():
-        raise CitationCheckError("citation_check can't search GitHub or sessions yet, only files and Google Docs; look at this source yourself")
+    google_doc = DOC_URL_RE.match(source)
+    is_file = not google_doc and (options.commit is not None or path.is_file())
+    is_session = not google_doc and not is_file and (SESSION_ID_RE.fullmatch(source) or AGENT_NAME_RE.fullmatch(source))
+    if options.commit is not None and google_doc:
+        raise CitationCheckError("--commit works only with a file; leave it out for a Google Doc")
+    if options.commit is not None and not options.commit.strip():  # git would read the file as it is staged
+        raise CitationCheckError("--commit is empty; give a commit, or leave it out")
+    if (options.since or options.only_user) and not is_session:
+        raise CitationCheckError("--since and --only_user work only with a session ID or an agent's name; leave them out")
+    if google_doc:
+        account = os.environ.get("NN_GDOCS_ACCOUNT", "claude")
+        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run)
+    if is_file:
+        return search_file(path, quote, options.commit, run)
+    if is_session:
+        return search_sessions(source, quote, options.since, options.only_user, folders)
+    if _NOT_BUILT_RE.match(source):
+        raise CitationCheckError("citation_check can't search GitHub yet; look at this source yourself")
     if re.match(r"\w+://", source):
         raise CitationCheckError("citation_check can't search this kind of link, only a link to a Google Doc; look at the page yourself")
-    if commit is None and not path.exists():
-        raise CitationCheckError(
-            f"there is no file {path.absolute()}. Give a file's path or a link to a Google Doc; agents' names and sessions can't be searched yet"
-        )
-    return search_file(path, quote, commit, run)
+    if path.is_dir():
+        raise CitationCheckError(f"{path} is a folder; give one file")
+    raise CitationCheckError(f"there is no file {path.absolute()}. Give a file's path, a link to a Google Doc, a session ID or an agent's name")
 
 
 def check_citation(
-    source: str, quote: str, *, commit: str | None = None, nn_gdocs: Sequence[str] | None = None, run: Runner = subprocess.run
+    source: str,
+    quote: str,
+    *,
+    commit: str | None = None,
+    since: date | None = None,
+    only_user: bool = False,
+    nn_gdocs: Sequence[str] | None = None,
+    session_folders: SessionFolders | None = None,
+    run: Runner = subprocess.run,
 ) -> dict[str, Any]:
     """Whether source contains the quote, and where. The result's output_state is found, not_found or error."""
     output: dict[str, Any] = {"output_state": "error", "source": source, "quote": quote, "spots": [], "more_spots": 0, "reasons": [], "warnings": []}
     try:
-        findings = search_source(source, quote, commit, nn_gdocs, run)
+        options = SearchOptions(commit, since, only_user)
+        findings = search_source(source, quote, options, nn_gdocs, session_folders or SessionFolders(), run)
     except Exception as error:  # noqa: BLE001 - an error must never look like a no
         output["reasons"].append(" ".join(str(error).split()) or type(error).__name__)
         return output
@@ -299,6 +292,8 @@ def check_citation(
     if findings.spots:
         output["output_state"] = "found"
         output["warnings"].extend(f"the list of spots may be incomplete, because a part couldn't be read: {part}" for part in findings.unread)
+        if any(spot.get("pasted") for spot in output["spots"]):
+            output["warnings"].append("The user pasted the words of each spot that has pasted, so someone else may have written them.")
     elif findings.unread:
         output["reasons"].extend(f"the quote isn't in what was read, but a part couldn't be read: {part}" for part in findings.unread)
     else:
@@ -306,6 +301,11 @@ def check_citation(
         output["reasons"].append("The source doesn't contain these words now. Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
+        if findings.is_session:
+            output["reasons"].append(
+                "In a session the tool doesn't search the user's answers to the question tool, their reasons for rejecting a tool call, "
+                "what the agent sent with SendMessage, or messages that the session never read."
+            )
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
@@ -324,17 +324,34 @@ def build_citation_check_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description="Exit 0 if the source contains the quote, 1 if it doesn't, 2 if the tool could not tell. Prints where, as JSON.",
     )
-    parser.add_argument("source", metavar="SOURCE", help="a file's path, or a link to a Google Doc")
+    parser.add_argument("source", metavar="SOURCE", help="a file's path, a link to a Google Doc, a session ID, or a named agent's name for all its sessions")
     parser.add_argument("--quote", required=True, metavar="TEXT", help='the exact words to look for; "-" reads them from stdin')
     parser.add_argument("--commit", metavar="HASH", help="read the file as it was at this commit, not as it is on disk")
+    parser.add_argument("--since", metavar="DATE", type=date.fromisoformat, help="leave out messages from before this day, such as 2026-12-20 (Pacific time)")
+    parser.add_argument("--only_user", action="store_true", help="in a session, search only what the user wrote")
     return parser
 
 
-def run_citation_check_cli(argv: Sequence[str] | None = None, *, nn_gdocs: Sequence[str] | None = None, run: Runner = subprocess.run) -> int:
+def run_citation_check_cli(
+    argv: Sequence[str] | None = None,
+    *,
+    nn_gdocs: Sequence[str] | None = None,
+    session_folders: SessionFolders | None = None,
+    run: Runner = subprocess.run,
+) -> int:
     args = build_citation_check_parser().parse_args(argv)
     try:
         quote = sys.stdin.read() if args.quote == "-" else args.quote
-        output = check_citation(args.source, quote, commit=args.commit, nn_gdocs=nn_gdocs, run=run)
+        output = check_citation(
+            args.source,
+            quote,
+            commit=args.commit,
+            since=args.since,
+            only_user=args.only_user,
+            nn_gdocs=nn_gdocs,
+            session_folders=session_folders,
+            run=run,
+        )
         text = json.dumps(output, indent=1, ensure_ascii=False)
         text.encode()
     except Exception as error:  # noqa: BLE001 - a crash would exit 1, which means not_found

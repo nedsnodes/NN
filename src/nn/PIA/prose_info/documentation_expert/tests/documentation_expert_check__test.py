@@ -608,6 +608,7 @@ def assert_dropped(world: World, reason: str, number: int = 0) -> None:
     [
         {"quote": "Every tool uses a code above 2"},
         {"quote": "No tool uses a cod"},
+        {"quote": "No tool uses a code above."},
         {"other_quote": "tool may use code 3 for a warn"},
         {"other_quote": "A tool may use code 4 for a warning."},
         {"doc": "pages/guide.md"},

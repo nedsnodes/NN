@@ -43,7 +43,6 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DocumentationExpertPaths,
     Runner,
     build_claude_arguments,
-    file_contains_quote,
     fingerprint_expert,
     has_compact_boundary,
     hold_lock,
@@ -271,7 +270,10 @@ def why_dropped(check: _Check, finding: Finding, commit: str, corpus_files: set[
     """not_in_files or repeat, which need no Google Doc; or None."""
     for doc_key, quote_key in (("doc", "quote"), ("other_doc", "other_quote")):
         path = finding[doc_key]
-        if path not in corpus_files or not file_contains_quote(finding[quote_key], path, read_file_at_commit(check.paths, commit, path, check.run)):
+        if path not in corpus_files:
+            return "not_in_files"
+        text = read_file_at_commit(check.paths, commit, path, check.run)
+        if not find_quote(finding[quote_key], text, is_prose=path.endswith(".md")):
             return "not_in_files"
     quote = normalize_for_match(finding["quote"])
     for other in earlier:
