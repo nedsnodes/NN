@@ -267,18 +267,18 @@ OLD_TOOL_TITLES = {
     "codex__instructions": "NN Mac Codex AGENTS.md__instructions",
     "ned_box_claude__instructions": "NN ned-box Claude CLAUDE.md__instructions",
 }
-BOTH_TITLES = [
-    ("a__instructions", "NN a__instructions"),
-    ("merge_skill__instructions", "NN merge SKILL.md__instructions"),
-    ("failed_calls_digest__prompt", "NN failed_calls_digest__prompt"),
-    *OLD_TOOL_TITLES.items(),
-]
+OLD_TITLES = {
+    "a__instructions": "NN a__instructions",
+    "merge_skill__instructions": "NN merge SKILL.md__instructions",
+    "failed_calls_digest__prompt": "NN failed_calls_digest__prompt",
+    **OLD_TOOL_TITLES,
+}
 
 
-@pytest.mark.parametrize("title", [*OLD_TOOL_TITLES, *OLD_TOOL_TITLES.values(), "merge_skill__instructions", "NN merge SKILL.md__instructions"])
+@pytest.mark.parametrize("title", [*OLD_TOOL_TITLES, "merge_skill__instructions"])
 def test_a_tool_level_or_skill_doc_is_never_an_agents_doc(tmp_path, capsys, title):
     paths = _paths(tmp_path)
-    copies = [folder / f"{title.removeprefix('NN ')}.md" for folder in (paths.ned_box_folder, paths.mac_folder)]
+    copies = [folder / f"{title}.md" for folder in (paths.ned_box_folder, paths.mac_folder)]
     for copy in copies:
         copy.write_text("stray\n")
     fake = _NnGdocs([{"id": "doc", "name": title}], {"doc": "h\n---\n" + DOC_TEXT})
@@ -435,7 +435,7 @@ def test_a_trial_or_labelled_title_maps_to_the_agent(tmp_path, capsys, title):
     copy.write_text("old\n")
     files = [{"id": "t", "name": title}]
     code, out = _run(paths, _NnGdocs(files, {"t": DOC_TEXT}), ["--apply"], capsys)
-    assert (code, out["checked_agents"], out["fixed"]) == (1, ["nn-lifecycle-trial"], [str(copy)])
+    assert (code, out["checked_agents"], out["fixed"], out["unmapped"]) == (1, ["nn-lifecycle-trial"], [str(copy)], [])
     assert copy.read_text() == CLEAN_TEXT
 
 
@@ -678,15 +678,6 @@ def test_a_corrupt_seen_file_exits_2_naming_it(tmp_path, capsys, text, problem):
     paths.seen_file.write_text(text)
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}), ["--post-new"], capsys)
     assert code == 2 and f"{paths.seen_file} {problem}" in out["reasons"][-1] and len(out["findings"]) == 2
-
-
-@pytest.mark.parametrize("title", ["trial_x-trial__instructions", "NN Test — x-trial__instructions", "NN Test — NN x-trial__instructions"])
-def test_a_trial_agents_doc_maps_to_the_agent_under_its_old_and_new_titles(tmp_path, capsys, title):
-    paths = _paths(tmp_path)
-    (paths.ned_box_folder / "x-trial__instructions.md").write_text(CLEAN_TEXT)
-    files = [{"id": "t", "name": title}]
-    code, out = _run(paths, _NnGdocs(files, {"t": DOC_TEXT}), [], capsys)
-    assert (code, out["checked_agents"], out["findings"], out["unmapped"]) == (0, ["x-trial"], [], [])
 
 
 def test_two_titles_for_one_agent_are_a_finding_and_its_copies_are_left_alone(tmp_path, capsys):
@@ -1023,30 +1014,31 @@ def test_which_files_of_main_count_as_rules(tmp_path, capsys, file, counts):
     assert ("synced" in _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(hours=1))) is counts
 
 
-# --- docs that still have their old titles ---
+# --- the titles that count, and the old ones that no longer do ---
 
 
 def _doc(title, doc_id="1"):
     return {"id": doc_id, "name": title}
 
 
-def test_an_agents_doc_with_its_old_title_is_compared_and_exported_as_with_its_new_one(tmp_path, capsys):
+@pytest.mark.parametrize("title", ["NN a__instructions", "NN Test — NN a__instructions"])
+def test_an_agents_doc_with_its_old_title_is_not_its_doc(tmp_path, capsys, title):
     paths = _paths(tmp_path)
-    copy = paths.ned_box_folder / "a__instructions.md"
-    copy.write_text("old\n")
-    code, out = _run(paths, _NnGdocs([_doc("NN a__instructions")], {"1": DOC_TEXT}), ["--apply"], capsys)
-    assert (code, out["checked_agents"], out["fixed"], copy.read_text()) == (1, ["a"], [str(copy)], CLEAN_TEXT)
+    copy = _write(paths.ned_box_folder / "a__instructions.md", "live\n")
+    fake = _NnGdocs([_doc(title)], {"1": DOC_TEXT})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, [(f["kind"], f["file"]) for f in out["findings"]], out["fixed"]) == (1, [("orphan_copy", str(copy))], [])
+    assert copy.read_text() == "live\n"
 
 
-@pytest.mark.parametrize("which", [0, 1], ids=["new titles", "old titles"])
 @pytest.mark.parametrize("machine", ["ned-box", "mac"])
-def test_every_tool_level_doc_maps_to_its_copies_under_either_title(tmp_path, capsys, machine, which):
+def test_every_tool_level_doc_maps_to_its_copies(tmp_path, capsys, machine):
     paths = _paths(tmp_path)
     own = {"codex__instructions": ".codex/AGENTS.md", "ned_box_claude__instructions": ".claude/CLAUDE.md"}
     if machine == "mac":
         own = {"codex__instructions": ".codex/AGENTS.md", "mac_claude__instructions": ".claude/CLAUDE.md", "agy__instructions": ".gemini/config/GEMINI.md"}
     pushed = {"agy__instructions": "gemini-GEMINI.md", "mac_claude__instructions": "claude-CLAUDE.md", "codex__instructions": "codex-AGENTS.md"}
-    files = [_doc(titles[which], titles[0]) for titles in OLD_TOOL_TITLES.items()]
+    files = [_doc(title, title) for title in OLD_TOOL_TITLES]
     copies = {_write(tmp_path / file, "old\n"): title for title, file in own.items()}
     macs = [_write(paths.mac_folder / file, "old\n") for file in pushed.values()]
     fake = _NnGdocs(files, {title: f"h\n---\nbody of {title}\n" for title in OLD_TOOL_TITLES})
@@ -1057,20 +1049,23 @@ def test_every_tool_level_doc_maps_to_its_copies_under_either_title(tmp_path, ca
     assert sorted((f["kind"], f["file"]) for f in out["findings"]) == sorted(("content_drift", str(copy)) for copy in expected)
 
 
-@pytest.mark.parametrize(
-    ("titles", "file"),
-    [
-        (("a__instructions", "NN a__instructions"), ".config/nn-agents/a__instructions.md"),
-        (("trial_a__instructions", "NN Test — NN a__instructions"), ".config/nn-agents/a__instructions.md"),
-        (("a__instructions", "trial_a__instructions"), ".config/nn-agents/a__instructions.md"),
-        (("codex__instructions", OLD_TOOL_TITLES["codex__instructions"]), ".codex/AGENTS.md"),
-        (("ned_box_claude__instructions", OLD_TOOL_TITLES["ned_box_claude__instructions"]), ".claude/CLAUDE.md"),
-    ],
-)
-@pytest.mark.parametrize("order", [1, -1])
-def test_a_doc_with_the_old_title_beside_one_with_the_new_is_a_finding_and_neither_is_compared(tmp_path, capsys, titles, file, order):
+@pytest.mark.parametrize("machine", ["ned-box", "mac"])
+def test_a_tool_level_doc_with_its_old_title_never_reaches_a_copy(tmp_path, capsys, machine):
     paths = _paths(tmp_path)
-    copy = _write(tmp_path / file, "live\n")
+    files = [".codex/AGENTS.md", ".claude/CLAUDE.md", ".gemini/config/GEMINI.md"]
+    copies = [_write(tmp_path / file, "live\n") for file in files]
+    copies += [_write(paths.mac_folder / file, "live\n") for file in ("gemini-GEMINI.md", "claude-CLAUDE.md", "codex-AGENTS.md")]
+    fake = _NnGdocs([_doc(old, title) for title, old in OLD_TOOL_TITLES.items()], dict.fromkeys(OLD_TOOL_TITLES, "h\n---\nnew\n"))
+    code, out = (_mac_run if machine == "mac" else _run)(paths, fake, ["--apply"], capsys)
+    assert (code, out["findings"], out["fixed"]) == (0, [], [])
+    assert all(copy.read_text() == "live\n" for copy in copies)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_doc_and_a_trial_doc_for_one_agent_are_a_finding_and_neither_is_compared(tmp_path, capsys, order):
+    paths = _paths(tmp_path)
+    copy = _write(paths.ned_box_folder / "a__instructions.md", "live\n")
+    titles = ["a__instructions", "trial_a__instructions"]
     fake = _NnGdocs([_doc(titles[0], "1"), _doc(titles[1], "2")][::order], {})
     code, out = _run(paths, fake, ["--apply"], capsys)
     assert (code, [f["kind"] for f in out["findings"]], out["fixed"]) == (1, ["duplicate_agent"], [])
@@ -1078,25 +1073,40 @@ def test_a_doc_with_the_old_title_beside_one_with_the_new_is_a_finding_and_neith
     assert copy.read_text() == "live\n" and all(call[3] != "export" for call in fake.calls)
 
 
-@pytest.mark.parametrize("titles", BOTH_TITLES, ids=lambda titles: titles[0])
-@pytest.mark.parametrize("doc", [0, 1], ids=["new doc", "old doc"])
-def test_a_link_with_the_old_or_the_new_title_counts_whichever_the_doc_has(tmp_path, capsys, titles, doc):
-    file = _doc(titles[doc])
-    for link in titles:
-        fake = _NnGdocs([file], {}, page_text=SECTION + _link(file, link))
-        assert _run(DriftPaths(home=tmp_path) if link == titles[1] else _paths(tmp_path), fake, [], capsys)[1]["findings"] == []
-    fake = _NnGdocs([file], {}, page_text=SECTION + _link(file, "other__instructions"))
-    code, out = _run(DriftPaths(home=tmp_path), fake, [], capsys)
-    assert (code, [(f["kind"], f["doc_ids"]) for f in out["findings"]]) == (1, [("master_not_linked", ["1"])])
+@pytest.mark.parametrize(
+    ("title", "file"),
+    [
+        ("a__instructions", ".config/nn-agents/a__instructions.md"),
+        ("codex__instructions", ".codex/AGENTS.md"),
+        ("ned_box_claude__instructions", ".claude/CLAUDE.md"),
+    ],
+)
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_doc_with_the_old_title_does_not_keep_the_right_one_from_being_compared(tmp_path, capsys, title, file, order):
+    paths = _paths(tmp_path)
+    copy = _write(tmp_path / file, "old\n")
+    files = [_doc(title, "right"), _doc(OLD_TITLES[title], "old")][::order]
+    fake = _NnGdocs(files, {"right": "h\n---\nright\n", "old": "h\n---\nwrong\n"})
+    code, out = _run(paths, fake, ["--apply"], capsys)
+    assert (code, [f["kind"] for f in out["findings"]], out["fixed"]) == (1, ["content_drift"], [str(copy)])
+    assert "right" in copy.read_text() and "wrong" not in copy.read_text()
 
 
-@pytest.mark.parametrize("title", ["trial_a__instructions", "Old — a__instructions", "NN Test — a__instructions", "NN Test — NN a__instructions"])
+def test_a_link_that_shows_a_masters_old_title_is_a_finding(tmp_path, capsys):
+    files = [_doc(title, f"id-{title}") for title in OLD_TITLES]
+    page = SECTION + " ".join(_link(file, OLD_TITLES[file["name"]]) for file in files)
+    code, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=page), [], capsys)
+    assert code == 1
+    assert sorted((f["kind"], f["title"]) for f in out["findings"]) == sorted(("master_not_linked", title) for title in OLD_TITLES)
+
+
+@pytest.mark.parametrize("title", ["trial_a__instructions", "Old — a__instructions"])
 def test_a_trial_or_labelled_doc_needs_no_link(tmp_path, capsys, title):
     code, out = _run(_paths(tmp_path), _NnGdocs([_doc(title)], {}, page_text=SECTION), [], capsys)
     assert (code, out["findings"]) == (0, [])
 
 
-def test_unmapped_has_the_new_titles_of_docs_that_still_have_their_old_ones(tmp_path, capsys):
-    old = ["NN a__instructions", "NN Test — b__instructions", "NN Test — NN c__instructions", "NN merge SKILL.md__instructions", *OLD_TOOL_TITLES.values()]
-    code, out = _run(_paths(tmp_path), _NnGdocs([_doc(title, str(number)) for number, title in enumerate(old)], {}), [], capsys)
-    assert (code, sorted(out["unmapped"])) == (0, ["a__instructions", "trial_b__instructions", "trial_c__instructions"])
+def test_unmapped_has_the_titles_as_they_are(tmp_path, capsys):
+    titles = ["a__instructions", "trial_b__instructions", "Old — c__instructions", "NN d__instructions"]
+    code, out = _run(_paths(tmp_path), _NnGdocs([_doc(title, str(number)) for number, title in enumerate(titles)], {}), [], capsys)
+    assert (code, sorted(out["unmapped"])) == (0, sorted(titles))
