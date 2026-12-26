@@ -961,6 +961,22 @@ def test_an_agent_with_notes_parks_whatever_its_docs_say_and_is_asked_for_its_no
     assert "Status" not in output["next"] and "shorten" not in output["next"]
 
 
+@pytest.mark.parametrize(
+    ("options", "quiet_wait", "helper_name"),
+    [([], "600", QUIET), ([], "0", PARK), (["--hand-off"], "600", PARK)],
+    ids=["park with a quiet wait", "park without a quiet wait", "hand-off"],
+)
+def test_an_agent_with_notes_is_told_what_a_further_turn_does(noted, park, options, quiet_wait, helper_name):
+    """Only the last message is passed on, so a further turn that ends with "Done" would lose the note."""
+    write_quiet_wait(noted, quiet_wait)
+    code, output = park(*options)
+    assert (code, helpers(noted)) == (0, [helper_name])
+    sentences = re.split(r"(?<=[.;:])\s+", output["next"])
+    assert any(re.search(r"\bturn\b", said) and re.search(r"\b(whole|entire|full)\b.*\bnote\b", said) and re.search(r"\bagain\b", said) for said in sentences)
+    says_that_a_turn_cancels = re.search(r"\bcancels\b|\busually\b", output["next"], re.IGNORECASE)
+    assert bool(says_that_a_turn_cancels) == (helper_name == QUIET)
+
+
 OTHER_CHECKS = ("NAME isn't running", "a helper is closing NAME", "no instructions", "no token", "an untracked file", "an unpushed commit on NAME's branch")
 
 
