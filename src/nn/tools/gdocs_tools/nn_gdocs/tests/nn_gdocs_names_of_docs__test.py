@@ -1501,3 +1501,18 @@ def test_text_copied_from_a_read_gives_the_same_links(google, titles, run_comman
         options = {key: value.replace(NEW, copied) for key, value in COMMANDS[name][0].items()}
         assert run_command(name, google.doc_id, *_argv(options)).state == "ok"
     assert source.view().rstrip("\n") in doc.view()
+
+
+@pytest.mark.parametrize("command", ["export", "gdocs_export_md"])
+def test_an_export_gives_addresses_not_the_short_form(google, titles, run_ok, run_mcp_tool, command) -> None:
+    add_links(google, "See <tools__contract> now.\n")
+    out = run_ok("export") if command == "export" else run_mcp_tool(command, doc_id_or_url=google.doc_id)
+    assert f"]({CONTRACT_URL})" in out["markdown"] and "[[" not in out["markdown"], out
+
+
+def test_archived_entries_never_get_the_short_form(google, titles, run_ok) -> None:
+    entries = [f"[2026-01-0{day} 10:00 PST — claude → agy] See <tools__contract> now.\n" for day in (1, 2)]
+    doc = add_links(google, "Intro.\n" + "".join(entries))
+    run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
+    (archive,) = [other for other in google.docs.values() if other is not doc]
+    assert "tools__contract" in archive.text() and "[[" not in archive.text()
