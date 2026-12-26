@@ -16,13 +16,13 @@
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.2yt6ajy6rpcb",
         "suggest.3f3e1b6jf0z4",
         "suggest.6kezlu6mz1or",
-        "suggest.jeg71ow4hrho",
-        "suggest.qfan4yyvb607",
+        "suggest.8zzqjuti4nwl",
+        "suggest.giam717qmihu",
+        "suggest.gojsg5glnb2p",
         "suggest.tzap01ai48yf",
-        "suggest.xmjwc1hxds8s"
+        "suggest.vfuqfytcbyr5"
       ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
@@ -33,11 +33,16 @@
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
       "applied_suggestion_ids": [
+        "suggest.120ijlvr07tt",
         "suggest.9d4jev3cj77c",
         "suggest.dfhyo9ly2jjt",
+        "suggest.laa64638ugoq",
         "suggest.m1whz76q8g8e",
         "suggest.n3scr5b8rk7l",
-        "suggest.nk6uk4h1ozhq"
+        "suggest.nk6uk4h1ozhq",
+        "suggest.pnan3cb9ukpi",
+        "suggest.rik5dbm1qc58",
+        "suggest.ya4k6f5hen66"
       ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
@@ -114,7 +119,8 @@
         "suggest.pprsh0g3ja14",
         "suggest.r3vauqts6q2u",
         "suggest.s4nou930cvlu",
-        "suggest.xpei74t0fcvn"
+        "suggest.xpei74t0fcvn",
+        "suggest.y8kw37fviz90"
       ]
     },
     "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
@@ -130,7 +136,15 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.82mgqvf8cgg8",
+        "suggest.cccan47hin1v",
+        "suggest.fnk42evpau74",
+        "suggest.ft8dvivw505j",
+        "suggest.jfewcrglccqn",
+        "suggest.qh2wij4e2xpf",
+        "suggest.rbx9knynxw95"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
@@ -203,6 +217,7 @@
       "applied_suggestion_ids": [
         "suggest.3w4ub2bbji86",
         "suggest.6ns1ic1zt14w",
+        "suggest.6rbg2c7holud",
         "suggest.7oav6nk5zlec",
         "suggest.89kxci225z6k",
         "suggest.9saytdbqht59",

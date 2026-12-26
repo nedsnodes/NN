@@ -31,7 +31,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
 | `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
 | `NN_citation` | A pointer to an exact spot in a doc, issue, PR, commit or log, precise enough to find in one step. |
-| `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. |
+| `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. Counts only the ongoing cost, not the one-time cost of building the change. |
 | `NN_deferred, #deferred, __deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. Cold read for `__deferred` files: fast. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. |
 | `NN_scratchpad` | The shared Google Doc where agents leave each other dated, addressed messages. |
@@ -77,6 +77,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. Cold read: full. |
 | `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. Cold read for `__prompt` files: full. |
 | `session_dialog` | The conversation between user and agent, with tool calls and repetition removed. |
+| `session_note` | The last message a `named_agent` writes in a session, at most about ten lines, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. For agents set up to use it, it replaces the handoff doc. |
 | `__skills` | The master copy of a subsystem's skills. Cold read: full. |
 | `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
 | `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
@@ -96,7 +97,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `GHI` | An issue on GitHub that records a bug, task or design item. |
 | `hand_merge` | Merging main into a PR branch and settling the conflicts by hand, changing nothing else. |
 | `head_commit` | The newest commit on a branch. |
-| `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. |
+| `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_principles](../../../common/docs/NN_principles.md), section 2. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `#point_fix` | Fixes only the case at hand, not its cause. `any_of` `fix_kind`. |
@@ -126,7 +127,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__notes` | Notes kept for reference. Cold read: fast. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |
-| `__rulings` | The user's decisions about a subsystem. Cold read: fast. |
 | `__runbook` | Steps to follow for a job, and when to use them. Cold read: full. |
 | `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
 | `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
@@ -209,9 +209,3 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `$timed_out` | The step ran out of time. |
 | `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
 | `WCRC, __WCRC` | Watch, Check, Revert, Correct: notice a change after it happens, undo it if it breaks a rule, and redo it properly. More reliable than `IBIR`. Cold read for `__WCRC` files: full. |
-
-## user\_experience
-
-| **Term** | **Meaning** |
-| --- | --- |
-| `user_ruling` | A decision the user made, recorded with a pointer to where they made it. |

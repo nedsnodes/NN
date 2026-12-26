@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T22:55Z · #last\_fast\_review: 2026-12-25T22:55Z · #last\_full\_review: 2026-12-25T22:55Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-25T22:55Z · #last\_full\_review: 2026-12-25T22:55Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -36,9 +36,9 @@ A root-cause report (in a `GHI`, PR description or review) states: what was obse
 
 In a PR description, a `#root_cause` line names the cause the change removes. If the root cause stays, say why on a `#root_cause_not_fixed` line with a `#follow_up` link to the `GHI` or PR that will fix it.
 
-## 5. Asking the User for a Ruling
+## 5. Asking the User for a Decision
 
-When a bug, or a question about what the code should do, needs the user's decision, the agent team does the analysis first so the user only has to choose. The agents agree on the request among themselves before it reaches the user. Most bugs need no ruling: a typo, or a fix the rules already settle, never does. A ruling request states:
+When a bug, or a question about what the code should do, needs the user's decision, the agent team does the analysis first so the user only has to choose. The agents agree on the request among themselves before it reaches the user. Most bugs need no decision from the user: a typo, or a fix the rules already settle, never does. A request states:
 
 1\. The problem, with evidence (an `NN_citation`) and its root cause, if known.
 
@@ -50,7 +50,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Send each ruling request to nn-leader with SendMessage; nn-leader adds it to user\_tasks\_\_list (user\_tasks\_\_runbook). When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Send each request to nn-leader with SendMessage; nn-leader adds it to user\_tasks\_\_list (user\_tasks\_\_runbook). When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 
