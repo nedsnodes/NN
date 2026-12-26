@@ -16,21 +16,27 @@ import pytest
 
 SCRIPT = Path(__file__).parents[1] / "ask_docs.sh"
 SEARCH = "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge"
-MODULE = "nn.PIA.prose_info.documentation_expert.documentation_expert_ask"
+MODULE = "src/nn/PIA/prose_info/documentation_expert/documentation_expert_ask.py"
 
 HOSTNAME = """
 import os, sys
 print(os.environ["FAKE_HOST"] + ("" if sys.argv[1:] == ["-s"] else ".local"))
 """
 
-# Both the uv on ned-box and the ask_docs that ssh reaches: it prints what it was given. Like the real uv, it changes folder only for --directory.
+# Like the real uv, it runs python with the nn package of the project, and changes folder only for --directory.
+UV = """
+import os, subprocess, sys
+command = sys.argv.index("python")
+words = [part for word in sys.argv[1:command] for part in word.split("=", 1)]
+given = dict(zip(words, words[1:]))
+os.chdir(given.get("--directory", "."))
+project = os.path.abspath(given.get("--project", "."))
+sys.exit(subprocess.run([sys.executable, *sys.argv[command + 1:]], env={**os.environ, "PYTHONPATH": project + "/src"}).returncode)
+"""
+
+# Both the documentation_expert_ask in ~/NN and the ask_docs that ssh reaches: it prints what it was given.
 REPORTER = """
 import json, os, sys
-for option, value in zip(sys.argv, [*sys.argv[1:], ""]):
-    if option == "-m":
-        break
-    if option.startswith("--directory"):
-        os.chdir(option.partition("=")[2] or value)
 print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "path": os.environ["PATH"], "stdin": sys.stdin.read()}))
 print("a warning", file=sys.stderr)
 sys.exit(int(os.environ["FAKE_EXIT"]))
@@ -59,7 +65,8 @@ class Machine:
         fakes = {
             self.programs / "hostname": HOSTNAME,
             self.programs / "ssh": SSH,
-            self.home / ".local/bin/uv": REPORTER,
+            self.home / ".local/bin/uv": UV,
+            self.home / "NN" / MODULE: REPORTER,
             self.remote_home / ".local/bin/ask_docs": REPORTER,
         }
         for path, code in fakes.items():
@@ -67,7 +74,9 @@ class Machine:
             path.write_text(f"#!{sys.executable}\n{code}", encoding="utf-8")
             path.chmod(0o755)
         self.command.symlink_to(SCRIPT)
-        (self.home / "NN").mkdir()
+        for folder_with_nn, code in ((self.home / "NN/src", ""), (folder, "raise SystemExit('the nn package of another folder')")):
+            (folder_with_nn / "nn").mkdir(exist_ok=True)
+            (folder_with_nn / "nn/__init__.py").write_text(code, encoding="utf-8")
 
     def run(self, *arguments: str, host: str, exits: int = 0, ssh_error: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
         """Asks with "typed" on stdin, and also returns what is left unread of it."""
@@ -110,14 +119,12 @@ AWKWARD = [
 
 
 @pytest.mark.parametrize("exits", [0, 1, 2])
-def test_on_ned_box_it_runs_the_command_with_uv(machine: Machine, exits: int) -> None:
+def test_on_ned_box_it_runs_the_command_of_nn_in_the_folder_where_it_was_started(machine: Machine, exits: int) -> None:
     done, _ = machine.run(*AWKWARD, host="ned-box", exits=exits)
     got = report(done, exits)
-    place = got["arguments"].index(MODULE)
-    assert (got["program"], got["stdin"]) == (str(machine.home / ".local/bin/uv"), "typed")
-    assert got["arguments"][0] == "run" and got["arguments"][place + 1 :] == AWKWARD
+    assert (got["program"], got["arguments"], got["stdin"]) == (str(machine.home / "NN" / MODULE), AWKWARD, "typed")
     assert got["path"].split(":")[0] == str(machine.home / ".local/bin")  # the PATH it was started with lacks that folder
-    assert got["folder"] == str(machine.home / "NN")  # it was started in another folder, whose own nn package Python would import
+    assert got["folder"] == str(machine.typed.parent)  # which has its own nn package
 
 
 @pytest.mark.parametrize("exits", [0, 1, 2])

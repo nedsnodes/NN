@@ -1704,8 +1704,7 @@ def test_a_new_doc_in_another_folder_than_its_git_path_names_is_a_problem(
     (problem,) = output["new_docs"]["problems"]
     assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", parent)
     assert all(words in problem["missing"] for words in (GIT_FOLDER, is_in))
-    what_to_do = problem["missing"].partition(belongs_in)[2]
-    assert "move the doc there, or correct the path" in what_to_do and "that page must link to it" in what_to_do
+    assert "move the doc there, or correct the path" in problem["missing"].partition(belongs_in)[2]
     (message,) = sweep.messages
     assert all(words in message for words in (problem["missing"], parent, *RULE_PLACES))
 
@@ -1761,12 +1760,14 @@ def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> 
         ("PIA__AA", "PIA/docs", "src/nn/PIA/PIA__AA.md", "NN__AA", "NN__AA"),
         ("PIA__AA", "tools/docs", "src/nn/PIA/PIA__AA.md", "tools__AA", "NN__AA"),
         ("merge__AA", "design_to_main/merge/docs", "src/nn/design_to_main/merge/merge__AA.md", "design_to_main__AA", "design_to_main__AA"),
-        ("b__HLD", "tools/docs", "src/nn/b__HLD.md", "tools__AA", "NN__AA"),
-        ("b__HLD", "tools/docs", "src/nn/design_to_main/docs/b__HLD.md", "in_design__HLD", "design_to_main__AA"),
-        ("b__prompt", "tools/docs", "src/nn/design_to_main/b__prompt.md", "agents_roster", "design_to_main__AA"),
+        ("b__HLD", "tools/docs", "src/nn/b__HLD.md", "tools__AA", "tools__AA"),
+        ("b__HLD", "tools/docs", "src/nn/design_to_main/docs/b__HLD.md", "in_design__HLD", "in_design__HLD"),
+        ("b__prompt", "tools/docs", "src/nn/design_to_main/b__prompt.md", "agents_roster", "agents_roster"),
+        ("b__instructions", "tools/docs", "src/nn/design_to_main/b__instructions.md", "tools__AA", "tools__AA"),
+        ("b__HLD", "tools/docs", "src/nn/design_to_main/docs/b__HLD.md", "agents_roster", "design_to_main__AA"),
     ],
 )
-def test_the_right_folder_gives_the_expected_parent_whatever_parent_the_doc_has(
+def test_the_expected_parent_is_the_present_one_only_if_the_right_folder_accepts_it(
     sweep: Sweep, title: str, folder: str, path: str, parent: str, expected: str
 ) -> None:
     add_code_review(sweep.drive)
