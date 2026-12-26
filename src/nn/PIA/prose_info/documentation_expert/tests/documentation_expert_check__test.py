@@ -51,15 +51,15 @@ def finding(quote: str = QUOTE, doc: str = "pages/rules.md", **more: Any) -> dic
 
 
 def live(markdown: str) -> str:
-    """The text that nn-gdocs reads from the Google Doc of a page: without Markdown marks or list numbers, but with | cells | and links as [text](address)."""
+    """The text that nn-gdocs reads from the Google Doc of a page: without Markdown marks or list numbers, but with | cells |, \\| in a cell and links as [text](address)."""
     text = re.sub(r"^(#+ |- |\d+\. |\| --- .*\n)", "", markdown.replace("**", ""), flags=re.MULTILINE)
     text = re.sub(r"(?<![\w*\\])\*([^*\n]+)\*(?![\w*])", r"\1", text)
-    return re.sub(r"\\([|_*])", r"\1", text)
+    return re.sub(r"\\([_*])", r"\1", text)
 
 
 def visible(text: str) -> str:
     """The words a reader of the Google Doc sees: links only by their text."""
-    return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text).replace("\\|", "|")
 
 
 class World:
@@ -685,6 +685,7 @@ SHOWN_OTHERWISE = {  # what the file has and the expert quotes, what the Google 
     "Drive only, in a table": ("| Big plan (Drive only) | 5 |", "| [Big plan](https://docs.google.com/document/d/BIG/edit) | 5 |", "Big plan"),
     "an escaped bar": ("| 5 | start\\|open the door |", None, "start|open the door"),
     "two table rows": ("| Doors | 5 |\n| Windows | 6 |", None, "Windows"),
+    "a short cell twice": ("| 5 | 5 | Windows |", None, "Windows"),
 }
 
 
@@ -699,9 +700,28 @@ def test_a_quote_is_found_although_the_live_doc_shows_it_without_what_the_export
     assert ([words for _, words, _ in world.posted], len(world.comments())) == ([commented], 1)
 
 
+@pytest.mark.parametrize(
+    "quote, commented",
+    [("green ones only | 5 | red |", "green ones only"), ("| Doors | 5 | red and", "red and"), ("| Doors | 5 | red and green", "red and green")],
+)
+def test_a_cell_that_is_cut_off_at_the_start_or_end_of_the_quote_is_found(world: World, quote: str, commented: str) -> None:
+    text = f"{RULES}\n| Big green ones only | 5 | red |\n| Doors | 5 | red and green ones |\n"
+    world.change({"pages/rules.md": text})
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", text)
+    world.answer = [finding(quote)]
+    code, output = world.check("--apply")
+    assert (code, statuses(output), len(world.comments())) == (0, ["posted"], 1), output["findings"]
+    assert world.posted[0][1] in (commented, "Doors")
+
+
 CORRECTED = {  # the quoted lines, and what the Google Doc has now
     "the old value is in another row": ("| Doors | 5 |", "| Doors | 6 |\n| Windows | 5 |"),
     "the old value is in the text": ("| Doors | 5 |", "| Doors | 6 |\n\nThere were 5 before."),
+    "the new value contains the old one": ("| Doors | 5 |", "| Doors | 15 |"),
+    "the new value starts with the old one": ("| Doors | 10 |", "| Doors | 100 |"),
+    "the new value has the old one as a word": ("| Doors | 5 | red |", "| Doors | 5 or 6 | red |"),
+    "a number in plain text got longer": ("Use at most 5", "Use at most 50"),
+    "a word in plain text got longer": ("able to open doors", "unable to open doors"),
     "two rows have changed places in part": ("| Doors | 5 |\n| Windows | 6 |", "| Doors | 6 |\n| Windows | 5 |"),
     "a cell with an escaped bar": ("| Doors | start\\|open |", "| Doors | start\\|close |"),
     "the second list item": ("1. Open the door.\n2. Walk through it.", "1. Open the door.\n2. Run through it."),
