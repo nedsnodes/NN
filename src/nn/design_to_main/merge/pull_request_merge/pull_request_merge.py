@@ -6,7 +6,7 @@ nn-merge, with a token minted for this run), once a PR is ready:
   - it is open and not a draft;
   - every status check on its head commit has passed (at least one must exist);
   - the review tool's App, nn-review1[bot], has approved the current head
-    commit (its latest review); no other approval counts (the user,
+    commit (its latest review); no other approval replaces it (the user,
     2026-12-10). No reviewer's latest review asks for changes. Besides
     nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
@@ -197,7 +197,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     if not other_family_approvers:
         blockers.append(
             f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "
-            f"run {MERGE_GATE_COMMAND} codex-review {pr['number']}, or agy-review{unpinned}"
+            f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}{unpinned}"
         )
     return blockers
 
@@ -396,7 +396,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
             "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
-            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} has approved its head commit and its checks pass."
+            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} and {' or '.join(OTHER_FAMILY_APPROVERS)} have approved its head commit and its checks pass."
         ),
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")

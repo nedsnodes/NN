@@ -29,7 +29,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER
 ```
 
-It works out which reviews the head still needs, runs them at the same time, and posts each one on the PR: Claude's as nn-review1, codex's as nn-codex and agy's as nn-agy. For a PR's first commit, those are all three, but codex or agy never reviews a PR that it wrote. If a review fails, the command runs it once more. Then it prints one JSON object, with every finding of the reviews it ran, reasons and a next_step. Exit 0 means that the head has the approvals it needs and that no request for changes is open. On exit 1 or 2, do what next_step says, or the reasons if there is no next_step.
+It works out which reviews the head still needs, runs them at the same time, and posts each one on the PR: Claude's as nn-review1, codex's as nn-codex and agy's as nn-agy. For a PR's first commit, those are all three, but codex or agy never reviews a PR that it wrote. If a review fails, the command runs it once more. Then it prints one JSON object, with every finding of the reviews it ran, reasons and a next_step. Exit 0 means that the head has the approvals it needs and that no request for changes is open. Whatever the exit code, do what next_step says, or the reasons if there is no next_step.
 
 - codex and agy post a request for changes as a COMMENT, which the merge tool doesn't stop, so you must settle it yourself.
 
