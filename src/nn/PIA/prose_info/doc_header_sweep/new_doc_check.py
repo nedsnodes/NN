@@ -1,7 +1,7 @@
 """Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
 
-A new doc has one of three problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, or the parent page doesn't
-link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
+A new doc has one of four problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, it is a handoff outside
+HANDOFFS_FOLDER, or the parent page doesn't link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
 Drive's list has no creation time, so "new" means that no earlier run listed the doc. The state file keeps, per doc, the time it was
@@ -41,6 +41,8 @@ from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIREC
 WAIT = timedelta(minutes=30)
 WAIT_FOR_AUTHOR = timedelta(hours=24)
 DONE = "done"
+HANDOFFS_FOLDER = "temp/handoffs"
+LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 # An escaped character, or inline code; its delimiters are longer when the code holds backquotes. An export writes a code block as
@@ -120,6 +122,8 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
     if difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
+    elif doc.subtype == "handoff" and doc.folder not in (HANDOFFS_FOLDER, LIFECYCLE_TEST_FOLDER):
+        expected, missing = tree.docs[tree.roster_id].name, f"it is a handoff, but isn't in the Drive folder {HANDOFFS_FOLDER}/"
     elif parent and doc.subtype not in SPECIAL_SUBTYPES:
         first_tab = export_tab(parent.doc_id)
         other_tabs = (export_tab(parent.doc_id, tab["tab_id"]) for tab in first_tab.get("skipped_tabs") or [])
