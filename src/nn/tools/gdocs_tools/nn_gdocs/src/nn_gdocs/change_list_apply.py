@@ -308,7 +308,7 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_no_names if is_same else find_names_at(*span),
+                        find_names=find_no_names if text == find else find_names_at(*span),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it

@@ -24,6 +24,7 @@ KEPT_TITLES_MAX_AGE = timedelta(hours=1)
 _TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
+_BARE_URL_RE = re.compile(r"https?://[^\s|<>]+")
 _BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
 # In Markdown: [words], with the (address) or [reference] after them, and <address> or an HTML tag.
 _MARKDOWN_BRACKETS_RE = re.compile(
@@ -130,7 +131,7 @@ class DocNameLinker:
         except Exception as exc:  # noqa: BLE001 - a missing link is no reason to lose the caller's write
             self.warnings.append(
                 "The names of NN docs in the new text were not made links, because the list of titles couldn't be loaded "
-                f"({type(exc).__name__}: {' '.join(str(exc).split())}). The text itself is not affected, so don't write it again."
+                f"({type(exc).__name__}: {' '.join(str(exc).split())}). This affects nothing else in the command."
             )
             return {}
         by_title: dict[str, list[str]] = {}
@@ -153,7 +154,10 @@ class DocNameLinker:
         if title == self._doc_title or self._doc_id in doc_ids:
             return None
         if len(doc_ids) > 1:
-            warning = f"{title!r} was not made a link, because {len(doc_ids)} docs in the NN folder have that title: {', '.join(sorted(doc_ids))}."
+            warning = (
+                f"{title!r} was not made a link, because {len(doc_ids)} docs in the NN folder have that title: "
+                f"{', '.join(sorted(doc_ids))}. To link it, run nn-gdocs edit-link with the address of the doc you mean."
+            )
             if warning not in self.warnings:
                 self.warnings.append(warning)
             return None
@@ -178,11 +182,13 @@ class DocNameLinker:
         typed = [(link.utf16_start, link.utf16_end) for link in typed_links]
         found: list[InlineLinkSpan] = []
         shift = len(around.before)
-        for match in pattern.finditer(around.before + text + around.after, shift):
+        whole = around.before + text + around.after
+        plain = [*code, *((url.start() - shift, url.end() - shift) for url in _BARE_URL_RE.finditer(whole))]
+        for match in pattern.finditer(whole, shift):
             start, end = match.start() - shift, match.end() - shift
             utf16_start = utf16_len(text[:start])
             utf16_end = utf16_start + utf16_len(match[0])
-            if end > len(text) or _overlaps_any(start, end, code) or _overlaps_any(utf16_start, utf16_end, typed):
+            if end > len(text) or _overlaps_any(start, end, plain) or _overlaps_any(utf16_start, utf16_end, typed):
                 continue
             url = self._url_of(match[0])
             if url:
@@ -195,7 +201,7 @@ class DocNameLinker:
         pattern = self._name_pattern(markdown=True) if self._may_link(markdown, code) else None
         if pattern is None:
             return markdown
-        taken = [*code, *(m.span() for m in _MARKDOWN_BRACKETS_RE.finditer(markdown))]
+        taken = [*code, *(m.span() for regex in (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE) for m in regex.finditer(markdown))]
 
         def as_link(match: re.Match[str]) -> str:
             typed = match[0]

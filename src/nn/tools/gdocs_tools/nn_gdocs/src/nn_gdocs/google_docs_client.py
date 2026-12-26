@@ -2436,7 +2436,10 @@ class GoogleDocsClient:
             at_paragraph_start=at_start,
             at_paragraph_end=place.at_text_end,
             place=place,
-            find_names=names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
+            # The same text without its link is how a link is taken off, so it must not bring one back.
+            find_names=find_no_names
+            if replace == find
+            else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
