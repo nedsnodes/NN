@@ -232,6 +232,11 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
     return round(task.ratio, 9) >= AGENT_TASK_PICK_MIN_RATIO  # rounded, because 0.35 / 0.07 is just under 5 in floating point
 
 
+def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask]) -> list[str]:
+    """What task still waits on: its reserved blockers, and its blockers that aren't done or dropped."""
+    return [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or by_id[b].state not in AGENT_TASK_CLOSED_STATES]
+
+
 def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:
     """Return the open, unblocked tasks (of one owner, or that one agent may take, if given), best ratio first."""
     if owner is not None and pickable_by is not None:
@@ -243,9 +248,7 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
         for blocker in task.blocked_by:
             if blocker not in AGENT_TASK_RESERVED_BLOCKERS:
                 blocking[blocker].append(task.task_id)
-    open_blockers = {
-        task.task_id: [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks
-    }
+    open_blockers = {task.task_id: find_open_blockers(task, by_id) for task in open_tasks}
     candidates = [
         task for task in open_tasks if (owner is None or task.owner == owner) and (pickable_by is None or agent_task_is_pickable_by(task, pickable_by))
     ]

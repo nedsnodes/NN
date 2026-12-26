@@ -22,6 +22,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
     AGENT_TASK_CLOSED_STATES,
+    find_open_blockers,
     parse_agent_tasks_table,
     read_agent_tasks_doc_id,
 )
@@ -157,9 +158,11 @@ def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, st
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:
     text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", read_agent_tasks_doc_id(config), "--link_addresses"], run, environment)["text"]
+    tasks = parse_agent_tasks_table(text)
+    by_id = {task.task_id: task for task in tasks}
     return "\n".join(
-        f"- {task.task_id}: {task.title}. Blocked by: {', '.join(task.blocked_by) or 'nothing'}. Next step: {task.next_step}"
-        for task in parse_agent_tasks_table(text)
+        f"- {task.task_id}: {task.title}. Blocked by: {', '.join(find_open_blockers(task, by_id)) or 'nothing'}. Next step: {task.next_step}"
+        for task in tasks
         if task.owner == name and task.state not in AGENT_TASK_CLOSED_STATES
     )
 
