@@ -70,7 +70,7 @@ STATUSES = ("waiting", "posted", "messaged", "dropped", "failed")
 _LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^()\s]*\)")
 _CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 _LINE_MARK_RE = re.compile(r"^(?:(?:#+|[-*]|\d+\.)\s+)+")
-_SUGGESTION_RE = re.compile(r"\[[+-]SUGGESTED_(?:INS|DEL):.*?\]", re.DOTALL)
+_SUGGESTION_RE = re.compile(r"\[[+-]SUGGESTED_(INS|DEL):(.*?)\]", re.DOTALL)
 _EMPHASIS_RE = re.compile(r"(?<!\\)(?:\*+|`)|</?(?:strong|em)>")
 _CONFIG = DOCUMENTATION_EXPERT_CONFIG
 
@@ -95,7 +95,9 @@ def split_quote(quote: str) -> list[list[tuple[str, bool]]]:
     """
     lines = []
     for line in show_links_as_text(_EMPHASIS_RE.sub("", quote)).replace(DRIVE_ONLY_SUFFIX, "").splitlines():
-        cells = [_LINE_MARK_RE.sub("", cell.replace("\\", "").strip()).strip() for cell in _CELL_BORDER_RE.split(line)]
+        cells = [cell.replace("\\", "").strip() for cell in _CELL_BORDER_RE.split(line)]
+        if len(cells) == 1:  # nn-gdocs shows a list item without its number, but a table cell may start with one of its own
+            cells = [_LINE_MARK_RE.sub("", cells[0]).strip()]
         with_words = [(cell, 0 < index < len(cells) - 1) for index, cell in enumerate(cells) if re.search(r"\w", cell)]
         if with_words:
             lines.append(with_words)
@@ -106,28 +108,45 @@ def find_in_live_text(piece: str, live_text: str, *, whole_cell: bool = False) -
     """The live text's own spelling of piece, or None. A 5 isn't found in 15, or, as a whole cell, in "5 or 10"."""
 
     def pattern(word: str) -> str:
-        return "".join("['‘’]" if c in "'‘’" else '["“”]' if c in '"“”' else re.escape(c) for c in word)
+        # split_quote took every * out, and some of them, as in ~/NN-worktrees/*, are the doc's own.
+        return r"\**".join("['‘’]" if c in "'‘’" else '["“”]' if c in '"“”' else re.escape(c) for c in word)
 
-    words = r"\s+".join(pattern(word) for word in piece.split())
-    start = r"\|\s*" if whole_cell else r"(?<!\w)" if re.match(r"\w", piece) else ""
-    end = r"\s*\|" if whole_cell else r"(?!\w)" if re.search(r"\w$", piece) else ""
+    words = r"\**\s[\s*]*".join(pattern(word) for word in piece.split())
+    start = r"\|[\s*]*" if whole_cell else r"(?<!\w)" if re.match(r"\w", piece) else ""
+    end = r"[\s*]*\|" if whole_cell else r"(?!\w)" if re.search(r"\w$", piece) else ""
     match = re.search(f"{start}({words}){end}", live_text, re.IGNORECASE)
     return match.group(1) if match else None
 
 
-def find_anchor(quote: str, live_text: str) -> str | None:
-    """The words to attach a comment to, the quote's longest line or cell; None if any part of the quote isn't there unchanged."""
-    settled = _SUGGESTION_RE.sub("\0", live_text)  # text that a pending suggestion adds or deletes can't be matched
-    live_lines = show_links_as_text(settled).replace("\\|", "|").split("\n")
+def find_longest_match(quote: str, text: str) -> str | None:
+    """The quote's longest line or cell as text spells it; None if any part of the quote isn't there."""
+    lines = text.replace("\\|", "|").split("\n")
     found: list[str] = []
     for cells in split_quote(quote):
-        # All cells must be in one live line: a value that was corrected in this row may still stand in another.
-        places = ([find_in_live_text(cell, line, whole_cell=whole) for cell, whole in cells] for line in live_lines)
+        # All cells must be in one line: a value that was corrected in this row may still stand in another.
+        places = ([find_in_live_text(cell, line, whole_cell=whole) for cell, whole in cells] for line in lines)
         place = next((words for words in places if all(words)), None)
         if place is None:
             return None
         found.extend(place)
     return max(found, key=len, default=None)
+
+
+def find_anchor(quote: str, live_text: str) -> str | None:
+    """The words to attach a comment to; None if the quote isn't in the doc, neither without its pending suggestions nor with them applied."""
+    plain = show_links_as_text(live_text)
+    match = find_longest_match(quote, _SUGGESTION_RE.sub("\0", plain))
+    if match:
+        return match
+    # The export to Git holds the pending suggestions as if they were accepted.
+    broken = _SUGGESTION_RE.sub(lambda m: m[2] if m[1] == "INS" else "\0", plain)
+    match = find_longest_match(quote, broken.replace("\0", ""))
+    if match is None:
+        return None
+    # nn-gdocs can't attach a comment across a pending deletion, so take the longest part without one.
+    words = match.split()
+    parts = (" ".join(words[start : start + size]) for size in range(len(words), 0, -1) for start in range(len(words) - size + 1))
+    return next((found for part in parts if (found := find_in_live_text(part, broken))), None)
 
 
 # --- The run ---
@@ -367,18 +386,16 @@ def post_comment(check: _Check, finding: Finding, anchor: str) -> None:
     doc_id, text = check.doc_ids[finding["doc"]], build_comment(finding)
     comment_id = find_posted_comment(check.read_live_doc(finding["doc"]), finding)
     if comment_id is None:
-        refused = False
         try:
             # The quote may occur more than once; the first place is good enough for a comment.
             done = check.call_gdocs(["comment", doc_id, "--quote", anchor, "--occurrence", "1", "--text", text])
-            refused = done.returncode == 1
             said = f"nn-gdocs comment exit {done.returncode}: {(done.stderr or done.stdout).strip()[:400]}"
         except (OSError, subprocess.TimeoutExpired) as error:
             said = f"nn-gdocs comment: {type(error).__name__}: {error}"
         try:
             comment_id = find_posted_comment(check.read_live_doc(finding["doc"], again=True), finding)
         except DocumentationExpertError as error:
-            note_failure(check, finding, f"{said}; and then {error}, so it may be there", final=not refused)
+            note_failure(check, finding, f"{said}; and then {error}, so it may be there")
             return
         if comment_id is None:
             note_failure(check, finding, f"the comment isn't in the doc ({said})")
