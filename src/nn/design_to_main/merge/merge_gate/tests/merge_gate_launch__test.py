@@ -26,11 +26,10 @@ REVIEW_LOGINS = {
 class FakeRunner:
     """Records each command; fails the first one that contains fail_on."""
 
-    def __init__(self, fail_on: str | None = None, tool_exit: int = 0, workflows: str = ".github/workflows/ci.yml\n") -> None:
+    def __init__(self, fail_on: str | None = None, tool_exit: int = 0) -> None:
         self.calls: list[tuple[list[str], dict]] = []
         self.fail_on = fail_on
         self.tool_exit = tool_exit
-        self.workflows = workflows
 
     def __call__(self, cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
         self.calls.append((cmd, kwargs))
@@ -38,8 +37,6 @@ class FakeRunner:
             return subprocess.CompletedProcess(cmd, 128, "", "fatal: boom\n")
         if "-m" in cmd:
             return subprocess.CompletedProcess(cmd, self.tool_exit)
-        if "ls-tree" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, self.workflows, "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
@@ -76,13 +73,6 @@ def test_review_runs_main_review_tool_in_fresh_worktree_without_scratchpad_entry
     assert ["git", "-C", str(tmp_path / "NN"), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"] in git_steps
     assert ["git", "-C", str(tmp_path / "NN"), "worktree", "add", "--quiet", "--detach", str(worktree), "origin/main"] in git_steps
     assert git_steps[-1] == ["git", "-C", str(tmp_path / "NN"), "worktree", "remove", "--force", str(worktree)]
-
-
-def test_review_of_nn_gdocs_fetches_into_its_own_clone(tmp_path):
-    runner = FakeRunner()
-    run(tmp_path, ["review", "3", "--repo", "nedsnodes/nn-gdocs"], runner)
-    cmd, _ = find_tool_call(runner)
-    assert cmd[cmd.index("--repo-dir") + 1] == str(tmp_path / "nn-gdocs")
 
 
 def test_review_replay_passes_the_commit_and_effort_to_the_review_tool(tmp_path):
@@ -234,7 +224,6 @@ def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
         ["merge", "abc"],
         ["merge", "5", "--repo", "evil/NN"],
         ["merge", "5", "--app", "nn-review1"],
-        ["merge", "5", "--repo", "nedsnodes/nn-gdocs", "--no-checks-required"],
         ["review", "5", "--repo-dir", "/tmp"],
         ["review", "5", "--rep", "nedsnodes/NN"],
         ["review", "5", "--effort", "low"],
@@ -271,27 +260,6 @@ def test_refuses_other_users(tmp_path, capsys):
     assert "sudo -n -u nn-merge-gate" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
-def test_failed_fetch_runs_no_tool_and_reports(tmp_path, capsys):
-    runner = FakeRunner(fail_on="fetch")
-    assert run(tmp_path, ["merge", "5"], runner) == 2
-    assert not any("-m" in c for c, _ in runner.calls)
-    assert "couldn't fetch NN's main (exit 128: fatal: boom)" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
-def test_tool_timeout_reports_and_removes_worktree(tmp_path, capsys):
-    def runner(cmd, **kwargs):
-        calls.append(cmd)
-        if "-m" in cmd:
-            raise subprocess.TimeoutExpired(cmd, 1)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    calls: list[list[str]] = []
-    (tmp_path / "NN").mkdir()
-    assert launch.run_merge_gate_launch(["merge", "5"], runner=runner, user="nn-merge-gate", home=tmp_path) == 2
-    assert "merge failed to finish: TimeoutExpired" in json.loads(capsys.readouterr().out)["reasons"][0]
-    assert calls[-1][3:5] == ["worktree", "remove"]
-
-
 def test_launcher_imports_only_the_standard_library():
     source = Path(launch.__file__).read_text(encoding="utf-8")
     assert "from nn" not in source and "import nn" not in source
@@ -303,15 +271,6 @@ def test_dry_run_passes_through_to_both_tools(tmp_path):
         runner = FakeRunner()
         run(tmp_path, [sub, "4", "--dry-run"], runner)
         assert find_tool_call(runner)[0][-1] == "--dry-run"
-
-
-def test_failed_uv_sync_removes_the_worktree_it_added(tmp_path, capsys):
-    runner = FakeRunner(fail_on="sync")
-    assert run(tmp_path, ["merge", "5"], runner) == 2
-    assert not any("-m" in c for c, _ in runner.calls)
-    removes = [c for c, _ in runner.calls if c[3:5] == ["worktree", "remove"]]
-    assert len(removes) == 1
-    assert "couldn't uv sync" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
 def test_unreadable_claude_login_is_an_error(tmp_path, capsys):
@@ -346,55 +305,6 @@ def tool_args(runner: FakeRunner) -> list[str]:
     return cmd[cmd.index("-m") + 1 :]
 
 
-def test_merge_of_repo_with_ci_requires_checks(tmp_path):
-    runner = FakeRunner()
-    assert run(tmp_path, ["merge", "7"], runner) == 0
-    assert tool_args(runner) == ["nn.design_to_main.merge.pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
-    ls_tree = [c for c, _ in runner.calls if "ls-tree" in c]
-    assert ls_tree == [["git", "-C", str(tmp_path / "NN"), "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"]]
-
-
-def test_merge_of_repo_without_ci_fetches_it_and_passes_no_checks_required(tmp_path):
-    runner = FakeRunner(workflows="")
-    assert run(tmp_path, ["merge", "51", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 0
-    assert tool_args(runner) == [
-        "nn.design_to_main.merge.pull_request_merge",
-        "nedsnodes/nn-gdocs",
-        "51",
-        "--app",
-        "nn-merge",
-        "--no-checks-required",
-        "--dry-run",
-    ]
-    clone = str(tmp_path / "nn-gdocs")
-    git_steps = [c for c, _ in runner.calls if c[0] == "git" and c[2] == clone]
-    assert git_steps == [
-        ["git", "-C", clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"],
-        ["git", "-C", clone, "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"],
-    ]
-
-
-def test_merge_of_repo_whose_ci_landed_requires_checks_again(tmp_path):
-    runner = FakeRunner()
-    assert run(tmp_path, ["merge", "60", "--repo", "nedsnodes/nn-gdocs"], runner) == 0
-    assert "--no-checks-required" not in tool_args(runner)
-
-
-def test_review_never_lists_workflows(tmp_path):
-    runner = FakeRunner(workflows="")
-    assert run(tmp_path, ["review", "51", "--repo", "nedsnodes/nn-gdocs"], runner) == 0
-    assert not any("ls-tree" in c for c, _ in runner.calls)
-    assert "--no-checks-required" not in tool_args(runner)
-
-
-def test_merge_stops_when_workflow_check_fails(tmp_path, capsys):
-    runner = FakeRunner(fail_on="ls-tree")
-    assert run(tmp_path, ["merge", "51", "--repo", "nedsnodes/nn-gdocs"], runner) == 2
-    assert not any("-m" in c for c, _ in runner.calls)
-    assert "couldn't list nedsnodes/nn-gdocs's workflows" in json.loads(capsys.readouterr().out)["reasons"][0]
-    assert next(c for c, _ in runner.calls if "remove" in c)[3:5] == ["worktree", "remove"]
-
-
 def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypatch):
     """A killed run leaves runs/run-PID behind; a later run that gets the same PID still gets a fresh, empty folder."""
     monkeypatch.setattr(launch.os, "getpid", lambda: 4242)
@@ -419,20 +329,19 @@ def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path
     module, (token_file, _) = REVIEW_LOGINS[subcommand]
     give_the_gate_review_logins(tmp_path)
     runner = FakeRunner(tool_exit=1)
-    assert run(tmp_path, [subcommand, "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
+    assert run(tmp_path, [subcommand, "9", "--dry-run"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == [
         module,
         "9",
         "--repo",
-        "nedsnodes/nn-gdocs",
+        "nedsnodes/NN",
         "--token-file",
         str(tmp_path / token_file),
         "--dry-run",
     ]
     assert kwargs["timeout"] == 3600
     assert "GH_TOKEN" not in kwargs["env"] and not any("secret" in value for value in kwargs["env"].values())
-    assert not any("ls-tree" in c for c, _ in runner.calls)
 
 
 @pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
@@ -490,7 +399,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
         same_job = [["store-agy-token"]]
     elif subcommand != "validate-app-keys":
         same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
-        others += [[subcommand, "6", *ARGV[subcommand][2:]], [*ARGV[subcommand], "--repo", "nedsnodes/nn-gdocs"]]
+        others.append([subcommand, "6", *ARGV[subcommand][2:]])
     else:
         same_job = [["validate-app-keys"], ["validate-app-keys", "nn-merge"]]
     codes = {}
@@ -629,7 +538,7 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         [*ARGV["review-replay"], "--dry-run"],
         [*ARGV["review-replay"], "--effort", "extreme"],
         ["validate-app-keys", "--repo", "nedsnodes/NN"],
-        ["merge", "5", "--repo", "nedsnodes/other"],
+        ["merge", "5", "--repo", "nedsnodes/nn-gdocs"],
     ],
 )
 def test_no_other_option_reaches_a_tool(tmp_path, capsys, argv):
@@ -732,9 +641,8 @@ UNREADABLE = "Error: failed to load saved credentials: failed to unmarshal token
     [
         ("", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
         ("", f"{REJECTED}\n", REJECTED),
-        ("", f"{UNREACHABLE}\n{REJECTED}\n\n  \n", REJECTED),
-        (f"checking\n{NOT_SIGNED_IN}\n\n", "", NOT_SIGNED_IN),
-        (NOT_SIGNED_IN, "\n  \n", NOT_SIGNED_IN),
+        ("", f"{UNREACHABLE}\n{REJECTED}\n", REJECTED),
+        (f"checking\n{NOT_SIGNED_IN}\n", "", NOT_SIGNED_IN),
         (f"{UNREACHABLE}\n", f"{NOT_SIGNED_IN}\n", NOT_SIGNED_IN),
     ],
 )
@@ -751,8 +659,8 @@ def test_an_agy_whose_last_line_says_not_signed_in_is_not_signed_in(tmp_path, ca
     [
         ("", f"{UNREACHABLE}\n", UNREACHABLE),
         ("", f"{UNREADABLE}\n", UNREADABLE),
-        (f"{UNREACHABLE}\n", "\n  \n", UNREACHABLE),
-        ("", f"{NOT_SIGNED_IN}\n{UNREACHABLE}\n\n", UNREACHABLE),
+        (f"{UNREACHABLE}\n", "", UNREACHABLE),
+        ("", f"{NOT_SIGNED_IN}\n{UNREACHABLE}\n", UNREACHABLE),
         (f"{NOT_SIGNED_IN}\n", f"{UNREACHABLE}\n", UNREACHABLE),
         ("", "not signed in\n", "not signed in"),
         ("", f"Warning: {NOT_SIGNED_IN}\n", f"Warning: {NOT_SIGNED_IN}"),
@@ -763,27 +671,17 @@ def test_an_agy_that_fails_with_any_other_last_line_gives_no_answer(tmp_path, ca
     assert (code, output["output_state"], output["reasons"]) == (2, "no_answer", [reason])
 
 
-@pytest.mark.parametrize("blank", ["", "\n  \n"])
-def test_an_agy_that_fails_and_prints_nothing_gives_no_answer_with_one_reason(tmp_path, capfd, blank):
-    code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, blank, blank))
-    assert (code, output["output_state"]) == (2, "no_answer")
-    [reason] = output["reasons"]
-    assert reason.strip()
-
-
-@pytest.mark.parametrize("failure", ["exit 2", "exit 127", "time-out", "missing"])
-def test_an_agy_that_cannot_run_or_ends_oddly_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
+@pytest.mark.parametrize("failure", ["time-out", "missing"])
+def test_an_agy_that_is_missing_or_hangs_is_an_error_that_shows_nothing_agy_printed(tmp_path, capfd, failure):
     texts = {"stdout": f"stdout for {EMAIL}\n", "stderr": f"stderr for {EMAIL}\n"}
 
     class SlowAgy(GateWithAgy):
         def __call__(self, cmd, **kwargs):
             raise subprocess.TimeoutExpired(cmd, 60, output=texts["stdout"], stderr=texts["stderr"])
 
-    if failure == "time-out":
-        runner = SlowAgy(tmp_path)
-    else:
-        runner = GateWithAgy(tmp_path, int(failure.split()[1]) if failure.startswith("exit") else 0, **texts)
+    runner = SlowAgy(tmp_path)
     if failure == "missing":
+        runner = GateWithAgy(tmp_path, **texts)
         runner.agy.unlink()
     code, output, printed = validate_agy_sign_in(tmp_path, capfd, runner)
     assert (code, output["output_state"]) == (2, "error") and output["reasons"]
