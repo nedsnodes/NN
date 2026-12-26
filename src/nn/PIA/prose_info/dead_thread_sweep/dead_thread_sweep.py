@@ -2,7 +2,8 @@
 
 Plain code, no model. Without --apply it only lists them. Google keeps no copy of a deleted thread, so each one is
 saved to a file, and the file read back, before nn-gdocs delete-dead-threads deletes it. That command reads the thread
-again and refuses one that is no longer dead. After each doc, this reads the doc again and stops if anything else changed.
+again and refuses one that is no longer dead. After deleting in a doc, this reads the doc again and stops if the text of its
+first tab changed or a thread that it didn't delete is gone.
 
 The rules and promises are in prose_info__contract, section 10. It is separate from comment_thread_sweep, which promises
 never to touch a thread that an agent started.
@@ -222,7 +223,9 @@ def _make_deleter(nn_gdocs_bin: str, account: str | None) -> Callable[[str, Thre
 
 def _next_step(doc_id: str) -> str:
     return (
-        f"The run stopped here, so later docs weren't swept. Run it again with --dry-run --doc {doc_id} to see what is left, then with --apply. "
+        "The run stopped here, so later docs weren't swept. Run the same command with the same options, but with "
+        f"--dry-run --doc {doc_id} in place of --apply and any --doc, to see what is left. Then run it with --apply --doc {doc_id}, "
+        "and at last as you first ran it, for the remaining docs. "
         "If it stops the same way again, tell prose_info_manager."
     )
 
