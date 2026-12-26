@@ -62,6 +62,18 @@ function workId(row) {
   const match = link(point(row[0])).match(/^\/sources(?:\.html)?#(?:game-(\d+)|(work-hearo))$/);
   return match ? (match[1] || 'hearo') : '';
 }
+// Put a changed row's text into the page's own card, which holds more than the Doc does.
+function editedCard(html, index, fields, videos) {
+  const set = (pattern, value) => { html = html.replace(pattern, (_, before, after) => before + value + after); };
+  set(/(<span class="game-index">)[^<]*(<)/, index);
+  if (!fields) return html;
+  set(/(<span class="game-year">)[^<]*(<)/, fields.year);
+  set(/(<h3>)[^<]*(<)/, fields.title);
+  set(/(<p class="platform">)[^<]*(<)/, fields.edition);
+  set(/(<p class="game-role">)[^<]*(<)/, fields.role);
+  if (videos !== undefined) set(/(<div class="game-video-links"[^>]*>).*?(<\/div>)/s, videos);
+  return html;
+}
 function workCards(rows) {
   const baseline = new Map(BASELINE.work.map(row => [workId(row), row]));
   const seen = new Set();
@@ -69,19 +81,25 @@ function workCards(rows) {
     const key = workId(row);
     const previous = key && !seen.has(key) && CARDS[key];
     if (key) seen.add(key);
-    const id = previous ? key : 'doc-' + (index + 1);
+    const id = 'doc-' + (index + 1);
     const [title, platform = ''] = plain(row[0]).split('\n', 2);
     const [year = '', edition = ''] = platform.split(/\s+\|\s+/, 2);
-    const era = previous ? previous.era : /PlayStation|PS[1-5]/i.test(edition) ? 'playstation' : 'early';
-    if (previous && same(row, baseline.get(key))) return previous.html;
+    const era = /PlayStation|PS[1-5]/i.test(edition) ? 'playstation' : 'early';
+    const number = String(index + 1).padStart(2, '0');
+    const old = baseline.get(key);
+    if (previous && same(row, old)) return editedCard(previous, number);
     const target = link(point(row[0]));
     const videos = row[2].filter(run => link(run.url) && run.text.trim()).map(run =>
       '<a class="game-watch" target="_blank" rel="noopener noreferrer" href="' +
       escape(link(run.url)) + '">' + escape(run.text.trim()) + ' ↗</a>'
     ).join('');
+    if (previous) {
+      const fields = {year: escape(year), title: escape(title), edition: escape(edition), role: escape(plain(row[1]))};
+      return editedCard(previous, number, fields, same(row[2], old?.[2]) ? undefined : videos);
+    }
     return '<article class="game-card" data-era="' + era + '" id="work-' + id + '">' +
-      (previous?.art || '') + '<div class="game-card-copy"><div class="card-top"><span class="game-year">' + escape(year) +
-      '</span></div><h3>' + escape(title) + '</h3><p class="platform">' + escape(edition) +
+      '<div class="game-card-copy"><div class="card-top"><span class="game-year">' + escape(year) +
+      '</span><span class="game-index">' + number + '</span></div><h3>' + escape(title) + '</h3><p class="platform">' + escape(edition) +
       '</p><p class="game-role">' + escape(plain(row[1])) + '</p><div class="game-card-actions">' +
       (target ? '<a href="' + escape(target) + '">Credits &amp; sources ↗</a>' : '') +
       (videos ? '<div class="game-video-links">' + videos + '</div>' : '') +
@@ -98,11 +116,13 @@ function peopleCards(rows) {
   }).join('');
 }
 function biographyText(doc) {
+  // The source markers mean nothing in a text file.
+  const plainText = runs => plain(runs).replace(/ ?\[\d+\](?:, ?\[\d+\])*/g, '');
   return [DISPLAY_NAME, 'Game developer and technical entrepreneur', '',
-    ...doc.short.map(plain).map(displayName), '', 'FULL BIOGRAPHY', '', ...doc.intro.map(plain).map(displayName), '',
+    ...doc.short.map(plainText).map(displayName), '', 'FULL BIOGRAPHY', '', ...doc.intro.map(plainText).map(displayName), '',
     ...CHAPTERS.flatMap(id => [
       doc.chapters[id].title, '',
-      ...doc.chapters[id].paragraphs.flatMap(p => [plain(p).replace(/ (?:\[\d+\](?:, )?)+$/, ''), ''])
+      ...doc.chapters[id].paragraphs.flatMap(p => [plainText(p), ''])
     ]),
     'References and credit scope: https://www.lerner1.com/sources', ''
   ].join('\n');

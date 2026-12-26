@@ -25,9 +25,8 @@ runInContext(read(resolve(folder, 'Code.gs')), context);
 const baseline = runInContext('makePublication(fixture)', context);
 const cards = {};
 const homepage = read(resolve(folder, '../public/index.html'));
-for (const [html, era, id] of homepage.matchAll(/<article class="game-card" data-era="([^"]+)" id="work-([\w-]+)">.*?<\/article>/gs)) {
-  const art = html.match(/<a class="game-art\b[^>]*>.*?<\/a>/s);
-  cards[id] = {era, html, art: art?.[0] || ''};
+for (const [html, id] of homepage.matchAll(/<article class="game-card" data-era="[^"]+" id="work-([\w-]+)">.*?<\/article>/gs)) {
+  cards[id] = html;
 }
 if (Object.keys(cards).length !== baseline.work.length) throw Error('Baseline gallery and Docs table disagree');
 const bundle = read(resolve(folder, 'worker.mjs'))
