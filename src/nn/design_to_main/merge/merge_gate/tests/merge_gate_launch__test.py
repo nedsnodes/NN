@@ -13,13 +13,11 @@ from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 SETUP_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
 SIGN_IN = Path(".claude/.credentials.json")
 CODEX_TOKEN = Path(".config/nn-codex/github-token")
-# For each review by another AI: the module that runs it, then its GitHub token and its sign-in, in the gate's home.
+# For each review by another AI: the module that runs it, then the files it needs in the gate's home, its GitHub token first.
+# agy's own sign-in isn't here, so every test of agy-review also shows that it runs without that file.
 REVIEW_LOGINS = {
     "codex-review": ("nn.design_to_main.code_review.pull_request_codex_review", (CODEX_TOKEN, Path(".codex/auth.json"))),
-    "agy-review": (
-        "nn.design_to_main.code_review.pull_request_agy_review",
-        (Path(".config/nn-agy/github-token"), Path(".gemini/antigravity-cli/antigravity-oauth-token")),
-    ),
+    "agy-review": ("nn.design_to_main.code_review.pull_request_agy_review", (Path(".config/nn-agy/github-token"),)),
 }
 
 
@@ -311,7 +309,7 @@ def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> 
 
 @pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
 def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path, subcommand):
-    module, (token_file, _) = REVIEW_LOGINS[subcommand]
+    module, (token_file, *_) = REVIEW_LOGINS[subcommand]
     give_the_gate_review_logins(tmp_path)
     runner = FakeRunner(tool_exit=1)
     assert run(tmp_path, [subcommand, "9", "--dry-run"], runner) == 1
@@ -329,8 +327,7 @@ def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path
     assert "GH_TOKEN" not in kwargs["env"] and not any("secret" in value for value in kwargs["env"].values())
 
 
-@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
-@pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
+@pytest.mark.parametrize(("subcommand", "missing"), [("codex-review", (0,)), ("codex-review", (1,)), ("codex-review", (0, 1)), ("agy-review", (0,))])
 def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_runs_nothing(tmp_path, capsys, subcommand, missing):
     """The other AI's logins are there, and don't help."""
     _, paths = REVIEW_LOGINS[subcommand]
@@ -340,7 +337,8 @@ def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_ru
     assert runner.calls == []
     output = json.loads(capsys.readouterr().out)
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
-    assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in (0, 1)]
+    assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in range(len(paths))]
+    assert "nn-leader" in " ".join(output["reasons"])  # whom the agent must tell
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
