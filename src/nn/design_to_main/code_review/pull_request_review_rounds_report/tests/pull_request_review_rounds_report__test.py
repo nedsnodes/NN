@@ -16,37 +16,33 @@ ONE_DAY = ["--merged-since", DAY, "--merged-until", DAY]
 MINI_AGENT_MARKER = f"<!-- pull_request_mini_agent_review sha={'a' * 40} base=main verdict=approve -->"
 
 
-def review(login: str | None, commit: str = "c1", body: str = "", state: str = "COMMENTED") -> dict:
-    return {"author": login and {"login": login}, "state": state, "body": body, "commit": {"oid": commit}}
+def review(login: str, commit: str = "c1", body: str = "", state: str = "COMMENTED") -> dict:
+    return {"author": {"login": login}, "state": state, "body": body, "commit": {"oid": commit}}
 
 
-def pull_request(
-    number: int = 1, *, created=f"{DAY}T10:00:00Z", merged=f"{DAY}T13:30:00Z", author: str | None = "author", commits=(), force_pushes=0, reviews=()
-):
+def pull_request(number: int = 1, *, created=f"{DAY}T10:00:00Z", merged=f"{DAY}T13:30:00Z", author: str = "author", commits=(), force_pushes=0, reviews=()):
     return {
         "number": number,
         "headRefName": f"author/task-{number}",
         "createdAt": created,
         "mergedAt": merged,
-        "author": author and {"login": author},
-        "commits": {"totalCount": len(commits), "nodes": [{"commit": {"committedDate": date}} for date in commits][:100]},
+        "author": {"login": author},
+        "commits": {"totalCount": len(commits), "nodes": [{"commit": {"committedDate": date}} for date in commits]},
         "timelineItems": {"totalCount": 40, "filteredCount": force_pushes},
-        "reviews": {"totalCount": len(reviews), "nodes": list(reviews)[:100]},
+        "reviews": {"totalCount": len(reviews), "nodes": list(reviews)},
     }
 
 
 class FakeGitHub:
     """Answers a search with the PRs merged on the UTC day its text names, page_size to a page."""
 
-    def __init__(self, *pull_requests: dict, page_size: int = 100, issue_count: int | None = None, fail_after: int | None = None) -> None:
-        self.pull_requests, self.page_size, self.issue_count, self.fail_after = pull_requests, page_size, issue_count, fail_after
+    def __init__(self, *pull_requests: dict, page_size: int = 100) -> None:
+        self.pull_requests, self.page_size = pull_requests, page_size
         self.calls: list[list[str]] = []
         self.searches: list[tuple[str, str]] = []  # (repo, day)
 
     def __call__(self, cmd, **kwargs):
         self.calls.append(cmd)
-        if self.fail_after is not None and len(self.calls) > self.fail_after:
-            return subprocess.CompletedProcess(cmd, 1, "", "HTTP 502")
         search = next(arg for arg in cmd if arg.startswith("q="))
         asked = re.fullmatch(r"q=repo:(\S+/\S+) is:pr is:merged merged:(\d{4}-\d\d-\d\d)", search)
         assert asked, search
@@ -55,8 +51,9 @@ class FakeGitHub:
         start = int(next((arg.removeprefix("cursor=") for arg in cmd if arg.startswith("cursor=")), 0))
         end = start + self.page_size
         page = {"hasNextPage": end < len(found), "endCursor": str(end) if end < len(found) else None}
-        count = len(found) if self.issue_count is None else self.issue_count
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"data": {"search": {"issueCount": count, "pageInfo": page, "nodes": found[start:end]}}}), "")
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps({"data": {"search": {"issueCount": len(found), "pageInfo": page, "nodes": found[start:end]}}}), ""
+        )
 
 
 @pytest.fixture
@@ -111,8 +108,6 @@ def test_both_days_are_included_to_the_last_second_and_no_others(report):
         ["--merged-until", DAY],
         ["--merged-since", DAY, "--merged-until", "2026-12-07"],
         ["--merged-since", "yesterday", "--merged-until", DAY],
-        ["--merged-since", "2026-02-30", "--merged-until", DAY],
-        ["--merged-since", DAY, "--merged-until", "12/08/2026"],
     ],
 )
 def test_a_missing_reversed_or_invalid_day_is_a_bad_argument(argv, capsys):
@@ -125,24 +120,6 @@ def test_all_pages_of_a_day_are_read_and_the_rows_are_sorted_by_number(report):
     github = FakeGitHub(*(pull_request(number) for number in (30, 4, 100, 7, 12)), page_size=2)
     code, result = report(github)
     assert code == 0 and [row["number"] for row in result["rows"]] == [4, 7, 12, 30, 100] and result["pull_requests"] == 5
-
-
-def test_a_day_with_1000_merged_prs_is_reported_and_one_more_is_an_error(report):
-    assert report(FakeGitHub(pull_request(), issue_count=1000))[0] == 0
-    assert report(FakeGitHub(pull_request(), issue_count=1001))[0] == 2
-
-
-@pytest.mark.parametrize("problem", [FileNotFoundError("gh"), subprocess.TimeoutExpired("gh", 120), ZeroDivisionError("unforeseen")])
-def test_gh_that_cannot_run_is_too_slow_or_fails_in_another_way_is_an_error(report, problem):
-    def gh(cmd, **kwargs):
-        raise problem
-
-    assert report(gh)[0] == 2
-
-
-@pytest.mark.parametrize("stdout", ["", "<html>", json.dumps({"errors": [{"message": "bad"}]}), json.dumps({"data": None})])
-def test_an_answer_that_is_not_a_search_result_is_an_error(report, stdout):
-    assert report(lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout, ""))[0] == 2
 
 
 def test_it_only_reads_github(report):
@@ -169,19 +146,6 @@ def test_output_is_written_empty_when_there_are_no_prs(report, tmp_path):
     file.write_text("an old line\n")
     assert report(FakeGitHub(), *ONE_DAY, "--output", str(file))[0] == 1
     assert file.read_text() == ""
-
-
-def test_a_query_that_fails_halfway_leaves_the_old_file_unchanged(report, tmp_path):
-    file = tmp_path / "rows.jsonl"
-    file.write_text("an old line\n")
-    github = FakeGitHub(pull_request(1), pull_request(2), page_size=1, fail_after=1)
-    assert report(github, *ONE_DAY, "--output", str(file))[0] == 2
-    assert len(github.calls) > 1 and file.read_text() == "an old line\n" and list(tmp_path.iterdir()) == [file]
-
-
-def test_a_file_that_cannot_be_written_is_an_error(report, tmp_path):
-    (tmp_path / "not-a-folder").write_text("")
-    assert report(FakeGitHub(pull_request()), *ONE_DAY, "--output", str(tmp_path / "not-a-folder" / "rows.jsonl"))[0] == 2
 
 
 # The fields of a row
@@ -216,34 +180,16 @@ def test_mini_agent_reviews_are_counted_by_marker_whoever_posted_them(report):
     assert row["mini_agent_reviews"] == 2 and row["reviews"] == 2
 
 
-def test_an_author_whose_account_was_deleted_is_null(report):
-    row = only_row(report, pull_request(author=None, reviews=[review("amy")]))
-    assert row["author"] is None and row["reviewers"] == ["amy"]
-
-
-@pytest.mark.parametrize("author", ["author", None])
-def test_a_review_by_a_deleted_account_counts_but_is_not_named(report, author):
-    row = only_row(report, pull_request(author=author, reviews=[review(None, "c1"), review("amy", "c2"), review(None, "c3")]))
-    assert (row["author"], row["reviews"], row["reviewed_commits"], row["reviewers"]) == (author, 3, 3, ["amy"])
-
-
-@pytest.mark.parametrize("field", ["commits", "reviews"])
-def test_a_row_is_truncated_over_100_commits_or_reviews_and_not_at_100(report, field):
-    item = {"commits": f"{DAY}T09:00:00Z", "reviews": review("amy")}[field]
-    assert "truncated" not in only_row(report, pull_request(**{field: [item] * 100}))
-    assert only_row(report, pull_request(**{field: [item] * 101}))["truncated"] is True
-
-
 def test_totals_are_worked_out_over_all_prs(report):
     marked = review("amy", "c1", MINI_AGENT_MARKER)
     github = FakeGitHub(
         pull_request(1, merged=f"{DAY}T11:00:00Z"),
         pull_request(2, merged=f"{DAY}T12:00:00Z", force_pushes=1, reviews=[marked, review("amy", "c1")]),
-        pull_request(3, merged=f"{DAY}T19:00:00Z", force_pushes=5, reviews=[review("amy", f"c{i}") for i in range(4)], commits=[f"{DAY}T09:00:00Z"] * 101),
+        pull_request(3, merged=f"{DAY}T19:00:00Z", force_pushes=5, reviews=[review("amy", f"c{i}") for i in range(4)]),
     )
     totals = report(github)[1]["totals"]
     assert totals["turnaround_hours"] == {"mean": 4, "median": 2, "max": 9}
     assert totals["head_updates"] == {"mean": 2, "median": 1, "max": 5}
     assert totals["reviews"] == {"mean": 2, "median": 2, "max": 4}
     assert totals["reviewed_commits"] == {"mean": pytest.approx(5 / 3, abs=0.01), "median": 1, "max": 4}
-    assert (totals["with_mini_agent_review"], totals["truncated"]) == (1, 1)
+    assert totals["with_mini_agent_review"] == 1

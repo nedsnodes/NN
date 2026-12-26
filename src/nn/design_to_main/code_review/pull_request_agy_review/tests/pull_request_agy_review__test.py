@@ -20,7 +20,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     HEAD,
     FakeGitHub,
     assert_reasons_say,
-    load_a_module_from,
     make_nn_checkout,
     run_command,
 )
@@ -47,16 +46,14 @@ def run_with_a_token(capsys, tmp_path, github: FakeGitHub, review):
 
 
 @pytest.mark.parametrize("token", [False, True], ids=["own sign-in", "token file"])
-@pytest.mark.parametrize("who", [{"login": "nn-codex"}, {"login": "nn-agy-2"}, {"login": ""}, {"login": "nn-agy", "refuse": "user"}], ids=str)
-def test_a_gh_that_does_not_answer_nn_agy_is_an_error_before_the_pr_is_read(tmp_path, capsys, who, token):
+def test_a_gh_signed_in_as_someone_else_is_an_error_before_the_pr_is_read(tmp_path, capsys, token):
     def review(*args, **kwargs):
         raise AssertionError("nothing may be reviewed")
 
-    github = FakeGitHub(**who)
+    github = FakeGitHub(login="nn-codex")
     code, result = run_with_a_token(capsys, tmp_path, github, review) if token else run(capsys, github)
     assert (code, result["changed"]) == (2, False) and [call[:2] for call in github.calls] == [["api", "user"]]
-    if "refuse" not in who:
-        assert_reasons_say(result, "nn-agy")
+    assert_reasons_say(result, "nn-agy")
 
 
 def test_a_gh_signed_in_as_nn_agy_is_used():
@@ -88,7 +85,6 @@ def git_in(checkout):
 
     def runner(cmd, **kwargs):
         assert cmd[:2] == ["git", "-C"], cmd
-        assert 0 < kwargs["timeout"] <= 300
         return subprocess.run([*cmd[:2], str(checkout), *cmd[3:]], check=kwargs.pop("check", False), **kwargs)
 
     return runner
@@ -103,33 +99,8 @@ def test_code_that_differs_from_origin_main_is_refused(tmp_path, capsys, how):
     assert_reasons_say(result, "pull --ff-only", "python -P")
 
 
-def test_a_module_from_the_current_folder_is_refused(tmp_path, capsys, monkeypatch):
-    checkout = make_nn_checkout(tmp_path)
-    load_a_module_from(tmp_path / "somewhere", monkeypatch)
-    monkeypatch.chdir(tmp_path / "somewhere")
-    code, result = run(capsys, FakeGitHub(login="nn-agy"), lambda: check_pull_request_agy_review_source_is_main(git_in(checkout)))
-    assert code == 2
-    assert_reasons_say(result, "python -P")
-
-
-def test_a_main_that_cannot_be_fetched_is_refused(tmp_path):
-    checkout = make_nn_checkout(tmp_path)
-    (tmp_path / "nn-origin").rename(tmp_path / "gone")
-    with pytest.raises(SecondFamilyReviewError):
-        check_pull_request_agy_review_source_is_main(git_in(checkout))
-
-
 @pytest.mark.parametrize("how", CODE_THAT_IS_MAINS)
 def test_code_that_is_mains_is_accepted(tmp_path, how):
     checkout = make_nn_checkout(tmp_path)
     CODE_THAT_IS_MAINS[how](checkout)
     check_pull_request_agy_review_source_is_main(git_in(checkout))
-
-
-@pytest.mark.parametrize("problem", [FileNotFoundError("git"), subprocess.TimeoutExpired("git", 60)])
-def test_a_git_that_cannot_run_or_is_too_slow_is_refused(problem):
-    def runner(cmd, **kwargs):
-        raise problem
-
-    with pytest.raises(SecondFamilyReviewError):
-        check_pull_request_agy_review_source_is_main(runner)

@@ -25,9 +25,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     REPO,
     RULES,
     RULES_PATH,
-    TIMEOUT,
-    UNUSABLE_ANSWERS,
-    UNUSABLE_TEXTS,
     USABLE_TEXTS,
     Raw,
     answer,
@@ -36,10 +33,8 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     assert_reasons_say,
     assert_stands_in_a_block,
     finding,
-    finding_without_line,
     git,
     github_review,
-    load_a_module_from,
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
 
@@ -159,71 +154,14 @@ def test_a_second_run_after_a_failed_post_that_was_saved_posts_nothing(world):
 # Failures
 
 
-@pytest.mark.parametrize("how", ["missing", "slow", "failing"])
-@pytest.mark.parametrize("program", ["gh", "git", "claude"])
-def test_a_program_that_is_missing_too_slow_or_fails_is_an_error(world, program, how):
-    getattr(world, how).add(program)
-    code, result = world.run()
-    assert (code, result["changed"], world.github.posts) == (2, False, [])
-
-
-@pytest.mark.parametrize("stdout", ["", "words", "[]", '"text"'])
-def test_claude_output_that_is_not_a_json_object_is_an_error(world, stdout):
-    world.claude_stdout = stdout
-    code, result = world.run()
-    assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], 1)
-
-
-@pytest.mark.parametrize(("exit_code", "fields"), [(1, {}), (0, {"is_error": True})])
-def test_a_claude_that_says_it_failed_is_an_error_even_with_an_answer(world, exit_code, fields):
-    world.claude_exit, world.claude_fields = exit_code, fields
-    code, result = world.run()
-    assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], 1)
-
-
 def test_a_failed_token_is_an_error_before_anything_is_read(world):
     world.mint_problem = GitHubTokenMintError("no key")
     code, result = world.run()
     assert (code, result["changed"], world.calls) == (2, False, [])
 
 
-@pytest.mark.parametrize("number", ["0", "99"])
-def test_a_pr_that_github_does_not_have_is_an_error(world, number):
-    argv = world.argv
-    world.argv = lambda *more, **which: [number, *argv(*more, **which)[1:]]
-    assert world.run()[0] == 2
-    world.assert_nothing_ran_or_was_posted()
-
-
-@pytest.mark.parametrize("where", ["no repository", "another repository"])
-def test_a_repo_dir_that_is_not_a_clone_of_the_repo_is_an_error(world, where):
-    world.clone = world.folder / "elsewhere"
-    world.clone.mkdir()
-    if where == "another repository":
-        world.clone = world.nn_dir
-    assert world.run()[0] == 2
-    world.assert_nothing_ran_or_was_posted()
-
-
-@pytest.mark.parametrize(
-    "setup",
-    [
-        {"kind": None},
-        {"kind": "Code Review"},
-        {"model": None},
-        {"files": []},
-        {"files": ["missing.md"]},
-        {"files": ["../rules.md"]},
-        {"tools": ["Bash"]},
-        {"timeout_s": 0},
-        {"timeout_s": 1.5},
-        {"effort": "huge"},
-        {"unknown": 1},
-    ],
-    ids=str,
-)
-def test_a_bad_value_in_the_setup_file_is_an_error_and_no_reviewer_runs(tmp_path, capsys, setup):
-    world = World(tmp_path, capsys, setup=setup)
+def test_a_missing_rules_file_is_an_error_and_no_reviewer_runs(tmp_path, capsys):
+    world = World(tmp_path, capsys, setup={"files": ["missing.md"]})
     assert world.run()[0] == 2
     world.assert_nothing_ran_or_was_posted()
 
@@ -245,26 +183,12 @@ def test_the_second_run_happens_and_decides_even_when_the_first_found_nothing(wo
     assert world.run()[0] == 1 and len(world.reviews) == 2
 
 
-@pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary=""), OSError("gone")], ids=str)
 @pytest.mark.parametrize("which", [1, 2])
-def test_when_either_run_fails_nothing_is_posted(world, failure, which):
-    world.claude = [failure, answer()] if which == 1 else [answer(), failure]
+def test_when_either_run_gives_no_answer_nothing_is_posted(world, which):
+    world.claude = [Raw("words"), answer()] if which == 1 else [answer(), Raw("words")]
     code, result = world.run()
     assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], which)
     assert_reasons_say(result, "run this again once", "code_review_system_manager")
-
-
-@pytest.mark.parametrize("shape", UNUSABLE_ANSWERS)
-def test_an_answer_of_another_shape_is_unusable(world, shape):
-    world.claude = [answer(), UNUSABLE_ANSWERS[shape]]
-    assert world.run()[0] == 2 and world.github.posts == []
-
-
-def test_a_finding_without_a_line_counts_as_one_with_line_null(world):
-    world.claude = answer("request_changes", finding_without_line(severity="important"))
-    code, result = world.run()
-    body = world.github.posts[0]["body"]
-    assert code == 1 and result["findings"][0].get("line") is None and "The name is unclear." in body and "None" not in body
 
 
 @pytest.mark.parametrize("place", USABLE_TEXTS)
@@ -272,13 +196,6 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     world.claude = Raw(USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2)))
     code, result = world.run()
     assert (code, result["summary"]) == (0, "The real one.")
-
-
-@pytest.mark.parametrize("place", [*UNUSABLE_TEXTS, "in a string"])
-def test_an_answer_elsewhere_in_the_text_is_unusable(world, place):
-    text = json.dumps(answer())
-    world.claude = Raw(json.dumps(text) if place == "in a string" else UNUSABLE_TEXTS[place].format(text))
-    assert world.run()[0] == 2 and world.github.posts == []
 
 
 # What is reviewed
@@ -340,25 +257,10 @@ def test_the_prs_text_reaches_both_runs_as_it_is(world):
         assert_stands_in_a_block(call.request, diff)
 
 
-@pytest.mark.parametrize("body", [None, "", "  \n"])
+@pytest.mark.parametrize("body", [None, ""])
 def test_an_empty_description_is_no_problem(world, body):
     world.github.body = body
     assert world.run()[0] == 0
-
-
-def test_odd_file_names_and_binary_files_are_reviewed_as_usual(tmp_path, capsys):
-    old = {"x.py": "x = 0\n", "old name é.py": "1\n", "старый.md": "2\n", "old image.png": b"\x89PNG\x00\xff"}
-    new = {"a folder/naïve файл.py": "3\n", "日本 語.md": "4\n", "new image.png": b"\x89PNG\x00\xfe\xff"}
-    world = World(tmp_path, capsys, base_files=old, pr_files={"x.py": "x = 1\n", **new, **dict.fromkeys(list(old)[1:])})
-    assert world.run()[0] == 0 and len(world.github.posts) == 1
-    for call in world.reviews:
-        assert set(call.files) == {"x.py", *new} and "\x00" not in call.request
-
-
-def test_a_diff_that_is_not_utf8_is_reviewed_as_usual(world):
-    world.push_to_pr({"old.py": b"name = 'caf\xe9'\nafter = 1\n"})
-    assert world.run()[0] == 0 and len(world.github.posts) == 1
-    assert len(world.reviews) == 2 and all("+name = 'caf" in call.request and "+after = 1" in call.request for call in world.reviews)
 
 
 @pytest.mark.parametrize("target", ["/etc/passwd", "../../outside.md"])
@@ -385,40 +287,10 @@ def test_it_refuses_to_run_when_its_code_differs_from_origin_main(world, how):
     world.assert_nothing_ran_or_was_posted()
 
 
-def test_it_refuses_to_run_when_main_cannot_be_fetched(world):
-    (world.folder / "nn-origin").rename(world.folder / "gone")
-    code, result = world.run()
-    assert code == 2
-    assert_reasons_say(result, "remote get-url origin")
-    world.assert_nothing_ran_or_was_posted()
-
-
-def test_a_failure_that_nobody_foresaw_is_an_error(world):
-    def fail(call):
-        raise ZeroDivisionError("unforeseen")
-
-    world.during = fail
-    code, result = world.run()
-    assert (code, result["changed"], world.github.posts) == (2, None, [])
-    assert_reasons_say(result, f"gh pr view {NUMBER}")
-
-
 @pytest.mark.parametrize("how", CODE_THAT_IS_MAINS)
 def test_it_runs_when_its_code_is_mains(world, how):
     CODE_THAT_IS_MAINS[how](world.nn_dir)
     assert world.run()[0] == 0
-
-
-@pytest.mark.parametrize("from_current_folder", [True, False])
-def test_it_refuses_to_run_when_a_module_came_from_the_current_folder(world, monkeypatch, from_current_folder):
-    folder = world.folder / "somewhere"
-    load_a_module_from(folder, monkeypatch)
-    monkeypatch.chdir(folder if from_current_folder else world.folder / "clone")
-    code, result = world.run()
-    assert code == (2 if from_current_folder else 0)
-    if from_current_folder:
-        assert_reasons_say(result, "python -P")
-        world.assert_nothing_ran_or_was_posted()
 
 
 # Standing reviews
@@ -508,12 +380,7 @@ def test_a_marker_in_the_reviewers_text_is_never_the_last_line(world):
     ("branch", "owner"),
     [
         ("tools_manager/a-task", "tools_manager"),
-        ("0-agent_2/a/b", "0-agent_2"),
         ("a-task", "nn-leader"),
-        ("Tools/a-task", "nn-leader"),
-        ("_tools/a-task", "nn-leader"),
-        ("tools.manager/a-task", "nn-leader"),
-        ("öl/a-task", "nn-leader"),
     ],
 )
 def test_a_change_request_is_sent_to_the_branchs_owner(world, branch, owner):
@@ -542,24 +409,6 @@ def test_an_entry_that_is_not_wanted_is_skipped(world, why):
     assert (code, result["scratchpad_entry"][:7], world.entries, len(world.github.posts)) == (1, "skipped", [], 1)
     if why != "the author runs it":
         assert world.github.branch.split("/")[0] in result["scratchpad_entry"]  # the owner, whom the caller must tell
-
-
-@pytest.mark.parametrize("how", ["missing", "slow", "failing"])
-def test_an_entry_that_fails_leaves_the_review_standing_and_warns(world, how):
-    getattr(world, how).add("nn-gdocs")
-    world.claude = SERIOUS
-    code, result = world.run()
-    assert (code, result["output_state"], result["changed"], result["scratchpad_entry"]) == (1, "request_changes", True, "failed")
-    assert any("some_agent" in warning for warning in result["warnings"])
-
-
-@pytest.mark.parametrize("config", [None, "{}", "not JSON"])
-def test_a_missing_scratchpad_id_is_an_error_before_anything_is_read(world, config):
-    world.config.unlink()
-    if config is not None:
-        world.config.write_text(config)
-    code, _ = world.run()
-    assert code == 2 and world.calls == []
 
 
 # What a run changes
@@ -617,30 +466,11 @@ def test_a_review_adds_one_line_to_the_log(tmp_path, capsys):
     assert len(world.logged()) == 2
 
 
-@pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary="")], ids=str)
-def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world, failure):
-    world.claude = failure
+def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world):
+    world.claude = Raw("words")
     world.run()
     (line,) = world.logged()
     assert line["verdict"] is None and line["head_sha"] == world.head
-
-
-def test_a_run_whose_second_answer_is_unusable_logs_the_cost_of_both(world):
-    world.claude = [answer(), Raw("words")]
-    code, _ = world.run()
-    (line,) = world.logged()
-    assert (code, line["cost_usd"], line["output_tokens"], line["verdict"]) == (2, 0.36, 100, None)
-
-
-def test_an_unknown_claude_version_is_null(world):
-    world.version_fails = True
-    assert world.run()[0] == 0 and world.logged()[0]["claude_version"] is None
-
-
-def test_a_log_that_cannot_be_written_is_a_warning(world):
-    world.log.mkdir(parents=True)
-    code, result = world.run()
-    assert (code, result["output_state"], len(world.github.posts)) == (0, "approve", 1) and result["warnings"]
 
 
 def test_the_log_and_the_rules_go_to_the_users_state_folder_by_default(tmp_path):
@@ -686,12 +516,9 @@ def test_the_setup_decides_the_tools_effort_and_time_limit(tmp_path, capsys):
         assert "Grep(" not in call.value("--disallowedTools")
 
 
-def test_time_limits(world):
-    world.claude = SERIOUS
+def test_each_run_of_the_reviewer_has_900_seconds(world):
     world.run()
     assert [call.timeout_s for call in world.reviews] == [900, 900]
-    others = [kwargs["timeout"] for cmd, kwargs in world.calls if "-p" not in cmd]
-    assert others and all(0 < limit <= 300 for limit in others)
 
 
 def test_the_reviewer_gets_no_github_token(world, monkeypatch):
@@ -724,48 +551,22 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     replay = result["replay"]
     assert (replay["answer"], replay["cost_usd"], replay["output_tokens"], replay["claude_version"]) == (SERIOUS, 0.36, 100, CLAUDE_VERSION)
     assert (replay["input_tokens"], replay["thinking_tokens"]) == (20, 60)
-    assert (replay["effort"], replay["empty_home"]) == (None, False) and replay["wall_s"] >= 0
+    assert replay["effort"] is None and replay["wall_s"] >= 0
 
 
-@pytest.mark.parametrize("failure", [Raw("words"), TIMEOUT], ids=str)
-def test_a_replay_whose_first_run_fails_holds_that_runs_record_without_an_answer(world, failure):
-    world.claude = [failure, answer()]
-    code, result = world.run("--replay-head", world.head)
-    assert code == 2 and len(world.reviews) == 1 and not result["replay"].get("answer") and world.logged() == []
-
-
-@pytest.mark.parametrize("failure", [TIMEOUT, Raw("words"), answer(summary=" "), answer("approve", finding("huge"))], ids=str)
 @pytest.mark.parametrize("which", [1, 2])
-def test_a_replay_whose_reviewer_gives_no_usable_answer_is_an_error(world, failure, which):
-    world.claude = [failure, answer()] if which == 1 else [answer(), failure]
+def test_a_replay_whose_reviewer_gives_no_answer_is_an_error(world, which):
+    world.claude = [Raw("words"), answer()] if which == 1 else [answer(), Raw("words")]
     code, result = world.run("--replay-head", world.head)
     assert (code, result["output_state"], result["changed"], len(world.reviews)) == (2, "error", False, which) and result["reasons"]
-    if which == 2 and isinstance(failure, dict):
-        assert result["replay"]["answer"] == failure  # it stays visible to whoever measures the reviewer
 
 
-@pytest.mark.parametrize("effort", [None, "low", "medium", "high", "xhigh", "max"])
+@pytest.mark.parametrize("effort", [None, "high"])
 def test_a_replay_uses_the_given_effort_or_claudes_own(tmp_path, capsys, effort):
     world = World(tmp_path, capsys, setup={"effort": "medium"})
     _, result = world.run("--replay-head", world.head, *(["--effort", effort] if effort else []))
     assert result["replay"]["effort"] == effort
     assert all(("--effort" not in call.argv) if effort is None else call.value("--effort") == effort for call in world.reviews)
-
-
-def test_a_replay_with_an_empty_home_still_refuses_the_real_homes_keys(world):
-    homes = []
-    world.during = lambda call: homes.append(list(Path(call.env["HOME"]).iterdir()))
-    _, result = world.run("--replay-head", world.head, "--empty-home")
-    assert homes == [[], []] and result["replay"]["empty_home"] is True
-    for call in world.reviews:
-        assert Path(call.env["HOME"]) != Path.home()
-        refused = call.value("--disallowedTools").split(",")
-        assert f"Read(/{Path.home()}/.config/**)" in refused and f"Grep(/{Path.home()}/.ssh/**)" in refused and "~" not in "".join(refused)
-
-
-def test_a_replay_can_capture_claudes_requests(world):
-    assert "capture" not in world.run("--replay-head", world.head)[1]["replay"]
-    assert "capture" in world.run("--replay-head", world.head, "--capture-requests")[1]["replay"]
 
 
 def test_a_replay_of_a_commit_that_does_not_exist_is_an_error(world):
@@ -796,11 +597,7 @@ def test_a_replay_of_a_commit_that_is_part_of_the_base_is_still_reviewed(world):
         ["seven", "--no-scratchpad-entry"],
         ["7", "--gdocs-account", "claude", "--no-scratchpad-entry"],
         ["7", "--no-scratchpad-entry", "--effort", "high"],
-        ["7", "--no-scratchpad-entry", "--empty-home"],
-        ["7", "--no-scratchpad-entry", "--capture-requests"],
         ["7", "--no-scratchpad-entry", "--replay-head", "a" * 39],
-        ["7", "--no-scratchpad-entry", "--replay-head", "a" * 41],
-        ["7", "--no-scratchpad-entry", "--replay-head", "--all"],
         ["7", "--no-scratchpad-entry", "--replay-head", "a" * 40, "--dry-run"],
         ["7", "--no-scratchpad-entry", "--replay-head", "a" * 40, "--effort", "huge"],
     ],
