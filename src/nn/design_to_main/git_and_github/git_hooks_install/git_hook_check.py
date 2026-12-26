@@ -187,21 +187,20 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
     return None
 
 
-def show_commit(commit: str, *options: str) -> bytes:
-    """What git show prints for the commit that a push would send: not a replacement (git replace), nor less of it because of a user's setting."""
-    command = ["git", "--no-replace-objects", "-c", "core.quotePath=false", "-c", "log.showRoot=true", "-c", "log.showSignature=false", "show"]
-    done = subprocess.run([*command, *options, commit], capture_output=True, check=False)
+def commit_bytes(commit: str, *command: str) -> bytes:
+    """What a git command prints for the commit that a push would send, and not for a replacement of it (git replace)."""
+    done = subprocess.run(["git", "--no-replace-objects", *command, commit], capture_output=True, check=False)
     if done.returncode != 0:
-        raise RuntimeError(f"git show {commit} failed: {done.stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"git {' '.join(command)} {commit} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout
 
 
-def added_lines(commit: str) -> Iterator[tuple[str, bytes]]:
+def added_lines(commit: str, parent_count: int) -> Iterator[tuple[str, bytes]]:
     """Each line that the commit adds, after its place, FILE:LINE. For a merge: the lines that git's own merge wouldn't have made."""
-    parents = show_commit(commit, "--no-patch", "--format=%P").split()
-    merge_format = "remerge" if len(parents) <= 2 else "first-parent"  # git can't remerge more, and then shows nothing
+    merge_format = "remerge" if parent_count <= 2 else "first-parent"  # git can't remerge more, and then shows nothing
     what = ("--format=", "--unified=0", "--inter-hunk-context=0", "--text", "--no-relative", "--submodule=short", f"--diff-merges={merge_format}")
-    patch = show_commit(commit, *what, "--no-color", "--no-ext-diff", "--no-textconv", "--dst-prefix=b/")
+    settings = ("-c", "core.quotePath=false", "-c", "log.showRoot=true", "-c", "log.showSignature=false")
+    patch = commit_bytes(commit, *settings, "show", *what, "--no-color", "--no-ext-diff", "--no-textconv", "--dst-prefix=b/")
     file, line_number, removed_left, added_left = "", 0, 0, 0
     for line in patch.split(b"\n"):
         if removed_left and line.startswith(b"-"):
@@ -225,9 +224,9 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
     already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
     found = []
     for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
-        message = show_commit(commit, "--no-patch", "--format=%B")
-        places = [("its commit message", line) for line in message.split(b"\n")]
-        for place, line in [*places, *added_lines(commit)]:
+        stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
+        parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
+        for place, line in [*(("its commit message", line) for line in stored), *added_lines(commit, parent_count)]:
             found += [f"  {kind} in commit {commit[:10]}, {place}" for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
     if not found:
         return None
