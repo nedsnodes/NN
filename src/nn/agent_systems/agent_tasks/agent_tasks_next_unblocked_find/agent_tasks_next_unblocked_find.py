@@ -27,8 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
-from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_write import resolve_nn_gdocs_bin
+from nn.PIA.prose_info.docs_export.docs_export import resolve_nn_gdocs_bin
+from nn.tools.gdocs_tools.suggestion_markers_remove import remove_suggestion_markers
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"
 _SUBPROCESS_TIMEOUT_S = 120.0
@@ -184,7 +184,7 @@ def _read_column_names(line: str) -> tuple[str, ...]:
 
 def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     """Parse the one task table in the doc text from `nn-gdocs read`; raise AgentTasksError if it is missing or malformed."""
-    base_text, _ = strip_inline_suggestions_to_base(text)
+    base_text = remove_suggestion_markers(text)
     lines = base_text.splitlines()
     header_index = next(
         (i for i, line in enumerate(lines) if line.lstrip().startswith("|") and _read_column_names(line) == AGENT_TASKS_TABLE_HEADER),
