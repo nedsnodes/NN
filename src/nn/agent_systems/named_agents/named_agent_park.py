@@ -14,6 +14,7 @@ It checks, in plain code, and refuses unless every check passes:
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session
     handles (or at least records) every entry it has read, instead of the helper restarting it to reread them;
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
+For an agent with session notes (named_agent_session_note.py), it skips the handoff doc and the scratchpad, here and in the helper.
 Then it starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
@@ -80,6 +81,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # no
     handoff_doc_first_body_line,
     is_scratchpad_cursor_usable,
 )
+from nn.agent_systems.named_agents.named_agent_session_note import add_session_list_line, does_agent_use_session_notes
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -292,6 +294,8 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if unpushed:
         reasons.append(f"commits not on origin, in a branch or a pull request; push them (git push -u origin BRANCH):\n{unpushed[:500]}")
     config = read_named_agent_park_config(paths)
+    if does_agent_use_session_notes(name, paths.config):
+        return NamedAgentParkChecks(status="", cursor="", reasons=reasons)
     handoff_doc = read_named_agent_handoff_doc(name, config, paths, docs_account, run)
     first_line = handoff_doc_first_body_line(handoff_doc)
     wanted = "active" if hand_off else "parked"
@@ -382,9 +386,12 @@ def run_named_agent_park_helper(
             return report_named_agent_park_helper_failure(name, str(error), paths, run, log, what_to_do=what_to_do)
         if not is_quiet:
             return cancel_named_agent_park(name, paths, docs_account, run, sleep, log)
-    previous_transcript = find_ending_session_transcript(name, paths, log) if hand_off else None
+    ending_transcript = find_ending_session_transcript(name, paths, log)
+    previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
     paths.session_record(name).unlink(missing_ok=True)  # before the kill: if this helper dies between them, the next start is fresh
+    session_id = ending_transcript.stem if ending_transcript else None
+    add_session_list_line(paths.session_list(name), "end", session_id=session_id, reason="handed off" if hand_off else "parked")
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
         if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
@@ -401,7 +408,7 @@ def run_named_agent_park_helper(
         )
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: session {name} ended")
     restart_reason = "hand-off" if hand_off else ""
-    if not hand_off:
+    if not hand_off and cursor:  # an agent with session notes has no cursor
         try:
             late = find_late_entries(name, cursor, paths, docs_account, run, sleep, log)
         except NamedAgentParkError as error:
@@ -468,6 +475,8 @@ def cancel_named_agent_park(
     name: str, paths: NamedAgentParkPaths, docs_account: str, run: Runner, sleep: Callable[[float], None], log: Callable[[str], None]
 ) -> int:
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} started a new turn, so its park is cancelled")
+    if does_agent_use_session_notes(name, paths.config):  # no handoff doc says parked
+        return 0
     for attempt in range(1, NAMED_AGENT_PARK_STATUS_EDIT_ATTEMPTS + 1):
         try:
             set_named_agent_handoff_doc_active(name, paths, docs_account, run)
@@ -667,7 +676,10 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         output["changed"] = True
         if checks.warnings:  # so that the warnings can be counted later
             append_to_named_agent_park_log(args.name, f"{NAMED_AGENT_PARK_TOOL_NAME}: warned: {checks.warnings[0]}", paths)
-        output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s, shorten_first=bool(checks.warnings))
+        if does_agent_use_session_notes(args.name, paths.config):
+            output["next"] = build_session_note_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
+        else:
+            output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s, shorten_first=bool(checks.warnings))
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)], warnings=[])
@@ -703,6 +715,19 @@ def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s:
             "When nothing is left to do, set Status to parked and park again with the same command"
         )
     return text
+
+
+def build_session_note_next_step(name: str, *, hand_off: bool, quiet_wait_s: int) -> str:
+    helper = f"{name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX if quiet_wait_s else NAMED_AGENT_PARK_HELPER_SUFFIX}"
+    return (
+        "end your turn now with your session note: your next session gets your last message word for word, with this session's dialog. Write at most about ten lines, "
+        "and only what no doc, task row, Git or GitHub holds: what you are in the middle of and the next step; who waits for whom; what you deliberately aren't doing yet. "
+        "If there is nothing, say so in one line. Only your last message is passed on, so if you get another turn after this one, end that one with your whole session note again. "
+        "If a message has just arrived, act on it first. If it needs more than this turn, such as background work, "
+        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}). "
+        f"{'A later turn usually cancels the park too. ' if quiet_wait_s else ''}"
+        "Once it is cancelled, run the same command again when your work is done"
+    )
 
 
 def print_named_agent_park_output(output: dict, summary: str | None = None) -> int:

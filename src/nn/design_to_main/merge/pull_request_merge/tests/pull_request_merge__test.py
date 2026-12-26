@@ -890,6 +890,10 @@ PROTECTED = [
     "src/nn/identity_and_security/mac_requests/new.py",
     "src/nn/identity_and_security/github_tokens__common.py",
     "src/nn/agent_systems/mini_agents/mini_agent_start/new.py",
+    "src/nn/operations/maintenance/mac_files_push/new.py",
+    "src/nn/operations/maintenance/ned_box_records_fetch/new.py",
+    "src/nn/operations/__init__.py",
+    "src/nn/operations/maintenance/__init__.py",
     "src/nn/common/claude_api_price__common.py",
     "src/nn/common/prompt_file__common.py",
     "src/nn/__init__.py",
@@ -923,7 +927,10 @@ def test_every_protected_path_needs_a_second_family_under_its_old_or_new_name(ho
     assert missed == []
 
 
-@pytest.mark.parametrize("path", ["docs/AGENTS.md", "src/pyproject.toml", "src/nn/design_to_main/merge/docs/notes.md", "src/nn/operations/uv.lock"])
+@pytest.mark.parametrize(
+    "path",
+    ["docs/AGENTS.md", "src/pyproject.toml", "src/nn/design_to_main/merge/docs/notes.md", "src/nn/operations/uv.lock", "src/nn/operations/maintenance/new.py"],
+)
 def test_an_ordinary_file_needs_no_second_family(path):
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": path}]]
