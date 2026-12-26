@@ -171,6 +171,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         # Saved before anything is deleted: if this fails, nothing is.
         if closed != before:
             write_closed(paths.closed_file, closed)
+        remaining = dict(closed)
         for name in due:
             moved = paths.claude_tmp / f"{DELETING_PREFIX}{name}"
             try:
@@ -183,6 +184,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
                 # Moved first, so that a session that starts during the deletion makes a new folder and loses nothing.
                 (paths.claude_tmp / name).rename(moved)
                 changed = True
+                del remaining[name]  # else the agent's next session would count as closed since then
                 delete_folder(moved)
                 deleted.append(name)
             except (OSError, subprocess.TimeoutExpired) as error:
@@ -195,8 +197,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             except OSError as error:
                 reasons.append(f"couldn't delete {folder} ({type(error).__name__}: {error}); the next run will retry")
 
-        remaining = {name: time for name, time in closed.items() if name in waiting or name not in deleted}
-        if remaining != closed:  # else a deleted agent's next session would count as closed since then
+        if remaining != closed:
             try:
                 write_closed(paths.closed_file, remaining)
             except OSError as error:
