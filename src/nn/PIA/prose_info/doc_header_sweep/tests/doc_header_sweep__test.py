@@ -117,7 +117,7 @@ class Drive:
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
             header, line, _ = text.partition("\n---\n")
             return {"title": title, "text": text, "header_before_first_hr": header if line else "", "links": [], "suggestions": [], "comments": []}
-        assert arguments[0] == "change-list-apply"
+        assert arguments[0] == "doc-change-list-apply"
         command = "dry run" if "--dry-run" in arguments else "write"
         self.calls.append((command, title))
         self._fail_if_told(command, title)
@@ -1297,7 +1297,7 @@ def test_an_edit_after_the_export_is_found_by_the_next_run(sweep: Sweep, before:
         sweep.run(*LAST_EDIT)
         sweep.drive.edit("a__HLD", page(text="New." if before == "new words" else "Text."))
     second = timedelta(days=1, hours=5)
-    hooks, call = (sweep.drive.just_after, "export") if moment == "after the export" else (sweep.drive.just_before, "change-list-apply")
+    hooks, call = (sweep.drive.just_after, "export") if moment == "after the export" else (sweep.drive.just_before, "doc-change-list-apply")
     hooks[call, "a__HLD"] = lambda: sweep.drive.edit("a__HLD", page(text="Newer."), second)
     assert sweep.run(*LAST_EDIT, *arguments)[0] == 0
     assert not hooks, "the edit was never made"
@@ -2274,7 +2274,7 @@ def test_records_from_before_authors_were_told_still_work(sweep: Sweep) -> None:
 FAKE_NN_GDOCS = """#!{python}
 import json, sys
 assert sys.argv[1:3] == ["-a", "codex"]
-if sys.argv[3] == "change-list-apply":
+if sys.argv[3] == "doc-change-list-apply":
     sys.exit(print('{{"output_state": "refused", "reasons": ["change 0: overlaps_pending_suggestion"]}}') or 1)
 print(json.dumps({outputs!r}[sys.argv[3] if sys.argv[3] == "list-folder" else sys.argv[4]]))
 """

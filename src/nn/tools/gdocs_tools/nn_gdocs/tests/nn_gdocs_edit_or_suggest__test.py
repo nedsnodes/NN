@@ -15,7 +15,7 @@ OLD_TIME = "2020-01-02T03:04Z"
 
 
 def _apply(run_mcp_tool, google, *changes, **more):
-    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
+    return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
 
 
 def _replace_beta(run_command, google, *more: str):
@@ -152,7 +152,7 @@ def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, 
 # The key words of each rule that how_to_change gives. They stand in one sentence.
 RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
-    ("change-list-apply", "one"),
+    ("doc-change-list-apply", "one"),
     ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
@@ -410,7 +410,7 @@ HEADER_CHANGE = {"op": "replace", "find": "Owner: x", "text": "Owner: y"}
 TEXT_CHANGE = {"op": "replace", "find": "beta", "text": "NEW"}
 
 
-def test_a_mixed_change_list_edits_the_header_and_suggests_the_rest(google, run_mcp_tool) -> None:
+def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.text(BODY))
     doc.add_thread("comment", "comment.a", "The user")
     comment = {"op": "comment", "find": "end", "text": "Why?"}
@@ -439,7 +439,7 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     google.after_write = lambda: setattr(google, "write_failure", failure)
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([HEADER_CHANGE, TEXT_CHANGE]))
-    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc-change-list-apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == (state, 2), result
     assert [c["status"] for c in result.out["changes"]] == [status, "applied"], result
     assert "header" in result.reasons.lower() and (status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons)), result
@@ -447,7 +447,7 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
 
 
 @pytest.mark.parametrize(("mode", "written"), [("edit", "EDIT"), ("suggest", "SUGGEST")])
-def test_a_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, written) -> None:
+def test_a_doc_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, written) -> None:
     doc = google.add(google.text(HEADER if mode == "edit" else EDIT_HEADER), google.text(BODY))
     before = doc.view()
     out = _apply(run_mcp_tool, google, TEXT_CHANGE, mode=mode)

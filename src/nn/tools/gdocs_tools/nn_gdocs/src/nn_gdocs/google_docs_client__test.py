@@ -2150,7 +2150,7 @@ def _build_header_doc(
 
 @pytest.mark.parametrize("tag", ["#last_edit", "#last-edit"])
 def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
-    from nn_gdocs.change_list_apply import plan_doc_changes
+    from nn_gdocs.doc_change_list_apply import plan_doc_changes
 
     monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     raw = _build_header_doc(f"Owner: alice · {tag}: 2026-12-04 · #edit\n")
@@ -2207,7 +2207,7 @@ def test_stamp_reads_a_time_a_date_or_pending(monkeypatch: pytest.MonkeyPatch, v
 
 
 def test_a_time_is_replaced_whole_by_a_later_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    from nn_gdocs.change_list_apply import plan_doc_changes
+    from nn_gdocs.doc_change_list_apply import plan_doc_changes
 
     monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     header = "Owner: alice · #last_edit: {} · #last_fast_review: 2026-12-08T08:00Z · #edit\n"
@@ -3558,7 +3558,7 @@ def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> No
 
 def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, cold_read_records: Path) -> None:
     from nn_gdocs import google_docs_client
-    from nn_gdocs.change_list_apply import apply_doc_changes
+    from nn_gdocs.doc_change_list_apply import apply_doc_changes
     from nn_gdocs.doc_read_trim import trim_doc_read
     from nn_gdocs.google_docs_client import add_threads_awaiting_agent
 

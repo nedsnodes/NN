@@ -1,4 +1,4 @@
-"""tools__contract, sections 4, 7 and 8: table changes in a change list, archive-entries, and the commands that look things up."""
+"""tools__contract, sections 4, 7 and 8: table changes in a doc_change_list, archive-entries, and the commands that look things up."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ SUGGEST_HEADER = "Owner: x · #suggest\n"
 
 
 def _apply(run_mcp_tool, google, *changes):
-    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
+    return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
 
 
 def _rows(doc, accepted: bool = True) -> list[list[str]]:
@@ -41,7 +41,7 @@ def table_doc(google):
     return google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "old"], ["two", ""], ["same", "a"], ["same", "b"]), google.text("End.\n"))
 
 
-# Table changes in a change list (section 4).
+# Table changes in a doc_change_list (section 4).
 
 
 @pytest.mark.parametrize(("find", "position"), [("Name", 1), ("two", 3)])

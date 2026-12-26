@@ -196,14 +196,14 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
 
 
 @contextmanager
-def write_change_list(plan: DocPlan) -> Iterator[list[str]]:
-    """The nn-gdocs command that makes this doc's changes, whose change list lives in a temporary file."""
+def write_doc_change_list(plan: DocPlan) -> Iterator[list[str]]:
+    """The nn-gdocs command that makes this doc's changes, whose doc_change_list lives in a temporary file."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "changes.json"
         # The header comes before any text that repeats its words, so the first match is the header's.
         changes = [{"op": "replace", "find": change.find, "text": change.text, "occurrence": 1} for change in plan.changes]
         path.write_text(json.dumps(changes), encoding="utf-8")
-        yield ["change-list-apply", plan.doc.doc_id, "--changes", str(path)]
+        yield ["doc-change-list-apply", plan.doc.doc_id, "--changes", str(path)]
 
 
 def find_refusal(run: GdocsRunner, command: list[str]) -> str:
@@ -258,7 +258,7 @@ def write_headers_and_records(
         if plan.changes:
             row = {"doc": plan.doc.name, "doc_id": plan.doc.doc_id, "changes": [f"{change.find} -> {change.text}" for change in plan.changes]}
             try:
-                with write_change_list(plan) as command:
+                with write_doc_change_list(plan) as command:
                     if attempts == MAX_DOCS_WRITTEN:
                         left_over.append(row)
                     elif why := find_refusal(run, command):

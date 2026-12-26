@@ -21,7 +21,6 @@ from nn_gdocs.agent_oauth_tokens import (
     refresh_token_expires_in,
     token_path,
 )
-from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.check_table_widths import check_table_widths
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
 from nn_gdocs.coordination_doc_entries_archive import DEFAULT_ARCHIVE_MAX_CHARS, DEFAULT_MIN_AGE_HOURS, archive_entries
@@ -35,6 +34,7 @@ from nn_gdocs.coordination_doc_entry_post import (
     validate_sender,
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
@@ -924,14 +924,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
     )
 
-    # change-list-apply
+    # doc-change-list-apply
     ca = sub.add_parser(
-        "change-list-apply",
+        "doc-change-list-apply",
+        aliases=["change-list-apply"],  # its name until 2026-12-26
         help="Apply a batch of replace/insert/append/comment/reply changes in one read, one pinned write, and one verify.",
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
-            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
+            'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
@@ -1359,9 +1360,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
-        elif args.command == "change-list-apply":
+        elif args.command in ("doc-change-list-apply", "change-list-apply"):
             changes = _load_json_list(args.changes)
-            out = apply_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
+            out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":

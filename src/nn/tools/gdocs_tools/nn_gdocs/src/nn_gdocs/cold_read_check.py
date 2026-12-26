@@ -23,7 +23,7 @@ from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 30
-# The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc:
+# The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # documentation__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
 _EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")

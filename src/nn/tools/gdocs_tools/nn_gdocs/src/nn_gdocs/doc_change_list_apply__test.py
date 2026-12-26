@@ -1,4 +1,4 @@
-"""Tests for change-list-apply: planning against one read, refusals, index-safe ordering, one pinned write, verify."""
+"""Tests for doc-change-list-apply: planning against one read, refusals, index-safe ordering, one pinned write, verify."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any, Self
 
 import pytest
 
-from nn_gdocs.change_list_apply import apply_change_list, apply_doc_changes, plan_doc_changes, resolve_write_mode
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list, apply_doc_changes, plan_doc_changes, resolve_write_mode
 from nn_gdocs.google_docs_client import WriteResult
 from nn_gdocs.human_edits_watch import IgnoredAccounts
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
@@ -301,12 +301,12 @@ def test_a_write_without_a_clear_answer_is_never_reported_as_not_made() -> None:
     change = {"op": "replace", "find": "beta", "text": "B"}
     with pytest.raises(WriteUnconfirmedError, match="may have landed"):
         apply_doc_changes(_NoAnswer([doc]), "doc1", [change])  # type: ignore[arg-type]
-    out = apply_change_list(_NoAnswer([doc, doc]), [{**change, "doc": "a"}, {**change, "doc": "b", "find": "omega"}])  # type: ignore[arg-type]
+    out = apply_doc_change_list(_NoAnswer([doc, doc]), [{**change, "doc": "a"}, {**change, "doc": "b", "find": "omega"}])  # type: ignore[arg-type]
     assert out["output_state"] == "error" and out["changed"] is None
     assert [d["changed"] for d in out["docs"]] == [None, False] and "may have landed" in out["reasons"][0]
 
 
-def test_apply_rejects_an_empty_change_list() -> None:
+def test_apply_rejects_an_empty_doc_change_list() -> None:
     with pytest.raises(ValueError, match="non-empty list"):
         apply_doc_changes(_FakeClient([]), "doc1", [])  # type: ignore[arg-type]
 
@@ -328,21 +328,22 @@ def test_cli_exit_codes_follow_the_output_state(monkeypatch: pytest.MonkeyPatch,
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "B"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before, after]))
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 0
+    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 0
     assert json.loads(capsys.readouterr().out)["output_state"] == "applied"
 
     changes.write_text(json.dumps([{"op": "replace", "find": "omega", "text": "O"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before]))
+    # The old name of the command still works.
     assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "refused"
 
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before, before], conflicts=2))
     changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "B"}]), encoding="utf-8")
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 1
+    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "conflict"
 
     changes.write_text("[not json", encoding="utf-8")
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 2
+    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 2
     out = json.loads(capsys.readouterr().out)
     assert out["output_state"] == "error" and "JSON" in "".join(out["reasons"])
 
@@ -358,7 +359,7 @@ class _MultiDocClient(_FakeClient):
         return self.by_doc[doc_id].pop(0)
 
 
-def test_change_list_spans_docs_keeps_caller_numbering_and_reports_each_doc() -> None:
+def test_doc_change_list_spans_docs_keeps_caller_numbering_and_reports_each_doc() -> None:
     a_before, a_after = _doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")
     b_doc = _doc(HEADER_EDIT, "Beta.\n")
     client = _MultiDocClient({"a": [a_before, a_after], "b": [b_doc]})
@@ -367,14 +368,14 @@ def test_change_list_spans_docs_keeps_caller_numbering_and_reports_each_doc() ->
         {"doc": "b", "op": "replace", "find": "omega", "text": "O"},
         {"doc": "broken", "op": "comment", "find": "x", "text": "y"},
     ]
-    out = apply_change_list(client, changes)  # type: ignore[arg-type]
+    out = apply_doc_change_list(client, changes)  # type: ignore[arg-type]
     assert out["output_state"] == "error" and out["changed"] is True
     a, b, broken = out["docs"]
     assert a["output_state"] == "applied" and a["changes"][0]["index"] == 0
     assert b["output_state"] == "refused" and b["changes"][0]["index"] == 1 and b["reasons"][0].startswith("change 1 (replace): not_found")
     assert broken["output_state"] == "error" and "HTTP 500" in broken["reasons"][0]
     with pytest.raises(ValueError, match="change 0 names no doc"):
-        apply_change_list(client, [{"op": "append", "text": "x"}])  # type: ignore[arg-type]
+        apply_doc_change_list(client, [{"op": "append", "text": "x"}])  # type: ignore[arg-type]
 
 
 def test_several_appends_become_one_write_in_the_callers_order() -> None:
@@ -394,22 +395,22 @@ def test_plan_refuses_an_occurrence_below_one_and_predicts_an_insert_beside_a_re
     assert out["output_state"] == "applied" and not out["warnings"]
 
 
-def test_change_list_treats_an_id_and_its_url_as_one_doc() -> None:
+def test_doc_change_list_treats_an_id_and_its_url_as_one_doc() -> None:
     before, after = _doc(HEADER_SUGGEST, "Alpha beta.\n"), _doc(HEADER_SUGGEST, "A B.\n")
     client = _FakeClient([before, after])
     url = "https://docs.google.com/document/d/doc1/edit"
-    out = apply_change_list(
+    out = apply_doc_change_list(
         client, [{"doc": "doc1", "op": "replace", "find": "Alpha", "text": "A"}, {"doc": url, "op": "replace", "find": "beta", "text": "B"}]
     )  # type: ignore[arg-type]
     assert out["output_state"] == "applied" and len(client.writes) == 1
 
 
-def test_mcp_tool_passes_the_change_list_through(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_tool_passes_the_doc_change_list_through(monkeypatch: pytest.MonkeyPatch) -> None:
     from nn_gdocs import nn_gdocs_mcp_server as mcp_server
 
     before, after = _doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")
     monkeypatch.setattr(mcp_server, "_client", lambda: _CliStub([before, after]))
-    out = mcp_server.gdocs_change_list_apply(changes=[{"op": "replace", "find": "Alpha", "text": "A"}], doc_id_or_url="doc1")
+    out = mcp_server.gdocs_doc_change_list_apply(changes=[{"op": "replace", "find": "Alpha", "text": "A"}], doc_id_or_url="doc1")
     assert out["output_state"] == "applied" and out["changes"][0]["paragraph"] == "A."
 
 
@@ -467,7 +468,7 @@ def test_table_row_insert_adds_a_filled_row_below_the_anchor_row() -> None:
     texts = [(r["insertText"]["location"]["index"], r["insertText"]["text"]) for r in inserts if "insertText" in r]
     assert texts == [(row["endIndex"] + 4, "needed"), (row["endIndex"] + 2, "beta")]
     assert any("updateTextStyle" in r for r in inserts)
-    text, _ = __import__("nn_gdocs.change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
+    text, _ = __import__("nn_gdocs.doc_change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
     assert "alpha\nlive\nbeta\nneeded\nAfter." in text
 
 
@@ -503,12 +504,12 @@ def test_cli_exits_2_when_a_doc_errors_and_1_when_partly_applied(monkeypatch: py
     )
     a = [_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")]
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _MultiCli({"a": a}))
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "--changes", str(changes)]) == 2
+    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "--changes", str(changes)]) == 2
     assert json.loads(capsys.readouterr().out)["output_state"] == "error"
 
     changes.write_text(json.dumps([{"op": "replace", "find": "Alpha", "text": "A"}, {"op": "replace", "find": "omega", "text": "O"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")]))
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 1
+    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "partly_applied"
 
 
@@ -517,7 +518,7 @@ def test_an_append_with_a_link_is_written_before_an_insert_after_at_the_same_ind
     plan = plan_doc_changes(raw, [{"op": "insert_after", "find": "Alpha.", "text": " B"}, {"op": "append", "text": " [C](https://c.d)"}])
     inserts = [r["insertText"]["text"] for r in plan.requests if "insertText" in r]
     assert inserts == [" C", " B"]
-    text, _ = __import__("nn_gdocs.change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
+    text, _ = __import__("nn_gdocs.doc_change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
     assert text.endswith("Alpha. B C\n")
 
 
@@ -526,7 +527,7 @@ def test_plan_refuses_an_occurrence_past_the_last_match() -> None:
     assert plan.results[0]["status"] == "not_found" and "occurrence 3 does not exist" in plan.results[0]["reason"]
 
 
-def test_change_list_reports_a_doc_that_keeps_conflicting_and_still_runs_the_others() -> None:
+def test_doc_change_list_reports_a_doc_that_keeps_conflicting_and_still_runs_the_others() -> None:
     class _ConflictOnB(_MultiDocClient):
         def batch_update(self, doc_id: str, payload: dict[str, Any]) -> WriteResult:
             if doc_id == "b":
@@ -535,7 +536,9 @@ def test_change_list_reports_a_doc_that_keeps_conflicting_and_still_runs_the_oth
 
     b = _doc(HEADER_SUGGEST, "Beta.\n")
     client = _ConflictOnB({"a": [_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")], "b": [b, b]})
-    out = apply_change_list(client, [{"doc": "a", "op": "replace", "find": "Alpha", "text": "A"}, {"doc": "b", "op": "replace", "find": "Beta", "text": "B"}])  # type: ignore[arg-type]
+    out = apply_doc_change_list(
+        client, [{"doc": "a", "op": "replace", "find": "Alpha", "text": "A"}, {"doc": "b", "op": "replace", "find": "Beta", "text": "B"}]
+    )  # type: ignore[arg-type]
     assert out["output_state"] == "partly_applied"
     assert [d["output_state"] for d in out["docs"]] == ["applied", "conflict"]
     assert "twice in a row" in out["docs"][1]["reasons"][0]
@@ -554,7 +557,7 @@ def test_table_cell_set_claims_a_cell_only_while_it_still_reads_expect() -> None
     raw = _table_doc()  # | Tool | Status | / | alpha | live |
     ok = plan_doc_changes(raw, [{"op": "table_cell_set", "row_key": "alpha", "column": "status", "expect": "live", "text": "retired"}])
     assert ok.results[0]["status"] == "would_apply"
-    text, _ = __import__("nn_gdocs.change_list_apply", fromlist=["_predict_text"])._predict_text(ok)
+    text, _ = __import__("nn_gdocs.doc_change_list_apply", fromlist=["_predict_text"])._predict_text(ok)
     assert "alpha\nretired\nAfter." in text
     lost = plan_doc_changes(raw, [{"op": "table_cell_set", "row_key": "alpha", "column": "Status", "expect": "unclaimed", "text": "me"}])
     assert lost.results[0]["status"] == "expect_mismatch" and lost.results[0]["current"] == "live" and not lost.requests
@@ -612,7 +615,7 @@ def test_table_cell_set_writes_nothing_when_the_cell_already_reads_the_text(valu
 def test_a_doc_with_nothing_to_change_beside_a_refused_doc_is_partly_applied() -> None:
     client = _MultiDocClient({"a": [_table_doc()], "b": [_doc(HEADER_EDIT, "Beta.\n")]})
     same = {"doc": "a", "op": "table_cell_set", "row_key": "alpha", "column": "Status", "text": "live"}
-    out = apply_change_list(client, [same, {"doc": "b", "op": "replace", "find": "omega", "text": "O"}])  # type: ignore[arg-type]
+    out = apply_doc_change_list(client, [same, {"doc": "b", "op": "replace", "find": "omega", "text": "O"}])  # type: ignore[arg-type]
     assert [d["output_state"] for d in out["docs"]] == ["applied", "refused"]
     assert out["output_state"] == "partly_applied" and out["changed"] is False
 
@@ -633,7 +636,7 @@ def test_table_cell_set_fills_an_empty_cell_matched_by_an_empty_expect() -> None
     assert plan.results[0]["status"] == "would_apply"
     (cell_write,) = [loc.requests for loc in plan.located if loc.indices == [0]]
     assert cell_write == [{"insertText": {"location": {"index": para["startIndex"]}, "text": "me"}}]
-    text, _ = __import__("nn_gdocs.change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
+    text, _ = __import__("nn_gdocs.doc_change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
     assert "task-a\nme\nAfter." in text
     bad = plan_doc_changes(raw, [{"op": "table_cell_set", "row_key": "task-a", "column": "Owner", "expect": 3, "text": "me"}])
     assert bad.results[0]["status"] == "expect_mismatch"
@@ -646,7 +649,7 @@ def test_several_rows_below_the_same_row_land_in_the_callers_order() -> None:
     assert [r["status"] for r in plan.results] == ["would_apply"] * 3
     first_cells = [r["insertText"]["text"] for r in plan.requests if "insertText" in r and r["insertText"]["text"] in ("one", "two", "three")]
     assert first_cells == ["three", "two", "one"]  # each new row goes directly below alpha, so the last is written first
-    text, _ = __import__("nn_gdocs.change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
+    text, _ = __import__("nn_gdocs.doc_change_list_apply", fromlist=["_predict_text"])._predict_text(plan)
     assert "alpha\nlive\none\nnew\ntwo\nnew\nthree\nnew\nAfter." in text
 
 

@@ -1,4 +1,4 @@
-"""Apply a change list to Google Docs in one call per doc: read once, locate, write once, verify.
+"""Apply a doc_change_list to Google Docs in one call per doc: read once, locate, write once, verify.
 
 Each change is one of:
   {"op": "replace", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (NEW_TEXT "" deletes)
@@ -837,7 +837,7 @@ def apply_doc_changes(
     return with_name_warnings(mixed)
 
 
-def apply_change_list(
+def apply_doc_change_list(
     client: GoogleDocsClient,
     changes: list[dict[str, Any]],
     *,
@@ -846,7 +846,7 @@ def apply_change_list(
     tab_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Apply a change list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
+    """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
     One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
@@ -902,5 +902,5 @@ def apply_change_list(
 
 
 if __name__ == "__main__":
-    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs change-list-apply --help\n")
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs doc-change-list-apply --help\n")
     sys.exit(2)

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from nn_gdocs.change_list_apply import plan_doc_changes
+from nn_gdocs.doc_change_list_apply import plan_doc_changes
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, _flatten_tabs, resolve_write_mode, select_tab, text_snippet
 from nn_gdocs.google_docs_client import doc_url, extract_doc_id
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
