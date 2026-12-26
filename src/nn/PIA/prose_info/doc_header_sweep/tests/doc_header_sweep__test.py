@@ -37,6 +37,12 @@ def page(
     return f"Parent: {link} · Owner: {owner} · Status: #raw · {mode} · #last_edit: {edited}{more}\n\n---\n\n{text}\n"
 
 
+def real_links(markdown: str) -> list[tuple[str, str]]:
+    """Each link's label and address, without what only looks like a link: escaped text, and links inside code."""
+    without_code = re.sub(r"```.*?```|`[^`\n]*\]\([^`\n]*`", "", markdown, flags=re.DOTALL)
+    return re.findall(r"(?<!\\)\[([^\]]*)\]\((http[^)]*)\)", without_code)
+
+
 class Drive:
     """Docs by title. A doc's ID is id-TITLE. with_suggestions holds texts with pending suggestions accepted."""
 
@@ -50,6 +56,8 @@ class Drive:
         self.dry_run_answers: dict[str, dict[str, Any]] = {}  # replaces fields of what a dry run prints
         self.write_moves_the_time = True  # False: Drive's list still shows the time from before the write
         self.write_lands_but_fails = False
+        self.skipped_tabs: dict[str, list[str]] = {}
+        self.when_called: Callable[[], None] = lambda: None
         self.calls: list[tuple[str, str]] = []
         self.add("NN__AA", page("nn-leader", parent="NN__AA"), "")
         self.add("agents_roster", page("nn-leader", parent="NN__AA", text=ROSTER), "")
@@ -64,6 +72,7 @@ class Drive:
         return self.modified[title]
 
     def __call__(self, arguments: list[str]) -> dict[str, Any]:
+        self.when_called()
         if arguments[0] == "list-folder":
             self._fail_if_told("list-folder", "")
             stamp = {title: time.isoformat().replace("+00:00", "Z") for title, time in self.modified.items()}
@@ -81,10 +90,11 @@ class Drive:
             pending = self.with_suggestions.get(title, self.texts[title])
             assert arguments[0] == "export" or "--link_addresses" in arguments, "without it, a read shows links to NN docs without their addresses"
             if arguments[0] == "export":
-                return {"export_mode": "x", "markdown": pending if arguments[-1] == "apply" else self.texts[title], "applied_suggestion_ids": []}
+                markdown = pending if arguments[-1] == "apply" else self.texts[title]
+                return {"export_mode": "x", "markdown": markdown, "applied_suggestion_ids": [], "skipped_tabs": self.skipped_tabs.get(title, [])}
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
             header, line, _ = text.partition("\n---\n")
-            links = [{"text": name, "url": url} for name, url in re.findall(r"\[([^\]]*)\]\((http[^)]*)\)", text)]
+            links = [{"text": name, "url": url} for name, url in real_links(text)]
             return {"title": title, "text": text, "header_before_first_hr": header if line else "", "links": links, "suggestions": [], "comments": []}
         assert arguments[0] == "change-list-apply"
         command = "dry run" if "--dry-run" in arguments else "write"
@@ -1095,6 +1105,9 @@ def link_to(title: str, name: str = "", more: str = "/edit") -> str:
     return f"[{name or title}](https://docs.google.com/document/d/id-{title}{more})"
 
 
+ADDRESS = "https://docs.google.com/document/d/id-b__HLD/edit"
+
+
 def no_parent(owner: str = "tools_manager") -> str:
     return page(owner).partition(" · ")[2]
 
@@ -1167,7 +1180,14 @@ def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
     [
         (f"See {link_to('b__HLD')}.", True),
         (f"| Page |\n| --- |\n| {link_to('b__HLD', 'the design', '/edit?tab=t.0#heading=h.1')} |", True),
+        (f"See {link_to('b__HLD', '`b__HLD`')}.", True),
         ("See b__HLD.", False),
+        (f"See {ADDRESS}.", False),
+        (f"See `{ADDRESS}`.", False),
+        (f"See `{link_to('b__HLD')}`.", False),
+        (f"```\n{link_to('b__HLD')}\n{ADDRESS}\n```", False),
+        (f"See {link_to('a__HLD', ADDRESS)}.", False),
+        (f"See \\[b__HLD\\]({ADDRESS}).", False),
         (f"See {link_to('b__HLD2', 'b__HLD')}.", False),
     ],
 )
@@ -1176,6 +1196,48 @@ def test_a_link_counts_if_it_leads_to_the_docs_id(sweep: Sweep, text: str, count
     sweep.drive.edit("tools__AA", page(parent="NN__AA", text=text))
     output = check(sweep, after=SETTLED)[1]
     assert (output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (1, [] if counts else ["b__HLD"])
+    assert all("doesn't link to it" in problem["missing"] for problem in output["new_docs"]["problems"])
+
+
+@pytest.mark.parametrize("parent", ["\\[tools__AA\\]({})", "`[tools__AA]({})`", "{}", "`{}`"])
+def test_a_parent_that_only_looks_like_a_link_is_a_problem(sweep: Sweep, parent: str) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    address = ADDRESS.replace("b__HLD", "tools__AA")
+    new_docs(sweep, {"b__HLD": f"Parent: {parent.format(address)} · {no_parent()}"})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", "tools__AA")
+    assert "is wrong or isn't a link" in problem["missing"]
+
+
+def test_a_parent_whose_label_is_code_is_a_link(sweep: Sweep) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    new_docs(sweep, {"b__HLD": page().replace("[tools__AA]", "[`tools__AA`]")})
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+def test_a_missing_link_is_not_reported_if_the_export_leaves_out_tabs_of_the_parent_page(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": page(), "none__HLD": no_parent()})
+    sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
+    sweep.drive.skipped_tabs["tools__AA"] = ["Tab 2"]
+    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == ["none__HLD"]
+    assert "[b__HLD]" not in sweep.messages[0]
+
+
+@pytest.mark.parametrize("slow_run, wait, counts", [("first", SETTLED, (1, 0)), ("second", SETTLED - timedelta(seconds=1), (0, 1))])
+def test_the_time_of_a_run_is_the_time_it_starts(sweep: Sweep, slow_run: str, wait: timedelta, counts: tuple[int, int]) -> None:
+    """A minute passes at each call of nn-gdocs, in the run that lists the doc or in the one that may check it."""
+
+    def time_passes() -> None:
+        sweep.now += timedelta(minutes=1)
+
+    check(sweep)
+    sweep.drive.add("b__HLD", no_parent())
+    listed = sweep.now
+    for run, start in (("first", listed), ("second", listed + wait)):
+        sweep.now = start
+        sweep.drive.when_called = time_passes if run == slow_run else lambda: None
+        output = check(sweep)[1]["new_docs"]
+    assert (output["checked"], output["waiting"]) == counts
 
 
 def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
@@ -1239,7 +1301,7 @@ def test_a_new_doc_whose_parent_page_cannot_be_read_is_checked_by_the_next_run(s
     sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
     sweep.drive.failures["get", "tools__AA"] = ["no access"] * 18
     code, output = check(sweep, after=SETTLED)
-    assert (code, output["new_docs"]["problems"], sweep.messages) == (2, [], [])
+    assert (code, output["new_docs"], sweep.messages) == (2, {"checked": 0, "waiting": 0, "problems": []}, [])
     reason_with(output, "Not checked: b__HLD")
     sweep.drive.failures.clear()
     code, output = check(sweep)
@@ -1289,7 +1351,8 @@ def test_more_than_20_new_docs_at_once_are_all_recorded_as_old(sweep: Sweep, cou
     code, output = check(sweep)
     if count > 20:
         assert (code, output["new_docs"]["waiting"]) == (2, 0)
-        reason_with(output, str(count))
+        reason = reason_with(output, str(count))
+        assert all(re.search(rf"(?<!id-)doc_{number}__HLD", reason) and f"id-doc_{number}__HLD" in reason for number in range(count))
     code, output = check(sweep, after=SETTLED)
     found = 0 if count > 20 else count
     assert (code, output["new_docs"]["checked"], len(output["new_docs"]["problems"]), len(sweep.messages)) == (0, found, found, min(found, 1))
@@ -1300,6 +1363,8 @@ def test_after_a_failed_message_the_docs_are_checked_and_sent_again(sweep: Sweep
     sweep.message_exit = 1
     code, output = check(sweep, after=SETTLED)
     assert (code, len(sweep.messages), alerts(sweep)) == (2, 1, [])
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (2, 0)
+    reason_with(output, "may not have arrived")
     sweep.message_exit = 0
     sweep.drive.edit("tools__AA", page(parent="NN__AA", text=link_to("c__HLD")))
     sweep.drive.edit("c__HLD", page())
@@ -1317,6 +1382,7 @@ def test_a_new_doc_that_cannot_be_read_is_checked_by_the_next_run(sweep: Sweep) 
     code, output = check(sweep, after=SETTLED)
     assert (code, titles(output["new_docs"]["problems"]), titles(output["written"])) == (2, ["c__HLD"], ["a__HLD"])
     reason_with(output, "Not checked: b__HLD")
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (1, 0)
     sweep.drive.failures.clear()
     code, output = check(sweep)
     assert (code, output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (0, 1, ["b__HLD"])
