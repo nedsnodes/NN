@@ -829,7 +829,7 @@ def test_without_the_option_nobody_is_told(command: Command) -> None:
     add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
     for arguments in ((), ("--apply",), ("--apply", "--unanswered-state", str(command.unanswered_state))):
         code, output = command.run(*arguments)
-        assert (code, thread_ids(output["unanswered"]), command.messages) == (0, ["AAAA"], [])
+        assert (code, thread_ids(output["unanswered"]), output["told"], command.messages) == (0, ["AAAA"], [], [])
     assert not command.unanswered_state.exists()
     assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
 
@@ -854,7 +854,7 @@ def test_a_run_on_one_doc_does_not_forget_what_was_reported_in_the_others(comman
     assert len(command.tell()[1]["told"]) == 2
     assert command.tell("--doc", "DOC_1", after=timedelta(hours=1))[0] == 0
     code, output = command.tell(after=timedelta(hours=1))
-    assert (code, len(output["unanswered"]), command.messages) == (0, 2, [])
+    assert (code, len(output["unanswered"]), output["told"], command.messages) == (0, 2, [], [])
 
 
 def test_a_failed_message_is_tried_again_and_the_others_arrive(command: Command) -> None:
@@ -880,6 +880,21 @@ def test_with_a_damaged_state_file_nobody_is_told_and_it_is_kept(command: Comman
     assert (code, command.messages, command.unanswered_state.read_bytes(), command.alerts()) == (2, [], damage, [])
     assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
     assert str(command.unanswered_state) in json.dumps(output["errors"])
+
+
+@pytest.mark.parametrize("content", [None, b"", b"{", b"[]", b"\xff", b"{}", b'{"agents": []}', b'{"agents": {}}'])
+def test_without_a_usable_list_of_agents_nobody_is_told(command: Command, content: bytes | None) -> None:
+    finished = thread("OLD", hours=60, now=command.now, text_gone=False)
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
+    good = command.agents_config.read_bytes()
+    command.agents_config.write_bytes(content) if content is not None else command.agents_config.unlink()
+    assert command.run("--agents-config", str(command.agents_config), "--apply", "--doc", "DOC_2")[0] == 0
+    code, output = command.tell()
+    assert (code, output["output_state"], output["told"], command.messages, command.alerts()) == (2, "error", [], [], [])
+    assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
+    assert str(command.agents_config) in json.dumps(output["errors"])
+    command.agents_config.write_bytes(good)
+    assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
 
 
 def test_telling_owners_uses_the_promised_default_paths(command: Command) -> None:
