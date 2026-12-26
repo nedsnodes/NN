@@ -11,6 +11,7 @@ import pytest
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DOC_ID,
     DOC_URL,
+    FORCED_COMMAND_PATH,
     OPEN_ACKNOWLEDGEMENT,
     OPEN_REQUEST,
     REFUSAL_START,
@@ -193,7 +194,8 @@ def test_it_runs_as_a_file(mac: Mac, version: str) -> None:
         python = subprocess.run(["uv", "python", "find", "--no-project", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
         if not python:
             pytest.skip("no Python 3.9 installed (uv python install 3.9)")
-    program = [python, "-I", str(mac.file_with_fakes())]
-    result = mac.run(OPEN_REQUEST, program=program)
+    result = mac.run("wake agy", program=[python, "-I", str(FORCED_COMMAND_PATH)])
+    assert (result.returncode, result.stdout, mac.outcomes()) == (2, "", ["refused"]), result.stderr
+    assert_reason_on_stderr(result)
+    result = mac.run(OPEN_REQUEST, program=mac.program(python))
     assert (result.returncode, result.stdout.splitlines()[-1:], len(mac.open_calls())) == (0, [OPEN_ACKNOWLEDGEMENT], 1), result.stderr
-    assert mac.run("wake agy", program=program).returncode == 2

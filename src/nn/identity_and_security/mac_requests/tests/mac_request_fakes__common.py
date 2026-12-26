@@ -2,7 +2,8 @@
 
 No test may reach the user's Mac or run the real open program, which exists on Linux too. So every run of a ned-box command
 gets a fake ssh, and every run of the forced command through Mac.program() gets a fake open and a fake launchctl, even where
-nothing should be sent or opened. A test that needs the forced command as a plain file runs Mac.file_with_fakes().
+nothing should be sent or opened. A test that runs the forced command's own file has the real programs in it, so it may send
+only wake agy, which is refused and names nothing that could be opened.
 """
 
 from __future__ import annotations
@@ -171,16 +172,6 @@ class Mac:
             encoding="utf-8",
         )
         return [python, "-I", "-B", str(runner)]
-
-    def file_with_fakes(self) -> Path:
-        """A copy of the forced command's file that names the fake programs, to run it as sshd does: as a file, not as a module."""
-        text = FORCED_COMMAND_PATH.read_text(encoding="utf-8")
-        for real, fake in ((forced_command.OPEN_PROGRAM, self.open_program), (forced_command.LAUNCHCTL_PROGRAM, self.launchctl_program)):
-            assert real in text, f"the file doesn't name {real}, so a copy with a fake can't be made"
-            text = text.replace(real, str(fake))
-        copy = self.folder / FORCED_COMMAND_PATH.name
-        copy.write_text(text, encoding="utf-8")
-        return copy
 
     def run(self, request: str | None, program: list[str] | None = None) -> subprocess.CompletedProcess[str]:
         """Run the forced command as sshd would. REQUEST None leaves SSH_ORIGINAL_COMMAND unset."""
