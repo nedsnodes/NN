@@ -4,7 +4,7 @@
 
 Make PAC (pre-approved changes, defined in NN Glossary) without asking the user.
 
-**Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](src/nn/PIA/naming/naming__AA.md) — use those terms and rules in all code and prose, and check them before coining a name.
+**Vocabulary & Naming:** NN terms are defined in [NN Glossary](src/nn/PIA/glossaries/docs/NN_glossary.md) and names follow [NN Naming Rules](src/nn/PIA/naming__AA.md) — use those terms and rules in all code and prose, and check them before coining a name.
 
 Asking the user: Before you ask "May I" or "Shall I", check whether you already may. If so, do it and say you did. When you ask the user to open a page, put its full URL in that same message, even if you gave it before.
 

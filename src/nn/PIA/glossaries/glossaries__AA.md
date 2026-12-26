@@ -2,7 +2,7 @@ Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_a
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
-Related: [naming\_\_AA](../naming/naming__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md)
+Related: [naming\_\_AA](../naming__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md)
 
 ---
 
@@ -39,7 +39,7 @@ Define each defined NN term in exactly one glossary, and link if that definition
 ## Writing an Entry
 
 - NN\_glossary is #suggest: any agent may add, change, rename or remove an entry with a Suggested Edit. The user accepts or rejects it. Only the header is edited directly.
-- Name the term by [naming\_\_AA](../naming/naming__AA.md), so it is unique for grep and clear to a fresh reader.
+- Name the term by [naming\_\_AA](../naming__AA.md), so it is unique for grep and clear to a fresh reader.
 - If the full definition or rule is under 250 words, it may sit in the glossary. If it is kept on another page, whatever its length, the entry gives a correct summary of under 60 words and ends "See \<link\>".
 - List every way the term is written in its Term cell, separated by commas.
 - If you find two definitions of one term, keep the one in the place this page gives, and replace the other with a link.

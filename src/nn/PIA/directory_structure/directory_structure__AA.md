@@ -2,7 +2,7 @@ Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_a
 
 Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-25T12:58Z · #last\_fast\_review: 2026-12-25T07:04Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
 
-Related: [naming\_\_AA](../naming/naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
+Related: [naming\_\_AA](../naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 
@@ -84,7 +84,7 @@ Everything a subsystem is made of lives together under src/nn/\<subsystem\>/, ex
 
 The manager that owns each subsystem is listed in the roster:  [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). An agent's worktree has the agent's full name, such as \~/NN-worktrees/tools\_manager.
 
-Directory names follow [naming\_\_AA](../naming/naming__AA.md)
+Directory names follow [naming\_\_AA](../naming__AA.md)
 
 ## How subsystems use our directory structure:
 

@@ -1,6 +1,6 @@
 Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T09:12Z · #last\_fast\_review: 2026-12-25T09:13Z · #last\_full\_review: pending
 
-Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming/naming__AA.md) · code\_review\_\_runbook
+Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming__AA.md) · code\_review\_\_runbook
 
 ---
 
@@ -75,7 +75,7 @@ Never put a secret on a command line, in an argument list another process can se
 
 ## 8. Before It Merges
 
-Name it by [naming\_\_AA](../PIA/naming/naming__AA.md), place it by [directory\_structure\_\_AA](../PIA/directory_structure/directory_structure__AA.md), run the commands in [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](./tools__list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
+Name it by [naming\_\_AA](../PIA/naming__AA.md), place it by [directory\_structure\_\_AA](../PIA/directory_structure/directory_structure__AA.md), run the commands in [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md), add or update its row in [tools\_\_list](./tools__list.md), and get it reviewed by [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md).
 
 ## 9. Hooks
 

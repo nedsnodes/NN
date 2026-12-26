@@ -28,18 +28,8 @@
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/PIA/naming/docs/file_subtypes__glossary.md": {
+    "src/nn/PIA/naming__AA.md": {
       "applied_suggestion_ids": []
-    },
-    "src/nn/PIA/naming/docs/tags__glossary.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/PIA/naming/naming__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.eolnm1b7a36m",
-        "suggest.ohk2ykvg7mfm",
-        "suggest.ojuwbohh258l"
-      ]
     },
     "src/nn/PIA/prose_info/docs/citations__best_practices.md": {
       "applied_suggestion_ids": []
