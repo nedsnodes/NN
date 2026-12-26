@@ -63,6 +63,12 @@ def assert_promises_no_retry(reasons: list[str]) -> None:
     assert "retries" not in re.sub("nothing retries", "", text, flags=re.IGNORECASE)
 
 
+def who_is_to_be_told(text: str) -> list[str]:
+    """Whom TEXT says to tell. "Can't tell whether" names no one."""
+    verbs = r"\b(?:tell|ask|notify|inform|alert|message|report (?:it |this )?to)"
+    return re.findall(rf"{verbs} (the user|nn-leader|\w+_manager)", text, flags=re.IGNORECASE)
+
+
 class NedBox:
     """A made-up ned-box: its HOME, and a fake ssh that notes how it was called and then runs a shell script."""
 

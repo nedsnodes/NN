@@ -14,6 +14,7 @@ from itertools import pairwise
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
@@ -25,6 +26,7 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
     assert_promises_no_retry,
     files_under,
     log_time,
+    who_is_to_be_told,
 )
 
 NAME = "open_nn_leader_on_mac"
@@ -168,11 +170,13 @@ def run(ned_box: NedBox, *arguments: str, **options) -> dict:
     else:
         assert given["reasons"] and given["bridge_session_id"] == ""
         assert stderr.startswith(NAME) and "Traceback" not in stderr
+        assert who_is_to_be_told(" ".join(given["reasons"])) == []
     if state in ("opened", "already_open") or given.get("dry_run"):
-        assert "advice" not in given and "retries" not in stderr + " ".join(given["reasons"])
+        assert "warnings" not in given and "retries" not in stderr + " ".join(given["reasons"])
     else:
-        assert given["advice"] not in " ".join(given["reasons"])
-        for text in (given["advice"], stderr):
+        (warning,) = given["warnings"]
+        assert warning not in " ".join(given["reasons"])
+        for text in (warning, stderr):
             assert "retries" in text and "user" in text  # nothing retries it, and when to tell the user
     return given
 
@@ -199,6 +203,7 @@ def test_an_open_leader_is_reported_with_its_session(ned_box: NedBox, state: str
         pytest.param(prints(answer(), ACKNOWLEDGEMENT + "x"), id="a longer acknowledgement"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=8), id="exit 8"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=255), id="the connection failed"),
+        pytest.param("echo 'login@mac.example: Permission denied (publickey).' >&2; exit 255", id="the key is refused"),
         pytest.param("echo 'sh: not found' >&2; exit 2", id="another program's exit 2"),
         pytest.param("printf '\\377\\n'; printf '\\377\\n' >&2; exit 0", id="unreadable text"),
     ],
@@ -315,6 +320,28 @@ def test_a_missing_ssh_program_is_not_confirmed(ned_box: NedBox) -> None:
 def test_an_unknown_host_key_says_to_compare_its_fingerprint(ned_box: NedBox) -> None:
     ned_box.answer_with("echo 'Host key verification failed.' >&2; exit 255")
     assert re.search("fingerprint", " ".join(run(ned_box)["reasons"]))
+
+
+def test_a_message_that_the_hook_denies_carries_only_the_hooks_own_advice(ned_box: NedBox) -> None:
+    """Both programs together: the hook on SendMessage runs this command, whose ssh key the Mac refuses."""
+    ned_box.answer_with("echo 'login@mac.example: Permission denied (publickey).' >&2; exit 255")
+    answers = []
+
+    def run_the_command(command: list[str], **options) -> subprocess.CompletedProcess[str]:
+        assert [str(part) for part in command[1:]] == ["-m", f"nn.identity_and_security.mac_requests.{NAME}"]
+        result = run_raw(ned_box)  # with the fake ssh, which the hook can't pass
+        answers.append(json.loads(result.stdout))
+        return subprocess.CompletedProcess(command, result.returncode, result.stdout.decode(), result.stderr.decode())
+
+    event = {"tool_name": "SendMessage", "tool_input": {"to": "nn-leader", "message": "hi"}, "permission_mode": "default", "cwd": "/w/a_sender"}
+    paths = WakePaths(config=ned_box.config, requests=ned_box.folder / "requests", sessions=ned_box.folder / "sessions")
+    decision = decide(event, paths, run_the_command, platform="linux")
+    (given,) = answers
+    assert decision["permissionDecision"] == "deny"
+    denial = decision["permissionDecisionReason"]
+    assert all(reason in denial for reason in given["reasons"])
+    assert set(who_is_to_be_told(denial)) == {"coordination_manager"}
+    assert given["warnings"][0] not in denial
 
 
 def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox) -> None:
