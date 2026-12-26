@@ -71,7 +71,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_create import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (

@@ -68,11 +68,13 @@ class NamedAgentStartContextError(Exception):
     """One preload read failed; the message says which, and the prompt tells the agent to do that read itself."""
 
 
-def run_named_agent_start_context_command(command: list[str], run: Runner, environment: Mapping[str, str]) -> str:
+def run_named_agent_start_context_command(
+    command: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
+) -> str:
     arguments = command[3:] if command[1:2] == ["--account"] else command[1:]
     label = " ".join([Path(command[0]).name, *arguments[:2]])
     try:
-        completed = run(command, capture_output=True, text=True, timeout=NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S, env=dict(environment))
+        completed = run(command, capture_output=True, text=True, timeout=timeout, env=dict(environment))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise NamedAgentStartContextError(f"{label} failed to run: {error}") from error
     if completed.returncode != 0:
@@ -80,8 +82,10 @@ def run_named_agent_start_context_command(command: list[str], run: Runner, envir
     return completed.stdout
 
 
-def run_named_agent_start_context_nn_gdocs(nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str]) -> dict:
-    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment)
+def run_named_agent_start_context_nn_gdocs(
+    nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
+) -> dict:
+    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment, timeout)
     try:
         output = json.loads(stdout)
     except json.JSONDecodeError as error:
