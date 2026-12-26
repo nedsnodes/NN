@@ -1901,3 +1901,23 @@ def test_last_edit_is_set_only_when_the_text_below_the_header_gets_a_link(google
     assert doc.view() == real(expected.replace(CONTROL, f"<{CONTROL}>"))
     after = doc.snapshot()
     assert run_ok("link_doc_names")["changed"] is False and doc.snapshot() == after
+
+
+# Section 8: links in pending suggestions, in a read.
+
+
+def test_a_read_shows_only_the_words_of_a_linked_name_that_is_pending_deletion(google, titles, read) -> None:
+    google.add(google.text("See "), google.text("tools__contract", link=CONTRACT_URL, deleted_by="suggest.a"), google.text(" now.\n"), title=OWN_TITLE)
+    out = read(include_links=True)
+    assert "tools__contract" in out["text"] and "[[" not in out["text"] and CONTRACT_URL not in out["text"], out
+    assert CONTRACT_URL in json.dumps(out["links"])
+
+
+def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok) -> None:
+    doc = google.add(google.text("See this now.\n"), title=OWN_TITLE)
+    for token in doc.tokens[5:9]:
+        token["style_changes"] = {"suggest.a": {"link": {"url": OTHER}}}
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    out = run_ok("read")
+    assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
+    assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
