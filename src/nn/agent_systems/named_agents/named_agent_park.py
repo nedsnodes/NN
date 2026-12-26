@@ -41,8 +41,8 @@ The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, aler
 
 Drive IDs stay out of Git: the NN folder and scratchpad IDs come from ~/.config/nn-agents/nn-agents.json,
 {"folder_id": "...", "scratchpad_id": "..."}, and optionally "park_quiet_wait_s", a whole number, 0 or more. --config PATH reads another file
-instead (end_to_end_tests use a test config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read and
-its failure alert use the same scratchpad.
+instead (end_to_end_tests use a test config naming a test folder and scratchpad); the helper session gets the same --config, so its late-entry read uses the same scratchpad and
+its failure alert goes only to a manager that this config lists.
 
 Output is one JSON object on stdout: output_state "parking" or "handing_off" (the helper started),
 "not_ready_to_park" (a check failed; reasons say what to fix; only a waiting helper was ended), or "error". warnings holds one line when
@@ -90,7 +90,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     check_named_agent_start_inputs,
     start_named_agent,
 )
-from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, AlertRoute, start_named_agent_alert
+from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
@@ -368,7 +368,6 @@ def run_named_agent_park_helper(
             name,
             f"{name} was still working {waited_s}s after it asked to park, so its session was left running",
             paths,
-            docs_account,
             run,
             log,
             what_to_do=f"When its work is done, ask {name} to update its handoff doc and run named_agent_park again.",
@@ -380,7 +379,7 @@ def run_named_agent_park_helper(
             is_quiet = wait_until_quiet(name, quiet_wait_s, paths, run, sleep)
         except NamedAgentParkError as error:
             what_to_do = f"{name} is still running. Ask it to run named_agent_park again."
-            return report_named_agent_park_helper_failure(name, str(error), paths, docs_account, run, log, what_to_do=what_to_do)
+            return report_named_agent_park_helper_failure(name, str(error), paths, run, log, what_to_do=what_to_do)
         if not is_quiet:
             return cancel_named_agent_park(name, paths, docs_account, run, sleep, log)
     previous_transcript = find_ending_session_transcript(name, paths, log) if hand_off else None
@@ -396,7 +395,6 @@ def run_named_agent_park_helper(
             name,
             f"tmux session {name} was still running {NAMED_AGENT_PARK_KILL_WAIT_S}s after kill-session",
             paths,
-            docs_account,
             run,
             log,
             what_to_do=start_by_hand,
@@ -407,7 +405,7 @@ def run_named_agent_park_helper(
         try:
             late = find_late_entries(name, cursor, paths, docs_account, run, sleep, log)
         except NamedAgentParkError as error:
-            return report_named_agent_park_helper_failure(name, f"parked, but couldn't check for late entries: {error}", paths, docs_account, run, log)
+            return report_named_agent_park_helper_failure(name, f"parked, but couldn't check for late entries: {error}", paths, run, log)
         if late:
             restart_reason = f"late entries: {', '.join(late)}"
     if not restart_reason:
@@ -420,9 +418,7 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else) before the {restart_reason} restart; nothing to do")
         return 0
     except NamedAgentStartError as error:
-        return report_named_agent_park_helper_failure(
-            name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log, what_to_do=start_by_hand
-        )
+        return report_named_agent_park_helper_failure(name, f"restart for {restart_reason} failed: {error}", paths, run, log, what_to_do=start_by_hand)
     for warning in started.warnings:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
@@ -484,7 +480,6 @@ def cancel_named_agent_park(
         name,
         f"a new turn cancelled the park, but the handoff doc still says parked: {failure}",
         paths,
-        docs_account,
         run,
         log,
         what_to_do=f"{name} is running. Set 'Status: active' in its handoff doc's first line.",
@@ -524,7 +519,6 @@ def report_named_agent_park_helper_failure(
     name: str,
     message: str,
     paths: NamedAgentParkPaths,
-    docs_account: str,
     run: Runner,
     log: Callable[[str], None],
     platform: str = sys.platform,
@@ -533,21 +527,15 @@ def report_named_agent_park_helper_failure(
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: FAILED: {message}")
     what_to_do = what_to_do or build_start_by_hand_advice(name, "GITHUB-ACCOUNT")
     text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. {what_to_do}"
-    try:
-        config = read_named_agent_park_config(paths)
-    except NamedAgentParkError as error:
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: also could not send the alert: {error}")
-    else:
-        route = AlertRoute(paths.config, config["scratchpad_id"], str(paths.nn_gdocs), docs_account)
-        start_named_agent_alert(
-            f"{name}-park",
-            text,
-            route,
-            lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"),
-            about=name,
-            run=run,
-            log_file=paths.state_folder / ALERTS_LOG_NAME,
-        )
+    start_named_agent_alert(
+        f"{name}-park",
+        text,
+        paths.config,
+        lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"),
+        about=name,
+        run=run,
+        log_file=paths.state_folder / ALERTS_LOG_NAME,
+    )
     if platform == "darwin":
         notification = f"{name} park/hand-off failed; see {paths.log(name)}"
         script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"
@@ -631,7 +619,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                     log=log,
                 )
             except Exception as error:  # noqa: BLE001 - the helper runs detached, so every failure must reach the log and a manager
-                return report_named_agent_park_helper_failure(helper.name, f"unexpected {type(error).__name__}: {error}", paths, helper.docs_account, run, log)
+                return report_named_agent_park_helper_failure(helper.name, f"unexpected {type(error).__name__}: {error}", paths, run, log)
     args = build_named_agent_park_parser().parse_args(arguments)
     paths = with_config(paths, args.config)
     output: dict = {

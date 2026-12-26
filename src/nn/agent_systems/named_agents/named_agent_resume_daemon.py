@@ -2,7 +2,7 @@
 
 One plain-code process per machine. Reads the shared machine config
 ``~/.config/nn-agents/nn-agents.json`` (``scratchpad_id``, ``agents`` map of
-agent name to GitHub account/harness, and optional ``resume_daemon`` caps),
+agent name to GitHub account/harness),
 polls the scratchpad via ``nn-gdocs``, and whenever a new addressed dated entry
 (``[YYYY-MM-DD HH:MM TZ — SENDER → RECIPIENTS]``) names a configured agent whose
 tmux session is absent, starts it sequentially by running ``named_agent_start`` as its own process
@@ -11,16 +11,15 @@ tmux session is absent, starts it sequentially by running ``named_agent_start`` 
 Mac agents: names listed in the config's top-level ``mac_agents`` (only agy: open_nn_leader_on_mac opens nn-leader)
 run on the user's Mac, not in tmux here. An entry naming one runs
 ``python -m nn.identity_and_security.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
-the Mac's ssh forced command to rewrite that agent's wake file. A wake costs no
-session, so Mac agents skip the start caps; a Mac that can't be reached keeps the
+the Mac's ssh forced command to rewrite that agent's wake file. A Mac that can't be reached keeps the
 wake pending and retries after ``MAC_AGENT_WAKE_RETRY_S``, alerting once per outage
 (one Mac, so one alert however many of its agents wait). Only a refusal that
 mac_agent_wake reports in its JSON drops a wake.
 
 Messages: an agent's SendMessage to a parked agent waits in named_agent_message_wake_hook, which asks for the start
 with a request file. The daemon looks for those about every ``WAKE_REQUESTS_INTERVAL_S`` between polls, whether or not
-the scratchpad can be read, and starts the agent under the same park interlock and caps, except the cooldown. When a
-cap or an error stops the start, it says so in a reply file and keeps nothing pending: the sender decides whether to
+the scratchpad can be read, and starts the agent under the same park interlock. When an
+error stops the start, it says so in a reply file and keeps nothing pending: the sender decides whether to
 send again. ``--once`` serves no requests.
 
 Interlocks with ``named_agent_park``:
@@ -33,21 +32,13 @@ Interlocks with ``named_agent_park``:
 
 Safety guards:
   - Serializes starts one at a time.
-  - Enforces ``max_live_sessions``, ``cooldown_seconds``,
-    ``max_starts_per_hour_per_agent``, and ``max_starts_per_hour_total`` —
-    keeping blocked wakes pending until the cap clears instead of dropping them.
-  - Enforces ``max_starts_per_day_total``, which catches a runaway loop: while
-    the last 24 hours hold that many tmux starts, further wakes stay pending,
-    and starts resume by themselves once the count falls below the cap. Alerts
-    at most once in 24 hours. Mac wakes start no session, so they keep going.
   - Survives transient poll outages, including at its own start once a state file
     exists (a reboot before the network is up), without exiting for good; alerts once after
     ``--alert-after-errors`` consecutive failed polls and logs recovery.
   - Sends alerts to a manager in a background process (send_named_agent_alert; and
-    shows a macOS notification on Darwin) for ``wake_failed``, the daily cap, poll outages,
-    and fatal errors (self-clearing cooldown/hourly-cap deferrals are logged
-    only, not alerted).
-  - Persists seen entry headers, pending wakes, and wake timestamps atomically
+    shows a macOS notification on Darwin) for ``wake_failed``, poll outages,
+    and fatal errors.
+  - Persists seen entry headers and pending wakes atomically
     in a local state file (fails loudly with exit 2 if corrupt or mismatched).
   - Supports ``--once`` (one pass, then exit 0).
 
@@ -60,7 +51,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
-import math
 import os
 import re
 import shutil
@@ -84,7 +74,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     check_named_agent_start_argument,
 )
 from nn.agent_systems.named_agents.named_agent_wake_requests import WakeRequest, open_wake_requests_folder, read_wake_requests, refuse_wake_request
-from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, start_named_agent_alert
+from nn.agent_systems.named_agents.send_named_agent_alert import start_named_agent_alert
 
 NAMED_AGENT_RESUME_DAEMON_TOOL_NAME = "named_agent_resume_daemon"
 NAMED_AGENT_RESUME_DAEMON_MODULE = "nn.agent_systems.named_agents.named_agent_resume_daemon"
@@ -95,13 +85,6 @@ DEFAULT_RESUME_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents
 DEFAULT_POLL_INTERVAL_S = 30.0
 WAKE_REQUESTS_INTERVAL_S = 1.0
 DEFAULT_ALERT_AFTER_ERRORS = 10
-DEFAULT_MAX_LIVE_SESSIONS = 3
-DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT = 4
-DEFAULT_MAX_STARTS_PER_HOUR_TOTAL = 12
-DEFAULT_MAX_STARTS_PER_DAY_TOTAL = 300
-DEFAULT_COOLDOWN_SECONDS = 300.0
-_ONE_HOUR_S = 3600.0
-_ONE_DAY_S = 86400.0
 _SUBPROCESS_TIMEOUT_S = 60.0
 _NOTIFY_TIMEOUT_S = 10.0
 MAC_AGENT_WAKE_MODULE = "nn.identity_and_security.mac_requests.mac_agent_wake"
@@ -155,11 +138,6 @@ class ResumeDaemonConfig:
     nn_gdocs_account: str
     agents: dict[str, ManagedAgentSpec]
     mac_agents: tuple[str, ...] = ()
-    max_live_sessions: int = DEFAULT_MAX_LIVE_SESSIONS
-    max_starts_per_hour_per_agent: int = DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT
-    max_starts_per_hour_total: int = DEFAULT_MAX_STARTS_PER_HOUR_TOTAL
-    max_starts_per_day_total: int = DEFAULT_MAX_STARTS_PER_DAY_TOTAL
-    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
 
 
 @dataclass(frozen=True)
@@ -172,18 +150,7 @@ class ScratchpadAddressedEntry:
 @dataclass
 class _ResumeDaemonState:
     seen_header_counts: Counter[str] = field(default_factory=Counter)
-    wake_timestamps: dict[str, list[float]] = field(default_factory=dict)
-    global_wake_timestamps: list[float] = field(default_factory=list)
     pending_wakes: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class _StartCap:
-    """A cap that stops a start now: its name in events, their extra fields, and what a sender whose message it stops is told."""
-
-    reason: str
-    fields: dict[str, Any]
-    explanation: str
 
 
 def _one_line(message: object) -> str:
@@ -211,7 +178,6 @@ def load_named_agent_resume_daemon_config(
     """Load ``~/.config/nn-agents/nn-agents.json``; raise NamedAgentResumeDaemonError if it can't be used."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        limits = raw.get("resume_daemon", {})
         return ResumeDaemonConfig(
             scratchpad_id=raw["scratchpad_id"],
             nn_gdocs_account=account_override or raw.get("nn_gdocs_account", "claude"),
@@ -220,11 +186,6 @@ def load_named_agent_resume_daemon_config(
                 for name, spec in raw["agents"].items()
             },
             mac_agents=tuple(raw.get("mac_agents", [])),
-            max_live_sessions=int(limits.get("max_live_sessions", DEFAULT_MAX_LIVE_SESSIONS)),
-            max_starts_per_hour_per_agent=int(limits.get("max_starts_per_hour_per_agent", DEFAULT_MAX_STARTS_PER_HOUR_PER_AGENT)),
-            max_starts_per_hour_total=int(limits.get("max_starts_per_hour_total", DEFAULT_MAX_STARTS_PER_HOUR_TOTAL)),
-            max_starts_per_day_total=int(limits.get("max_starts_per_day_total", DEFAULT_MAX_STARTS_PER_DAY_TOTAL)),
-            cooldown_seconds=float(limits.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS)),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise NamedAgentResumeDaemonError(f"Can't use config file {path}: {type(exc).__name__}: {exc}") from exc
@@ -279,7 +240,7 @@ def make_scratchpad_reader(
 
 
 def make_resume_daemon_alerter(
-    route: AlertRoute,
+    config_path: Path,
     *,
     run: ResumeDaemonCommandRunner = subprocess.run,
     platform: str = sys.platform,
@@ -293,7 +254,7 @@ def make_resume_daemon_alerter(
     def _alert(title: str, message: str) -> None:
         clean_title = _one_line(title)
         clean_msg = _one_line(message)
-        start_named_agent_alert(DAEMON_ALERT_SENDER, f"{clean_title}: {clean_msg}", route, _log, run=run)
+        start_named_agent_alert(DAEMON_ALERT_SENDER, f"{clean_title}: {clean_msg}", config_path, _log, run=run)
 
         if platform == "darwin":
             notify_cmd = [
@@ -352,8 +313,6 @@ def _load_resume_daemon_state(state_file: Path, scratchpad_id: str) -> _ResumeDa
         saved_for = raw["scratchpad_id"]
         state = _ResumeDaemonState(
             seen_header_counts=Counter(raw["seen_header_counts"]),
-            wake_timestamps={name: list(timestamps) for name, timestamps in raw["wake_timestamps"].items()},
-            global_wake_timestamps=list(raw["global_wake_timestamps"]),
             pending_wakes=dict(raw["pending_wakes"]),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -368,24 +327,12 @@ def _save_resume_daemon_state(state_file: Path, scratchpad_id: str, state: _Resu
         "version": 1,
         "scratchpad_id": scratchpad_id,
         "seen_header_counts": dict(state.seen_header_counts),
-        "wake_timestamps": state.wake_timestamps,
-        "global_wake_timestamps": state.global_wake_timestamps,
         "pending_wakes": state.pending_wakes,
     }
     try:
         _write_json_atomically(state_file, payload)
     except OSError as exc:
         raise _StateSaveError(f"Failed to write state file {state_file}: {exc}") from exc
-
-
-def _prune_old_timestamps(timestamps: list[float], now_ts: float, window_s: float = _ONE_HOUR_S) -> list[float]:
-    cutoff = now_ts - window_s
-    return [ts for ts in timestamps if ts > cutoff]
-
-
-def _minutes_until_under_cap(timestamps: list[float], limit: int, window_s: float, now_ts: float) -> int:
-    """Whole minutes until fewer than limit of these starts, all inside the window, are still inside it."""
-    return max(1, math.ceil((sorted(timestamps)[-limit] + window_s - now_ts) / 60))
 
 
 def _extract_new_entries(entries: list[ScratchpadAddressedEntry], seen_counts: Counter[str]) -> list[ScratchpadAddressedEntry]:
@@ -491,9 +438,9 @@ def run_named_agent_resume_daemon(
     sleep: Callable[[float], None] = time.sleep,
     wall_time: Callable[[], float] = time.time,
 ) -> int:
-    """Poll the scratchpad and wake parked managed agents sequentially under safety caps.
+    """Poll the scratchpad and wake parked managed agents sequentially.
 
-    Emits one compact JSON line per wake/defer/block/halt/outage/error event to ``out``
+    Emits one compact JSON line per wake/defer/outage/error event to ``out``
     (silent when quiet in continuous mode; always prints one JSON line in ``--once``) and ``named_agent_resume_daemon: ...`` diagnostic lines to ``err``.
     """
     if start is None:
@@ -544,7 +491,6 @@ def run_named_agent_resume_daemon(
     if requests_folder is not None:
         open_wake_requests_folder(requests_folder)  # after the lock, so its pid is this daemon's
     reported_pending: set[tuple[str, str, str]] = set()
-    daily_cap_alerted_at = -math.inf
     mac_retry_at: float | None = None  # when to try the Mac again; None while no Mac outage is open
 
     def _clear_reported(agent_name: str) -> None:
@@ -626,93 +572,11 @@ def run_named_agent_resume_daemon(
         def _list_live_sessions() -> set[str]:
             return {agent_name for agent_name in sorted(config.agents) if _tmux_session_exists(agent_name, run=run)}
 
-        def _find_start_cap(agent_name: str, live_sessions: set[str], now_ts: float, *, with_cooldown: bool = True) -> _StartCap | None:
-            """The first cap that stops a start of agent_name now."""
-            state.global_wake_timestamps = _prune_old_timestamps(state.global_wake_timestamps, now_ts, window_s=_ONE_DAY_S)
-            day_starts = state.global_wake_timestamps
-            if len(day_starts) >= config.max_starts_per_day_total:  # catches a runaway loop
-                minutes = _minutes_until_under_cap(day_starts, config.max_starts_per_day_total, _ONE_DAY_S, now_ts)
-                return _StartCap(
-                    "daily_cap_reached",
-                    {"starts_in_last_day": len(day_starts), "limit": config.max_starts_per_day_total},
-                    f"agents were started {len(day_starts)} times in 24 hours, which is the cap, so a loop may be starting them. "
-                    f"The next start is possible in {minutes} min. Don't send again before then; tell nn-leader if the message can't wait.",
-                )
-            agent_starts = _prune_old_timestamps(state.wake_timestamps.get(agent_name, []), now_ts)
-            state.wake_timestamps[agent_name] = agent_starts
-            if with_cooldown and agent_starts and (now_ts - agent_starts[-1]) < config.cooldown_seconds:
-                remaining = round(config.cooldown_seconds - (now_ts - agent_starts[-1]), 1)
-                return _StartCap("cooldown", {"cooldown_remaining_s": remaining}, f"it was started less than {config.cooldown_seconds:g} s ago.")
-            if len(agent_starts) >= config.max_starts_per_hour_per_agent:
-                minutes = _minutes_until_under_cap(agent_starts, config.max_starts_per_hour_per_agent, _ONE_HOUR_S, now_ts)
-                return _StartCap(
-                    "rate_limited_agent",
-                    {"starts_in_last_hour": len(agent_starts), "limit": config.max_starts_per_hour_per_agent},
-                    f"it was started {len(agent_starts)} times in the last hour, which is the cap for one agent. Send again in {minutes} min.",
-                )
-            hour_starts = _prune_old_timestamps(day_starts, now_ts)
-            if len(hour_starts) >= config.max_starts_per_hour_total:
-                minutes = _minutes_until_under_cap(hour_starts, config.max_starts_per_hour_total, _ONE_HOUR_S, now_ts)
-                return _StartCap(
-                    "rate_limited_total",
-                    {"starts_in_last_hour": len(hour_starts), "limit": config.max_starts_per_hour_total},
-                    f"agents were started {len(hour_starts)} times in the last hour, which is the cap for all agents together. Send again in {minutes} min.",
-                )
-            if len(live_sessions) >= config.max_live_sessions:
-                return _StartCap(
-                    "max_live_sessions",
-                    {"live_sessions": sorted(live_sessions), "limit": config.max_live_sessions},
-                    f"{len(live_sessions)} agents are running, which is the most allowed at once. Send again when one of them has parked.",
-                )
-            return None
-
-        def _alert_daily_cap_once_a_day(agent_name: str, now_ts: float) -> bool:
-            """Alert, unless this cap's alert went out in the last 24 hours; return whether it did."""
-            nonlocal daily_cap_alerted_at
-            if now_ts - daily_cap_alerted_at < _ONE_DAY_S:
-                return False
-            daily_cap_alerted_at = now_ts
-            msg = (
-                f"reached the cap of {config.max_starts_per_day_total} tmux starts in 24 hours while waking {agent_name}, so a loop may be "
-                "waking agents. Wakes for scratchpad entries stay pending, messages to parked agents are refused, and starts resume by "
-                "themselves once the 24-hour count falls below the cap."
-            )
-            _log_err(msg)
-            _send_alert("Resume daemon reached its daily start cap", msg)
-            return True
-
-        def _report_capped_wake(agent_name: str, trigger_header: str, cap: _StartCap, now_ts: float) -> bool:
-            """Report a pending wake's cap once (the daily cap: once a day, with an alert); return whether it emitted."""
-            is_deferral = cap.reason == "max_live_sessions"
-            if cap.reason == "daily_cap_reached":
-                if not _alert_daily_cap_once_a_day(agent_name, now_ts):
-                    return False
-            else:
-                key = (agent_name, trigger_header, cap.reason)
-                if key in reported_pending:
-                    return False
-                reported_pending.add(key)
-                if not is_deferral:
-                    _log_err(f"deferred wake for {agent_name} (kept pending): {cap.reason} {cap.fields}")
-            _emit(
-                {
-                    "kind": "deferred" if is_deferral else "blocked",
-                    "output_state": "ok" if is_deferral else "refused",
-                    "agent": agent_name,
-                    "reason": cap.reason,
-                    "kept_pending": True,
-                    **cap.fields,
-                    "trigger_header": trigger_header,
-                    "timestamp_utc": _utc_now_iso(),
-                }
-            )
-            return True
-
         started_for_requests: set[Path] = set()
 
         def _serve_wake_request(request: WakeRequest) -> None:
             """Start the request's agent, or refuse. Do nothing while the agent is parking or starting: its hook sees that end."""
-            name, now_ts = request.name, wall_time()
+            name = request.name
             trigger = f"message from {request.sender}"
 
             def refuse(reason: str, explanation: str) -> None:
@@ -733,12 +597,6 @@ def run_named_agent_resume_daemon(
                     f"its new session ended at once. Tell agent_systems_manager; to see why, run: {NAMED_AGENT_START_COMMAND} {name} {spec.github_account}",
                 )
                 return
-            cap = _find_start_cap(name, _list_live_sessions(), now_ts, with_cooldown=False)
-            if cap is not None:
-                refuse(cap.reason, cap.explanation)  # first, since the alert can take longer than the hook still waits
-                if cap.reason == "daily_cap_reached":
-                    _alert_daily_cap_once_a_day(name, now_ts)
-                return
             if not request.file.exists():
                 return  # withdrawn, for example while an earlier start ran
             try:
@@ -751,8 +609,6 @@ def run_named_agent_resume_daemon(
             started_for_requests.add(request.file)
             state.pending_wakes.pop(name, None)  # its start-up reads include the entry that was waiting
             _clear_reported(name)
-            state.wake_timestamps.setdefault(name, []).append(now_ts)
-            state.global_wake_timestamps.append(now_ts)
             _emit(
                 {
                     "kind": "woke",
@@ -806,8 +662,6 @@ def run_named_agent_resume_daemon(
                 emitted_any = _wake_mac_agent(agent_name, state.pending_wakes[agent_name], now_ts) or emitted_any
             if not any(name not in config.mac_agents for name in state.pending_wakes):
                 return emitted_any
-            if mac_pending:
-                now_ts = wall_time()  # each ssh call can take a minute, so local start times use the clock as it is now
 
             # Count currently live managed sessions once, then increment as we start agents sequentially.
             live_sessions = _list_live_sessions()
@@ -845,12 +699,6 @@ def run_named_agent_resume_daemon(
                         emitted_any = True
                     continue
 
-                # A cap keeps the wake pending until it clears.
-                cap = _find_start_cap(agent_name, live_sessions, now_ts)
-                if cap is not None:
-                    emitted_any = _report_capped_wake(agent_name, trigger_header, cap, now_ts) or emitted_any
-                    continue
-
                 # Start sequentially via named_agent_start in its own process (all its validation and tmux launch).
                 try:
                     tmux_command = start(spec.name, spec.github_account)
@@ -882,8 +730,6 @@ def run_named_agent_resume_daemon(
                 state.pending_wakes.pop(agent_name, None)
                 _clear_reported(agent_name)
                 live_sessions.add(agent_name)
-                state.wake_timestamps.setdefault(agent_name, []).append(now_ts)
-                state.global_wake_timestamps.append(now_ts)
                 _emit(
                     {
                         "kind": "woke",
@@ -1015,7 +861,7 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Watch the NN scratchpad and wake parked named agents on this machine via named_agent_start "
-            "under concurrency, cooldown, hourly, and daily start caps. Exit 0 on clean --once, "
+            "one at a time. Exit 0 on clean --once, "
             "2 on config/state/runtime errors, 130 on Ctrl-C."
         ),
     )
@@ -1031,7 +877,7 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
         "--state-file",
         type=Path,
         default=DEFAULT_RESUME_DAEMON_STATE_PATH,
-        help=f"JSON state file persisting seen headers and wake history (default: {DEFAULT_RESUME_DAEMON_STATE_PATH}).",
+        help=f"JSON state file persisting seen headers and pending wakes (default: {DEFAULT_RESUME_DAEMON_STATE_PATH}).",
     )
     parser.add_argument("--interval", type=float, default=DEFAULT_POLL_INTERVAL_S, help=f"Seconds between polls (default: {DEFAULT_POLL_INTERVAL_S}).")
     parser.add_argument(
@@ -1058,7 +904,7 @@ def run_named_agent_resume_daemon_cli(
         config = load_named_agent_resume_daemon_config(args.config, account_override=args.account)
         nn_gdocs_bin = resolve_resume_daemon_nn_gdocs_bin(args.nn_gdocs_bin)
         reader = make_scratchpad_reader(nn_gdocs_bin, config.nn_gdocs_account, config.scratchpad_id, run=run)
-        alerter = make_resume_daemon_alerter(AlertRoute(args.config, config.scratchpad_id, nn_gdocs_bin, config.nn_gdocs_account), run=run, err=err)
+        alerter = make_resume_daemon_alerter(args.config, run=run, err=err)
         return run_named_agent_resume_daemon(
             config=config,
             read_scratchpad=reader,
