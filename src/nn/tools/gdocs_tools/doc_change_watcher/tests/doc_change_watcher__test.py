@@ -531,15 +531,54 @@ def test_a_change_starts_the_count_of_failures_anew(world, part) -> None:
     assert len(world.checks()) == 5
 
 
-def test_only_the_docs_whose_ids_the_header_checks_reasons_hold_have_failed(world) -> None:
+@pytest.mark.parametrize("exit_code", [2, 3])
+def test_only_the_docs_whose_ids_the_header_checks_reasons_hold_have_failed(world, exit_code) -> None:
     world.edit(A, title="NN Plan")
     world.edit(B, title="NN Plan Old")
-    world.header_check = lambda ids: reply(2, written=[], reasons=[f"Not read: NN Plan Old ({B}): HTTP 500. The next run tries again."])
+    world.header_check = lambda ids: reply(exit_code, written=[], reasons=[f"Not read: NN Plan Old ({B}): HTTP 500. The next run tries again."])
     world.run_ok(3 * MINUTE)
     assert [call.docs for call in world.checks()] == [[A, B]] and world.linked() == [A]
     world.header_check = World.header_check
     world.run_ok(20 * MINUTE)
     assert [call.docs for call in world.checks()] == [[A, B], [B]] and world.linked() == [A, B]
+
+
+def probes(world: World, doc_id: str) -> list[datetime]:
+    return [call.at for call in world.calls if call.name == "probe-doc" and call.docs == [doc_id]]
+
+
+@pytest.mark.parametrize("failure", ["exit_2", "too_long", "not_json"])
+def test_an_error_of_probe_doc_is_a_failure_of_that_doc_and_the_others_go_on(world, failure) -> None:
+    world.probe = lambda doc_id: FAILURES[failure]() if doc_id == A else None
+    world.edit(A)
+    world.edit(B)
+    world.after(HOUR, lambda: world.edit(C))
+    world.run_ok(3 * HOUR)
+    first, second, third = probes(world, A)
+    assert is_soon(second - first - 10 * MINUTE) and is_soon(third - second - 10 * MINUTE)
+    with_b, with_c = world.checks()
+    assert (with_b.docs, with_c.docs) == ([B], [C]) and world.linked() == [B, C]
+    assert with_b.at == first and is_soon(with_b.at - START - QUIET) and is_soon(with_c.at - START - HOUR - QUIET)
+    assert world.messages == []  # Google isn't out of reach
+    world.edit(A)
+    world.run_ok(3 * HOUR)
+    assert len(probes(world, A)) == 6
+
+
+def test_a_doc_is_checked_10_minutes_after_an_error_of_probe_doc(world) -> None:
+    world.probe = lambda doc_id: reply(2) if len(probes(world, doc_id)) == 1 else None
+    world.edit(A)
+    world.run_ok(HOUR)
+    (check,) = world.checks()
+    assert is_soon(check.at - probes(world, A)[0] - 10 * MINUTE) and world.linked() == [A]
+
+
+def test_errors_of_probe_doc_and_failed_checks_are_counted_together(world) -> None:
+    world.probe = lambda doc_id: reply(2) if len(probes(world, doc_id)) <= 2 else None
+    world.link = lambda _doc_id: reply(2)
+    world.edit(A)
+    world.run_ok(3 * HOUR)
+    assert len(probes(world, A)) == 3 and world.linked() == [A]
 
 
 @pytest.mark.parametrize("reasons", [["The config is damaged."], [f"Not read: NN Other ({C}): HTTP 500."], []], ids=["no_doc", "another_doc", "none"])
@@ -689,28 +728,24 @@ OUTAGES = {"exit_2": lambda *_args: reply(2), "too_long": times_out}
 
 
 @pytest.mark.parametrize("outage", OUTAGES)
-@pytest.mark.parametrize("what", ["list_changes", "probe"])
-def test_no_change_is_missed_while_google_is_out_of_reach(world, what, outage) -> None:
+def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None:
+    token = str(len(world.feed))
     world.edit(A)
-    token = str(len(world.feed) - 1)
-    setattr(world, what, OUTAGES[outage])
+    world.list_changes = OUTAGES[outage]
     result = world.run(30 * MINUTE)
     assert result.exit_code == 0 and result.stderr and result.reports == [] and world.checks() == []
-    if what == "list_changes":
-        assert set(world.since()) == {token} and len(world.since()) == 180
-    setattr(world, what, getattr(World, what))
+    assert set(world.since()) == {token} and len(world.since()) == 180
+    world.list_changes = World.list_changes
     world.edit(B)
     world.run_ok(20 * MINUTE)
     assert sorted(doc_id for call in world.checks() for doc_id in call.docs) == [A, B] and world.messages == []
 
 
-@pytest.mark.parametrize("what", ["list_changes", "probe"])
-def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world, what) -> None:
-    world.edit(A)
-    setattr(world, what, OUTAGES["exit_2"])
+def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world) -> None:
+    world.list_changes = OUTAGES["exit_2"]
     world.run_ok(30 * HOUR, "--interval_s", "60")
     first, second = (at for at, _, _ in world.messages)
-    assert HOUR <= first - START <= HOUR + QUIET + 2 * MINUTE  # probe-doc is first asked when the doc has been quiet for 2 minutes
+    assert HOUR <= first - START <= HOUR + 2 * MINUTE
     assert timedelta(hours=24) <= second - first <= timedelta(hours=24, minutes=2)
 
 
