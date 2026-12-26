@@ -98,6 +98,17 @@ def test_in_a_suggest_doc_only_the_header_changes(google, add, target, link, run
     assert "The text names" in left["context"] and left["why"]
 
 
+def test_a_link_that_a_pending_suggestion_partly_touches_stays(google, add, target, link, run_command) -> None:
+    pending = google.text("new ", link=URL, inserted_by="suggest.1")
+    doc = add(PAGE, "a page", google.text(EDIT_HEADER + "See "), link("old__"), pending, link("page"), google.text(".\n"))
+    before = doc.snapshot()
+    result = run_command("rename", TARGET, "--title", NEW)
+    assert (result.state, result.exit_code, target.title) == ("renamed", 0, NEW), result
+    assert doc.snapshot() == before and result.out["links_changed"] == result.out["docs_failed"] == []
+    [left] = result.out["links_left"]
+    assert (left["document_id"], left["words"], left["new_title"]) == (PAGE, OLD, NEW) and left["why"]
+
+
 def test_the_scratchpad_archives_and_docs_outside_the_nn_folder_stay(google, add, target, link, run_command) -> None:
     config = Path.home() / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True)
@@ -121,8 +132,11 @@ def test_a_run_again_with_the_old_title_finishes_the_links(target, page, run_com
     before = page.snapshot()
     result = run_command("rename", TARGET, "--title", NEW)
     assert (result.state, result.out["links_changed"]) == ("renamed", []) and page.snapshot() == before, result
-    result = run_command("rename", TARGET, "--title", NEW, "--expect-title", OLD)
-    assert (result.state, result.exit_code, result.out["changed"]) == ("renamed", 0, False), result
+    again = ["rename", TARGET, "--title", NEW, "--expect-title", OLD]
+    result = run_command(*again, "--dry-run")
+    assert (result.state, result.exit_code, result.out["changed"]) == ("would_rename", 0, True) and page.snapshot() == before, result
+    result = run_command(*again)
+    assert (result.state, result.exit_code, result.out["changed"]) == ("renamed", 0, True), result
     assert len(result.out["links_changed"]) == 1 and f"See [{NEW}]({URL})." in page.view()
 
 
@@ -141,11 +155,13 @@ def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, 
     else:
         google.list_failure = 403
     result = run_command("rename", TARGET, "--title", NEW)
-    assert (result.state, result.exit_code, target.title) == ("unfinished", 1, NEW) and result.reasons, result
+    expected = ("error", 2) if failure == "not_listed" else ("unfinished", 1)
+    assert ((result.state, result.exit_code), target.title, result.out["changed"]) == (expected, NEW, True) and result.reasons, result
     assert f"See [{OLD}]({URL})." in page.view()
     failed = result.out["docs_failed"]
     if failure == "not_listed":
-        assert failed == [] and OLD in other.view()
+        assert failed == result.out["links_changed"] == result.out["links_left"] == [] and OLD in other.view()
+        assert OLD in result.reasons  # the title to run it again with
     else:
         assert [(d["document_id"], d["doc_title"], d["url"]) for d in failed] == [(PAGE, "a page", address(PAGE))] and failed[0]["why"]
         assert other.view() == f"See [{NEW}]({URL}).\n"
