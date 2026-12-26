@@ -142,6 +142,39 @@ def test_marks_stay_as_typed_in_a_code_block(google, run_ok, old, after, new, ad
     assert doc.lines() == [*before[:place], *added, *before[place:]]
 
 
+MARKED, MADE = "\n# Title\n- one", [("h1", "Title"), ("bullet", "one")]
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "lines"),
+    [
+        ("```uv sync```\nText.\n", "Text.", MARKED, [("text", "```uv sync```"), ("text", "Text."), *MADE]),
+        ("Text.\n", "Text.", "\n```uv sync```" + MARKED, [("text", "Text."), ("text", "```uv sync```"), *MADE]),
+        ("Text.\n", "Text.", "\n# ```x``` usage\n- one", [("text", "Text."), ("h1", "```x``` usage"), ("bullet", "one")]),
+        (
+            "\ue907uv\n```\nls\n\ue907\nText.\n",
+            "Text.",
+            MARKED,
+            [("text", "\ue907uv"), ("text", "```"), ("text", "ls"), ("text", "\ue907"), ("text", "Text."), *MADE],
+        ),
+        ("\ue907uv\nls\n\ue907Text.\n", "Text.", "\n### Sub", [("text", "\ue907uv"), ("text", "ls"), ("text", "\ue907Text."), ("h3", "Sub")]),
+        ("\ue907uv\nls\n\ue907Text.\n", "ls", "\n# a comment", [("text", "\ue907uv"), ("text", "ls"), ("text", "# a comment"), ("text", "\ue907Text.")]),
+    ],
+    ids=[
+        "one_line_in_the_doc",
+        "one_line_in_the_new_text",
+        "in_a_heading",
+        "typed_in_googles_own",
+        "below_a_shared_closing_edge",
+        "above_a_shared_closing_edge",
+    ],
+)
+def test_only_lines_inside_a_code_block_stay_as_typed(google, write, old, after, new, lines) -> None:
+    doc = google.add(google.text(old))
+    write("insert", after, new)
+    assert doc.lines() == lines
+
+
 @pytest.mark.parametrize("typed", ["# Title", "- one"], ids=["heading", "bullet"])
 @pytest.mark.parametrize("op", ["replace", "table_cell_set"])
 def test_marks_stay_as_typed_in_a_table_cell(google, apply, op, typed) -> None:
@@ -181,6 +214,53 @@ def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> 
     assert doc.lines() == [("bullet", "one"), ("h1", "Title"), ("bullet", "three")]
     if command == "suggest-replace":
         assert doc.lines(accepted=False) == [("bullet", "one"), ("bullet", "two"), ("bullet", "three")]
+
+
+@pytest.fixture(params=["edit", "suggest", "change_list"])
+def write(request, run_ok, apply):
+    """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a change list."""
+
+    def run(op: str, find: str, new: str) -> None:
+        if request.param == "change_list":
+            apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
+        elif op == "insert":
+            run_ok(f"{request.param}-insert", "--after", find, "--text", new)
+        else:
+            run_ok(f"{request.param}-replace", "--find", find, "--replace", new)
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("op", "new", "lines"),
+    [
+        ("replace", "New text.\n", [("text", "New text.")]),
+        ("replace", "New text.\nMore.\n", [("text", "New text."), ("text", "More.")]),
+        ("insert", "Plain.\n", [("text", "Text."), ("text", "Plain.")]),
+        ("insert", "Plain.\nMore.\n", [("text", "Text."), ("text", "Plain."), ("text", "More.")]),
+        ("insert", "# New\n", [("text", "Text."), ("h1", "New")]),
+        ("insert", "- one\n", [("text", "Text."), ("bullet", "one")]),
+    ],
+    ids=["replace", "replace_two_lines", "insert", "insert_two_lines", "insert_heading", "insert_bullet"],
+)
+def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google, write, op, new, lines) -> None:
+    doc = google.add(google.text("Text.\n"), google.text("Top\n", style="HEADING_2"), google.text("End.\n"))
+    write(op, "Text.\n", new)
+    assert doc.lines() == [*lines, ("h2", "Top"), ("text", "End.")]
+
+
+@pytest.mark.parametrize("level", [1], ids=["same_level"])
+def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style(google, write, level) -> None:
+    doc = google.add(google.text("Old\n", style=f"HEADING_{level}"), google.text("Top\n", style="HEADING_1"), google.text("End.\n"))
+    write("replace", "Old\n", "New\n")
+    assert doc.lines() == [(f"h{level}", "New"), ("h1", "Top"), ("text", "End.")]
+
+
+def test_lines_that_take_a_list_items_place_lose_its_bullet_and_indent(google, write) -> None:
+    doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
+    write("replace", "two", "# Title\nPlain")
+    assert doc.lines() == [("bullet", "one"), ("h1", "Title"), ("text", "Plain"), ("bullet", "three"), ("text", "End.")]
+    assert doc.indented_lines() == ["one", "three"]
 
 
 def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:
