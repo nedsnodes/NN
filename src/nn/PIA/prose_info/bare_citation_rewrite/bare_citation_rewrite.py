@@ -92,11 +92,12 @@ SHA = r"[0-9a-f]{7,40}"
 QUOTED = r'"(?:\\.|[^"\\\n])*"'
 COMMIT_SUBJECT_AFTER_LINK = re.compile(r"\s+" + QUOTED)
 CITATION_LINK_START = re.compile(r"(?:PR|GHI) \[", re.IGNORECASE)
-GITHUB_URL = re.compile(
-    rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
-    # Ends at a letter or digit, so that Markdown marks and punctuation after the address stay in the text.
-    r"(?P<fragment>[#?][^\s)\]*<>\"`]*[A-Za-z0-9])?(?![A-Za-z0-9/])"
-)
+GITHUB_ITEM_ADDRESS = rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
+# An address in prose has no clear end. So the part from # or ? on holds only the characters that GitHub uses there, and any
+# mark or punctuation after it stays in the text. Without that part, an address can still be followed by _, which closes italics.
+GITHUB_URL = re.compile(GITHUB_ITEM_ADDRESS + r"(?:[#?][A-Za-z0-9_=&%#?+-]*[A-Za-z0-9=]|(?!_*[^\W_]|/))")
+# A link's address ends at its closing parenthesis, so it may hold anything there.
+GITHUB_LINK_TARGET = re.compile(GITHUB_ITEM_ADDRESS + r"(?:[#?]\S*)?")
 GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+(?:[^\s)\]]*[^\s)\].,;:!?])?")
 # One pass over the text finds, whichever starts first: a fenced block, a
 # Markdown link (with an optional type word before it and quoted subject after
@@ -104,7 +105,7 @@ GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]
 SEGMENT = re.compile(
     r"(?P<fence>^ {0,3}(?:(?P<ticks_fence>`{3,})[^\n]*\n.*?(?:^ {0,3}(?P=ticks_fence)`*[ \t]*\r?$|\Z)"
     r"|(?P<tilde_fence>~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=tilde_fence)~*[ \t]*\r?$|\Z)))"
-    r"|(?P<link>(?P<prefix>\b(?:PR|pull request|GHI|issue|commit)\s+)?"
+    r"|(?P<link>(?P<prefix>(?<![^\W_])(?:PR|pull request|GHI|issue|commit)\s+)?"
     r"\[(?P<text>(?:\\.|[^\]\\])*)\]\((?P<url>[^)\s]+)\))"
     r"|(?P<code>(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`))",
     re.MULTILINE | re.DOTALL | re.IGNORECASE,
@@ -244,7 +245,7 @@ class _Rewriter:
         """Return the replacement for one link and where the text after it starts."""
         link, link_text, url = m.group("link"), m.group("text"), m.group("url")
         prefix = (m.group("prefix") or "").strip().lower()
-        github = GITHUB_URL.fullmatch(url)
+        github = GITHUB_LINK_TARGET.fullmatch(url)
         if not (github and github.group("kind") == "commit" and prefix == "commit"):
             return self._rewrite_link_core(link, link_text, url, github), m.end()
         # Only a commit link owns the quoted subject that follows it.
