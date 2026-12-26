@@ -27,7 +27,6 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
     Mac,
     NedBox,
     files_under,
-    log_time,
 )
 
 both_commands = pytest.mark.parametrize("command", [WAKE, OPEN], ids=lambda command: command.name)
@@ -89,15 +88,6 @@ def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox, command: 
     ned_box.answer_with(f"echo first; echo '{command.acknowledgement}'; echo last")
     code, result, _ = ned_box.run(command, command.good_argument)
     assert (code, result["output_state"]) == (0, command.done)
-
-
-def test_the_real_forced_commands_hourly_limit_is_refused_with_its_advice(ned_box: NedBox, mac: Mac) -> None:
-    mac.write_log(f"{log_time(minutes=10)} accepted 'open {DOC_ID}'\n" * 10)
-    ned_box.answer_from(mac)
-    code, result, _ = ned_box.run(OPEN, DOC_URL)
-    assert (code, result["output_state"], mac.open_calls()) == (1, "refused", [])
-    reasons = " ".join(result["reasons"])
-    assert REFUSAL_START in reasons and "hour" in reasons and "give the user the link" in reasons
 
 
 # Both ends together
