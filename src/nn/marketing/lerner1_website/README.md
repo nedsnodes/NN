@@ -1,6 +1,6 @@
 # Lerner1.com
 
-The layout and sync code for the biography at https://www.lerner1.com/. How to release it: website_publishing__HLD in the NN Drive folder.
+The layout and sync code for the biography at https://www.lerner1.com/. How to release it: website_publishing__runbook in the NN Drive folder.
 
 - `pages/`: the page source. The live biography text comes from a Google Doc; the text here is the fallback, copied from the live site on December 24, 2026.
 - `image_manifest.json`: every image, with its checksum, and the origin and credit of the game art. The images are kept out of Git because much of the art is copyrighted: copy them into `pages/assets/` before you build. marketing_manager has the set.
