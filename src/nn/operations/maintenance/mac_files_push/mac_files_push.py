@@ -1,7 +1,8 @@
-"""Copy the Mac's NN session records, logs and instruction files to ned-box, for the maintenance jobs there.
+"""Copy the Mac's NN session records, logs and instruction files to ned-box, and keep the Mac's ~/NN up to date.
 
-launchd runs it on the Mac every 10 minutes with --apply (nn-mac-files-push.plist). It only pushes, so ned-box needs no
-access to the Mac. What may be copied is limited, because the Mac also holds sign-in files and the user's own chats:
+launchd runs it on the Mac every minute with --apply --quiet (nn-mac-files-push.plist). It only pushes, so ned-box needs
+no access to the Mac. The two jobs are separate: if one fails, the other is still done. What may be copied is limited,
+because the Mac also holds sign-in files and the user's own chats:
 
 - Every folder and log is named here. Nothing copies a whole ~/.codex, ~/.gemini or ~/.claude.
 - A codex session is copied only if its own record says that it worked in ~/NN or ~/NN-worktrees, and nowhere else. One
@@ -53,6 +54,9 @@ PROGRAM_INSTRUCTIONS = {
     ".codex/AGENTS.md": "codex-AGENTS.md",
 }
 CODEX_FOLDER_KEYS = ("cwd", "workdir", "workingdirectory", "runtimeworkspaceroots")  # as simplify_name gives them
+PARK = "nn.agent_systems.named_agents.named_agent_park"
+TOKEN_STORE = "nn.identity_and_security.github_account_token_store"
+TOKEN_STORE_CODE = ("src/nn/identity_and_security/", "src/nn/common/", "pyproject.toml", "uv.lock")
 URI_START = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)  # also a Windows drive
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 COMMAND_TIMEOUT_S = 60
@@ -372,6 +376,37 @@ def push_files(steps: list[tuple[str, list[str], str | None]], run: Runner) -> l
     return reasons
 
 
+def is_module_running(module: str, commands: str) -> bool:
+    """Whether python runs it. An agent's command line may name the module too, in its prompt."""
+    return re.search(rf"^\S*python\S*( -\S+)* -m {re.escape(module)}( |$)", commands, re.IGNORECASE | re.MULTILINE) is not None
+
+
+def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
+    """Fast-forward ~/NN to origin/main, unless a program that is running would load a mix of old and new code.
+    Returns updated, up_to_date, waiting or failed, and why it failed."""
+
+    def read(command: list[str]) -> str:
+        done = run(command, capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT_S)
+        if done.returncode:
+            raise OSError(f"{' '.join(command)}: exit {done.returncode}: {done.stderr.strip()[-500:]}")
+        return done.stdout
+
+    git = ["git", "-C", str(home / "NN")]
+    try:
+        read([*git, "fetch", "--quiet", "origin", "main"])
+        changed = read([*git, "diff", "--name-only", "HEAD", "origin/main"]).splitlines()
+        if not changed:
+            return "up_to_date", None
+        commands = read(["ps", "-axww", "-o", "command="])
+        needs_token_store_code = any(path.startswith(TOKEN_STORE_CODE) and "/tests/" not in path and not path.endswith(".md") for path in changed)
+        if is_module_running(PARK, commands) or (needs_token_store_code and is_module_running(TOKEN_STORE, commands)):
+            return "waiting", None
+        read([*git, "merge", "--quiet", "--ff-only", "origin/main"])
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "failed", f"couldn't update ~/NN ({type(error).__name__}: {error}); the next run tries again"
+    return "updated", None
+
+
 def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
     warnings: list[str] = []
     home = paths.home
@@ -392,7 +427,7 @@ def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry
         for source in sources:
             listed = {"folders": dict(source.folders)} if source.folders else {"copies": sorted(source.files)}
             result["sources"][source.name] |= listed
-        result["planned_actions"] = [f"rebuild {paths.outbox}", *(what for what, _, _ in steps)]
+        result["planned_actions"] = [f"fast-forward {home / 'NN'} to origin/main", f"rebuild {paths.outbox}", *(what for what, _, _ in steps)]
     result["warnings"] = warnings
     if reasons:
         result["reasons"] = reasons
@@ -409,22 +444,33 @@ def run_mac_files_push_cli(
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.operations.maintenance.mac_files_push",
         description=(
-            f"Copy the Mac's NN session records, logs and instruction files to {NED_BOX}. Without --apply, only list what would be copied: "
-            "counts and folders, no contents. Exit 0 if everything chosen was copied, 2 if not."
+            f"Copy the Mac's NN session records, logs and instruction files to {NED_BOX}, and fast-forward the Mac's ~/NN to origin/main. "
+            "Without --apply, only list what would be copied: counts and folders, no contents. Exit 0 if both worked, 2 if not."
         ),
         allow_abbrev=False,
     )
-    parser.add_argument("--apply", action="store_true", help=f"copy the files, and delete codex sessions on {NED_BOX} that no longer qualify")
+    parser.add_argument("--apply", action="store_true", help=f"copy the files, delete codex sessions on {NED_BOX} that no longer qualify, and update ~/NN")
+    parser.add_argument("--quiet", action="store_true", help="print nothing if ~/NN didn't change and there is no error or warning")
     args = parser.parse_args(argv)
+    paths = paths or MacFilesPushPaths()
+    nn_update, problem = None, None
     try:
         if platform() != "darwin":
             raise RuntimeError("this runs only on the Mac: anywhere else it would copy that machine's own files as the Mac's. Nothing was done")
-        result = run_mac_files_push(paths or MacFilesPushPaths(), run, now(), dry_run=not args.apply)
+        if args.apply:  # first, so that the copied status file has the new commit
+            nn_update, problem = update_nn_checkout(paths.home, run)
+        result = run_mac_files_push(paths, run, now(), dry_run=not args.apply)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    if nn_update:
+        result["nn_update"] = nn_update
+    if problem:
+        result["output_state"] = "error"
+        result.setdefault("reasons", []).append(problem)
     if result["output_state"] == "error":
         sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
-    print(json.dumps(result, indent=None if args.apply else 2, ensure_ascii=False))
+    if not args.quiet or result["output_state"] == "error" or result["warnings"] or nn_update == "updated":
+        print(json.dumps(result, indent=None if args.apply else 2, ensure_ascii=False))
     return 2 if result["output_state"] == "error" else 0
 
 
