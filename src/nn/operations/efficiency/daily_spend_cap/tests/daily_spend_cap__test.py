@@ -229,7 +229,7 @@ def test_line_that_is_not_json_stops_every_job(command, reserve, ledger):
     before = ledger.read_bytes()
     code, out, err = command("unrelated", "1")
     assert (code, out["output_state"], out["warnings"]) == (2, "error", [])
-    assert out["reasons"] and len(err.splitlines()) == 1
+    assert str(ledger) in " ".join(out["reasons"]) and len(err.splitlines()) == 1
     with pytest.raises(ValueError):
         reserve("unrelated", "1")
     assert ledger.read_bytes() == before
