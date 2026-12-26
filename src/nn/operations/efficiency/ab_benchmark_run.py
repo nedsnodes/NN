@@ -440,7 +440,7 @@ class _SubprocessExecutor:
         payload, error = _read_claude_answer(proc)
         status = "error" if error else "ok"
         if timed_out:
-            status, error = "timed_out", f"claude timed out after {variant.timeout_s}s"
+            status, error = "timed_out", _timeout_error("claude timed out", variant.timeout_s, payload, error)
         if payload is None:
             return ExecutionOutcome(status=status, started_at=started_at, wall_s=wall_s, error=error)
 
@@ -509,7 +509,7 @@ class _SubprocessExecutor:
         wall_s = round(time.monotonic() - t0, 3)
         payload, error = _read_claude_answer(proc)
         if timed_out:
-            error = f"claude base prime failed: timed out after {variant.timeout_s}s"
+            error = _timeout_error("claude base prime failed: timed out", variant.timeout_s, payload, error)
         sid = payload.get("session_id") if payload else None
         if error or not isinstance(sid, str) or not sid:
             return ExecutionOutcome(
@@ -684,13 +684,21 @@ def _claude_cost(payload: dict) -> float | None:
 
 def _run_claude(cmd: list[str], stdin_text: str, timeout_s: float, cwd: Path) -> tuple[subprocess.CompletedProcess[str], bool]:
     """Run claude and say whether it was stopped at the time limit. What it printed before that is kept: it can hold the run's cost and session ID."""
-    try:
-        return subprocess.run(cmd, input=stdin_text, check=False, capture_output=True, text=True, timeout=timeout_s, cwd=str(cwd)), False
-    except subprocess.TimeoutExpired as exc:
-        stdout, stderr = (  # bytes on POSIX, even with text=True
-            out.decode("utf-8", errors="replace") if isinstance(out, bytes) else out or "" for out in (exc.stdout, exc.stderr)
-        )
-        return subprocess.CompletedProcess(cmd, -signal.SIGKILL, stdout, stderr), True
+    timed_out = False
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd)) as proc:
+        try:
+            stdout, stderr = proc.communicate(stdin_text.encode(), timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            proc.kill()
+            try:  # not the first exception's output, which is None if claude closed its output before it hung
+                stdout, stderr = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired as exc:  # a program that claude started still holds its output open
+                stdout, stderr = exc.stdout or b"", exc.stderr or b""
+        except BaseException:
+            proc.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")), timed_out
 
 
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
@@ -706,6 +714,12 @@ def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | 
         reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or proc.stderr.strip() or payload.get("subtype") or "no reason given"
         return payload, f"claude reported an error: {reason}"[:400]
     return payload, exit_error if proc.returncode != 0 else None
+
+
+def _timeout_error(what: str, timeout_s: float, payload: dict | None, answer_error: str | None) -> str:
+    """The error of a run stopped at its time limit, with claude's own error if it reported one first."""
+    message = f"{what} after {timeout_s}s"
+    return f"{message}; {answer_error}" if payload and payload.get("is_error") else message
 
 
 def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
