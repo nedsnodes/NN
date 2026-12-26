@@ -131,6 +131,12 @@ def test_a_rules_file_that_is_blank_or_not_utf8_is_an_error(setting, content):
     assert setting.run()[0] == 2
 
 
+def test_the_repos_own_setup_file_and_the_rules_it_names_can_be_read(setting):
+    setting.nn_dir = Path(__file__).resolve().parents[6]
+    code, result = setting.run()
+    assert (code, [r["output_state"] for r in result["reviewers"]]) == (0, ["approve"] * 3)
+
+
 def test_a_log_that_cannot_be_written_is_an_error(setting):
     setting.log.mkdir(parents=True)
     code, result = setting.run()

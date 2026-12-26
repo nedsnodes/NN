@@ -35,6 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
     post_entry,
     validate_sender,
 )
+from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -381,6 +382,16 @@ def _run_entry_post(args: argparse.Namespace) -> int:
         )
     _print_json(_with_output_state(result), compact=True)
     return 0
+
+
+def _time_with_zone(value: str) -> dt.datetime:
+    try:
+        time = dt.datetime.fromisoformat(value)
+    except ValueError:
+        time = None
+    if time is None or time.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
+    return time
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1094,6 +1105,29 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("doc", help="Document ID or URL.")
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
 
+    # delete-dead-threads
+    ddt = sub.add_parser(
+        "delete-dead-threads",
+        help="Delete dead threads that your account started, for good.",
+        description=(
+            "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
+            "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
+            "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
+            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account or was followed by someone else's edit. "
+            "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
+        ),
+    )
+    ddt.add_argument("doc", help="Document ID or URL.")
+    ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
+    ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
+    ddt.add_argument(
+        "--not-newer-than",
+        type=_time_with_zone,
+        metavar="TIME",
+        help="Refuse a thread in which anything was written or edited after TIME (ISO 8601 with a time zone), such as the newest time in your saved copy.",
+    )
+    ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
+
     return parser
 
 
@@ -1338,6 +1372,22 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "delete-suggestion":
             res = client.delete_suggestion(args.doc, suggestion_id=args.suggestion_id)
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "delete-dead-threads":
+            if not (args.comment_ids or args.suggestion_ids):
+                parser.error("Name the threads to delete with --comment-id or --suggestion-id.")
+            report = delete_dead_threads(
+                client,
+                args.doc,
+                is_agent=agent_account_matcher().matches,
+                comment_ids=args.comment_ids,
+                suggestion_ids=args.suggestion_ids,
+                not_newer_than=args.not_newer_than,
+                dry_run=args.dry_run,
+            )
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+            return {"deleted": 0, "would_delete": 0, "error": 2}.get(report["output_state"], 1)
     return 0
 
 
