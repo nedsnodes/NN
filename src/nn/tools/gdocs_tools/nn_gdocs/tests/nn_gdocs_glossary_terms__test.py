@@ -1045,6 +1045,68 @@ def test_text_that_replaces_a_green_term_at_the_end_of_a_paragraph(around, terms
     assert look() == f"A {expected}"
 
 
+# What counts as a word there: letters, digits and _, with - or . inside it, and # or $ before it.
+
+WORDS_AND_MARKS = pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("AGENTS.md", "{AGENTS.md}"),
+        ("$fail", "{$fail}"),
+        ("test-run_2", "{test-run_2}"),
+        ("AGENTS.md, $fail", "{AGENTS.md, $fail}"),
+        ("tester.", "{tester}."),
+        ("(tester)", "({tester})"),
+        ("tester,", "{tester},"),
+        ("runner.", "runner."),
+        ("runner-", "runner-"),
+        (".runner", ".runner"),
+        ("runner, tester.", "runner, {tester}."),
+    ],
+)
+
+
+@WORDS_AND_MARKS
+def test_only_words_that_replace_a_green_term_stay_green_as_a_whole(around, terms, replace, new, expected) -> None:
+    _, look = around("tester")
+    replace("tester", new)
+    assert look() == f"A {expected} now"
+
+
+@WORDS_AND_MARKS
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+def test_only_words_in_a_new_row_below_a_green_cell_are_green_as_a_whole(google, terms, apply, header, new, expected) -> None:
+    doc = _table_with_a_term(google, header, green(google, "tester\n"))
+    apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
+    assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\none\n{{tester}}\ntwo\n{expected}\nEnd.\n"
+
+
+TERM_AND_MARKS = pytest.mark.parametrize(("new", "expected"), [("tester.", "{tester}."), ("(tester)", "({tester})"), ("tester,", "{tester},")])
+SEE_CONTRACT = f" See {LINKS['tools__contract']}"
+
+
+@TERM_AND_MARKS
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+@pytest.mark.parametrize("way", ["edit", "suggest", "change_list"])
+def test_text_after_a_term_with_marks_that_replaced_a_green_term_is_ordinary(around, terms, run_ok, apply, way, new, expected, after) -> None:
+    _, look = around("tester", after=after)
+    if way == "change_list":
+        apply({"op": "replace", "find": "tester", "text": new})
+        apply({"op": "insert_after", "find": new, "text": " See tools__contract"})
+    else:
+        run_ok(f"{way}-replace", "--find", "tester", "--replace", new)
+        run_ok(f"{way}-insert", "--after", new, "--text", " See tools__contract")
+    assert look() == f"A {expected}{SEE_CONTRACT}{after}"
+
+
+@TERM_AND_MARKS
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+def test_an_append_after_a_term_with_marks_that_replaced_a_green_term_is_ordinary(google, terms, replace, append, header, new, expected) -> None:
+    doc = google.add(google.text(f"{header}A "), green(google, "tester"), google.text("\n"))
+    replace("tester", new)
+    append(" See tools__contract")
+    assert shown(doc) == f"{header}A {expected}{SEE_CONTRACT}\n"
+
+
 LIST = "tester, #edit"
 
 
@@ -1266,6 +1328,29 @@ def test_text_that_replaces_a_term_that_is_half_deleted(half_deleted, replace, d
     look = half_deleted("A ", deleted)
     replace("tester", new)
     assert look() == f"A {expected}"
+
+
+def _table_with_a_term(google, header: str, term: list[dict]):
+    """A table in which these characters, line break included, are the cell beside the key one."""
+    doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", "WORD"]), google.text("End.\n"))
+    start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 4]) == "WORD")
+    doc.tokens[start : start + 5] = term
+    return doc
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("place", ["cell", "paragraph"])
+@pytest.mark.parametrize(("start", "end"), [("", ""), ("", "_x"), ("x_", "")], ids=["whole", "its_end_deleted", "its_start_deleted"])
+def test_text_after_a_term_whose_line_break_is_green_too_is_ordinary(google, folder, insert, header, place, start, end) -> None:
+    keep_terms([*TERMS, "tester_x", "x_tester"])
+    term = green(google, f"{start}tester{end}\n")
+    for token in [*term[: len(start)], *term[len(f"{start}tester") : -1]]:
+        token["deleted_by"] = ["suggest.old"]
+    doc = _table_with_a_term(google, header, term) if place == "cell" else google.add(google.text(f"{header}First.\n"), term, google.text("End.\n"))
+    original, before = shown(doc, accepted=False), shown(doc, breaks_count=False)
+    insert("tester", " in tools__contract")
+    assert shown(doc, breaks_count=False) == before.replace("{tester}", f"{{tester}}{IN_CONTRACT}")
+    assert header != SUGGEST or shown(doc, accepted=False) == original
 
 
 # An empty paragraph whose line break is green, as Google leaves it in an empty cell below a green one.
