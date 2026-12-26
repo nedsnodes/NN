@@ -2552,7 +2552,7 @@ class GoogleDocsClient:
         place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
-        new_text = replace if is_same else names.write_out_short_links(replace, replaced=find)
+        new_text = replace if is_same else names.write_out_short_links(replace, replaced=target.text)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
