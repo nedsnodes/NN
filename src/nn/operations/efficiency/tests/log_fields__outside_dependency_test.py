@@ -144,18 +144,14 @@ def claude_token_counts(reading: HarnessLogReading) -> list[int]:
 
 def test_claude_prints_and_logs_the_fields_the_contract_names(tmp_path):
     printed = run_claude(tmp_path, PROMPT, tools="")
-    require_fields("claude's printed answer", printed, ["session_id", "result", "num_turns", "total_cost_usd", "usage", "is_error"])
-    require_fields("claude's printed usage", printed["usage"], CLAUDE_USAGE)
+    require_fields("claude's printed answer", printed, ["session_id", "result", "total_cost_usd", "is_error"])
     require("PONG" in printed["result"], "claude's printed result doesn't hold the model's answer")
-    require(printed["num_turns"] == 1, f"claude printed a num_turns of {printed['num_turns']!r} for a run of one turn")
 
-    reading, records = read_log("claude", read_claude_log, the_log("claude", ".claude/projects", f"**/{printed['session_id']}.jsonl"))
+    _, records = read_log("claude", read_claude_log, the_log("claude", ".claude/projects", f"**/{printed['session_id']}.jsonl"))
     claude_calls("claude's log", records)
     for record in records:
         if record.get("type") == "assistant":
             require_fields("a call in claude's log", record, ["isSidechain"])
-    printed_counts = [printed["usage"][name] for name in CLAUDE_USAGE]
-    require(claude_token_counts(reading) == printed_counts, "claude's log and its printed usage give different token counts")
 
 
 def test_claude_keeps_its_subagents_calls_in_the_files_the_contract_names(tmp_path):

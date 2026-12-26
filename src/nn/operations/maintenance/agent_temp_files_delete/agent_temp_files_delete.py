@@ -4,7 +4,7 @@ named_agent_start gives each named agent the folder ~/.local/state/nn-agents/cla
 the folder of an agent whose tmux session has been closed for 90 minutes, if nothing in it changed in that time and a
 finished snapshot started after the last change. The folder of an agent whose session runs is left alone.
 
-With no snapshot from the last 6 hours, it deletes nothing and exits 2. It never follows a link or leaves claude_tmp.
+With no snapshot from the last 6 hours, it deletes nothing and exits 2.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
 """
 
@@ -29,7 +29,6 @@ from nn.operations.maintenance.instructions_export_drift_check.worktree_instruct
 _TOOL_NAME = "agent_temp_files_delete"
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
-DELETING_PREFIX = ".deleting-"
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
 _SNAPSHOT_NAME = re.compile(r"Created control file: \S*/snapshots/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)/info\.json")
@@ -77,32 +76,12 @@ def session_runs(name: str, run: Runner) -> bool:
 
 def find_last_change(folder: Path) -> datetime:
     """The newest change in the folder. The change time counts too, because a copied file keeps its old modification time."""
-
-    def stop(error: OSError) -> None:  # os.walk would pass over a folder it can't read, and miss changes in it
-        if not isinstance(error, FileNotFoundError):
-            raise error
-
     newest = 0.0
-    for parent, _, files in os.walk(folder, onerror=stop):
+    for parent, _, files in os.walk(folder):
         for path in (parent, *(os.path.join(parent, file) for file in files)):
-            try:
-                status = os.lstat(path)
-            except FileNotFoundError:
-                continue
+            status = os.lstat(path)
             newest = max(newest, status.st_mtime, status.st_ctime)
     return datetime.fromtimestamp(newest, UTC)
-
-
-def delete_folder(folder: Path) -> None:
-    if folder.is_symlink():
-        raise OSError(f"{folder} is a link")
-    folder.chmod(0o700)
-    for parent, folders, _ in os.walk(folder):
-        for name in folders:
-            path = Path(parent, name)
-            if not path.is_symlink():
-                path.chmod(0o700)  # else what is in a read-only folder can't be deleted
-    shutil.rmtree(folder)
 
 
 def read_closed(path: Path) -> dict[str, datetime]:
@@ -111,7 +90,7 @@ def read_closed(path: Path) -> dict[str, datetime]:
     try:
         return {name: datetime.fromisoformat(time).astimezone(UTC) for name, time in json.loads(path.read_text(encoding="utf-8")).items()}
     except (ValueError, AttributeError, TypeError) as error:
-        raise ValueError(f"{path} is unusable ({error}); delete it, and the 90 minutes start again") from error
+        raise ValueError(f"{path} can't be read ({error}); delete it, and the 90 minutes start again") from error
 
 
 def write_closed(path: Path, closed: dict[str, datetime]) -> None:
@@ -128,12 +107,8 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     due: list[str] = []
     running: list[str] = []
     reasons: list[str] = []
-    if paths.claude_tmp.is_symlink():
-        raise ValueError(f"{paths.claude_tmp} is a link; nothing was deleted")
     entries = sorted(paths.claude_tmp.iterdir()) if paths.claude_tmp.is_dir() else []
-    folders = [entry for entry in entries if entry.is_dir() and not entry.is_symlink()]
-    unfinished = [folder for folder in folders if folder.name.startswith(DELETING_PREFIX) and _AGENT_NAME.fullmatch(folder.name.removeprefix(DELETING_PREFIX))]
-    agents = [folder for folder in folders if _AGENT_NAME.fullmatch(folder.name)]
+    folders = [entry for entry in entries if entry.is_dir() and _AGENT_NAME.fullmatch(entry.name)]
 
     snapshot = find_newest_snapshot_start(paths.timeshift_logs) if folders else None
     backed_up = snapshot is not None and now - snapshot <= NEWEST_SNAPSHOT_MAX_AGE
@@ -141,7 +116,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         newest = f"the newest started at {snapshot.isoformat()}" if snapshot else f"none is recorded in {paths.timeshift_logs}"
         reasons.append(f"Timeshift finished no snapshot in the last {NEWEST_SNAPSHOT_MAX_AGE.seconds // 3600} hours ({newest}), so nothing was deleted")
 
-    for folder in agents:
+    for folder in folders:
         name = folder.name
         try:
             if session_runs(name, run):
@@ -163,54 +138,27 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         else:
             due.append(name)
 
-    leftovers = unfinished if backed_up else []
-    deleted: list[str] = []
-    changed = closed != before or bool(leftovers or due)
+    deleted = due
+    changed = bool(due) or closed != before
     if not dry_run:
-        changed = closed != before
-        # Saved before anything is deleted: if this fails, nothing is.
+        deleted = []
+        for name in due:
+            try:
+                shutil.rmtree(paths.claude_tmp / name)
+            except OSError as error:
+                reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); a later run will retry")
+                continue
+            deleted.append(name)
+            del closed[name]  # else the agent's next session would count as closed since then
         if closed != before:
             write_closed(paths.closed_file, closed)
-        remaining = dict(closed)
-        for name in due:
-            moved = paths.claude_tmp / f"{DELETING_PREFIX}{name}"
-            try:
-                if moved.exists():
-                    delete_folder(moved)
-                    changed = True
-                    leftovers = [folder for folder in leftovers if folder != moved]
-                if session_runs(name, run):  # started since the check above
-                    continue
-                # Moved first, so that a session that starts during the deletion makes a new folder and loses nothing.
-                (paths.claude_tmp / name).rename(moved)
-                changed = True
-                del remaining[name]  # else the agent's next session would count as closed since then
-                delete_folder(moved)
-                deleted.append(name)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); the next run will retry")
-        for folder in leftovers:
-            try:
-                changed = True
-                delete_folder(folder)
-                deleted.append(folder.name.removeprefix(DELETING_PREFIX))
-            except OSError as error:
-                reasons.append(f"couldn't delete {folder} ({type(error).__name__}: {error}); the next run will retry")
-
-        if remaining != closed:
-            try:
-                write_closed(paths.closed_file, remaining)
-            except OSError as error:
-                reasons.append(f"couldn't update {paths.closed_file} ({type(error).__name__}: {error})")
-    else:
-        deleted = [*due, *(folder.name.removeprefix(DELETING_PREFIX) for folder in leftovers)]
 
     result: dict[str, Any] = {
         "output_state": "error" if reasons else "deleted" if deleted else "nothing_due",
         "dry_run": dry_run,
         "changed": changed,
         "newest_snapshot_start": snapshot.isoformat() if snapshot else None,
-        "deleted": sorted(set(deleted)),
+        "deleted": deleted,
         "waiting": waiting,
         "running": running,
     }
@@ -218,7 +166,6 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         result["reasons"] = reasons
     if dry_run:
         result["planned_actions"] = [f"delete everything in {paths.claude_tmp / name}" for name in due]
-        result["planned_actions"] += [f"delete {folder}, left by an unfinished run" for folder in leftovers]
     return result
 
 

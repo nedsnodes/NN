@@ -22,7 +22,6 @@ report).
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from nn.operations.efficiency.run_record__common import (
@@ -30,39 +29,29 @@ from nn.operations.efficiency.run_record__common import (
     HarnessLogReading,
     RunTokens,
     is_number_from_0,
-    parse_since,
+    log_wall_seconds,
     read_log_lines,
-    seconds_between,
 )
 
 
-def read_agy_log(path: Path, since: str | None = None, *, started_at: str = "") -> HarnessLogReading:
+def read_agy_log(path: Path, *, started_at: str = "") -> HarnessLogReading:
     """Read an agy transcript.jsonl or stream-json NDJSON log into a HarnessLogReading.
-
-    When `since` (ISO-8601 timestamp) is given for a `transcript.jsonl` log,
-    only records with `created_at >= since` are counted (stream-json logs do
-    not carry per-event timestamps and ignore `since`).
 
     Raises HarnessLogError naming `path` (and line number on malformed JSON or
     invalid fields) when the log has no usable usage data or reports an error.
     """
-    cutoff = parse_since(since)
     records = list(read_log_lines(path))
     if not records:
         raise HarnessLogError(f"{path}: log is empty")
 
-    has_event = any("event" in rec for _, rec in records)
-    has_type = any("type" in rec for _, rec in records)
-    if has_event and has_type:
-        raise HarnessLogError(f"{path}: mixed stream-json ('event') and transcript ('type') records")
-    if has_event:
+    if any("event" in rec for _, rec in records):
         return _read_stream_json(path, records, started_at=started_at)
-    if has_type:
-        return _read_transcript(path, records, cutoff=cutoff)
+    if any("type" in rec for _, rec in records):
+        return _read_transcript(path, records)
     raise HarnessLogError(f"{path}: unrecognized agy log format (expected 'type' or 'event' records)")
 
 
-def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: datetime | None) -> HarnessLogReading:
+def _read_transcript(path: Path, records: list[tuple[int, dict]]) -> HarnessLogReading:
     timestamps: list[str] = []
     compactions = 0
     calls = 0
@@ -74,17 +63,8 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: dat
 
     for line_no, rec in records:
         stamp = rec.get("created_at")
-        clean_stamp = stamp.strip() if isinstance(stamp, str) and stamp.strip() else ""
-        if cutoff is not None:
-            if not clean_stamp:
-                continue
-            try:
-                if datetime.fromisoformat(clean_stamp) < cutoff:
-                    continue
-            except (TypeError, ValueError) as exc:
-                raise HarnessLogError(f"{path}:{line_no}: invalid created_at timestamp: {exc}") from exc
-        if clean_stamp:
-            timestamps.append(clean_stamp)
+        if stamp:
+            timestamps.append(stamp)
 
         rec_type = rec.get("type")
         if rec_type == "CHECKPOINT":
@@ -113,18 +93,11 @@ def _read_transcript(path: Path, records: list[tuple[int, dict]], *, cutoff: dat
     if not timestamps:
         raise HarnessLogError(f"{path}: no created_at timestamps found")
 
-    try:
-        wall_s = seconds_between(timestamps[0], timestamps[-1])
-    except (TypeError, ValueError) as exc:
-        raise HarnessLogError(f"{path}: invalid created_at timestamp: {exc}") from exc
-    if wall_s < 0:
-        raise HarnessLogError(f"{path}: timestamps go backward ({timestamps[0]} -> {timestamps[-1]})")
-
     return HarnessLogReading(
         harness="agy",
         model=model,
         started_at=timestamps[0],
-        wall_s=round(wall_s, 3),
+        wall_s=round(log_wall_seconds(path, timestamps), 3),
         calls=calls,
         tokens=RunTokens(
             input_uncached=input_uncached,

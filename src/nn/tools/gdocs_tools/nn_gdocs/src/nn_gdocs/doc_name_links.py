@@ -34,7 +34,6 @@ KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
 _TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
-_DOC_ID_IN_ADDRESS_RE = re.compile(r"https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
 _TERM_NOT_AFTER = r"(?<![\w/.\-#$])"

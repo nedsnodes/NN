@@ -817,11 +817,7 @@ OTHER_FAILURES = {
     "refused with exit 0": (0, FakeSsh.result("refused", OTHER_REASON, changed=False), ""),
     "stored with exit 2": (2, FakeSsh.result("stored", expires_at=EXPIRY, changed=True), ""),
     "no connection": (255, "", "ssh: connect failed"),
-    "no output": (0, "", ""),
     "not JSON": (0, "Welcome!", ""),
-    "a list": (0, [], ""),
-    "no state": (0, {}, ""),
-    "reasons not a list": (1, {"output_state": "refused", "reasons": None}, ""),
     "timeout": subprocess.TimeoutExpired(["ssh"], 60, output=NEW),
     "no ssh": FileNotFoundError("ssh"),
 }

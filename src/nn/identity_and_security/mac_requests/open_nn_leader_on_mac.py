@@ -45,17 +45,9 @@ def open_nn_leader(dry_run: bool = False) -> dict[str, object]:
     if dry_run:
         return sent
     if sent["output_state"] == "opened":  # the Mac's answer is the JSON line beside the acknowledgement
-        try:
-            answer = json.loads(next(line for line in sent["reasons"] if line.startswith("{")))
-            state, bridge, reasons = answer["output_state"], str(answer["bridge_session_id"]), [str(reason) for reason in answer["reasons"]]
-            if state not in ("opened", "already_open"):
-                raise ValueError(state)
-        except (StopIteration, ValueError, KeyError, TypeError):
-            return {**sent, "output_state": "not_opened", "reasons": ["The Mac's answer can't be read, so nn-leader may or may not be open.", *sent["reasons"]]}
-        if not bridge and not reasons:
-            reasons = ["nn-leader is open on the Mac, but the Mac named no Remote Control session for it"]
+        answer = json.loads(next(line for line in sent["reasons"] if line.startswith("{")))
         log_problems = [line for line in sent["reasons"] if line.startswith(forced_command.PROGRAM)]
-        sent.update(output_state=state, bridge_session_id=bridge, reasons=[*reasons, *log_problems])
+        sent.update(output_state=answer["output_state"], bridge_session_id=answer["bridge_session_id"], reasons=[*answer["reasons"], *log_problems])
     return sent
 
 
