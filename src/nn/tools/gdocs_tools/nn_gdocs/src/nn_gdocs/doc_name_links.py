@@ -52,6 +52,8 @@ _MARKDOWN_BRACKETS_RE = re.compile(
 
 
 _MARKDOWN_UNDERSCORE_BOLD_RE = re.compile(r"(?<![\w\\])__(?=[^\s_])[^\n]*?[^\s_]__(?!\w)")
+# One word or a list such as "tester, #tester". No path or address, and no "tester.", whose period isn't part of a term.
+_WORD_OR_LIST_RE = re.compile(r"[#$]?\w(?:[\w.-]*\w)?(?:,[ \t]*[#$]?\w(?:[\w.-]*\w)?)*")
 _MARKDOWN_PARAGRAPH_RE = re.compile(r"(?:^[^\n]*\S[^\n]*(?:\n|\Z))+", re.MULTILINE)
 
 
@@ -373,7 +375,7 @@ class DocNameLinker:
 
         names = matches(self._name_pattern(markdown=False) if links_names and self._may_link(text, code) else None, plain, typed)
         links = [InlineLinkSpan(start, end, url) for start, end, title in names if (url := self._url_of(title))]
-        is_word_or_list = not re.search(r"(?<!,)\s|[\n/]", text)  # a list such as "tester, #tester", but no path or address
+        is_word_or_list = _WORD_OR_LIST_RE.fullmatch(text) is not None
         if takes_green and around.replaces_green_run and is_word_or_list and not links and not typed and not in_headings:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
