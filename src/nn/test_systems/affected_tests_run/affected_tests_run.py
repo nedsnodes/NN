@@ -1,0 +1,207 @@
+"""Run only the tests that this worktree's changes can affect.
+
+Usage, from inside the worktree whose changes you want to test (not with --project, which would run another checkout's code):
+    uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [-- PYTEST_OPTIONS]
+
+The changes are everything that differs from the commit where the branch left --base (origin/main): commits, uncommitted edits and new files.
+
+A test file is selected if it changed, or if it reaches a changed file through any chain of these links, which are read from the text of
+NN's Python files:
+  - it imports a module, or names one, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
+  - it names a file, such as "judge__prompt.md", in whatever directory;
+  - a conftest.py stands in its directory or above it.
+
+All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
+(is_untested_by_design): then the links may have missed something. nn_gdocs is a uv project of its own, so a change there runs its own tests.
+
+Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
+reads that aren't Python, and would then silently select nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+
+AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
+AFFECTED_TESTS_EXIT_CODES = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1}
+AFFECTED_TESTS_MAX_PROCESSES = 6  # more gain little on ned-box, and agents need the other CPUs (fast_test_runs__HLD)
+AFFECTED_TESTS_LIMIT_S = 1200
+NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
+
+MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
+FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", re.MULTILINE)
+FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class AffectedTestsError(Exception):
+    """The changes couldn't be read, or the tests couldn't be run."""
+
+
+def is_test(path: str) -> bool:
+    """Whether a plain uv run pytest in NN would collect this file."""
+    return path.startswith("src/") and path.endswith("__test.py") and not path.startswith(f"{NN_GDOCS_PROJECT}/")
+
+
+def is_setup_of_all_tests(path: str) -> bool:
+    return path in ("pyproject.toml", "uv.lock", ".python-version", "src/nn/conftest.py") or path.startswith(".github/")
+
+
+def is_untested_by_design(path: str) -> bool:
+    """Files that no test needs to reach: pages, and code that pytest never collects or that has tests of its own."""
+    page = path.endswith(".md") and not path.endswith("__prompt.md")
+    return page or path.endswith("__outside_dependency_test.py") or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
+
+
+def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, set[str]]:
+    """For each Python file, the files that it imports or names. sources maps its path to its text; files are all that a link can lead to."""
+    modules: dict[str, str] = {}
+    by_name = defaultdict(set)
+    for path in files:
+        by_name[PurePosixPath(path).name].add(path)
+        if path.endswith(".py"):
+            modules[path.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")] = path
+    links = {}
+    for path, text in sources.items():
+        found = {f"{folder}/conftest.py" for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
+        names = set(MODULE_NAME.findall(text))
+        for package, imported in FROM_IMPORT.findall(text):
+            names |= {f"{package}.{name}" for name in re.findall(r"\w+", imported)}
+        for name in names:
+            while name:
+                found |= {modules[module] for module in (name, f"{name}.__main__") if module in modules}
+                name = name.rpartition(".")[0]
+        for name in set(FILE_NAME.findall(text)) - {"__init__.py", "__main__.py", "conftest.py"}:  # each of many packages has one
+            if name in by_name:
+                found |= by_name[name]
+        links[path] = found - {path}
+    return links
+
+
+def find_reached(start: str, links: Mapping[str, set[str]]) -> set[str]:
+    reached, waiting = {start}, [start]
+    while waiting:
+        new = links.get(waiting.pop(), set()) - reached
+        reached |= new
+        waiting += new
+    return reached
+
+
+def select_affected_tests(changed: Iterable[str], sources: Mapping[str, str], files: Iterable[str]) -> tuple[list[str], list[str]]:
+    """The test files to run, and why all of them run (empty when only the affected ones do)."""
+    changed = set(changed)
+    links = read_links(sources, {*files, *changed})  # a deleted file can still be named
+    reached = {test: find_reached(test, links) for test in sources if is_test(test)}
+    everything = []
+    for path in sorted(changed):
+        if is_setup_of_all_tests(path):
+            everything.append(f"{path} sets up every test")
+        elif not is_test(path) and not is_untested_by_design(path) and not any(path in files_reached for files_reached in reached.values()):
+            everything.append(f"no test imports or names {path}, so it isn't known which tests it affects")
+    return sorted(test for test, files_reached in reached.items() if everything or files_reached & changed), everything
+
+
+def git(root: Path, run: Runner, *arguments: str) -> list[str]:
+    """The paths, or the one line, that git prints."""
+    try:
+        completed = run(["git", "-C", str(root), *arguments], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AffectedTestsError(f"git {arguments[0]} failed to run: {error}") from error
+    if completed.returncode != 0:
+        raise AffectedTestsError(f"git {' '.join(arguments)} in {root} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
+    return [part for part in completed.stdout.replace("\n", "\0").split("\0") if part]
+
+
+def run_pytest(command: list[str], folder: Path, run: Runner) -> bool:
+    """Whether the tests passed. Their output goes to stderr, because stdout holds only this tool's result."""
+    # Runs that share pytest's usual folder in /tmp can delete each other's files.
+    with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", ignore_cleanup_errors=True) as temporary:
+        environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
+        try:
+            code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=AFFECTED_TESTS_LIMIT_S).returncode
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise AffectedTestsError(f"pytest in {folder} didn't finish: {error}") from error
+    if code not in (0, 1):
+        raise AffectedTestsError(f"pytest in {folder} exited {code}, so there is no verdict: its output above says why")
+    return code == 0
+
+
+def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool) -> dict:
+    start = git(root, run, "merge-base", base, "HEAD")[0]
+    changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
+    changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
+    files = [path for path in {*git(root, run, "ls-files", "-z"), *changed} if (root / path).is_file()]
+    sources = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in files if path.endswith(".py")}
+    tests, everything = select_affected_tests(changed, sources, files)
+    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed)
+    output = {
+        "output_state": "nothing_to_run",
+        "dry_run": dry_run,
+        "base_sha": start,
+        "changed_files": len(set(changed)),
+        "all_tests": bool(everything),
+        "test_files": tests,
+        "test_files_in_nn": sum(map(is_test, files)),
+        "nn_gdocs_tests": nn_gdocs,
+        "reasons": everything,
+    }
+    if not tests and not nn_gdocs:
+        return output
+    if dry_run:
+        return output | {"output_state": "planned"}
+    passed = True
+    if tests:
+        processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
+        passed = run_pytest([sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *([] if everything else tests)], root, run)
+    if nn_gdocs:
+        passed = run_pytest(["uv", "run", "--frozen", "pytest", "-q", *pytest_options], root / NN_GDOCS_PROJECT, run) and passed
+    return output | {"output_state": "passed" if passed else "failed"}
+
+
+def build_affected_tests_run_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
+        allow_abbrev=False,
+        description=(
+            "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
+            "Run it from inside the worktree. It runs all tests when it can't tell which ones a change affects."
+        ),
+    )
+    parser.add_argument("--base", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
+    parser.add_argument("--dry-run", action="store_true", help="say which test files would run, and run none")
+    parser.add_argument("pytest_options", nargs="*", metavar="-- PYTEST_OPTIONS", help="options for pytest, after --, such as -- --tb=line")
+    return parser
+
+
+def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run) -> int:
+    """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run."""
+    options = build_affected_tests_run_parser().parse_args(arguments)
+    try:
+        root = Path(git(folder or Path.cwd(), run, "rev-parse", "--show-toplevel")[0]).resolve()
+        if not (code or Path(__file__)).resolve().is_relative_to(root):
+            raise AffectedTestsError(f"this code isn't the one in {root}, so its tests would check another checkout: run it from {root} without --project")
+        output = run_affected_tests(root, options.base, options.pytest_options, run, dry_run=options.dry_run)
+    except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
+        output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
+    code_to_exit = AFFECTED_TESTS_EXIT_CODES.get(output["output_state"], 2)
+    if code_to_exit:
+        reason = "a test failed" if output["output_state"] == "failed" else " ".join(output["reasons"][0].split())
+        print(f"{AFFECTED_TESTS_TOOL_NAME}: {reason}", file=sys.stderr)
+    json.dump(output, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return code_to_exit
+
+
+if __name__ == "__main__":
+    print(f"{AFFECTED_TESTS_TOOL_NAME}: run uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME} instead", file=sys.stderr)
+    sys.exit(2)
