@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestNotRunError, CombinedTestResult
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
     GhError,
     GhTimeoutError,
@@ -34,7 +34,6 @@ def combined_tests(monkeypatch, tmp_path):
         return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", run)
-    monkeypatch.setattr(node, "find_newer_nn_files", lambda _folder, _prefixes: [])
     monkeypatch.setenv("HOME", str(tmp_path))
     return calls_and_results
 
@@ -200,12 +199,25 @@ def test_only_a_passed_combined_test_lets_a_pr_merge(combined_tests, state, dry_
     assert not is_merge_called(gh)
 
 
-def test_a_run_whose_gate_rules_are_out_of_date_is_blocked(monkeypatch, combined_tests):
-    monkeypatch.setattr(node, "find_newer_nn_files", lambda _folder, prefixes: ["AGENTS.md"] if "AGENTS.md" in prefixes else [])
+def test_a_run_goes_on_with_its_own_code_when_nns_main_moves(monkeypatch, tmp_path):
+    """It starts no program to look at NN's main, where a protected file may have changed since."""
+    looked = tmp_path / "looked"
+    git = tmp_path / "bin" / "git"
+    git.parent.mkdir()
+    git.write_text(f"#!/bin/sh\necho x >> '{looked}'\nexit 1\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(git.parent))
+    new_main = "e" * 40
     gh = FakeGh(pr(), [review(BOT, "APPROVED")], [check()])
+
+    def test_with_the_new_main(*_args, **_options):
+        gh.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": new_main}}
+        return CombinedTestResult("passed", new_main)
+
+    monkeypatch.setattr(node, "run_pull_request_combined_test", test_with_the_new_main)
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
-    assert result.output_state == "blocked" and "own files changed on NN's main since this run started (AGENTS.md)" in result.reasons[0]
-    assert combined_tests["calls"] == [] and not is_merge_called(gh)
+    assert result.output_state == "merged", result.reasons
+    assert is_merge_called(gh) and not looked.exists()
 
 
 def is_delete_called(gh):
@@ -862,12 +874,13 @@ def test_the_authors_own_approval_of_a_protected_file_does_not_count(author):
         assert merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True).output_state == expected
 
 
-def test_an_agy_approval_without_a_marker_names_the_command_that_agy_must_run():
-    gh = FakeGh(pr(), [review(BOT, "APPROVED"), review("nn-agy", "APPROVED")], [check()])
+@pytest.mark.parametrize("body", ["", agy_marker(base="release"), agy_marker(model="gemini-4-neon-low")])
+def test_an_agy_approval_without_a_usable_marker_names_the_launchers_command_for_a_new_review(body):
+    gh = FakeGh(pr(), [review(BOT, "APPROVED"), review("nn-agy", "APPROVED", body=body)], [check()])
     gh.responses[f"repos/{REPO}/pulls/7/files?per_page=100"] = [[{"filename": "uv.lock"}]]
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
     assert result.output_state == "blocked"
-    assert any(f"pull_request_agy_review 7 --repo {REPO}" in reason for reason in result.reasons)
+    assert any(f"nn-merge-gate agy-review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
 
 
 PROTECTED = [
@@ -1083,25 +1096,6 @@ def test_the_wait_for_the_lock_is_counted_from_its_own_start(monkeypatch):
     assert second["gave up"] - second["last answer"] >= 0.2
 
 
-def test_the_test_time_starts_after_the_protected_files_are_compared(monkeypatch):
-    compared, tests = [], []
-
-    def compare_slowly(_folder, _prefixes):
-        time.sleep(0.2)
-        compared.append(time.monotonic())
-        return []
-
-    def test(_repo, _number, _head, _base, limit_s):
-        tests.append((time.monotonic(), limit_s))
-        return CombinedTestResult("passed", MAIN)
-
-    monkeypatch.setattr(node, "find_newer_nn_files", compare_slowly)
-    monkeypatch.setattr(node, "run_pull_request_combined_test", test)
-    assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
-    [(began, limit_s)] = tests
-    assert node.PULL_REQUEST_MERGE_TEST_LIMIT_S - (began - compared[0]) <= limit_s <= node.PULL_REQUEST_MERGE_TEST_LIMIT_S
-
-
 def test_the_time_limits_are_those_of_the_contract():
     assert (node.PULL_REQUEST_MERGE_WAIT_LIMIT_S, node.PULL_REQUEST_MERGE_TEST_LIMIT_S) == (1800, 480)
 
@@ -1120,17 +1114,6 @@ def test_stdout_always_has_every_field(capsys, state, dry_run):
     if state != "merged":
         assert output["reasons"] and output["merged_sha"] is None and output["branch_deleted"] is False and output["changed"] is False
         assert len(err.splitlines()) == 1 and state in err and output["reasons"][0] in err
-
-
-def test_protected_files_that_cannot_be_compared_are_an_error(monkeypatch, capsys, combined_tests):
-    def cannot_tell(_folder, _prefixes):
-        raise CombinedTestNotRunError("that commit isn't on GitHub")
-
-    monkeypatch.setattr(node, "find_newer_nn_files", cannot_tell)
-    gh = ready_gh()
-    code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
-    assert code == 2 and output["changed"] is False and "that commit isn't on GitHub" in output["reasons"][0]
-    assert combined_tests["calls"] == [] and not is_merge_called(gh)
 
 
 def test_a_base_that_changes_while_the_pr_is_read_is_an_error():

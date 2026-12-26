@@ -25,6 +25,7 @@ OUTPUT_TAIL_CHARACTERS = 3000
 SYNC_FAILURE_ADVICE = (
     "Unless this is a failed download (failed to fetch, connection or DNS error), merge the base branch into the PR's branch and fix that there"
 )
+TIME_OUT_ADVICE = "Tell test_systems_manager too, because ned-box may be running too many tests at once"
 FAILED_TESTS_LISTED = 20
 # Where other accounts keep files, temporary ones and mounted disks included.
 HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
@@ -87,7 +88,7 @@ def run_combined_test(spec: dict, run_folder: Path) -> dict:
     results = run_commands(run_folder, spec["commands"], deadline)
     late = [result["command"] for result in results if result["returncode"] is None]
     if late and all(result["returncode"] in (0, None) for result in results):
-        return {"state": "not_run", "reason": f"time ran out while these were running: {', '.join(late)}"}
+        return {"state": "not_run", "reason": f"time ran out while these were running: {', '.join(late)}. {TIME_OUT_ADVICE}"}
     return {"state": "ran", "results": results}
 
 
