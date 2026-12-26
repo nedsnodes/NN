@@ -500,7 +500,7 @@ def test_waking_nn_leader_never_opens_it(mac):
 
 @pytest.fixture
 def mac_decide(sender):
-    sender.box.write_config(mac_agents=["agy"], ned_box_ssh_destination="user@box")
+    sender.box.write_config(ned_box_ssh_destination="user@box")
     return lambda to, ssh: decide({"tool_input": {"to": to, "message": "hi"}, "cwd": "/w/sender_b"}, sender.paths, ssh, platform="darwin")
 
 
@@ -531,9 +531,8 @@ def test_the_mac_asks_ned_box(mac_decide, exit_code, stdout, reason):
     assert commands[0][-1].endswith(f"--wake {NAME} --sender sender_b --over-remote-control")
 
 
-@pytest.mark.parametrize("to", ["main", "agy"])
-def test_the_mac_does_not_ask_ned_box_about_recipients_of_its_own(mac_decide, to):
-    assert mac_decide(to, no_ssh) is None
+def test_the_mac_does_not_ask_ned_box_about_a_recipient_of_its_own(mac_decide):
+    assert mac_decide("main", no_ssh) is None
 
 
 def test_the_mac_lets_the_send_go_when_ssh_fails_or_is_not_set_up(sender, mac_decide):

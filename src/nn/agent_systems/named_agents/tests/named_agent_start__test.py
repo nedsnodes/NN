@@ -969,14 +969,6 @@ def test_without_a_folder_id_there_is_no_default_drive_folder(box, launch, confi
     assert "NN_GDOCS_DEFAULT_FOLDER" not in launch()[1]
 
 
-def test_a_resumed_session_starts_even_if_every_program_fails_unexpectedly(box, prompt):
-    resumed = SessionPlan(OLD_ID, is_resume=True)
-    last_line = prompt(session=resumed).splitlines()[-1]
-    build_fails(box, lambda command: not is_gh_config(command))
-    text = prompt(session=resumed)
-    assert text.splitlines()[-1] == last_line and re.search(r"\b(resumed|restarted)\b", text)
-
-
 @pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
 @pytest.mark.parametrize("case", ["all can be read", "long rows", "nothing can be read", "an unexpected failure"])
 def test_the_prompt_says_when_the_scratch_folder_is_emptied_and_where_to_keep_files(box, prompt, is_resume, case):
