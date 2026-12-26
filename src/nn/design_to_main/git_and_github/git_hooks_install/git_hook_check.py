@@ -275,7 +275,8 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
         "  git add --update\n"
         "  git add NEW_NAME, for each file you renamed\n"
         "  git commit\n"
-        "with a message that doesn't hold it either, and push again. The git-and-github skill says more."
+        "with a message that doesn't hold it either. If you had merged another branch after that commit, such as origin/main, merge it again.\n"
+        "Then push again. The git-and-github skill says more."
     )
 
 
