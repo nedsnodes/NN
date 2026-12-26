@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_call_check
-from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call
+from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call, reminder_or_none
 
 ME = "tools_manager"
 OTHER = "pia_manager"
@@ -462,9 +463,9 @@ def test_when_the_check_fails_the_call_goes_ahead_and_the_failure_is_logged(run_
 
 
 def test_shfmt_that_takes_longer_than_the_time_limit_is_a_failure(home, shfmt):
-    slow = stand_in(home, f'/bin/sleep 0.3; exec {shfmt} "$@"')
+    slow = stand_in(home, f'/bin/sleep 0.3; exec {shlex.quote(shfmt)} "$@"')
     call = {"tool_name": "Bash", "cwd": str(home / MINE), "tool_input": {"command": "rm ~/NN/f"}}
-    assert check_call(call, home, {SESSION_NAME: ME}, slow)
+    assert check_call(call, home, {SESSION_NAME: ME}, slow, shfmt_time_limit_s=30)
     with pytest.raises(Exception):  # noqa: B017 - the contract doesn't say which
         check_call(call, home, {SESSION_NAME: ME}, slow, shfmt_time_limit_s=0.05)
 
@@ -479,3 +480,160 @@ def test_a_log_that_cannot_be_written_changes_no_answer(run_command, home):
     (home / ".local").write_text("a file where the log's folder should be")
     assert run_command(bash(home, "rm ~/NN/f"))
     assert run_command("not json") is None
+
+
+# The reminder to read the page on writing tools
+
+PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
+HEADING = "## 1. The first heading"
+PROGRAMS = ["Claude Code", "codex", "agy"]
+
+
+@pytest.fixture
+def page(home) -> Path:
+    path = home / "NN" / PAGE
+    path.parent.mkdir(parents=True)
+    path.write_text(f"# Writing tools\n\nIntroduction.\n\n{HEADING}\n\nText.\n\n## 2. Another\n")
+    return path
+
+
+def script_call(home: Path, program: str = "Claude Code", path: str = f"{MINE}/a.py", session: str = "s1", transcript: Path | None = None) -> dict:
+    """A file-edit call as the program sends it, in the session named."""
+    tool = {"Claude Code": "Edit", "codex": "apply_patch", "agy": "edit_file"}[program]
+    names = ("conversationId", "transcriptPath") if program == "agy" else ("session_id", "transcript_path")
+    call = edit_call(tool, str(home / path), str(home / MINE)) | {names[0]: session}
+    return call | ({names[1]: str(transcript)} if transcript else {})
+
+
+def reminds(answer: dict | None, program: str) -> bool:
+    """Whether the call got the reminder, in the form that its program reads. Any other answer than none fails."""
+    if answer is None:
+        return False
+    if program == "agy":
+        assert answer["decision"] == "deny" and PAGE in answer["reason"]
+    else:
+        output = answer["hookSpecificOutput"]
+        assert output["hookEventName"] == "PreToolUse" and PAGE in output["additionalContext"]
+        assert "permissionDecision" not in output
+    return True
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_session_is_reminded_at_its_first_script_change_only(run_command, home, page, program):
+    assert not reminds(run_command(script_call(home, program, f"{MINE}/a.txt")), program)
+    assert reminds(run_command(script_call(home, program)), program)
+    assert not reminds(run_command(script_call(home, program)), program)
+    assert not reminds(run_command(script_call(home, program, f"{THEIRS}/b.sh")), program)
+    assert reminds(run_command(script_call(home, program, session="s2")), program)
+    records = list((home / ".local/state/nn-agents/agent_tool_call_check_reminded").iterdir())
+    assert len(records) == 2 and not any(record.read_bytes() for record in records)
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_refused_script_change_gets_the_refusal_only_and_the_next_one_the_reminder(run_command, home, page, program):
+    answer = run_command(script_call(home, program, "NN/a.py"))
+    refusal = answer if program == "agy" else answer["hookSpecificOutput"]
+    assert refusal["decision" if program == "agy" else "permissionDecision"] == "deny"
+    assert PAGE not in json.dumps(answer)
+    assert reminds(run_command(script_call(home, program)), program)
+
+
+def test_a_subagent_of_claude_code_gets_its_own_reminder(home, page):
+    call = script_call(home)
+    assert reminder_or_none(call, home)
+    assert reminder_or_none(call | {"agent_id": "a1"}, home)
+    assert reminder_or_none(call | {"agent_id": "a1"}, home) is None
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_only_a_transcript_that_holds_the_page_itself_stops_the_reminder(run_command, home, page, program):
+    transcript = home / "transcript.jsonl"
+    transcript.write_text(json.dumps({"text": page.read_text()}) + "\n")
+    assert not reminds(run_command(script_call(home, program, transcript=transcript)), program)
+    transcript.write_text(json.dumps({"text": f"Read {PAGE} before you change a tool"}) + "\n")
+    assert reminds(run_command(script_call(home, program, session="s2", transcript=transcript)), program)
+
+
+def test_the_parents_transcript_does_not_count_for_a_subagent(home, page):
+    transcript = home / "transcript.jsonl"
+    transcript.write_text(json.dumps({"text": page.read_text()}) + "\n")
+    assert reminder_or_none(script_call(home, transcript=transcript) | {"agent_id": "a1"}, home)
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_without_a_session_id_or_a_record_the_call_goes_ahead_with_no_reminder(run_command, home, page, program):
+    call = script_call(home, program)
+    del call["conversationId" if program == "agy" else "session_id"]
+    assert run_command(call) is None
+    (home / ".local/state/nn-agents").mkdir(parents=True, exist_ok=True)
+    (home / ".local/state/nn-agents/agent_tool_call_check_reminded").write_text("a file where the folder should be")
+    assert run_command(script_call(home, program)) is None
+    assert run_command(script_call(home, program)) is None
+    assert [line for line in log_lines(home) if line["event"] == "reminded"] == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo x > a.py",
+        "cat >> {}/a.sh <<'E'\nx\nE",
+        "echo x | tee a.mjs",
+        "echo x | tee -a {}/a.py",
+        "sed -i s/x/y/ a.py",
+        "perl -i -pe s/x/y/ {}/a.py",
+        """python3 -c 'from pathlib import Path; Path("a.py").write_text("x")'""",
+        """python3 -c 'open("{}/a.py", "w").write("x")'""",
+        """python3 -c 'open("a.py", "a").write("x")'""",
+        """python3 -c 'open("{NN}/a.py", "w").write("x")'""",
+    ],
+)
+def test_a_shell_command_that_changes_a_script_brings_the_reminder(home, page, command):
+    call = bash(home, command.replace("{}", str(home / MINE)).replace("{NN}", str(home / "NN"))) | {"session_id": "s1"}
+    assert PAGE in reminder_or_none(call, home)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat a.py",
+        "uv run a.py > out.txt",
+        "sed -n 1,5p a.py",
+        "sed -i s/x/y/ a.md",
+        """python3 -c 'print(open("a.py").read())'""",
+        "echo x > {}/a.py",
+    ],
+)
+def test_a_shell_command_that_changes_no_script_in_nn_brings_no_reminder(home, page, command):
+    call = bash(home, command.replace("{}", str(home / "elsewhere"))) | {"session_id": "s1"}
+    assert reminder_or_none(call, home) is None
+
+
+@pytest.mark.parametrize("tool", ["Write", "write_file"])
+def test_writing_a_whole_script_brings_the_reminder(home, page, tool):
+    call = edit_call(tool, str(home / MINE / "new.py"), str(home / MINE)) | {"session_id": "s1", "conversationId": "s1"}
+    assert PAGE in reminder_or_none(call, home)
+
+
+@pytest.mark.parametrize("failure", ["no shfmt", "failing shfmt", "unparsable command"])
+def test_the_reminder_still_comes_when_the_command_cannot_be_read_and_the_failure_is_logged(run_command, home, shfmt, page, failure):
+    command = "echo x > a.py" + ("; if then (" if failure == "unparsable command" else "")
+    program = {"no shfmt": None, "failing shfmt": stand_in(home, "exit 1"), "unparsable command": shfmt}[failure]
+    assert reminds(run_command(bash(home, command) | {"session_id": "s1"}, program), "Claude Code")
+    assert sorted(line["event"] for line in log_lines(home)) == ["failed", "reminded"]
+
+
+def test_agys_shell_command_brings_the_reminder_too(run_command, home, page):
+    call = {"conversationId": "s1", "toolCall": {"name": "run_command", "args": {"CommandLine": "echo x > a.py", "Cwd": str(home / MINE)}}}
+    assert reminds(run_command(call), "agy")
+    assert not reminds(run_command(call), "agy")
+
+
+def test_a_reminder_adds_one_line_to_the_log(run_command, home, page):
+    call = bash(home, "echo secret-word > a.py") | {"session_id": "s1"}
+    assert reminds(run_command(call), "Claude Code")
+    assert not reminds(run_command(call), "Claude Code")
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert (line["event"], line["agent"], line["cwd"]) == ("reminded", ME, str(home / MINE))
+    assert line["reason"].endswith(PAGE)
+    assert "secret-word" not in json.dumps(line)
