@@ -1,4 +1,4 @@
-"""Git hook: refuse a commit or push that breaks NN Git & GitHub Rules §1, and say what to run instead.
+"""Git hook: refuse a commit or push that breaks NN Git & GitHub Rules §1 or would publish a secret, and say what to run instead.
 
 git_hooks_install puts three hooks in ~/NN/.git/hooks, which every worktree of ~/NN shares. Each runs ~/NN's copy of
 this file, so a branch can't change its own check:
@@ -11,7 +11,10 @@ pre-commit and pre-merge-commit refuse a commit:
   - on a branch that isn't AGENT/TASK, or whose AGENT is another agent.
 pre-push refuses a push that:
   - drops commits the remote branch has, which takes a force-push (git itself rejects a plain one, usually before this hook);
-  - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way.
+  - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way;
+  - publishes a private key or a GitHub, Google, Anthropic or OpenAI token (SECRET_PATTERNS). NN's repo is public, and GitHub keeps
+    every pushed commit. It reads the message and the added lines of each commit that is on no remote branch fetched here, because
+    a secret that a later commit removes is published too. It never prints the secret.
 
 Whose branch or worktree: AGENT must be the agent running git. Claude Code passes its name to the commands it runs, in
 CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX, because named_agent_start sets that flag. Without it (Codex, Antigravity,
@@ -20,7 +23,8 @@ checked for whose branch it is. FOLDER is AGENT, or AGENT and a suffix; - and _ 
 
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
 Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
-must not stop work. If the check fails while it runs, it says so and exits 0.
+must not stop work. If the check fails while it runs, it says so and exits 0. The search for secrets is the exception: if it
+fails, the push is refused, because a push can wait and a published secret can't be taken back.
 git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
@@ -30,11 +34,21 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
+# Each is the shape of a real one, so that a short made-up token in a test doesn't match.
+SECRET_PATTERNS = (
+    ("private key", re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
+    ("GitHub token", re.compile(rb"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9_.-]{36}|github_pat_[A-Za-z0-9_]{60})")),
+    ("Google key or token", re.compile(rb"(?<![A-Za-z0-9])(?:AIza[\w-]{35}|ya29\.[\w-]{30}|1//0[\w-]{30}|GOCSPX-[\w-]{24})")),
+    ("Anthropic key or token", re.compile(rb"(?<![A-Za-z0-9])sk-ant-[\w-]{40}")),
+    ("OpenAI key", re.compile(rb"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[\w-]{40}|[A-Za-z0-9]{40})")),
+)
+HUNK_HEADER = re.compile(rb"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def git(*arguments: str) -> subprocess.CompletedProcess:
@@ -173,12 +187,71 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
     return None
 
 
+def commit_bytes(commit: str, *command: str) -> bytes:
+    """What a git command prints for the commit that a push would send, and not for a replacement of it (git replace)."""
+    done = subprocess.run(["git", "--no-replace-objects", *command, commit], capture_output=True, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(command)} {commit} failed: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
+def added_lines(commit: str, parent_count: int) -> Iterator[tuple[str, bytes]]:
+    """Each line that the commit adds, after its place, FILE:LINE. For a merge: the lines that git's own merge wouldn't have made."""
+    merge_format = "remerge" if parent_count <= 2 else "first-parent"  # git can't remerge more, and then shows nothing
+    what = ("--format=", "--unified=0", "--inter-hunk-context=0", "--text", "--no-relative", "--submodule=short", f"--diff-merges={merge_format}")
+    settings = ("-c", "core.quotePath=false", "-c", "log.showRoot=true", "-c", "log.showSignature=false")
+    patch = commit_bytes(commit, *settings, "show", *what, "--no-color", "--no-ext-diff", "--no-textconv", "--dst-prefix=b/")
+    file, line_number, removed_left, added_left = "", 0, 0, 0
+    for line in patch.split(b"\n"):
+        if removed_left and line.startswith(b"-"):
+            removed_left -= 1
+        elif added_left and line.startswith(b"+"):
+            yield f"{file}:{line_number}", line[1:]
+            line_number += 1
+            added_left -= 1
+        elif line.startswith(b"+++ b/"):
+            file = line[len(b"+++ b/") :].rstrip(b"\t").decode(errors="replace")
+        elif hunk := HUNK_HEADER.match(line):
+            removed_left, added_left = (int(count) if count is not None else 1 for count in hunk.group(1, 3))
+            line_number = int(hunk[2])
+
+
+def secret_refusal(updates: list[list[str]]) -> str | None:
+    """Why this push would publish a secret, or None. The updates are push_refusal's."""
+    pushed = [local_sha for _, local_sha, _, _ in updates if local_sha.strip("0")]
+    if not pushed:
+        return None
+    already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
+    found = []
+    for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
+        stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
+        parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
+        for place, line in [*(("its commit message", line) for line in stored), *added_lines(commit, parent_count)]:
+            found += [f"  {kind} in commit {commit[:10]}, {place}" for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
+    if not found:
+        return None
+    return (
+        "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
+        + "\n".join(dict.fromkeys(found))
+        + "\nIf it is real, never repeat it anywhere. Take it out of every commit named above, by amending or rebasing the commits you haven't pushed\n"
+        "(a new commit that removes it isn't enough), then push again. The git-and-github skill says more.\n"
+        "If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it, and amend or rebase in the same way."
+    )
+
+
 def main() -> int:
     hook = sys.argv[1]
     try:
         agent_name = os.environ.get(AGENT_NAME_VARIABLE) or None
         if hook == "pre-push":
-            refusal = push_refusal(agent_name, sys.argv[2], [line.rsplit(" ", 3) for line in sys.stdin.read().splitlines()])
+            updates = [line.rsplit(" ", 3) for line in sys.stdin.read().splitlines()]
+            try:
+                refusal = secret_refusal(updates)
+            except Exception as error:  # noqa: BLE001 - fail closed: a published secret can't be taken back
+                refusal = (
+                    f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.35 or newer. If yours is, tell git_and_github_manager."
+                )
+            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates)
         else:
             refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
