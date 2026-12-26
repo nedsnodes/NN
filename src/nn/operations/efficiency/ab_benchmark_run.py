@@ -421,22 +421,7 @@ class _SubprocessExecutor:
             started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             t0 = time.monotonic()
             try:
-                proc = subprocess.run(
-                    cmd,
-                    input=stdin_text,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=variant.timeout_s,
-                    cwd=str(cwd),
-                )
-            except subprocess.TimeoutExpired:
-                return ExecutionOutcome(
-                    status="timed_out",
-                    started_at=started_at,
-                    wall_s=round(time.monotonic() - t0, 3),
-                    error=f"claude timed out after {variant.timeout_s}s",
-                )
+                proc, timed_out = _run_claude(cmd, stdin_text, variant.timeout_s, cwd)
             except OSError as exc:
                 return ExecutionOutcome(
                     status="error",
@@ -453,13 +438,16 @@ class _SubprocessExecutor:
                     pass
 
         payload, error = _read_claude_answer(proc)
+        status = "error" if error else "ok"
+        if timed_out:
+            status, error = "timed_out", f"claude timed out after {variant.timeout_s}s"
         if payload is None:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
+            return ExecutionOutcome(status=status, started_at=started_at, wall_s=wall_s, error=error)
 
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
             return ExecutionOutcome(
-                status="error",
+                status="timed_out" if timed_out else "error",
                 started_at=started_at,
                 wall_s=wall_s,
                 error="claude --fork-session did not create a distinct child session ID",
@@ -478,7 +466,7 @@ class _SubprocessExecutor:
             elif cost >= base_cost:
                 cost -= base_cost
         return ExecutionOutcome(
-            status="error" if error else "ok",
+            status=status,
             error=error,
             started_at=started_at,
             wall_s=wall_s,
@@ -494,7 +482,7 @@ class _SubprocessExecutor:
         started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         t0 = time.monotonic()
         try:
-            proc = subprocess.run(
+            proc, timed_out = _run_claude(
                 [
                     "claude",
                     "-p",
@@ -507,14 +495,11 @@ class _SubprocessExecutor:
                     "--strict-mcp-config",
                     "--exclude-dynamic-system-prompt-sections",
                 ],
-                input=prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=variant.timeout_s,
-                cwd=str(cwd),
+                prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
+                variant.timeout_s,
+                cwd,
             )
-        except (subprocess.TimeoutExpired, OSError) as exc:
+        except OSError as exc:
             return ExecutionOutcome(
                 status="error",
                 started_at=started_at,
@@ -523,6 +508,8 @@ class _SubprocessExecutor:
             )
         wall_s = round(time.monotonic() - t0, 3)
         payload, error = _read_claude_answer(proc)
+        if timed_out:
+            error = f"claude base prime failed: timed out after {variant.timeout_s}s"
         sid = payload.get("session_id") if payload else None
         if error or not isinstance(sid, str) or not sid:
             return ExecutionOutcome(
@@ -693,6 +680,17 @@ def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: fl
 def _claude_cost(payload: dict) -> float | None:
     cost = payload.get("total_cost_usd")
     return float(cost) if is_number_from_0(cost) else None
+
+
+def _run_claude(cmd: list[str], stdin_text: str, timeout_s: float, cwd: Path) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """Run claude and say whether it was stopped at the time limit. What it printed before that is kept: it can hold the run's cost and session ID."""
+    try:
+        return subprocess.run(cmd, input=stdin_text, check=False, capture_output=True, text=True, timeout=timeout_s, cwd=str(cwd)), False
+    except subprocess.TimeoutExpired as exc:
+        stdout, stderr = (  # bytes on POSIX, even with text=True
+            out.decode("utf-8", errors="replace") if isinstance(out, bytes) else out or "" for out in (exc.stdout, exc.stderr)
+        )
+        return subprocess.CompletedProcess(cmd, -signal.SIGKILL, stdout, stderr), True
 
 
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
