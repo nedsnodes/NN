@@ -1,0 +1,203 @@
+"""Find the names of NN docs in new text, so that a write can link each one to its doc.
+
+A name is the exact title of a Google Doc in the NN folder. The titles come from one Drive listing, kept on disk for an hour.
+Names in code, paths and links stay plain text; tools__contract, section 2, has the rules.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import json
+import re
+import sys
+import tempfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from nn_gdocs.doc_text_index import TextAround, fence_after, utf16_len
+
+KEPT_TITLES_MAX_AGE = timedelta(hours=1)
+# Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
+_TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
+_NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
+_NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
+_BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
+# In Markdown: [words], with the (address) or [reference] after them, and <address> or an HTML tag.
+_MARKDOWN_BRACKETS_RE = re.compile(
+    r"\[(?:[^\[\]\n]|\n(?!\s*\n)|\[[^\[\]\n]*\])*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])?"
+    r"|<[^<>\n]*>"
+)
+
+
+@dataclass(frozen=True)
+class InlineLinkSpan:
+    """UTF-16 range and target URL of a link in new text."""
+
+    utf16_start: int
+    utf16_end: int
+    url: str
+
+
+# Given the plain text of a write and the links typed in it, returns the links for the names in it.
+NameFinder = Callable[[str, list[InlineLinkSpan]], list[InlineLinkSpan]]
+
+
+def find_no_names(_text: str, _typed_links: list[InlineLinkSpan]) -> list[InlineLinkSpan]:
+    """The NameFinder for text whose names stay plain."""
+    return []
+
+
+def _kept_titles_path(folder_id: str) -> Path:
+    return Path.home() / ".local" / "state" / "nn-gdocs" / "doc-titles" / f"{folder_id}.json"
+
+
+def _read_kept_titles(path: Path) -> dict[str, str] | None:
+    """The kept titles by doc ID, or None if there are none that can be used."""
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        docs = kept["docs"]
+        is_fresh = timedelta(0) <= datetime.now(UTC) - datetime.fromisoformat(kept["saved_at"]) <= KEPT_TITLES_MAX_AGE
+        return docs if is_fresh and all(isinstance(title, str) for title in docs.values()) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def load_doc_titles(folder_id: str, list_doc_titles: Callable[[], dict[str, str]]) -> dict[str, str]:
+    """The title of each Google Doc in the folder, by doc ID: the kept ones, or else a new listing, which is then kept."""
+    path = _kept_titles_path(folder_id)
+    kept = _read_kept_titles(path)
+    if kept is not None:
+        return kept
+    docs = list_doc_titles()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
+        json.dump({"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "docs": docs}, new_file, ensure_ascii=False)
+    Path(new_file.name).replace(path)
+    return docs
+
+
+def delete_kept_titles(folder_id: str) -> None:
+    """Make the next write list the folder again, because a title in it has changed."""
+    with contextlib.suppress(OSError):
+        _kept_titles_path(folder_id).unlink(missing_ok=True)
+
+
+def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
+    """The parts of ``text`` that are code: lines in or on a code fence, and text between backticks on one line."""
+    spans: list[tuple[int, int]] = []
+    fence, offset = around.fence, 0
+    lines = text.split("\n")
+    for n, line in enumerate(lines):
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is not None or fence is not None:
+            spans.append((offset, offset + len(line)))
+        else:
+            before = around.before if n == 0 else ""
+            after = around.after if n == len(lines) - 1 else ""
+            shift = offset - len(before)
+            spans += [(m.start() + shift, m.end() + shift) for m in _BACKTICK_SPAN_RE.finditer(before + line + after)]
+        offset += len(line) + 1
+    return spans
+
+
+def _overlaps_any(start: int, end: int, spans: Iterable[tuple[int, int]]) -> bool:
+    return any(start < span_end and span_start < end for span_start, span_end in spans)
+
+
+class DocNameLinker:
+    """Finds the names of NN docs in the new text that one command writes to one doc.
+
+    The titles are loaded at most once, and only when some text could hold a name. ``warnings`` then says what went wrong.
+    """
+
+    def __init__(self, load_titles: Callable[[], dict[str, str]] | None, *, doc_id: str | None, doc_title: str) -> None:
+        self.warnings: list[str] = []
+        self._doc_id = doc_id
+        self._doc_title = doc_title
+        self._load_titles = None if doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS) else load_titles
+
+    @functools.cached_property
+    def _doc_ids_by_title(self) -> dict[str, list[str]]:
+        assert self._load_titles is not None
+        try:
+            titles = self._load_titles()
+        except Exception as exc:  # noqa: BLE001 - a missing link is no reason to lose the caller's write
+            self.warnings.append(
+                "The names of NN docs in the new text were not made links, because the list of titles couldn't be loaded "
+                f"({type(exc).__name__}: {' '.join(str(exc).split())}). The text itself is not affected, so don't write it again."
+            )
+            return {}
+        by_title: dict[str, list[str]] = {}
+        for doc_id, title in titles.items():
+            if "_" in title or title.startswith("NN "):
+                by_title.setdefault(title, []).append(doc_id)
+        return by_title
+
+    def _name_pattern(self, *, markdown: bool) -> re.Pattern[str] | None:
+        """Matches any title, the longest first. In Markdown, a punctuation mark in it may have a backslash before it."""
+        titles = sorted(self._doc_ids_by_title, key=len, reverse=True)
+        if not titles:
+            return None
+        spelled = ["".join(("" if c.isalnum() or c.isspace() else r"\\?") + re.escape(c) for c in t) if markdown else re.escape(t) for t in titles]
+        return re.compile(f"{_NOT_AFTER}(?:{'|'.join(spelled)}){_NOT_BEFORE}")
+
+    def _url_of(self, title: str) -> str | None:
+        """The address a name links to, or None if it stays plain: the doc's own title, or one that several docs share."""
+        doc_ids = self._doc_ids_by_title[title]
+        if title == self._doc_title or self._doc_id in doc_ids:
+            return None
+        if len(doc_ids) > 1:
+            warning = f"{title!r} was not made a link, because {len(doc_ids)} docs in the NN folder have that title: {', '.join(sorted(doc_ids))}."
+            if warning not in self.warnings:
+                self.warnings.append(warning)
+            return None
+        return f"https://docs.google.com/document/d/{doc_ids[0]}/edit"
+
+    def _may_link(self, text: str) -> bool:
+        return self._load_titles is not None and ("_" in text or "NN " in text)
+
+    def at(self, around: TextAround) -> NameFinder:
+        """The NameFinder for text that lands at one place in the doc."""
+        return functools.partial(self._find_names, around)
+
+    def _find_names(self, around: TextAround, text: str, typed_links: list[InlineLinkSpan]) -> list[InlineLinkSpan]:
+        pattern = self._name_pattern(markdown=False) if self._may_link(text) and not around.is_code else None
+        if pattern is None:
+            return []
+        code = _code_spans(text, around)
+        typed = [(link.utf16_start, link.utf16_end) for link in typed_links]
+        found: list[InlineLinkSpan] = []
+        shift = len(around.before)
+        for match in pattern.finditer(around.before + text + around.after, shift):
+            start, end = match.start() - shift, match.end() - shift
+            utf16_start = utf16_len(text[:start])
+            utf16_end = utf16_start + utf16_len(match[0])
+            if end > len(text) or _overlaps_any(start, end, code) or _overlaps_any(utf16_start, utf16_end, typed):
+                continue
+            url = self._url_of(match[0])
+            if url:
+                found.append(InlineLinkSpan(utf16_start, utf16_end, url))
+        return found
+
+    def link_names_in_markdown(self, markdown: str) -> str:
+        """The Markdown with each name written as a link, for Drive to import."""
+        pattern = self._name_pattern(markdown=True) if self._may_link(markdown) else None
+        if pattern is None:
+            return markdown
+        taken = [*_code_spans(markdown, TextAround()), *(m.span() for m in _MARKDOWN_BRACKETS_RE.finditer(markdown))]
+
+        def as_link(match: re.Match[str]) -> str:
+            typed = match[0]
+            title = typed if typed in self._doc_ids_by_title else re.sub(r"\\(\W|_)", r"\1", typed)
+            url = None if _overlaps_any(*match.span(), taken) else self._url_of(title)
+            return f"[{typed}]({url})" if url else typed
+
+        return pattern.sub(as_link, markdown)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

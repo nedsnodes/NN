@@ -1290,7 +1290,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             try:
                 changes = json.loads(raw_json)
             except json.JSONDecodeError as exc:
-                parser.error(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.")
+                raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
             out = apply_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
