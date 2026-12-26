@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -90,7 +91,17 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
-@pytest.mark.parametrize("content", ["not JSON", "[]"], ids=["not_json", "not_an_object"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not JSON",
+        "[]",
+        '{"ignore_display_names": "Agent"}',
+        '{"ignore_display_names": ["Agent"], "ignore_emails": ["agent@example.com", 5]}',
+        '{"ignore_display_names": []}',
+    ],
+    ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list", "names_no_account"],
+)
 def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
     _watch_file().write_text(content)
     before = doc.snapshot()
@@ -105,6 +116,25 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
     result = run_command("read", google.doc_id)
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reply", "--comment-id", "comment.agent", "--text", "Done", "--resolve"],
+        ["reject-suggestion", "--suggestion-id", "suggest.agent"],
+        ["accept-suggestion", "--suggestion-id", "suggest.agent"],
+    ],
+    ids=lambda argv: argv[0],
+)
+@pytest.mark.parametrize("calling", [True, False], ids=["calling_account", "another_account"])
+def test_of_the_accounts_that_the_list_does_not_name_only_the_calling_one_is_an_agent(google, run_command, doc, argv, calling) -> None:
+    _watch_file().write_text('{"ignore_display_names": ["Another agent"]}')
+    for thread_id in ("comment.agent", "suggest.agent"):
+        _thread(doc, thread_id)["headPost"]["author"]["me"] = calling
+    before = doc.snapshot()
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.state == ("ok" if calling else "refused") and (doc.snapshot() != before) is calling, result
 
 
 # Section 5: the sweep.
@@ -241,10 +271,16 @@ def test_trash_moves_the_accounts_own_doc_to_the_trash(google, run_command, own_
     assert (result.state, result.out["changed"]) == ("trashed", False), result
 
 
-@pytest.mark.parametrize("title", ["NN Test — x", "[EXP COPY] x"])
+@pytest.mark.parametrize("title", ["NN Test — x", "[EXP COPY] x", "trial_x"])
 def test_trash_takes_a_throwaway_doc_deep_in_the_nn_folder(google, run_command, own_doc, title) -> None:
     own_doc.drive, own_doc.title = {"parents": ["deep"]}, title
     assert run_command("trash", google.doc_id).state == "trashed"
+
+
+@pytest.mark.parametrize("title", ["x trial_x", "x_trial_x", "[trial_x"])
+def test_trash_refuses_a_doc_in_the_nn_folder_whose_title_only_holds_trial_later_on(google, run_command, own_doc, title) -> None:
+    own_doc.drive, own_doc.title = {"parents": ["deep"]}, title
+    assert run_command("trash", google.doc_id).state == "refused" and not own_doc.drive.get("trashed")
 
 
 TRASH_REFUSALS = {
@@ -264,6 +300,15 @@ def test_trash_is_refused_for_any_other_doc(google, run_command, own_doc, drive)
         assert (result.state, result.exit_code) == ("refused", 1) and own_doc.drive == drive, result
 
 
+def test_the_refusal_of_a_real_nn_doc_names_the_options_for_junk_with_its_title(google, run_command, own_doc) -> None:
+    own_doc.drive, own_doc.title = {"parents": ["deep"]}, """Ned's "old" plan for $HOME"""
+    result = run_command("trash", google.doc_id)
+    assert result.state == "refused" and "--junk" in result.reasons, result
+    command = shlex.shlex(result.reasons.partition("--expect-title ")[2], posix=True)
+    command.whitespace_split, command.commenters = True, ""
+    assert next(command).rstrip("`.,;:)") == own_doc.title, result
+
+
 def test_trash_is_refused_after_another_editor_or_without_the_folder_setting(google, run_command, own_doc, monkeypatch) -> None:
     own_doc.editors.append("user@example.com")
     assert run_command("trash", google.doc_id).state == "refused"
@@ -279,13 +324,19 @@ def _log() -> Path:
     return Path(os.environ["HOME"]) / ".local/state/nn-gdocs/trash-approved-by-user.jsonl"
 
 
-def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google, run_command, own_doc) -> None:
+@pytest.mark.parametrize("agent", ["tools_tester", None])
+def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google, run_command, own_doc, monkeypatch, agent) -> None:
+    monkeypatch.delenv("NN_AGENT_NAME", raising=False)
+    if agent:
+        monkeypatch.setenv("NN_AGENT_NAME", agent)
     own_doc.drive = {"parents": ["deep"]}
     own_doc.editors.append("user@example.com")
     assert run_command("trash", google.doc_id, *APPROVED, "--dry-run").state == "would_trash" and not _log().exists()
     assert run_command("trash", google.doc_id, *APPROVED).state == "trashed" and own_doc.drive["trashed"] is True
-    (line,) = _log().read_text().splitlines()
-    assert all(words in line for words in ("Yes, trash it", "Test doc", google.doc_id, "claude")), line
+    line = json.loads(_log().read_text())
+    assert datetime.now(UTC) - timedelta(minutes=1) < datetime.fromisoformat(line.pop("time")) <= datetime.now(UTC)
+    expected = {"account": "claude", "agent": agent, "owner": "agent@example.com", "document_id": google.doc_id, "name": "Test doc"}
+    assert line == expected | {"approved_by_user": "Yes, trash it"}
     assert run_command("trash", google.doc_id, *APPROVED).out["changed"] is False and len(_log().read_text().splitlines()) == 1
 
 
@@ -348,7 +399,13 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
 
 def test_reading_commands_never_write(google, run_command, doc, tmp_path) -> None:
     before = doc.snapshot()
-    for argv in (["read", google.doc_id], ["export", google.doc_id], ["export", google.doc_id, "-o", str(tmp_path / "x.md")], ["probe-doc", google.doc_id]):
+    for argv in (
+        ["read", google.doc_id],
+        ["read", google.doc_id, "--include-closed"],
+        ["export", google.doc_id],
+        ["export", google.doc_id, "-o", str(tmp_path / "x.md")],
+        ["probe-doc", google.doc_id],
+    ):
         assert run_command(*argv).state == "ok", argv
     assert google.writes_received == 0 and doc.snapshot() == before and "Text." in (tmp_path / "x.md").read_text()
 
@@ -357,7 +414,7 @@ def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_comm
     author = {"displayName": USER, "me": False}
     _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
     _thread(doc, "comment.user")["replies"].append(_reply())
-    _thread(doc, "suggest.user")["status"] = "RESOLVED"
+    _thread(doc, "suggest.user")["status"] = "ACCEPTED"
     listed = json.dumps(run_command("read", google.doc_id).out["threads_awaiting_agent"])
     assert "comment.agent" in listed and all(other not in listed for other in ("comment.user", "suggest.user", "suggest.agent")), listed
 

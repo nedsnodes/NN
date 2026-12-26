@@ -1,0 +1,538 @@
+"""Tests of affected_tests_run, written from section 7 of test_systems__contract. git is real, and pytest is always a fake.
+
+The files of the temporary repository have made-up names, because a real file that is named here counts as tested by this file.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from nn.test_systems.affected_tests_run.affected_tests_run import main
+
+CODE = "src/nn/test_systems/affected_tests_run/affected_tests_run.py"
+ZOO = "src/nn/zoo/"
+TESTS = "src/nn/zoo/tests/"
+FAR = "src/nn/zoo_far/"
+START = "src/nn/zoo_start/"
+GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
+BOTH = GDOCS + "zoo_gdocs.py"  # NN's named__test.py names it, so a change to it starts both pytest runs.
+
+TEST_FILES = {
+    TESTS + "whole__test.py": "import nn.zoo.zoo_whole\n",
+    TESTS + "from_package__test.py": "from nn.zoo import (\n    zoo_first,  # the old one (see notes)\n    zoo_from_package as other,\n)\n",
+    TESTS + "from_module__test.py": "from nn.zoo.zoo_from_module import x\n",
+    TESTS + "inside__test.py": "def test_x():\n    from nn.zoo import zoo_inside\n",
+    TESTS + "backslash__test.py": "from nn.zoo import \\\n    zoo_backslash\n",
+    TESTS + "relative__test.py": "from nn.zoo import zoo_relative\n",
+    TESTS + "started__test.py": 'COMMAND = "python -m nn.zoo_program.zoo_started --now"\n',
+    TESTS + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py __init__.py __main__.py conftest.py"\n',
+    TESTS + "accent__test.py": 'NAME = "zoo_café.json"\n',
+    TESTS + "space__test.py": 'NAME = "zoo list.json"\n',
+    TESTS + "prompt__test.py": "from nn.zoo import zoo_reader\n",
+    TESTS + "circle__test.py": "from nn.zoo import zoo_left\n",
+    TESTS + "brace__test.py": 'def test_x():\n    name = f"nn.zoo_start.zoo_pre_{1}"\n',
+    TESTS + "dot__test.py": "from nn.zoo.tests import zoo_helper\n",
+    TESTS + "outside__test.py": "from nn.zoo import zoo_outside\n",
+    START + "tests/other__test.py": "def test_x():\n    pass\n",
+    "src/nn/zoo_den/tests/den__test.py": "def test_x():\n    pass\n",
+}
+OTHER_FILES = {
+    "pyproject.toml": "",
+    "uv.lock": "",
+    ".python-version": "3.12\n",
+    ".github/workflows/zoo.yml": "",
+    ".gitignore": "zoo_ignored/\n",
+    "src/nn/__init__.py": "",
+    "src/nn/conftest.py": "",
+    CODE: "",
+    ZOO + "__init__.py": "",
+    ZOO + "zoo_whole.py": "x = 1\n",
+    ZOO + "zoo_first.py": "",
+    ZOO + "zoo_from_package.py": "",
+    ZOO + "zoo_outside.py": 'START = "nn.zoo_start."\n',  # Not in a tests/ directory, so this start of a name is no link.
+    TESTS + "zoo_helper.py": 'START = "nn.zoo_start."\n',
+    START + "zoo_pre_one.py": "",
+    START + "zoo_two.py": "",
+    START + "zoo_sub/zoo_pre_three.py": "",
+    ZOO + "zoo_from_module.py": "x = 1\n",
+    ZOO + "zoo_inside.py": "",
+    ZOO + "zoo_backslash.py": "",
+    ZOO + "zoo_relative.py": "from . import zoo_sibling\nfrom .zoo_cousin import x\n",
+    ZOO + "zoo_sibling.py": "",
+    ZOO + "zoo_cousin.py": "x = 1\n",
+    ZOO + "zoo_reader.py": 'PROMPT = "zoo_rules__prompt.md"\n',
+    ZOO + "zoo_left.py": "import nn.zoo.zoo_right\n",
+    ZOO + "zoo_right.py": "import nn.zoo.zoo_left\n",
+    ZOO + "zoo_fixture.py": "",
+    ZOO + "zoo_unlinked.py": "",
+    "src/nn/zoo_program/__init__.py": "",
+    "src/nn/zoo_program/__main__.py": "",
+    "src/nn/zoo_program/zoo_started.py": "",
+    "src/nn/zoo_den/conftest.py": "from nn.zoo import zoo_fixture\n",
+    FAR + "zoo_table.json": '{"zoo": "a table that is long enough for git to see a rename"}\n',
+    FAR + "zoo_script.py": "",
+    FAR + "zoo_notes.md": "",
+    FAR + "zoo_café.json": "",
+    FAR + "zoo list.json": "",
+    FAR + "zoo_rules__prompt.md": "",
+    FAR + "zoo_alone__prompt.md": "",
+    FAR + "zoo_alone.md": "",
+    FAR + "zoo_alone__outside_dependency_test.py": "",
+    "experiments/zoo_trial.py": "",
+    BOTH: "",
+    GDOCS + "pyproject.toml": "",
+    GDOCS + "tests/zoo_gdocs__test.py": "",
+}
+
+
+def _names(*names: str) -> list[str]:
+    return sorted(f"{TESTS}{name}__test.py" for name in names)
+
+
+class Repo:
+    def __init__(self, top: Path):
+        self.top = top
+
+    def git(self, *arguments: str) -> str:
+        command = ["git", "-c", "user.name=zoo", "-c", "user.email=zoo@example.com", *arguments]
+        return subprocess.run(command, cwd=self.top, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, name: str, text: str = "# changed\n") -> None:
+        path = self.top / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self) -> str:
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--message", "zoo")
+        return self.git("rev-parse", "HEAD")
+
+    def contents(self) -> dict[str, bytes]:
+        files = (path for path in self.top.rglob("*") if path.is_file())
+        return {str(path): path.read_bytes() for path in files if ".git" not in path.relative_to(self.top).parts}
+
+
+class FakeRun:
+    """Passes git on to the real one. nn and gdocs are what the two pytest runs do: an exit code, or an exception to raise."""
+
+    def __init__(self, nn: int | Exception = 0, gdocs: int | Exception = 0):
+        self.outcomes = {"nn": nn, "gdocs": gdocs}
+        self.started: list[str] = []
+        self.commands: dict[str, list[str]] = {}
+        self.folders: dict[str, Path] = {}
+        self.temporary: dict[str, Path] = {}
+
+    def __call__(self, command, **kwargs):
+        command = [str(part) for part in command]
+        if Path(command[0]).name == "git":
+            assert "fetch" not in command
+            return subprocess.run(command, check=False, **kwargs)
+        assert "pytest" in command, command
+        which = "gdocs" if command[0] == "uv" else "nn"
+        self.started.append(which)
+        self.commands[which] = command
+        self.folders[which] = Path(kwargs["cwd"])
+        self.temporary[which] = Path(kwargs["env"]["PYTEST_DEBUG_TEMPROOT"])
+        assert self.temporary[which].is_dir()
+        (self.temporary[which] / "left_behind").write_text("x", encoding="utf-8")
+        assert kwargs["timeout"] == 20 * 60
+        outcome = self.outcomes[which]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return subprocess.CompletedProcess(command, outcome)
+
+
+class SlowRun(FakeRun):
+    """A FakeRun with a clock of its own: each pytest run takes the seconds given for it, and each git command 1000."""
+
+    def __init__(self, seconds: dict[str, float], **outcomes: int | Exception):
+        super().__init__(**outcomes)
+        self.seconds = seconds
+        self.now = 5000.0
+
+    def __call__(self, command, **kwargs):
+        if "pytest" in command:
+            self.now += self.seconds["gdocs" if command[0] == "uv" else "nn"]
+        else:
+            self.now += 1000
+        return super().__call__(command, **kwargs)
+
+
+@pytest.fixture(scope="session")
+def first_repo(tmp_path_factory) -> Path:
+    repo = Repo(tmp_path_factory.mktemp("first") / "repo")
+    for name, text in {**TEST_FILES, **OTHER_FILES}.items():
+        repo.write(name, text)
+    repo.git("init", "--quiet", "--initial-branch=zoo_branch")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    return repo.top
+
+
+@pytest.fixture
+def repo(first_repo: Path, tmp_path: Path) -> Repo:
+    shutil.copytree(first_repo, tmp_path / "repo")
+    return Repo(tmp_path / "repo")
+
+
+@pytest.fixture
+def start(repo: Repo, capsys):
+    def _start(*arguments: str, fake: FakeRun | None = None, folder: Path | None = None, code: Path | None = None) -> tuple[int, dict]:
+        exit_code = main(list(arguments), folder=folder or repo.top, code=code or repo.top / CODE, run=fake or FakeRun())
+        captured = capsys.readouterr()
+        out = json.loads(captured.out)
+        assert ("warnings" in out) == ("results" in out), out
+        states = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1, "error": 2}
+        assert exit_code == states[out["output_state"]], out
+        if exit_code:
+            assert len(captured.err.strip().splitlines()) == 1 and "Traceback" not in captured.err, captured.err
+        if exit_code == 2:
+            assert out["reasons"]
+        else:
+            assert bool(out["reasons"]) == out["all_tests"], out
+            assert out["dry_run"] == ("--dry-run" in arguments)
+        return exit_code, out
+
+    return _start
+
+
+@pytest.fixture
+def plan(start):
+    """Starts a dry run, checks that it starts no pytest, and returns its output."""
+
+    def _plan(*arguments: str, **kwargs) -> dict:
+        fake = FakeRun()
+        _, out = start(*arguments, "--dry-run", fake=fake, **kwargs)
+        assert not fake.started
+        assert "results" not in out
+        something = out["test_files"] or out["nn_gdocs_tests"]
+        assert out["output_state"] == ("planned" if something else "nothing_to_run"), out
+        return out
+
+    return _plan
+
+
+# Which changes count.
+
+
+def test_no_change_runs_nothing(repo, start):
+    fake = FakeRun()
+    _, out = start(fake=fake)
+    assert (out["output_state"], out["changed_file_count"], out["test_files"], out["all_tests"]) == ("nothing_to_run", 0, [], False)
+    assert out["base_sha"] == repo.git("rev-parse", "HEAD")
+    assert out["nn_test_file_count"] == len(TEST_FILES)
+    assert not fake.started
+
+
+@pytest.mark.parametrize("how", ["edited", "staged", "committed", "deleted", "deleted and committed"])
+def test_each_way_to_change_a_file_counts(repo, plan, how):
+    if "deleted" in how:
+        (repo.top / ZOO / "zoo_whole.py").unlink()
+    else:
+        repo.write(ZOO + "zoo_whole.py")
+    if how == "staged":
+        repo.git("add", "--all")
+    if "committed" in how:
+        repo.commit()
+    out = plan()
+    assert (out["test_files"], out["all_tests"], out["changed_file_count"]) == (_names("whole"), False, 1)
+
+
+def test_new_files_count_from_any_folder_unless_ignored(repo, plan):
+    repo.write("src/nn/zoo_new/new__test.py")
+    repo.write("zoo_ignored/zoo_new.py")
+    out = plan(folder=repo.top / TESTS)
+    assert (out["test_files"], out["changed_file_count"]) == (["src/nn/zoo_new/new__test.py"], 1)
+
+
+def test_a_renamed_file_counts_under_its_old_name(repo, plan):
+    repo.git("mv", FAR + "zoo_table.json", "experiments/zoo_other.json")
+    repo.commit()
+    out = plan()
+    assert (out["test_files"], out["all_tests"], out["changed_file_count"]) == (_names("named"), False, 2)
+
+
+def test_a_renamed_file_counts_under_its_new_name(repo, plan):
+    repo.git("mv", FAR + "zoo_table.json", FAR + "zoo_other.json")
+    repo.commit()
+    out = plan()
+    assert out["all_tests"]
+    assert "zoo_other.json" in str(out["reasons"]) and "zoo_table.json" not in str(out["reasons"])
+
+
+def test_only_the_branchs_own_changes_count(repo, plan):
+    left_main = repo.git("rev-parse", "HEAD")
+    repo.write("pyproject.toml")
+    repo.git("update-ref", "refs/remotes/origin/main", repo.commit())
+    repo.git("reset", "--quiet", "--hard", left_main)
+    repo.write(ZOO + "zoo_whole.py")
+    first = repo.commit()
+    repo.write(ZOO + "zoo_inside.py")
+    repo.commit()
+    out = plan()
+    assert (out["test_files"], out["base_sha"]) == (_names("whole", "inside"), left_main)
+    out = plan("--base", "HEAD~1")
+    assert (out["test_files"], out["base_sha"]) == (_names("inside"), first)
+
+
+# Which test files run.
+
+
+@pytest.mark.parametrize(
+    ("changed", "tests"),
+    [
+        (ZOO + "zoo_from_package.py", _names("from_package")),
+        (ZOO + "zoo_from_module.py", _names("from_module")),
+        (ZOO + "zoo_inside.py", _names("inside")),
+        (ZOO + "zoo_backslash.py", _names("backslash")),
+        (ZOO + "zoo_sibling.py", _names("relative")),
+        (ZOO + "zoo_cousin.py", _names("relative")),
+        ("src/nn/zoo_program/zoo_started.py", _names("started")),
+        ("src/nn/zoo_program/__init__.py", _names("started")),
+        ("src/nn/zoo_program/__main__.py", _names("started")),
+        (FAR + "zoo_table.json", _names("named")),
+        (FAR + "zoo_script.py", _names("named")),
+        (FAR + "zoo_notes.md", _names("named")),
+        (FAR + "zoo_café.json", _names("accent")),
+        (FAR + "zoo list.json", _names("space")),
+        (FAR + "zoo_rules__prompt.md", _names("prompt")),
+        (ZOO + "zoo_right.py", _names("circle")),
+        ("src/nn/zoo_den/conftest.py", ["src/nn/zoo_den/tests/den__test.py"]),
+        (ZOO + "zoo_fixture.py", ["src/nn/zoo_den/tests/den__test.py"]),
+        (TESTS + "whole__test.py", _names("whole")),
+        (START + "zoo_pre_one.py", _names("brace", "dot")),
+        (START + "zoo_two.py", _names("dot")),
+        (START + "zoo_sub/zoo_pre_three.py", _names("dot")),
+        (START + "tests/other__test.py", [START + "tests/other__test.py"]),
+    ],
+)
+def test_a_link_leads_to_exactly_the_right_tests(repo, plan, changed, tests):
+    repo.write(changed)
+    out = plan()
+    assert (out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == (tests, False, False)
+
+
+def test_new_files_with_an_accent_or_a_space_are_linked(repo, plan):
+    repo.write(ZOO + "zoo_café.json")
+    repo.write(ZOO + "zoo list.json")
+    assert plan()["test_files"] == _names("accent", "space")
+
+
+def test_a_deleted_test_file_is_not_run(repo, plan):
+    (repo.top / TESTS / "whole__test.py").unlink()
+    out = plan()
+    assert (out["test_files"], out["all_tests"], out["nn_test_file_count"]) == ([], False, len(TEST_FILES) - 1)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ["pyproject.toml"],
+        ["uv.lock"],
+        [".python-version"],
+        ["src/nn/conftest.py"],
+        [".github/workflows/zoo.yml"],
+        [FAR + "zoo_alone__prompt.md"],
+        [ZOO + "zoo_unlinked.py", "src/nn/zoo_new/zoo_newer.py"],
+    ],
+)
+def test_all_tests_run_and_reasons_name_each_cause(repo, plan, changed):
+    repo.write(ZOO + "zoo_whole.py")  # This one has a test, so it isn't a cause.
+    for name in changed:
+        repo.write(name)
+    out = plan()
+    assert out["all_tests"] and out["test_files"] == sorted(TEST_FILES)
+    assert all(name in str(out["reasons"]) for name in changed)
+    assert "zoo_whole" not in str(out["reasons"])
+
+
+@pytest.mark.parametrize("changed", [FAR + "zoo_alone.md", FAR + "zoo_alone__outside_dependency_test.py", "experiments/zoo_trial.py"])
+def test_a_file_that_needs_no_test_runs_nothing(repo, plan, changed):
+    repo.write(changed)
+    out = plan()
+    assert (out["output_state"], out["changed_file_count"]) == ("nothing_to_run", 1)
+
+
+# Running the tests.
+
+
+def test_how_both_pytests_are_started(repo, start):
+    repo.write(BOTH)
+    repo.write(ZOO + "zoo_whole.py")
+    before = repo.contents()
+    status = repo.git("status", "--porcelain")
+    fake = FakeRun()
+    _, out = start("--", "--tb=line", "-x", fake=fake, folder=repo.top / TESTS)
+    assert (out["output_state"], out["test_files"], out["nn_gdocs_tests"]) == ("passed", _names("named", "whole"), True)
+    assert out["results"] == {"nn": "passed", "nn_gdocs": "passed"}
+    assert fake.started == ["nn", "gdocs"]
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "2", *_names("named", "whole"), "--tb=line", "-x"]
+    assert fake.commands["gdocs"] == ["uv", "run", "--frozen", "pytest", "-q", "src", "tests", "--tb=line", "-x"]
+    assert fake.folders == {"nn": repo.top, "gdocs": repo.top / GDOCS}
+    assert fake.temporary["nn"] != fake.temporary["gdocs"]
+    assert not any(path.exists() for path in fake.temporary.values())
+    assert (repo.contents(), repo.git("status", "--porcelain")) == (before, status)
+
+
+def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo, start):
+    repo.write("uv.lock")
+    path = TESTS + "whole__test.py"
+    fake = FakeRun()
+    _, out = start("--", path, fake=fake)
+    assert fake.started == ["nn"]
+    assert out["results"] == {"nn": "passed"}
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6", "src", path]
+
+
+def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
+    repo.write(GDOCS + "pyproject.toml")
+    fake = FakeRun()
+    _, out = start(fake=fake)
+    assert (out["output_state"], out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == ("passed", [], False, True)
+    assert fake.started == ["gdocs"]
+    assert out["results"] == {"nn_gdocs": "passed"}
+
+
+SLOW = subprocess.TimeoutExpired("pytest", 1200)
+
+
+@pytest.mark.parametrize(
+    ("nn", "gdocs", "state", "results"),
+    [
+        (1, 0, "failed", ("failed", "passed")),
+        (0, 1, "failed", ("passed", "failed")),
+        (2, 0, "failed", ("failed", "passed")),
+        (0, 2, "failed", ("passed", "failed")),
+        (5, 0, "error", ("error", "not_run")),
+        (SLOW, 0, "error", ("error", "not_run")),
+        (FileNotFoundError("zoo"), 0, "error", ("error", "not_run")),
+        (-9, 0, "error", ("error", "not_run")),
+        (1, 5, "error", ("failed", "error")),
+        (0, SLOW, "error", ("passed", "error")),
+        (0, FileNotFoundError("uv"), "error", ("passed", "error")),
+    ],
+)
+def test_the_result_of_two_pytest_runs(repo, start, nn, gdocs, state, results):
+    repo.write(BOTH)
+    fake = FakeRun(nn, gdocs)
+    _, out = start(fake=fake)
+    assert (out["output_state"], out["results"]) == (state, dict(zip(("nn", "nn_gdocs"), results, strict=True)))
+    assert fake.started == (["nn"] if "not_run" in results else ["nn", "gdocs"])
+    assert (out["test_files"], out["nn_gdocs_tests"], out["changed_file_count"]) == (_names("named"), True, 1)
+    assert not any(path.exists() for path in fake.temporary.values())
+
+
+def test_after_an_error_reasons_name_the_error_and_then_each_cause(repo, start):
+    causes = ["uv.lock", ZOO + "zoo_unlinked.py"]
+    for name in causes:
+        repo.write(name)
+    _, out = start(fake=FakeRun(5))
+    assert (out["output_state"], out["all_tests"]) == ("error", True)
+    error, *rest = out["reasons"]
+    assert not any(name in error for name in causes)
+    assert all(name in str(rest) for name in causes)
+
+
+@pytest.mark.parametrize(
+    ("changed", "seconds", "outcomes", "state", "warned"),
+    [
+        (BOTH, {"nn": 60, "gdocs": 60}, {}, "passed", False),
+        (BOTH, {"nn": 60, "gdocs": 60.5}, {}, "passed", True),
+        (BOTH, {"nn": 700, "gdocs": 800}, {"nn": 1}, "failed", True),
+        (ZOO + "zoo_whole.py", {"nn": 300}, {}, "passed", True),
+        (GDOCS + "pyproject.toml", {"gdocs": 300}, {"gdocs": 1}, "failed", True),
+        (BOTH, {"nn": 300}, {"nn": 5}, "error", False),
+        (BOTH, {"nn": 300, "gdocs": 1200}, {"gdocs": SLOW}, "error", False),
+    ],
+)
+def test_a_warning_only_when_the_pytest_runs_together_took_over_120_seconds(repo, start, monkeypatch, changed, seconds, outcomes, state, warned):
+    repo.write(changed)
+    fake = SlowRun(seconds, **outcomes)
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "monotonic", lambda: fake.now)
+        _, out = start(fake=fake)
+    assert out["output_state"] == state
+    assert len(out["warnings"]) == warned, out
+    if warned:
+        [warning] = out["warnings"]
+        assert "test_systems_manager" in warning
+        assert any(abs(float(number) - sum(seconds.values())) <= 1 for number in re.findall(r"\d+(?:\.\d+)?", warning)), warning
+
+
+def test_pytests_own_output_goes_to_stderr(repo, capfd):
+    repo.write(ZOO + "zoo_whole.py")
+
+    def _run(command, **kwargs):
+        if "pytest" in command:
+            command = [sys.executable, "-c", "print('ZOO-OUTPUT')"]
+        return subprocess.run(command, check=False, **kwargs)
+
+    assert main([], folder=repo.top, code=repo.top / CODE, run=_run) == 0
+    captured = capfd.readouterr()
+    assert json.loads(captured.out)["output_state"] == "passed"
+    assert "ZOO-OUTPUT" in captured.err
+
+
+# Errors.
+
+
+@pytest.mark.parametrize("where", ["beside", "inside"])
+def test_code_of_another_checkout_gives_error(repo, start, tmp_path, where):
+    repo.write(ZOO + "zoo_whole.py")
+    other = tmp_path / "other" if where == "beside" else repo.top / "zoo_ignored" / "other"
+    repo.git("worktree", "add", "--quiet", "--detach", str(other))
+    fake = FakeRun()
+    assert start(fake=fake, code=other / CODE)[0] == 2
+    assert not fake.started
+
+
+def test_the_running_modules_own_file_is_the_default_code(repo, capsys):
+    repo.write(ZOO + "zoo_whole.py")
+    fake = FakeRun()
+    assert main([], folder=repo.top, run=fake) == 2
+    assert json.loads(capsys.readouterr().out)["output_state"] == "error"
+    assert not fake.started
+
+
+def test_a_base_that_does_not_exist_gives_error(repo, start):
+    repo.write(ZOO + "zoo_whole.py")
+    fake = FakeRun()
+    assert start("--base", "origin/zoo_missing", fake=fake)[0] == 2
+    assert not fake.started
+
+
+def test_a_folder_outside_git_gives_error(start, tmp_path):
+    fake = FakeRun()
+    assert start(fake=fake, folder=tmp_path)[0] == 2
+    assert not fake.started
+
+
+def test_git_missing_gives_error(repo, capsys):
+    def _run(command, **kwargs):
+        raise FileNotFoundError("git")
+
+    assert main([], folder=repo.top, code=repo.top / CODE, run=_run) == 2
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["reasons"]
+    assert len(captured.err.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [(["--zoo"], 2), ([TESTS + "whole__test.py"], 2), ([TESTS + "whole__test.py", "--", "-x"], 2), (["--help"], 0)],
+)
+def test_bad_arguments_and_help(repo, capsys, arguments, exit_code):
+    with pytest.raises(SystemExit) as stopped:
+        main(arguments, folder=repo.top, code=repo.top / CODE, run=FakeRun())
+    captured = capsys.readouterr()
+    assert stopped.value.code == exit_code
+    assert "usage" in (captured.err if exit_code else captured.out)
+    assert not (exit_code and captured.out)

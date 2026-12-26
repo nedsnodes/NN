@@ -2,9 +2,7 @@
 
 Implements the A/B runner defined in NN Token and Context Efficiency HLD, section 4:
   - Loads a declarative JSON A/B plan (tasks, variants, runs_per_cell).
-  - Executes each (variant, run_index, task) cell in a fresh invocation (or a
-    warm-started prefix/fork boundary keyed by prereq_sha256 with strict
-    fork-parent-ID assertion and inter_call_elapsed_s logging).
+  - Executes each (variant, run_index, task) cell in a fresh invocation.
   - Reads tokens and context from the harness's own log reader (claude_log_read,
     codex_log_read, or agy_log_read) — never from the agent's self-report.
   - Validates every RunRecord through parse_run_record and appends it to the
@@ -26,7 +24,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Protocol
@@ -43,13 +41,11 @@ from nn.operations.efficiency.run_record__common import (
     RunRecord,
     RunTokens,
     is_number_from_0,
-    log_count,
     parse_run_record,
-    read_log_lines,
     write_run_records,
 )
 
-WARM_MODES = ("stateless", "system_prompt", "fork")
+WARM_MODES = ("stateless", "system_prompt")
 RUN_ORDERS = ("interleaved", "grouped")
 TOOL_MODES = ("none", "read_only_mcp")
 
@@ -84,9 +80,6 @@ AGY_PROMPT_MAX_BYTES = 190_000
 
 class ABPlanError(ValueError):
     """An A/B benchmark plan is malformed, or a required model window is unknown."""
-
-
-_MAX_TIMEOUT_S = 1_000_000  # about 11 days; subprocess raises OverflowError on a wait above about 25 days
 
 
 @dataclass(frozen=True)
@@ -133,13 +126,10 @@ class ExecutionOutcome:
     response_text: str = ""
     error: str | None = None
     cost_usd: float | None = None
-    session_id: str | None = None
-    parent_session_id: str | None = None
-    fallback_reading: HarnessLogReading | None = None
 
 
 class LogReader(Protocol):
-    def __call__(self, path: Path, since: str | None = None) -> HarnessLogReading: ...
+    def __call__(self, path: Path) -> HarnessLogReading: ...
 
 
 VariantExecutor = Callable[[ABVariant, ABTask, int, Path, str | None], ExecutionOutcome]
@@ -303,7 +293,7 @@ def parse_ab_plan(data: dict, *, base_dir: Path | None = None) -> ABPlan:
                 prefix_text=prefix_text,
                 prereq_files=tuple(prereqs),
                 cwd=cwd,
-                timeout_s=float(min(timeout_s, _MAX_TIMEOUT_S)),
+                timeout_s=float(timeout_s),
                 tool_mode=tool_mode,
                 allowed_mcp_tools=tuple(raw_mcp),
             )
@@ -343,8 +333,6 @@ class _SubprocessExecutor:
     """Default live subprocess executor for claude-code, codex, and agy."""
 
     base_dir: Path | None = None
-    _base_sessions: dict[tuple[str, str], str] = field(default_factory=dict)
-    _base_costs: dict[str, float | None] = field(default_factory=dict)  # by claude base session ID
 
     def __call__(
         self,
@@ -363,222 +351,27 @@ class _SubprocessExecutor:
             prompt = _agy_prompt(variant, task, combined_prefix)
             return _run_agy_subprocess(variant, prompt, cwd, logs_dir / f"{safe_tag}__{_safe_filename(started_at)}.stream.jsonl", started_at)
         if variant.harness == "claude-code":
-            return self._run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
+            return _run_claude_subprocess(variant, combined_prefix, task.prompt, cwd, started_at)
         if variant.harness == "codex":
-            return self._run_codex_subprocess(variant, combined_prefix, task.prompt, cwd, prereq_sha, started_at)
+            prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
+            return _run_codex_subprocess(variant, prompt, cwd, started_at)
         raise ABPlanError(f"unsupported harness {variant.harness!r}")
 
-    def _run_claude_subprocess(
-        self,
-        variant: ABVariant,
-        prefix: str,
-        prompt: str,
-        cwd: Path,
-        prereq_sha: str | None,
-        started_at: str,
-    ) -> ExecutionOutcome:
-        cmd = [
-            "claude",
-            "-p",
-            "--output-format",
-            "json",
-            "--model",
-            variant.model,
-            "--tools",
-            "",
-            "--exclude-dynamic-system-prompt-sections",
-        ]
-        if variant.tool_mode == "none":
-            cmd.append("--strict-mcp-config")
-        elif variant.tool_mode == "read_only_mcp":
-            mcp_names = [f"mcp__{spec.split('/')[0]}__{spec.split('/')[1]}" for spec in variant.allowed_mcp_tools]
-            cmd.extend(["--allowedTools", *mcp_names, "--permission-mode", "dontAsk"])
-        sys_file: str | None = None
-        parent_sid: str | None = None
-        stdin_text = prompt
-        try:
-            if variant.warm_mode == "system_prompt" and prefix:
-                with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
-                    tf.write(prefix)
-                    sys_file = tf.name
-                cmd.extend(["--system-prompt-file", sys_file])
-            elif variant.warm_mode == "fork" and prefix:
-                key = (variant.name, prereq_sha or "")
-                if key not in self._base_sessions:
-                    base_out = self._prime_claude_base(variant, prefix, cwd)
-                    if base_out.status != "ok" or not base_out.session_id:
-                        return base_out
-                    self._base_sessions[key] = base_out.session_id
-                    self._base_costs[base_out.session_id] = base_out.cost_usd
-                parent_sid = self._base_sessions[key]
-                cmd.extend(["--resume", parent_sid, "--fork-session"])
-            else:
-                if prefix:
-                    stdin_text = prefix + "\n\n" + prompt
 
-            # Capture started_at right before launching the actual child run so
-            # fork runs have started_at strictly after any base-session priming.
-            started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-            t0 = time.monotonic()
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    input=stdin_text,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=variant.timeout_s,
-                    cwd=str(cwd),
-                )
-            except subprocess.TimeoutExpired:
-                return ExecutionOutcome(
-                    status="timed_out",
-                    started_at=started_at,
-                    wall_s=round(time.monotonic() - t0, 3),
-                    error=f"claude timed out after {variant.timeout_s}s",
-                )
-            except OSError as exc:
-                return ExecutionOutcome(
-                    status="error",
-                    started_at=started_at,
-                    wall_s=round(time.monotonic() - t0, 3),
-                    error=f"failed to launch claude: {exc}",
-                )
-            wall_s = round(time.monotonic() - t0, 3)
-        finally:
-            if sys_file:
-                try:
-                    os.unlink(sys_file)
-                except OSError:
-                    pass
-
-        payload, error = _read_claude_answer(proc)
-        if payload is None:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
-
-        sid = payload.get("session_id")
-        if parent_sid is not None and sid == parent_sid:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error="claude --fork-session did not create a distinct child session ID",
-            )
-        log_path = _find_claude_session_log(sid) if isinstance(sid, str) and sid else None
-        fallback: HarnessLogReading | None = None
-        turns = payload.get("num_turns")
-        if log_path is None and turns == 1 and turns is not True and payload.get("usage"):
-            # CLI JSON usage is cumulative across turns; only valid as per-turn context when num_turns == 1.
-            fallback = _claude_printed_usage(payload["usage"], variant.model, started_at, wall_s)
-        cost = _claude_cost(payload)
-        if parent_sid is not None and cost is not None:  # claude's cost for a fork includes its base session's
-            base_cost = self._base_costs[parent_sid]
-            if base_cost is None:
-                cost = None
-            elif cost >= base_cost:
-                cost -= base_cost
-        return ExecutionOutcome(
-            status="error" if error else "ok",
-            error=error,
-            started_at=started_at,
-            wall_s=wall_s,
-            log_path=log_path,
-            response_text=str(payload.get("result", "")),
-            cost_usd=cost,
-            session_id=sid if isinstance(sid, str) else None,
-            parent_session_id=parent_sid,
-            fallback_reading=fallback,
-        )
-
-    def _prime_claude_base(self, variant: ABVariant, prefix: str, cwd: Path) -> ExecutionOutcome:
-        started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        t0 = time.monotonic()
-        try:
-            proc = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--output-format",
-                    "json",
-                    "--model",
-                    variant.model,
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--exclude-dynamic-system-prompt-sections",
-                ],
-                input=prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=variant.timeout_s,
-                cwd=str(cwd),
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=round(time.monotonic() - t0, 3),
-                error=f"claude base prime failed: {exc}",
-            )
-        wall_s = round(time.monotonic() - t0, 3)
-        payload, error = _read_claude_answer(proc)
-        sid = payload.get("session_id") if payload else None
-        if error or not isinstance(sid, str) or not sid:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error=error or "claude base prime returned no session_id",
-                cost_usd=_claude_cost(payload) if payload else None,
-            )
-        return ExecutionOutcome(status="ok", started_at=started_at, wall_s=wall_s, session_id=sid, cost_usd=_claude_cost(payload))
-
-    def _run_codex_subprocess(
-        self,
-        variant: ABVariant,
-        prefix: str,
-        prompt: str,
-        cwd: Path,
-        prereq_sha: str | None,
-        started_at: str,
-    ) -> ExecutionOutcome:
-        parent_tid: str | None = None
-        if variant.warm_mode == "fork" and prefix:
-            key = (variant.name, prereq_sha or "")
-            if key not in self._base_sessions:
-                base_out = self._run_codex_once(
-                    variant,
-                    prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
-                    cwd,
-                    None,
-                    started_at,
-                )
-                if base_out.status != "ok" or not base_out.session_id:
-                    return base_out
-                self._base_sessions[key] = base_out.session_id
-            parent_tid = self._base_sessions[key]
-            fork_started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-            return self._run_codex_once(variant, prompt, cwd, parent_tid, fork_started_at)
-        full_prompt = (prefix + "\n\n" + prompt) if prefix else prompt
-        return self._run_codex_once(variant, full_prompt, cwd, None, started_at)
-
-    def _run_codex_once(
-        self,
-        variant: ABVariant,
-        prompt: str,
-        cwd: Path,
-        parent_tid: str | None,
-        started_at: str,
-    ) -> ExecutionOutcome:
-        if parent_tid is not None:
-            cmd = ["codex", "exec", "fork", parent_tid, "--json", "--skip-git-repo-check", "-m", variant.model]
-        else:
-            cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(cwd), "-m", variant.model]
-        if variant.effort:
-            cmd.extend(["-c", f'model_reasoning_effort="{variant.effort}"'])
-        cmd.append("-")
-
+def _run_claude_subprocess(variant: ABVariant, prefix: str, prompt: str, cwd: Path, started_at: str) -> ExecutionOutcome:
+    cmd = ["claude", "-p", "--output-format", "json", "--model", variant.model, "--tools", "", "--exclude-dynamic-system-prompt-sections"]
+    if variant.tool_mode == "none":
+        cmd.append("--strict-mcp-config")
+    elif variant.tool_mode == "read_only_mcp":
+        mcp_names = [f"mcp__{spec.split('/')[0]}__{spec.split('/')[1]}" for spec in variant.allowed_mcp_tools]
+        cmd.extend(["--allowedTools", *mcp_names, "--permission-mode", "dontAsk"])
+    with tempfile.TemporaryDirectory() as folder:
+        if variant.warm_mode == "system_prompt" and prefix:
+            system_file = Path(folder) / "system_prompt.txt"
+            system_file.write_text(prefix, encoding="utf-8")
+            cmd.extend(["--system-prompt-file", str(system_file)])
+        elif prefix:
+            prompt = prefix + "\n\n" + prompt
         t0 = time.monotonic()
         try:
             proc = subprocess.run(
@@ -595,104 +388,95 @@ class _SubprocessExecutor:
                 status="timed_out",
                 started_at=started_at,
                 wall_s=round(time.monotonic() - t0, 3),
-                error=f"codex timed out after {variant.timeout_s}s",
+                error=f"claude timed out after {variant.timeout_s}s",
             )
         except OSError as exc:
             return ExecutionOutcome(
                 status="error",
                 started_at=started_at,
                 wall_s=round(time.monotonic() - t0, 3),
-                error=f"failed to launch codex: {exc}",
+                error=f"failed to launch claude: {exc}",
             )
         wall_s = round(time.monotonic() - t0, 3)
-        if proc.returncode != 0:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400],
-            )
-        tid: str | None = None
-        texts: list[str] = []
-        for line in proc.stdout.split("\n"):  # not splitlines(), which also splits at U+2028, U+2029 and U+0085, valid inside JSON
-            if not line.strip().startswith("{"):
-                continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if ev.get("type") == "thread.started":
-                tid = ev.get("thread_id")
-            elif ev.get("type") == "item.completed":
-                item = ev.get("item") or {}
-                if item.get("type") == "agent_message" and item.get("text"):
-                    texts.append(item["text"])
-        if parent_tid is not None and tid == parent_tid:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=wall_s,
-                error="codex exec fork did not create a distinct child thread ID",
-            )
-        log_path = _find_codex_rollout_log(tid) if tid else None
-        if parent_tid is not None and log_path is not None:
-            forked_from = _read_codex_forked_from_id(log_path)
-            if forked_from != parent_tid:
-                return ExecutionOutcome(
-                    status="error",
-                    started_at=started_at,
-                    wall_s=wall_s,
-                    log_path=log_path,
-                    error=f"codex rollout forked_from_id={forked_from!r} does not match expected base {parent_tid!r}",
-                )
-        return ExecutionOutcome(
-            status="ok",
-            started_at=started_at,
-            wall_s=wall_s,
-            log_path=log_path,
-            response_text="\n".join(texts),
-            session_id=tid,
-            parent_session_id=parent_tid,
-        )
 
-
-def _claude_printed_usage(usage: object, model: str, started_at: str, wall_s: float) -> HarnessLogReading | None:
-    """A reading of a one-call run from the usage claude printed; None if that usage isn't valid."""
-    if not isinstance(usage, dict):
-        return None
-    details = usage.get("output_tokens_details")
-    if details is None:
-        details = {}
-    if not isinstance(details, dict):
-        return None
-    try:
-        uncached = log_count(usage, "input_tokens", "claude output")
-        write = log_count(usage, "cache_creation_input_tokens", "claude output")
-        read = log_count(usage, "cache_read_input_tokens", "claude output")
-        output = log_count(usage, "output_tokens", "claude output")
-        thinking = log_count(details, "thinking_tokens", "claude output") if details.get("thinking_tokens") is not None else None
-    except HarnessLogError:
-        return None
-    filled = uncached + write + read
-    return HarnessLogReading(
-        harness="claude-code",
-        model=model,
+    payload, error = _read_claude_answer(proc)
+    if payload is None:
+        return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
+    sid = payload.get("session_id")
+    cost = payload.get("total_cost_usd")
+    return ExecutionOutcome(
+        status="error" if error else "ok",
+        error=error,
         started_at=started_at,
         wall_s=wall_s,
-        calls=1,
-        tokens=RunTokens(input_uncached=uncached, cache_write=write, cache_read=read, output=output, reasoning=thinking),
-        filled_start=filled,
-        filled_end=filled,
-        filled_peak=filled,
-        compactions=0,
-        window=None,
-        source_log="claude-cli-json",
+        log_path=_find_claude_session_log(sid) if sid else None,
+        response_text=str(payload.get("result", "")),
+        cost_usd=float(cost) if is_number_from_0(cost) else None,
     )
 
 
-def _claude_cost(payload: dict) -> float | None:
-    cost = payload.get("total_cost_usd")
-    return float(cost) if is_number_from_0(cost) else None
+def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at: str) -> ExecutionOutcome:
+    cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(cwd), "-m", variant.model]
+    if variant.effort:
+        cmd.extend(["-c", f'model_reasoning_effort="{variant.effort}"'])
+    cmd.append("-")
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=prompt,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=variant.timeout_s,
+            cwd=str(cwd),
+        )
+    except subprocess.TimeoutExpired:
+        return ExecutionOutcome(
+            status="timed_out",
+            started_at=started_at,
+            wall_s=round(time.monotonic() - t0, 3),
+            error=f"codex timed out after {variant.timeout_s}s",
+        )
+    except OSError as exc:
+        return ExecutionOutcome(
+            status="error",
+            started_at=started_at,
+            wall_s=round(time.monotonic() - t0, 3),
+            error=f"failed to launch codex: {exc}",
+        )
+    wall_s = round(time.monotonic() - t0, 3)
+    if proc.returncode != 0:
+        return ExecutionOutcome(
+            status="error",
+            started_at=started_at,
+            wall_s=wall_s,
+            error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400],
+        )
+    tid: str | None = None
+    texts: list[str] = []
+    for line in proc.stdout.split("\n"):  # not splitlines(), which also splits at U+2028, U+2029 and U+0085, valid inside JSON
+        if not line.strip().startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "thread.started":
+            tid = ev.get("thread_id")
+        elif ev.get("type") == "item.completed":
+            item = ev.get("item") or {}
+            if item.get("type") == "agent_message" and item.get("text"):
+                texts.append(item["text"])
+    log_path = _find_codex_rollout_log(tid) if tid else None
+    return ExecutionOutcome(
+        status="ok",
+        started_at=started_at,
+        wall_s=wall_s,
+        log_path=log_path,
+        response_text="\n".join(texts),
+    )
 
 
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
@@ -719,7 +503,7 @@ def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
 def _agy_prompt(variant: ABVariant, task: ABTask, combined_prefix: str) -> str:
     """The one message agy gets. Refuses one agy would cut; splitting it would add model calls and change what is measured."""
     prompt = (combined_prefix + "\n\n" + task.prompt) if combined_prefix else task.prompt
-    size = len(prompt.encode("utf-8", errors="surrogatepass"))
+    size = len(prompt.encode("utf-8"))
     if size > AGY_PROMPT_MAX_BYTES:
         raise ABPlanError(
             f"variant {variant.name!r}, task {task.task_id!r}: the prompt with its prefix is {size} bytes, "
@@ -865,7 +649,6 @@ def _run_agy_subprocess(
             wall_s=wall_s,
             log_path=log_path,
             error=f"agy blocked by denied_actions with empty response: {', '.join(labels)}",
-            session_id=result_ev.get("conversation_id"),
         )
     return ExecutionOutcome(
         status="ok",
@@ -873,7 +656,6 @@ def _run_agy_subprocess(
         wall_s=wall_s,
         log_path=log_path,
         response_text=response_text,
-        session_id=result_ev.get("conversation_id"),
     )
 
 
@@ -985,26 +767,14 @@ def _build_run_record(
 ) -> RunRecord:
     reading: HarnessLogReading | None = None
     read_error: str | None = None
-    # Claude --fork-session copies parent transcript records into the child JSONL,
-    # so pass `since=outcome.started_at` to exclude the copied base-prime turn.
-    since = outcome.started_at if outcome.parent_session_id and variant.harness == "claude-code" else None
-
     if outcome.log_path is not None:
-        if not outcome.log_path.exists():
-            read_error = f"harness log path does not exist: {outcome.log_path}"
-        else:
-            try:
-                reading = reader(outcome.log_path, since=since)
-            except HarnessLogError as exc:
-                read_error = str(exc)
-    elif outcome.fallback_reading is not None:
-        # Only fall back to CLI JSON usage when no transcript file was written (e.g. --no-session-persistence).
-        reading = outcome.fallback_reading
+        try:
+            reading = reader(outcome.log_path)
+        except HarnessLogError as exc:
+            read_error = str(exc)
 
     status = outcome.status
     error = outcome.error
-    if status != "ok" and not error:
-        error = "the executor gave no reason"
     if read_error is not None:
         if status == "ok":
             status = "error"
@@ -1093,18 +863,6 @@ def _find_codex_rollout_log(thread_id: str) -> Path | None:
         return None
     matches = list(root.glob(f"**/*{thread_id}*.jsonl"))
     return matches[0] if matches else None
-
-
-def _read_codex_forked_from_id(path: Path) -> str | None:
-    """Read session_meta.payload.forked_from_id from a Codex rollout JSONL."""
-    try:
-        for _, record in read_log_lines(path):
-            if record.get("type") == "session_meta":
-                value = (record.get("payload") or {}).get("forked_from_id")
-                return value if isinstance(value, str) else None
-    except HarnessLogError:
-        return None
-    return None
 
 
 def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:

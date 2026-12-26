@@ -11,7 +11,7 @@ from nn.operations.maintenance.github_workflow_push_audit.github_workflow_push_a
     run_github_workflow_push_audit_cli,
 )
 
-# Real GitHub records (trimmed trees) of the first two pull_request_workflow_push runs and code_review_manager's
+# Real GitHub records (trimmed trees) of the first two pull_request_workflow_push runs and code_review_system_manager's
 # announced wf-test branches, 2026-12-10.
 FIXTURES = json.loads(Path(__file__).with_name("github_workflow_push_audit__fixtures.json").read_text())
 NN_PUSH = ("nedsnodes/NN", "0326f423a2cf2ec2c23e0da590bcd821e915f6de", "35496ae21802269ca1792276d61bd36a8411f6b6", 114, "code-review-manager/workflow-push")
@@ -177,7 +177,7 @@ def test_a_push_that_changes_more_than_the_move_is_unverified(tmp_path, capsys):
     assert _run(_paths(tmp_path, logged=(GDOCS_PUSH,)), github) == 1
     out = _out(capsys)
     assert [f["kind"] for f in out["flags"]] == ["nn_tools_push_unverified"]
-    assert "src/extra.py changed outside the workflow folders" in out["reasons"][0] and "code_review_manager: check" in out["reasons"][0]
+    assert "src/extra.py changed outside the workflow folders" in out["reasons"][0] and "code_review_system_manager: check" in out["reasons"][0]
 
 
 def test_a_push_with_another_parent_is_unverified(tmp_path, capsys):
@@ -341,7 +341,7 @@ def test_an_unreadable_repository_list_exits_2_and_is_posted_once(tmp_path, caps
         "--from",
         "github-workflow-push-audit",
         "--to",
-        "maintenance_manager,code_review_manager",
+        "maintenance_manager,code_review_system_manager",
     ]
     assert "Check error:" in post[-1]
     github = _GitHub(fail="orgs/")
@@ -366,14 +366,14 @@ def test_post_new_posts_each_flag_once_and_a_failed_post_is_retried(tmp_path, ca
 
 def test_flags_that_code_review_manager_missed_are_posted_again(tmp_path, capsys):
     paths, github = _paths(tmp_path), _GitHub()
-    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"], "refused": {"code_review_manager": "it is parked"}}'
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["maintenance_manager"], "refused": {"code_review_system_manager": "it is parked"}}'
     assert _run(paths, github, ["--post-new"]) == 2
-    assert "code_review_manager: it is parked" in _out(capsys)["reasons"][-1] and not paths.seen_file.exists()
+    assert "code_review_system_manager: it is parked" in _out(capsys)["reasons"][-1] and not paths.seen_file.exists()
 
 
 def test_flags_that_only_code_review_manager_got_are_not_posted_again_and_the_output_warns(tmp_path, capsys):
     paths, github = _paths(tmp_path), _GitHub()
-    github.post_returncode, github.post_stdout = 1, '{"sent": ["code_review_manager"]}'
+    github.post_returncode, github.post_stdout = 1, '{"sent": ["code_review_system_manager"]}'
     assert _run(paths, github, ["--post-new"]) == 1
     out = _out(capsys)
     assert len(out["posted"]) == len(json.loads(paths.seen_file.read_text())) == 4

@@ -18,16 +18,18 @@ again:
   3. checks NAME has a row in agents_roster (doc ID from the same file; skipped with --trial). The Roster
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
-  5. creates "NN NAME__handoff" (Status: parked, cursor at the newest
+  5. creates "NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history);
-  6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) from FILE, with HANDOFF-DOC-ID and
-     SCRATCHPAD-ID replaced by the real IDs;
+  6. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
+     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs;
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
      backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
   8. runs named_agent_start NAME GITHUB_ACCOUNT (skipped with --no-start), which
      also sets the worktree's git author.
-An existing doc with the same title is reused and never overwritten, so FILE
+Both folder IDs come from nn-agents.json. If the one for a doc that must be
+created is missing, the run stops before it creates anything.
+An existing doc with the same title, in any folder below the NN folder, is reused and never overwritten, so FILE
 is only read when the instructions doc doesn't exist yet. To change an existing
 agent's instructions, edit the Drive doc and run this again: step 7 refreshes
 the export.
@@ -49,10 +51,17 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
+from nn.agent_systems.named_agents.named_agent_instructions_export import (
+    INSTRUCTIONS_DOC_TITLE_TEMPLATE,
+    TRIAL_DOC_TITLE_PREFIX,
+    InstructionsExportError,
+    export_instructions,
+    find_instructions_doc_ids,
+)
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_HELPER_SUFFIX,
     SCRATCHPAD_ENTRY_HEADER_PATTERN,
@@ -63,7 +72,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     run_nn_gdocs_json,
     with_config,
 )
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, find_handoff_doc_ids
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -84,25 +93,19 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
-INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
-# Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
-TRIAL_DOC_TITLE_PREFIX = "NN Test — "
+HANDOFFS_FOLDER_CONFIG_KEY = "handoffs_folder_id"
+INSTRUCTIONS_FOLDER_CONFIG_KEY = "instructions_folder_id"
 INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER = "HANDOFF-DOC-ID"
 INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
-# Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
-# Code spans and fenced blocks are left as they are: their backslashes are meant.
-GOOGLE_MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
-MARKDOWN_CODE_SPAN_PATTERN = re.compile(r"(`+)(?:(?!\1).)+?\1")
-MARKDOWN_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 UV_SYNC_TIMEOUT_S = 600
-HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: agents_roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last_edit: {date}
+HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: agents_roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last_edit: {last_edit}
 
 Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry addressed to {name} · Last scratchpad entry handled: {cursor}
 
 ## 0. First Actions on Waking
 
-Follow the Start-Up Steps in your instructions.
+Do any start-up steps that your instructions give, then the work in section 1.
 
 ## 1. Work in Flight
 
@@ -110,6 +113,10 @@ None yet.
 """
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def local_now() -> datetime:
+    return datetime.now().astimezone()
 
 
 @dataclass(frozen=True)
@@ -169,8 +176,7 @@ def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[st
         raise NamedAgentCreateError(str(error)) from error
 
 
-def find_doc_id_by_title(files: list[dict], title: str, folder_id: str) -> str | None:
-    ids = [f["id"] for f in files if f.get("name") == title]
+def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | None:
     if len(ids) > 1:
         raise NamedAgentCreateError(
             f"found {len(ids)} docs titled {title!r} in folder {folder_id}; expected at most one. "
@@ -190,26 +196,20 @@ def roster_has_row(roster_text: str, name: str) -> bool:
     return any(re.match(rf"\|\s*{re.escape(name)}\s*\|", line.strip()) for line in roster_text.splitlines())
 
 
-def strip_google_markdown_escapes(text: str) -> str:
-    """Remove Google's punctuation escapes from prose, keeping code spans and fenced code blocks exactly as exported."""
-    lines = []
-    in_fence = False
-    for line in text.splitlines(keepends=True):
-        if MARKDOWN_FENCE_PATTERN.match(line):
-            in_fence = not in_fence
-        if in_fence or MARKDOWN_FENCE_PATTERN.match(line):
-            lines.append(line)
-            continue
-        pieces, end = [], 0
-        for span in MARKDOWN_CODE_SPAN_PATTERN.finditer(line):
-            pieces += [GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end : span.start()]), span.group(0)]
-            end = span.end()
-        lines.append("".join([*pieces, GOOGLE_MARKDOWN_ESCAPE_PATTERN.sub(r"\1", line[end:])]))
-    return "".join(lines)
+def build_named_agent_handoff_doc_markdown(name: str, cursor: str, created_at: datetime) -> str:
+    return HANDOFF_DOC_MARKDOWN_TEMPLATE.format(
+        name=name,
+        last_edit=created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%MZ"),
+        timestamp=created_at.strftime("%Y-%m-%d %H:%M %Z"),
+        cursor=cursor,
+    )
 
 
-def build_named_agent_handoff_doc_markdown(name: str, cursor: str, timestamp: str) -> str:
-    return HANDOFF_DOC_MARKDOWN_TEMPLATE.format(name=name, date=timestamp[:10], timestamp=timestamp, cursor=cursor)
+def read_new_doc_folder_id(config: dict, key: str, title: str, paths: NamedAgentCreatePaths) -> str:
+    folder_id = config.get(key)
+    if not isinstance(folder_id, str) or not folder_id.strip():
+        raise NamedAgentCreateError(f"{paths.config} lacks {key!r}, the ID of the Drive folder for {title!r}; add it, then run this again")
+    return folder_id.strip()
 
 
 def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: NamedAgentCreatePaths, docs_account: str, run: Runner) -> str:
@@ -221,23 +221,6 @@ def create_doc_from_markdown(title: str, markdown: str, folder_id: str, paths: N
     if not isinstance(document_id, str) or not document_id:
         raise NamedAgentCreateError(f"nn-gdocs create printed no document_id for {title!r}; check the folder for it before running this again")
     return document_id
-
-
-def export_instructions(document_id: str, target: Path, paths: NamedAgentCreatePaths, docs_account: str, run: Runner) -> bool:
-    """Export the instructions doc to target, replacing it atomically; return whether its content changed."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-        exported = Path(folder) / target.name
-        # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
-        nn_gdocs(paths, docs_account, ["export", document_id, "-o", str(exported)], run)
-        content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
-        if not content.strip():
-            raise NamedAgentCreateError(f"the export of instructions doc {document_id} is empty; {target} was left as it was")
-        if target.is_file() and target.read_text(encoding="utf-8") == content:
-            return False
-        exported.write_text(content, encoding="utf-8")
-        os.replace(exported, target)
-    return True
 
 
 def create_named_agent(
@@ -253,7 +236,7 @@ def create_named_agent(
     start: bool,
     dry_run: bool,
     run: Runner = subprocess.run,
-    now: Callable[[], str] = lambda: datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"),
+    now: Callable[[], datetime] = local_now,
 ) -> None:
     """Run every creation step not yet done, recording each in progress."""
 
@@ -281,10 +264,15 @@ def create_named_agent(
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
     handoff_doc_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.handoff_doc_id = find_doc_id_by_title(files, handoff_doc_title, folder_id)
-    progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
+    progress.handoff_doc_id = check_at_most_one_doc(find_handoff_doc_ids(files, name), handoff_doc_title, folder_id)
+    progress.instructions_doc_id = check_at_most_one_doc(find_instructions_doc_ids(files, name, trial=trial), instructions_title, folder_id)
+    # Read what the new docs need before any write, so a missing folder ID or a bad file fails cleanly.
+    handoffs_folder_id = instructions_folder_id = ""
+    if progress.handoff_doc_id is None:
+        handoffs_folder_id = read_new_doc_folder_id(config, HANDOFFS_FOLDER_CONFIG_KEY, handoff_doc_title, paths)
     markdown = None
-    if progress.instructions_doc_id is None:  # read before any write, so a missing or bad file fails cleanly
+    if progress.instructions_doc_id is None:
+        instructions_folder_id = read_new_doc_folder_id(config, INSTRUCTIONS_FOLDER_CONFIG_KEY, instructions_title, paths)
         markdown = instructions_markdown()
         if markdown is None:
             raise NamedAgentCreateError(
@@ -318,7 +306,7 @@ def create_named_agent(
     def create_handoff_doc() -> None:
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
         handoff_doc_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
-        progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, folder_id, paths, docs_account, run)
+        progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, handoffs_folder_id, paths, docs_account, run)
         paths.session_record(name).unlink(missing_ok=True)  # a new agent never resumes an earlier one of the same name
 
     step(f"create {handoff_doc_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
@@ -329,7 +317,7 @@ def create_named_agent(
             .replace(INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER, progress.handoff_doc_id or "")
             .replace(INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id)
         )
-        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, folder_id, paths, docs_account, run)
+        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, instructions_folder_id, paths, docs_account, run)
 
     if progress.instructions_doc_id is not None and instructions_given:
         progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit that doc to change the instructions")
@@ -338,10 +326,15 @@ def create_named_agent(
     target = paths.instructions(name)
     if dry_run:
         progress.planned.append(f"export the instructions doc to {target}")
-    elif export_instructions(progress.instructions_doc_id or "", target, paths, docs_account, run):
-        progress.done.append(f"export the instructions doc to {target}")
     else:
-        progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
+        try:
+            changed = export_instructions(progress.instructions_doc_id or "", target, lambda arguments: nn_gdocs(paths, docs_account, arguments, run))
+        except InstructionsExportError as error:
+            raise NamedAgentCreateError(str(error)) from error
+        if changed:
+            progress.done.append(f"export the instructions doc to {target}")
+        else:
+            progress.skipped.append(f"export the instructions doc to {target} (unchanged)")
 
     if not start:
         progress.skipped.append(f"start {name} (--no-start)")
@@ -405,7 +398,12 @@ def print_named_agent_create_output(output: dict, summary: str | None = None) ->
     return NAMED_AGENT_CREATE_EXIT_CODES.get(output["output_state"], 2)
 
 
-def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, run: Runner = subprocess.run) -> int:
+def main(
+    arguments: Sequence[str],
+    paths: NamedAgentCreatePaths | None = None,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = local_now,
+) -> int:
     paths = paths or NamedAgentCreatePaths()
     args = build_named_agent_create_parser().parse_args(arguments)
     paths = with_config(paths, args.config)
@@ -457,6 +455,7 @@ def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, r
                 start=not args.no_start,
                 dry_run=args.dry_run,
                 run=run,
+                now=now,
             )
         except NamedAgentNotInRosterError as error:
             return finish("not_in_roster", [str(error)], f"not_in_roster: {error}")

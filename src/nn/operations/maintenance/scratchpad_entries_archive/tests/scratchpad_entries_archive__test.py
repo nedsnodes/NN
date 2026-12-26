@@ -30,7 +30,7 @@ class FakeNnGdocs:
 
     def __init__(self, *, alpha: str | None = THREE, beta: str | None = TWO, stopped_at: dict[str, str] | None = None, fail: str = "") -> None:
         self.docs = {"pad-1": SCRATCHPAD, "a": _handoff(alpha), "b": _handoff(beta)}
-        self.files = [{"id": "a", "name": "NN alpha__handoff"}, {"id": "b", "name": "NN beta__handoff"}]
+        self.files = [{"id": "a", "name": "alpha__handoff"}, {"id": "b", "name": "beta__handoff"}]
         self.stopped_at = stopped_at
         self.fail = fail
         self.calls: list[list[str]] = []
@@ -174,11 +174,21 @@ def test_a_failed_post_is_reported(paths, capsys):
     assert code == 2 and "archive-entries broke" in out["reasons"][0] and "couldn't tell agent_systems_manager" in out["reasons"][1]
 
 
-def test_a_missing_handoff_doc_moves_nothing(paths, capsys):
-    world = FakeNnGdocs()
-    world.files.pop()
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_handoff_doc_with_the_old_title_is_ignored_beside_the_right_one(paths, capsys, order):
+    world = FakeNnGdocs(alpha=ONE, beta=ONE)
+    world.docs["old-b"] = _handoff(TWO)
+    world.files = [*world.files, {"id": "old-b", "name": "NN beta__handoff"}][::order]
     code, out, _ = _main(paths, world, capsys, "--apply")
-    assert code == 2 and "found 0 docs titled 'NN beta__handoff'" in out["reasons"][0]
+    assert (code, out["held"]) == (0, {"alpha": THREE, "beta": TWO})
+
+
+@pytest.mark.parametrize("others", [[], [{"id": "b", "name": "NN beta__handoff"}]], ids=["none", "old title"])
+def test_a_missing_handoff_doc_moves_nothing(paths, capsys, others):
+    world = FakeNnGdocs()
+    world.files[1:] = others
+    code, out, _ = _main(paths, world, capsys, "--apply")
+    assert (code, out["output_state"]) == (2, "error") and "beta" in out["reasons"][0]
     assert world.call("archive-entries") is None
 
 
@@ -288,7 +298,7 @@ def test_a_failed_message_about_a_stuck_entry_keeps_the_normal_output(paths, cap
 def test_nothing_moves_when_a_doc_is_doubled_or_unreadable(paths, capsys, change):
     world = FakeNnGdocs()
     if change == "two docs":
-        world.files.append({"id": "b", "name": "NN beta__handoff"})
+        world.files.append({"id": "b", "name": "beta__handoff"})
     run = world
     if change != "two docs":
         doc = "b" if change == "unreadable doc" else "pad-1"

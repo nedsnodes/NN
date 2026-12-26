@@ -1346,10 +1346,10 @@ def test_build_replace_all_requests_handles_headings_fences_links_and_empty_body
     assert reqs[0] == {"deleteContentRange": {"range": {"startIndex": 1, "endIndex": 42, "tabId": "t.0"}}}
     inserted = reqs[1]["insertText"]["text"]
     assert inserted.startswith("1. Status\nSee NN Home 🚀.\n```\n# not a heading\n```\nDetails\nDone.")
-    # Third resets paragraph style to NORMAL_TEXT and spacing; fourth clears old bullets; fifth clears stale links with textStyle={}
-    assert reqs[2]["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
-    assert reqs[2]["updateParagraphStyle"]["fields"] == "namedStyleType,spaceBelow"
-    assert "deleteParagraphBullets" in reqs[3]
+    # Third clears old bullets; fourth resets paragraph style to NORMAL_TEXT, spacing and the list's indent; fifth clears stale links with textStyle={}
+    assert "deleteParagraphBullets" in reqs[2]
+    assert reqs[3]["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
+    assert set(reqs[3]["updateParagraphStyle"]["fields"].split(",")) == {"namedStyleType", "spaceBelow", "indentStart", "indentFirstLine"}
     assert reqs[4]["updateTextStyle"]["textStyle"] == {}
     assert reqs[4]["updateTextStyle"]["fields"] == "link"
 
@@ -1359,7 +1359,7 @@ def test_build_replace_all_requests_handles_headings_fences_links_and_empty_body
     assert heading_ops[0]["range"] == {"startIndex": 1, "endIndex": 1 + len("1. Status") + 1, "tabId": "t.0"}
 
     # Link span for "NN Home" starts after "1. Status\nSee "
-    link_ops = [r["updateTextStyle"] for r in reqs[5:] if "updateTextStyle" in r]
+    link_ops = [r["updateTextStyle"] for r in reqs[5:] if "link" in r.get("updateTextStyle", {}).get("textStyle", {})]
     assert len(link_ops) == 1
     expected_start = 1 + len("1. Status\nSee ")
     assert link_ops[0]["range"] == {"startIndex": expected_start, "endIndex": expected_start + len("NN Home"), "tabId": "t.0"}
@@ -2150,7 +2150,7 @@ def _build_header_doc(
 
 @pytest.mark.parametrize("tag", ["#last_edit", "#last-edit"])
 def test_either_spelling_of_the_tag_is_stamped_and_kept(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
-    from nn_gdocs.change_list_apply import plan_doc_changes
+    from nn_gdocs.doc_change_list_apply import plan_doc_changes
 
     monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     raw = _build_header_doc(f"Owner: alice · {tag}: 2026-12-04 · #edit\n")
@@ -2207,7 +2207,7 @@ def test_stamp_reads_a_time_a_date_or_pending(monkeypatch: pytest.MonkeyPatch, v
 
 
 def test_a_time_is_replaced_whole_by_a_later_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    from nn_gdocs.change_list_apply import plan_doc_changes
+    from nn_gdocs.doc_change_list_apply import plan_doc_changes
 
     monkeypatch.setattr("nn_gdocs.google_docs_client._current_UTC_minute", lambda: "2026-12-08T09:05Z")
     header = "Owner: alice · #last_edit: {} · #last_fast_review: 2026-12-08T08:00Z · #edit\n"
@@ -2724,9 +2724,8 @@ def _nn_folder_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize("name", ["NN tools-manager__instructions", "NN Agent State — tools-manager", "[EXP] smoke", "nn test — lower", "x [EXP COPY]"])
 def test_trash_doc_refuses_a_doc_in_the_nn_folder_without_a_throwaway_title(parents: list[str], folders: dict | None, name: str) -> None:
     sent: list[httpx.Request] = []
-    with pytest.raises(SoleEditorRefusedError, match="it is in the NN folder and its title does not start with") as exc:
+    with pytest.raises(SoleEditorRefusedError, match="it is in the NN folder and its title does not start with"):
         _trash_client({**_MINE, "name": name, "parents": parents}, _MY_REVS, sent, folders).trash_doc("DOC1")
-    assert "Ask the user to trash it through NN User Tasks." in str(exc.value)
     assert not [r for r in sent if r.method == "PATCH"]
 
 
@@ -2833,8 +2832,8 @@ def test_trash_doc_approved_by_user_still_refuses_on_title_and_owner_rules(_appr
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [
-        ({"approved_by_user": "Yes"}, "go together"),
-        ({"expect_title": "User Tasks"}, "go together"),
+        ({"approved_by_user": "Yes"}, "expect.title"),
+        ({"expect_title": "User Tasks"}, "approved.by.user"),
         ({"approved_by_user": "   ", "expect_title": "User Tasks"}, "is empty"),
     ],
 )
@@ -3063,7 +3062,7 @@ def test_append_pins_an_index_for_list_lines_and_clears_bullets_inherited_from_a
 def test_replace_all_makes_bullets_and_clears_old_ones_first() -> None:
     reqs = build_replace_all_requests("# Head\n- a\n- b\nTail", body_end=30)["requests"]
     assert reqs[1]["insertText"]["text"] == "Head\na\nb\nTail"
-    assert _kinds(reqs)[2:4] == ["updateParagraphStyle", "deleteParagraphBullets"]
+    assert _kinds(reqs)[2:4] == ["deleteParagraphBullets", "updateParagraphStyle"]  # taking off a bullet leaves its indent, which the reset clears
     assert _bullet_ranges(reqs) == [(6, 7), (8, 9)]
 
 
@@ -3301,7 +3300,7 @@ def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypat
         assert res.mode_reason == "the doc's header carries #suggest"
         assert res.last_edit is None
     assert [body["writeControl"]["writeMode"] for body in sent] == ["SUGGEST"] * 3
-    # An explicit EDIT is the user-approved override: it stays direct on a #suggest doc and has no mode_reason.
+    # An explicit EDIT, for PAC, overrides the tag: it stays direct on a #suggest doc and has no mode_reason.
     res = client.replace_text("DOC12345678901234567", find="alpha", replace="beta", write_mode="EDIT")
     assert res.mode_reason is None
     assert res.last_edit is not None and res.last_edit.action == "stamp"
@@ -3559,7 +3558,7 @@ def test_auto_edits_a_suggest_docs_header_directly_and_suggests_the_rest() -> No
 
 def test_cold_read_line_shows_in_reads_and_edits_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, cold_read_records: Path) -> None:
     from nn_gdocs import google_docs_client
-    from nn_gdocs.change_list_apply import apply_doc_changes
+    from nn_gdocs.doc_change_list_apply import apply_doc_changes
     from nn_gdocs.doc_read_trim import trim_doc_read
     from nn_gdocs.google_docs_client import add_threads_awaiting_agent
 
@@ -3734,7 +3733,7 @@ def test_link_text_follows_the_tag() -> None:
     assert edit_client.link_text("DOC12345678901234567", dry_run=True, **link).write_mode == "EDIT"
 
 
-def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_replace_all_is_refused_on_a_suggest_doc_unless_mode_is_edit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(GoogleDocsClient, "_verify_sole_editor", lambda *_a, **_kw: None)
     sent: list[dict[str, Any]] = []
     doc = _build_header_doc("Owner: alice · #suggest\n")
@@ -3747,7 +3746,7 @@ def test_replace_all_is_refused_on_a_suggest_doc_unless_the_user_approved_it(mon
     assert len(sent) == 1
 
 
-def test_format_tables_is_refused_on_a_suggest_doc_unless_the_user_approved_it() -> None:
+def test_format_tables_is_refused_on_a_suggest_doc_unless_mode_is_edit() -> None:
     sent: list[dict[str, Any]] = []
     client = _tag_client(_build_header_doc("Owner: alice · #suggest\n", with_table=True, pageless=False), sent)
     for dry_run in (True, False):

@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ MODULE = "nn.identity_and_security.github_account_token_store"
 COMMAND = f"uv run --project ~/NN python -m {MODULE}"
 ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
 # A token that can't push to these or open pull requests there is useless to an agent.
-REPOSITORIES = ("NN", "nn-gdocs")
+REPOSITORIES = ("NN",)  # leave an archived one out: GitHub answers 403 there, as for a token without the permission
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
@@ -203,13 +204,24 @@ def replace_gh_login(account: str, token: str, run: Runner, environment: Mapping
         raise TokenStoreError(f"gh still has another token for {account}")
 
 
-def list_other_token_files(token_folder: Path, account: str, old_token: str | None, token: str) -> list[str]:
-    """Names of the other files in token_folder that hold the token just replaced."""
+def list_other_token_files(token_folder: Path, account: str, old_token: str | None, token: str) -> tuple[list[str], list[str]]:
+    """Names of the other files in token_folder that hold the token just replaced, and of those that can't be read."""
+    holding: list[str] = []
+    unreadable: list[str] = []
     if old_token in (None, "", token):
-        return []
+        return holding, unreadable
     own = (token_folder / f"{account}.token").resolve()
-    others = [path for path in sorted(token_folder.glob("*.token*")) if path.is_file() and path.resolve() != own]
-    return [path.name for path in others if old_token.encode() in path.read_bytes()]
+    for path in sorted(token_folder.glob("*.token*")):
+        if path.resolve() == own:
+            continue
+        try:
+            if stat.S_ISREG(path.stat().st_mode) and old_token.encode() in path.read_bytes():
+                holding.append(path.name)
+        except FileNotFoundError:  # a link to nothing
+            continue
+        except OSError:
+            unreadable.append(path.name)
+    return holding, unreadable
 
 
 def store_token(
@@ -234,12 +246,15 @@ def store_token(
     actions = []
     if old_token != token:
         actions.append(f"replace the token in {token_file}")
+    elif stat.S_IMODE(token_file.stat().st_mode) != 0o600:
+        actions.append(f"set the mode of {token_file} to 600")
+    write_file = bool(actions)
     if saved_login not in (None, token):
         actions.append(f"replace gh's saved login of {account}")
     result = {"expires_at": expires_at, "changed": bool(actions), "warnings": []}
     if dry_run:
         return {**result, "planned_actions": actions}
-    if old_token != token:
+    if write_file:
         try:
             write_token_file(token_file, token)
         except OSError as error:
@@ -251,9 +266,11 @@ def store_token(
             replace_gh_login(account, token, run, environment)
         except TokenStoreError as error:
             raise TokenStoreError(f"the token is stored in {token_file}, but gh's saved login isn't finished: {error}. Tell nn-leader this message.") from None
-    others = [] if only_file else list_other_token_files(token_folder, account, old_token, token)
-    if others:
-        result["warnings"].append(f"these files in {token_folder} still hold the old token, so tell nn-leader: {', '.join(others)}")
+    holding, unreadable = ([], []) if only_file else list_other_token_files(token_folder, account, old_token, token)
+    if holding:
+        result["warnings"].append(f"these files in {token_folder} still hold the old token, so tell nn-leader: {', '.join(holding)}")
+    if unreadable:
+        result["warnings"].append(f"these files in {token_folder} can't be read and may still hold the old token, so tell nn-leader: {', '.join(unreadable)}")
     return result
 
 

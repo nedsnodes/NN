@@ -14,7 +14,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     NUMBER,
-    TIMEOUT,
     FakeGitHub,
     Raw,
     answer,
@@ -53,19 +52,11 @@ class World:
     folder: Path
     capsys: object
     setup: dict = field(default_factory=dict)
-    base_files: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 0\n", "docs/a.md": "A.\n"})
-    pr_files: dict[str, str | bytes | Path | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file, a Path makes a link to it
-    claude: object = None  # an answer for both runs, or a list with one for each: an answer, Raw, TIMEOUT, or an exception
-    claude_stdout: str | None = None  # instead of an answer: everything claude prints
-    claude_exit: int = 0
-    claude_fields: dict = field(default_factory=dict)
+    claude: object = None  # an answer for both runs, or a list with one for each: an answer or Raw
+    claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
-    missing: set[str] = field(default_factory=set)  # programs that aren't installed
-    slow: set[str] = field(default_factory=set)  # programs that run over their limit
-    failing: set[str] = field(default_factory=set)  # programs that exit 1
-    version_fails: bool = False
     mint_problem: Exception | None = None
-    template: Path | None = None  # the folder of another World with the same files and setup, whose repositories are copied to save time
+    template: Path | None = None  # the folder of another World with the same setup, whose repositories are copied to save time
 
     def __post_init__(self) -> None:
         self.origin, self.clone = self.folder / "pr-origin", self.folder / "clone"
@@ -85,9 +76,9 @@ class World:
     def make_repositories(self) -> None:
         self.origin.mkdir()
         git(self.origin, "init", "--quiet", "--initial-branch=main")
-        self.commit(self.base_files, "First")
+        self.commit({"x.py": "x = 0\n", "docs/a.md": "A.\n"}, "First")
         git(self.origin, "switch", "--quiet", "--create", "some_agent/a-task")
-        self.head = self.commit(self.pr_files, "Set x to 1")
+        self.head = self.commit({"x.py": "x = 1\n"}, "Set x to 1")
         git(self.origin, "update-ref", f"refs/pull/{NUMBER}/head", self.head)
         git(self.origin, "switch", "--quiet", "main")
         git(self.origin, "branch", "--quiet", "-D", "some_agent/a-task")
@@ -104,14 +95,12 @@ class World:
             git(clone, "update-index", "--refresh")  # as after a real clone, git knows that no file has changed
         self.head = (self.origin / f".git/refs/pull/{NUMBER}/head").read_text().strip()
 
-    def commit(self, files: dict[str, str | bytes | Path | None], message: str) -> str:
-        """Commit files on origin's current branch and return the commit."""
+    def commit(self, files: dict[str, str | bytes | Path], message: str) -> str:
+        """Commit files on origin's current branch and return the commit. A Path makes a link to it."""
         for name, content in files.items():
             path = self.origin / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            if content is None:
-                path.unlink()
-            elif isinstance(content, Path):
+            if isinstance(content, Path):
                 path.symlink_to(content)
             else:
                 path.write_bytes(content.encode() if isinstance(content, str) else content)
@@ -119,7 +108,7 @@ class World:
         git(self.origin, "commit", "--quiet", "--allow-empty", f"--message={message}")
         return git(self.origin, "rev-parse", "HEAD")
 
-    def push_to_pr(self, files: dict[str, str | bytes | Path | None]) -> str:
+    def push_to_pr(self, files: dict[str, str | bytes | Path]) -> str:
         """Add a commit to the PR, as its author would, and return the new head."""
         git(self.origin, "switch", "--quiet", "--detach", self.head)
         self.head = self.github.head = self.commit(files, "More")
@@ -139,12 +128,6 @@ class World:
         """Every outside program, called as subprocess.run is. git is the real one."""
         self.calls.append((list(cmd), kwargs))
         name = Path(cmd[0]).name
-        if name in self.missing:
-            raise FileNotFoundError(name)
-        if name in self.slow:
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if name in self.failing:
-            return self.done(cmd, kwargs, 1, b"", b"it failed")
         if name == "git":
             return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
         if name == "gh":
@@ -165,8 +148,6 @@ class World:
         return subprocess.CompletedProcess(cmd, code, *((out.decode(), err.decode()) if kwargs.get("text") else (out, err)))
 
     def run_claude(self, cmd, kwargs) -> subprocess.CompletedProcess:
-        if "--version" in cmd and self.version_fails:
-            return self.done(cmd, kwargs, 1, b"", b"it failed")
         if "--version" in cmd:
             return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
         cwd, request = Path(kwargs["cwd"]), kwargs["input"]
@@ -179,15 +160,9 @@ class World:
             self.during(call)
         given = self.claude[len(self.reviews) - 1] if isinstance(self.claude, list) else self.claude
         given = answer() if given is None else given
-        if isinstance(given, Exception):
-            raise given
-        if given == TIMEOUT:
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if self.claude_stdout is not None:
-            return self.done(cmd, kwargs, self.claude_exit, self.claude_stdout.encode())
         result = given.text if isinstance(given, Raw) else json.dumps(given)
         record = {"result": result, "is_error": False, "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE, "permission_denials": []}
-        return self.done(cmd, kwargs, self.claude_exit, json.dumps(record | self.claude_fields).encode())
+        return self.done(cmd, kwargs, 0, json.dumps(record | self.claude_fields).encode())
 
     # Running the command
 

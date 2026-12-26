@@ -2,11 +2,12 @@
 
 Plain code, no model. This module only reads; doc_header_write.py, run by --apply, writes. For each doc it lists each header field that differs from
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
-"NN Test —" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
+"NN Test —" and trial_ docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
-  - Owner: the live named agent of the nearest system folder, SYSTEM_manager; SYSTEM_tester, if live, for a __test_plan.
+  - Owner: the live named agent of the nearest system folder, SYSTEM_manager or SYSTEM_system_manager (as in code_review_system_manager);
+    for a __test_plan, SYSTEM_tester or SYSTEM_system_tester, if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
@@ -22,7 +23,7 @@ Run via:
     uv run python -m nn.PIA.prose_info.doc_header_sweep [--field FIELD ...]
     uv run python -m nn.PIA.prose_info.doc_header_sweep --apply --field owner --field last_edit [--dry_run]
 
-IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id) and ~/.config/nedsnodes/docs-export.json.
+IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id, agents) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from nn.PIA.prose_info.docs_export.docs_export import (
     DocsExportError,
     ExportConfig,
     load_export_config,
+    unwrap_google_redirect,
 )
 
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
@@ -54,9 +56,9 @@ PARALLEL_READS = 2
 QUOTA_WAITS_S = (20, 40)
 HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
 LEADER = "nn-leader"
-TEST_DOC_PREFIX = "NN Test —"
+TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
-FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
+FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
@@ -102,6 +104,7 @@ class Doc:
 class DocHeader:
     parent_id: str = ""
     parent_title: str = ""
+    parent_is_link: bool = False  # a link without a parent_id leads somewhere other than a Google Doc
     owner: str = ""
     exports_to: str = ""
     status: str = ""
@@ -117,6 +120,7 @@ class DocHeaderSweepConfig:
     scratchpad_id: str
     export: ExportConfig
     settled_owners: dict[str, str]  # doc name -> owner
+    named_agents: frozenset[str]  # the agents that can be sent a message
 
 
 @dataclass
@@ -140,6 +144,8 @@ class DocTree:
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
             named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
+            # An abbreviation's page also spells it out: PIA_prose_information_architecture__AA.
+            named_after_folder = named_after_folder or [doc for doc in found if doc.name.startswith(f"{system}_")]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
                 self.main_pages[folder] = choice[0]
@@ -150,7 +156,9 @@ class DocTree:
         """The named agent whose handoff or instructions this doc is, or "". Old names use hyphens."""
         if doc.subtype not in ("handoff", "instructions"):
             return ""
-        name = doc.name.rpartition("__")[0].removeprefix("NN ")
+        if doc.subtype == "instructions" and doc.name in self.settled_owners:
+            return ""  # a tool-level file such as codex__instructions, whose title looks like an agent's
+        name = doc.name.rpartition("__")[0]
         agent = normalize_agent_name(name)
         return agent if agent in self.live_agents or doc.subtype == "handoff" else ""
 
@@ -179,10 +187,10 @@ class DocTree:
         parts = [part for part in doc.system_folder.lower().split("/") if part]
         while parts:
             system = parts.pop()
-            if doc.subtype == "test_plan" and f"{system}_tester" in self.live_agents:
-                return f"{system}_tester"
-            if f"{system}_manager" in self.live_agents:
-                return f"{system}_manager"
+            roles = ("tester", "manager") if doc.subtype == "test_plan" else ("manager",)
+            for agent in (f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")):
+                if agent in self.live_agents:
+                    return agent
         return LEADER if doc.folder.split("/")[0] == COMMON_FOLDER else ""
 
 
@@ -220,10 +228,12 @@ def parse_doc_header(markdown: str) -> DocHeader:
         links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
         parent = links[-1] if links else _INDEX_RE.search(text)
     owner, exports, status, mode = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
-    parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
+    parent_url = (parent["url"] or "") if parent else ""
+    parent_id = DOC_URL_RE.match(unwrap_google_redirect(parent_url))  # match: another site's address may hold a doc's address
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
         parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
+        parent_is_link=bool(parent_url),
         owner=owner[1] if owner else "",
         exports_to=exports[1] if exports else "",
         status=status[1] if status else "",
@@ -244,7 +254,7 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None
     fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
     if tree.agent_of_doc(doc):
-        return None if not header.parent_id and now == expected.name else fix
+        return None if not header.parent_is_link and now == expected.name else fix
     current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
     below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
     if tree.main_pages.get(doc.system_folder) == doc and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
@@ -322,7 +332,14 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_o
     ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
-    return DocHeaderSweepConfig(*ids, export=load_export_config(export_path), settled_owners={name: entry["owner"] for name, entry in settled.items()})
+    if not isinstance(agents.get("agents"), dict) or not agents["agents"]:
+        raise DocHeaderSweepError(f"{agents_path} must hold agents, an object with a key for each named agent")
+    return DocHeaderSweepConfig(
+        *ids,
+        export=load_export_config(export_path),
+        settled_owners={name: entry["owner"] for name, entry in settled.items()},
+        named_agents=frozenset(agents["agents"]),
+    )
 
 
 def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader]:
@@ -330,7 +347,7 @@ def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader
 
     One Google Docs read for most docs. Only a header with suggestions in it needs the two exports, which take three more.
     """
-    doc = run(["read", doc_id])
+    doc = run(["read", doc_id, "--link_addresses"])
     block = doc["header_before_first_hr"]
     text = f"{block}\n---\n" if block.strip() else doc["text"]
     if "SUGGESTED_" not in extract_header_text(text) and "SUGGESTED_" not in text[:HEADER_SEARCH_CHARS]:
@@ -363,7 +380,7 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
         for file in run(["list-folder", config.folder_id]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
-        and not file["name"].startswith(TEST_DOC_PREFIX)
+        and not file["name"].startswith(TEST_DOC_PREFIXES)
         and file["id"] != config.scratchpad_id
         and export_paths.get(file["id"]) not in config.export.never_overwrite_files
     }

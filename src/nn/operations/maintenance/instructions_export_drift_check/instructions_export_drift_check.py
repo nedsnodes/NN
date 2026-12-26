@@ -1,6 +1,6 @@
 """Check that each named agent's exported instructions match its Google Doc, and flag duplicate titles in the NN folder.
 
-Every "NN NAME__instructions" doc in the NN folder is exported to ~/.config/nn-agents/NAME__instructions.md on ned-box
+Every "NAME__instructions" doc in the NN folder is exported to ~/.config/nn-agents/NAME__instructions.md on ned-box
 (the agent's system prompt) and, for Mac agents, to the Mac's copy, which the Mac pushes to ned-box's
 ~/.local/state/nn-agents/mac-state/instructions/. For each doc this exports the accepted text (pending suggestions
 left out), strips Google's Markdown escapes as named_agent_create does, and compares it with each local copy:
@@ -8,17 +8,17 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
 - content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
 - duplicate_title: two docs in the NN folder share a title, so a lookup by title picks one at random.
-- duplicate_agent: two __instructions docs with different titles map to one agent (say "NN x__instructions" and
-  "NN Old — x__instructions"), so neither is compared and --apply leaves that agent's copies alone.
-- orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NN …NAME__instructions doc, so nobody can review it.
+- duplicate_agent: two __instructions docs with different titles map to one agent (say "x__instructions" and
+  "Old — x__instructions"), so neither is compared and --apply leaves that agent's copies alone.
+- orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NAME__instructions doc, so nobody can review it.
 - worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
   main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. A parked
   agent's worktree that named_agent_start will move to main is left out. A folder that
   isn't a git worktree is listed under "unchecked"; a git failure in a real worktree ends the run in error (exit 2),
   keeping every finding.
 
-A title may carry a label before the agent's name, as in "NN Test — nn-lifecycle-trial__instructions": the agent is
-the part after the last " — ". An __instructions doc with no copy on either machine, and no plain-text master entry,
+A title may carry a label before the agent's name: trial_, as in "trial_nn-lifecycle-trial__instructions", or one that
+ends in " — ". The agent is the part after it. An __instructions doc with no copy on either machine, and no plain-text master entry,
 is listed under "unmapped", so a doc nothing exports is seen rather than silently skipped.
 
 The tool-level instruction files have masters too (NN Agent Instructions §5), each mapped to its copy in
@@ -71,7 +71,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_create import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
@@ -82,7 +82,7 @@ from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export impor
 )
 
 _TOOL_NAME = "instructions_export_drift_check"
-INSTRUCTIONS_TITLE_PREFIX = "NN "
+TRIAL_TITLE_PREFIX = "trial_"
 INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
 TITLE_LABEL_SEPARATOR = " — "
 COPY_SUFFIX = "__instructions.md"
@@ -101,20 +101,20 @@ MAC = "mac"
 
 # title -> (machine, path relative to home on ned-box) for each master that isn't a named agent's instructions
 MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
-    "NN ned-box Claude CLAUDE.md__instructions": [("ned-box", ".claude/CLAUDE.md")],
-    "NN Mac Claude CLAUDE.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/claude-CLAUDE.md")],
-    "NN agy GEMINI.md__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
-    "NN Mac Codex AGENTS.md__instructions": [
+    "ned_box_claude__instructions": [("ned-box", ".claude/CLAUDE.md")],
+    "mac_claude__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/claude-CLAUDE.md")],
+    "agy__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
+    "codex__instructions": [
         ("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md"),
         ("ned-box", ".codex/AGENTS.md"),
     ],
 }
 # the same masters, mapped to the Mac's own files (relative to its home) when the check runs there
 MAC_MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
-    "NN ned-box Claude CLAUDE.md__instructions": [],  # never the Mac's ~/.claude/CLAUDE.md, which has its own master
-    "NN Mac Claude CLAUDE.md__instructions": [(MAC, ".claude/CLAUDE.md")],
-    "NN agy GEMINI.md__instructions": [(MAC, ".gemini/config/GEMINI.md")],
-    "NN Mac Codex AGENTS.md__instructions": [(MAC, ".codex/AGENTS.md")],
+    "ned_box_claude__instructions": [],  # never the Mac's ~/.claude/CLAUDE.md, which has its own master
+    "mac_claude__instructions": [(MAC, ".claude/CLAUDE.md")],
+    "agy__instructions": [(MAC, ".gemini/config/GEMINI.md")],
+    "codex__instructions": [(MAC, ".codex/AGENTS.md")],
 }
 MAC_JOB_LOG = "~/.local/state/nn-agents/instructions-drift-check.log"  # nn-instructions-drift-check.plist writes it
 MACHINE_FILE_COPIES_BY_MACHINE = {NED_BOX: MACHINE_FILE_COPIES, MAC: MAC_MACHINE_FILE_COPIES}
@@ -178,13 +178,17 @@ class DriftPaths:
 
 
 def agent_name_from_title(title: str) -> str:
-    """The agent (or tool-level file) a "NN [LABEL — ]NAME__instructions" doc is for."""
-    name = title[len(INSTRUCTIONS_TITLE_PREFIX) : -len(INSTRUCTIONS_TITLE_SUFFIX)].rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
-    return name.removeprefix(INSTRUCTIONS_TITLE_PREFIX)  # named_agent_create --trial titles it "NN Test — NN NAME__instructions"
+    """The agent (or tool-level file or skill) that an __instructions doc is for."""
+    name = title.removesuffix(INSTRUCTIONS_TITLE_SUFFIX).rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
+    return name.removeprefix(TRIAL_TITLE_PREFIX)
 
 
 def is_instructions_title(title: str) -> bool:
-    return title.startswith(INSTRUCTIONS_TITLE_PREFIX) and title.endswith(INSTRUCTIONS_TITLE_SUFFIX)
+    return title.endswith(INSTRUCTIONS_TITLE_SUFFIX)
+
+
+def is_labeled_title(title: str) -> bool:
+    return TITLE_LABEL_SEPARATOR in title or title.startswith(TRIAL_TITLE_PREFIX)
 
 
 def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
@@ -208,13 +212,13 @@ def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict[str, Any]], duplicated: set[str], run: Runner) -> list[dict[str, Any]]:
-    """Each master that MASTERS_PAGE_TITLE's masters section doesn't link under its current title.
+    """Each master that MASTERS_PAGE_TITLE's masters section doesn't link under its title.
 
     Skips a labeled trial agent's doc, which needs no link, and duplicated titles, whose stale doc is reported already."""
     page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
     if len(page_ids) != 1:
         raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
-    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0]], run))["text"]
+    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0], "--link_addresses"], run))["text"]
     section = MASTERS_SECTION_RE.search(text)
     if not section:
         raise DriftCheckError(f"it has no level-2 heading that ends in {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
@@ -223,7 +227,7 @@ def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict
         {"kind": "master_not_linked", "title": file["name"], "doc_ids": [file["id"]]}
         for file in sorted(files, key=lambda f: f["name"])
         if (is_instructions_title(file["name"]) or file["name"] == AGENTS_MD_TITLE or file["name"] in PLAIN_TEXT_MASTERS)
-        and TITLE_LABEL_SEPARATOR not in file["name"]
+        and not is_labeled_title(file["name"])
         and file["name"] not in duplicated
         and (file["name"], file["id"]) not in linked
     ]
@@ -316,19 +320,21 @@ def _check_instructions_export_drift(
     for file in files:
         if is_instructions_title(file["name"]):
             titles_by_agent.setdefault(agent_name_from_title(file["name"]), set()).add(file["name"])
-    agents = set(titles_by_agent)
+    agents = {agent for agent in titles_by_agent if agent + INSTRUCTIONS_TITLE_SUFFIX not in MACHINE_FILE_COPIES | PLAIN_TEXT_MASTERS}
     for agent, titles in sorted(titles_by_agent.items()):
         if len(titles) > 1:
             findings.append({"kind": "duplicate_agent", "agent": agent, "titles": sorted(titles)})
             duplicated |= titles
     for file in sorted(files, key=lambda f: f["name"]):
-        title = file["name"]
-        if not is_instructions_title(title) or title in duplicated:
+        if not is_instructions_title(file["name"]) or file["name"] in duplicated:
             continue
+        title = file["name"]
         agent = agent_name_from_title(title)
         if title in file_copies:
             copies = [(label, paths.home / relative) for label, relative in file_copies[title]]
             unchecked.extend(str(copy) for _, copy in copies if not copy.exists())
+        elif title in PLAIN_TEXT_MASTERS:
+            copies = []  # plain_text_masters_export checks its file
         else:
             copies = agent_copies(paths, agent, machine)
         if not any(copy.exists() for _, copy in copies):
@@ -431,7 +437,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "orphan_copy":
         where = "on ned-box" if finding["machine"] == "ned-box" else "pushed from the Mac"
         return (
-            f"{finding['file']} ({where}) has no NN …{finding['agent']}__instructions doc, so nobody can review it; give it a doc "
+            f"{finding['file']} ({where}) has no {finding['agent']}__instructions doc, so nobody can review it; give it a doc "
             "in the NN folder or delete the copy (on the Mac, nn-leader deletes ~/.config/nn-agents/ copies)"
         )
     if finding["kind"] == "duplicate_agent":
@@ -439,7 +445,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "duplicate_title":
         return f"{len(finding['doc_ids'])} docs share the title {finding['title']!r} ({', '.join(finding['doc_ids'])}); look them up by ID, and ask nn-leader to have the stale one trashed"
     what = "differs from its Google Doc" if finding["kind"] == "content_drift" else "matches its Google Doc but still holds Google's Markdown escapes"
-    title = f"{INSTRUCTIONS_TITLE_PREFIX}{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
+    title = f"{finding['agent']}{INSTRUCTIONS_TITLE_SUFFIX}"
     if finding["machine"] != local_machine and title in MACHINE_FILE_COPIES:
         return (
             f"Mac copy {finding['file']} of {title} {what}; the Mac's daily drift-check job (07:20) should have rewritten the "

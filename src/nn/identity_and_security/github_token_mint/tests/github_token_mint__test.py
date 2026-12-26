@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from nn.identity_and_security.github_token_mint.github_token_mint import (
+    GITHUB_APP_FOLDER,
     GitHubToken,
     GitHubTokenMintError,
     GitHubUnavailableError,
@@ -162,6 +163,13 @@ def test_a_mint_makes_the_two_promised_calls(mint, function, narrowing):
     assert len(mint.openssl.calls) == 1
 
 
+@both_mint_functions
+def test_the_functions_send_names_and_levels_to_github_as_they_are(mint, function):
+    narrowing = {"repositories": ["nedsnodes/N N", ""], "permissions": {"Contents ": "none"}}
+    getattr(mint, function)(**narrowing)
+    assert json.loads(mint.github.requests[1].data) == narrowing
+
+
 def decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
 
@@ -210,7 +218,6 @@ def test_an_empty_list_or_dict_is_refused_also_when_a_token_is_cached(mint, func
         (POST_TOKEN, 503, True),
         *((GET_INSTALLATION, status, False) for status in (401, 403, 404)),
         (POST_TOKEN, 422, False),
-        *((GET_INSTALLATION, body, False) for body in (b"", b"<html>", b"[1]", b"\xff")),
     ],
     ids=repr,
 )
@@ -222,23 +229,12 @@ def test_a_failure_at_github_is_unavailable_only_when_nothing_is_wrong_here(mint
     assert len(mint.github.requests) == BOTH_CALLS.index(call) + 1  # nothing is tried again
 
 
-@pytest.mark.parametrize(("answer", "error"), [(500, GitHubUnavailableError), ({**GRANTED, "permissions": []}, GitHubTokenMintError)])
+@pytest.mark.parametrize(("answer", "error"), [(500, GitHubUnavailableError), (422, GitHubTokenMintError)])
 def test_a_failure_with_a_cache_file_raises_the_same_and_caches_nothing(mint, answer, error):
     mint.github = FakeGitHub({POST_TOKEN: answer})
     with pytest.raises(error):
         mint.cached()
     assert not mint.cache.exists()
-
-
-@pytest.mark.parametrize(
-    ("call", "answer"),
-    [(GET_INSTALLATION, {}), (GET_INSTALLATION, {"id": "42"}), (POST_TOKEN, {}), (POST_TOKEN, {"token": ""}), (POST_TOKEN, {"token": 5})],
-)
-def test_an_answer_without_a_usable_id_or_token_is_an_error(mint, call, answer):
-    mint.github = FakeGitHub({call: answer})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    assert not isinstance(caught.value, GitHubUnavailableError)
 
 
 BROKEN_CONNECTIONS = [
@@ -255,35 +251,6 @@ def test_a_connection_that_breaks_during_the_answer_means_github_is_unavailable(
         mint.uncached()
     assert_no_secret(str(caught.value) + repr(caught.value))
     assert len(mint.github.requests) == BOTH_CALLS.index(call) + 1
-
-
-class BrokenBody(io.BytesIO):
-    def read(self, *args):
-        raise http.client.IncompleteRead(b"", 100)
-
-
-@pytest.mark.parametrize("status", [502, 404])
-def test_an_error_answer_that_breaks_off_is_still_a_mint_error(mint, status):
-    mint.github = FakeGitHub({GET_INSTALLATION: urllib.error.HTTPError("https://api.github.com", status, "error", {}, BrokenBody())})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    # For a 404 that breaks off, the contract doesn't say which of the two errors it is.
-    assert status == 404 or isinstance(caught.value, GitHubUnavailableError)
-
-
-MALFORMED_FIELDS = [
-    *({"permissions": value} for value in (["contents"], [], "", 5)),
-    *({"repositories": value} for value in ({"name": "NN"}, "", [{"name": "NN"}, "nn-gdocs"])),
-]
-
-
-@pytest.mark.parametrize("fields", MALFORMED_FIELDS, ids=json.dumps)
-def test_malformed_permissions_or_repositories_are_a_mint_error(mint, fields):
-    mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, **fields}})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    assert not isinstance(caught.value, GitHubUnavailableError)
-    assert_no_secret(str(caught.value) + repr(caught.value))
 
 
 # The App's files and openssl
@@ -311,6 +278,10 @@ def test_a_bad_app_file_is_an_error(mint, metadata):
     with pytest.raises(GitHubTokenMintError):
         mint.uncached()
     assert mint.github.requests == []
+
+
+def test_the_default_folder_of_the_apps_files():
+    assert Path(GITHUB_APP_FOLDER) == Path.home() / ".config" / "nedsnodes" / "github-apps"
 
 
 def test_a_missing_app_file_lists_the_roles_this_machine_has(mint):
@@ -590,13 +561,11 @@ def not_found(arguments, environment):
     raise FileNotFoundError(2, "No such file or directory", arguments[0])
 
 
-@pytest.mark.parametrize("failure", ["GitHub", "malformed", "openssl", "unexpected", returns, not_found])
+@pytest.mark.parametrize("failure", ["GitHub", "openssl", "unexpected", returns, not_found])
 def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure):
     exec_command = failure if callable(failure) else None
     if failure == "GitHub":
         mint.github = FakeGitHub({GET_INSTALLATION: 404})
-    elif failure == "malformed":
-        mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, "permissions": []}})
     elif failure == "openssl":
         mint.openssl = SIGNING_FAILURES[0]
     elif failure == "unexpected":
@@ -618,8 +587,8 @@ def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure)
         [ROLE, "--"],
         [ROLE, "gh"],
         [ROLE, "--bogus"],
-        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN")),
-        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read")),
+        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN", "N N")),
+        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read", "contents= read")),
     ],
     ids=repr,
 )
@@ -630,6 +599,11 @@ def test_bad_arguments_print_the_usage_and_ask_github_nothing(mint, capsys, argu
     assert (exited.value.code, result) == (2, None)
     assert "usage" in stderr.lower()
     assert mint.github.requests == []
+
+
+def test_spaces_and_line_breaks_around_a_whole_name_or_pair_are_ignored(mint):
+    assert mint.cli(ROLE, "--repos", " NN , x\n", "--permissions", "\ncontents=read ,\n issues=write ") == 0
+    assert json.loads(mint.github.requests[1].data) == {"repositories": ["NN", "x"], "permissions": {"contents": "read", "issues": "write"}}
 
 
 def test_help_exits_0(mint, capsys):

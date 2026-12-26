@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
-HANDOFF_DOC_TITLE_TEMPLATE = "NN {name}__handoff"
+HANDOFF_DOC_TITLE_TEMPLATE = "{name}__handoff"
 HANDOFF_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
 HANDOFF_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
 # The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'

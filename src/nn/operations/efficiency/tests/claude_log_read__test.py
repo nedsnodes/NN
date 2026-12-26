@@ -27,10 +27,15 @@ def call(name, ts, tokens, *, sidechain=False, model="claude-opus-5-5"):
 
 @pytest.fixture
 def read(tmp_path):
-    def read_records(records, **kwargs):
+    def read_records(records, files=None):
+        """Read a session's log; files holds the records of other files, by their path from the log's folder."""
         path = tmp_path / "session.jsonl"
+        for name, file_records in (files or {}).items():
+            file = tmp_path / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("".join(json.dumps(r) + "\n" for r in file_records), encoding="utf-8")
         path.write_text("\n\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
-        reading = read_claude_log(path, **kwargs)
+        reading = read_claude_log(path)
         assert (reading.harness, reading.window, reading.source_log) == ("claude-code", None, str(path))
         return reading
 
@@ -50,13 +55,6 @@ def test_last_time_before_the_first_is_an_error(read):
 def test_start_and_length_skip_records_without_a_time(read):
     reading = read([call("1", None, usage(1)), USER, call("2", "10:00:20", usage(1)), call("3", None, usage(1))])
     assert (reading.started_at, reading.wall_s, reading.calls) == ("2026-12-08T10:00:00Z", 20.0, 3)
-
-
-@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
-def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
-    with pytest.raises(ValueError) as raised:
-        read([call("1", "10:00:10", usage(1)), call("3", "10:00:30", usage(1))], since=since)
-    assert not isinstance(raised.value, HarnessLogError)
 
 
 def test_records_of_one_call_count_once_and_the_last_one_wins(read):
@@ -91,6 +89,72 @@ def test_subagent_calls_count_only_as_tokens(read):
     )
     assert (reading.calls, reading.tokens.cache_write, reading.filled_peak) == (1, 90500, 500)
     assert reading.model == "claude-opus-5-5"
+
+
+def test_calls_in_subagent_files_at_any_depth_count_only_as_tokens(read):
+    compaction = {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-12-08T10:00:06Z"}
+    unmarked = call("b", "10:00:07", usage(20, 2000, 20000, 200, thinking=7), model="claude-haiku-5-5")
+    del unmarked["isSidechain"]
+    files = {
+        # Its times are before the session's first record and after its last one.
+        "session/subagents/agent-a.jsonl": [
+            call("a", "09:00:00", usage(10, 1000, 10000, 100), sidechain=True, model="claude-haiku-5-5"),
+            compaction,
+            {"type": "user", "timestamp": "2026-12-08T11:00:00Z"},
+        ],
+        "session/subagents/workflows/run/agent-b.jsonl": [unmarked],
+    }
+    reading = read([call("1", "10:00:00", usage(1, 2, 3, 4, thinking=3)), call("2", "10:00:09", usage(1))], files)
+    tokens = reading.tokens
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output, tokens.reasoning) == (32, 3002, 30003, 304, 10)
+    assert (reading.calls, reading.model, reading.compactions) == (2, "claude-opus-5-5", 0)
+    assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (6, 1, 6)
+    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:00:00Z", 9.0)
+
+
+def test_each_call_in_subagent_files_counts_once(read):
+    other_request = call("1", "10:00:03", usage(1000))
+    other_request["requestId"] = "req-other"
+    files = {
+        "session/subagents/agent-a.jsonl": [
+            call("1", "10:00:00", usage(1)),
+            other_request,
+            call("a", "10:00:04", usage(20, output=1)),
+            call("a", "10:00:05", usage(20, output=30)),
+            call("placeholder", "10:00:06", usage(50000), model="<synthetic>"),
+        ],
+        "session/subagents/agent-b.jsonl": [call("a", "10:00:05", usage(20, output=30)), call("b", "10:00:07", usage(300))],
+    }
+    tokens = read([call("1", "10:00:00", usage(1))], files).tokens
+    assert (tokens.input_uncached, tokens.output) == (1321, 30)
+
+
+def test_only_agent_files_in_the_sessions_own_subagents_folder_count(read):
+    names = ["session/subagents/notes.jsonl", "session/subagents/agent-a.json", "session/agent-b.jsonl", "subagents/agent-c.jsonl"]
+    names += ["other/subagents/agent-d.jsonl", "agent-e.jsonl"]
+    files = {name: [call(name, "10:00:01", usage(1000))] for name in names}
+    files["session/subagents/agent-f.jsonl"] = [call("f", "10:00:01", usage(20))]
+    assert read([call("1", "10:00:00", usage(1))], files).tokens.input_uncached == 21
+
+
+def test_session_whose_only_calls_are_in_subagent_files_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
+        read([USER], {"session/subagents/agent-a.jsonl": [call("a", "10:00:01", usage(1))]})
+
+
+@pytest.mark.parametrize("bad", [None, b"{oops\n", b"[]\n", b"\xff\n"], ids=["no permission", "bad JSON", "not an object", "not UTF-8"])
+def test_subagent_file_that_cannot_be_read_is_an_error_naming_it(read, tmp_path, bad):
+    path = tmp_path / "session" / "subagents" / "agent-a.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(bad or b"")
+    path.chmod(0o600 if bad else 0)
+    with pytest.raises(HarnessLogError, match=r"agent-a\.jsonl"):
+        read([call("1", "10:00:00", usage(1))])
+
+
+def test_usage_number_in_a_subagent_file_that_is_not_a_count_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"agent-a\.jsonl"):
+        read([call("1", "10:00:00", usage(1))], {"session/subagents/agent-a.jsonl": [call("a", "10:00:01", usage(-1))]})
 
 
 def test_model_is_that_of_the_last_call_and_placeholders_are_not_calls(read):
@@ -139,34 +203,19 @@ def test_call_without_a_model_does_not_change_the_model(read):
     assert read([unnamed]).model == ""
 
 
-def test_records_without_a_time_count_only_without_since(read):
-    records = [USER, call("untimed", None, usage(3)), call("1", "10:00:05", usage(5))]
-    assert read(records).tokens.input_uncached == 8
-    assert read(records, since="2026-12-08T10:00:00Z").tokens.input_uncached == 5
-
-
-@pytest.mark.parametrize("since", ["2026-12-08T10:05:00Z", "2026-12-08T02:05:00-08:00"])
-def test_since_keeps_records_at_or_after_it(read, since):
-    records = [call("base", "10:04:59", usage(1000)), call("fork", "10:05:00", usage(30)), call("next", "10:05:09", usage(40))]
-    reading = read(records, since=since)
-    assert (reading.calls, reading.tokens.input_uncached, reading.filled_start) == (2, 70, 30)
-    assert (reading.started_at, reading.wall_s) == ("2026-12-08T10:05:00Z", 9.0)
-
-
 @pytest.mark.parametrize(
-    "records, since",
+    "records",
     [
-        ([USER], None),
-        ([call("s", "10:00:00", usage(1), sidechain=True)], None),
-        ([call("1", None, usage(1))], None),
-        ([call("1", "10:00:00", usage(1)) | {"timestamp": "yesterday"}], None),
-        ([call("1", "10:00:00", usage(1))], "2026-12-08T11:00:00Z"),
+        [USER],
+        [call("s", "10:00:00", usage(1), sidechain=True)],
+        [call("1", None, usage(1))],
+        [call("1", "10:00:00", usage(1)) | {"timestamp": "yesterday"}],
     ],
-    ids=["no usage", "only subagents", "no times", "bad time", "nothing since"],
+    ids=["no usage", "only subagents", "no times", "bad time"],
 )
-def test_unusable_log_is_an_error_naming_the_file(read, records, since):
+def test_unusable_log_is_an_error_naming_the_file(read, records):
     with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
-        read(records, since=since)
+        read(records)
 
 
 @pytest.mark.parametrize("separator", LINE_SEPARATORS, ids=ascii)

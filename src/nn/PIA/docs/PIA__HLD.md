@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:07Z · #last\_fast\_review: 2026-12-25T07:07Z · #last\_user\_approval: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T04:43Z · #last\_fast\_review: 2026-12-26T04:43Z · #last\_full\_review: 2026-12-26T04:39Z · #last\_user\_approval: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -12,11 +12,11 @@ The goal isn't perfect prose. It is prose that keeps getting better, in a way th
 
 Prose says what code is for, and what counts as right. Code shows whether the prose is still true. If either fails, the other soon follows, so the loop works on both:
 
-1. **Read.** code\_to\_design reads a finished project and writes its design, in our words and our structure.
+1. **Read.** `code_to_design` reads a finished project and writes its design, in our words and our structure.
 2. **Judge.** Judges check the design, one kind of problem at a time, and its owner fixes what they find.
-3. **Rebuild.** Fresh agents, who see only the design, build the project again from nothing, through design\_to\_main.
-4. **Score.** Two scores decide. First, how many of the original project's own tests the new code passes. Second, how well fresh agents then change the rebuilt code, such as adding a feature, with the design to read: how many of their changes pass tests that were written beforehand and that they never see. The first shows whether the design says what the code did. The second shows whether it says enough about why. We also record cost and time, but they don't decide whether a change is kept.
-5. **Change one thing.** If several of the rebuilds fail in the same place, the design probably left something out or said it badly. If only one does, that agent probably made a mistake. Improve one piece, such as a judge, a glossary entry or a page's structure, and run the loop again. Keep the change only if one score gets better and the other doesn't get worse. A score is better or worse only if it moves by more than it does between runs of the same version.
+3. **Rebuild.** Fresh agents, who see only the design, build the project again from nothing, through `design_to_main`. They leave out any change to the project that the design proposes, because the original tests would count it as a mistake.
+4. **Score.** Two scores decide. First, how many of the original project's own tests the new code passes. Second, how well fresh agents then change the rebuilt code, such as adding a feature, with the design to read: how many of their changes pass tests that were written beforehand and that they never see. Other fresh agents make the same changes with only the rebuilt code, and the second score is how much better the agents with the design do. The first score shows whether the design says what the code did. The second shows whether it says enough about why. We also record cost and time, but they don't decide whether a change is kept.
+5. **Change one thing.** If several of the rebuilds fail in the same place, the design probably left something out or said it badly. If only one does, that agent probably made a mistake. Improve one piece of our information architecture, such as a judge, a glossary entry or a page's structure, and run the loop again. Keep the improvement only if one score gets better and the other doesn't get worse. A score is better or worse only if it moves by more than it does between runs of the same version.
 
 No step has to wait for a person, so the loop can run as often as we can afford. Inside the loop, when only a person could answer a question, the agent guesses, records the guess, and goes on. The Approved stage below is skipped. That makes most other pieces on this page something we can test, by running the loop with it and without it.
 
@@ -35,18 +35,18 @@ A close relative of this loop has been tried, and it is a warning. [One study](h
 
 ## Judges
 
-A judge looks for one kind of problem. Code has many, such as compilers, tests and reviewers, and each catches what the others can't. Prose needs the same: one or more for each level. Where a check is mechanical, such as finding a broken link, the judge is code. Where it takes judgment, it is a mini\_agent with one prompt. Each reader in a cold read is a judge of this kind.
+A judge looks for one kind of problem. Code has many, such as compilers, tests and reviewers, and each catches what the others can't. Prose needs the same: one or more for each level. Where a check is mechanical, such as finding a broken link, the judge is code. Where it takes judgment, it is a `mini_agent` with one prompt. Each reader in a cold read is a judge of this kind.
 
 | **Level** | **What its judges ask** | **What NN has** | **What is missing** |
 | --- | --- | --- | --- |
-| Words | Does the doc use a glossary term wherever it should? Does it use each one correctly? Is a definition unclear, and so causing mistakes in many docs? Is there an idea many docs explain that has no term? | NN\_glossary. The old nedsnodes project has a check we can port: a fresh reader guesses what a word means from the word alone, and a second one says whether the guess matches the definition | All four judges |
-| Names | Does the name explain itself? Does it mean only one thing? | Cold reads, which flag names that break the rules in naming\_\_AA | A way to catch the names they miss: misleading ones that a reader guesses almost right |
-| Sentences | Can a reader without the writer's context misread this? | The cold read | Pointed questions instead of the open "what is unclear?", and something that runs it whenever a doc changes |
+| Words | Does the doc use a glossary term wherever it should? Does it use each one correctly? Is a definition unclear, and so causing mistakes in many docs? Is there an idea many docs explain that has no term? | [NN\_glossary](../glossaries/docs/NN_glossary.md). The old nedsnodes project (\~/Projects/nedsnodes on ned-box) has a check we can port (nn-systems/cold-read/cold-read-fast-read-new-words-fresh-reader-meaning-check.py): a fresh reader guesses what a word means from the word alone, and a second one says whether the guess matches the definition | All four judges |
+| Names | Does the name explain itself? Does it mean only one thing? | Cold reads, which flag names that break the rules in [naming\_\_AA](../naming__AA.md) | A way to catch the names they miss: misleading ones that a reader guesses almost right |
+| Sentences | Can a reader without the writer's context misread this? | The cold read | Pointed questions instead of the open "what is unclear?", and something that runs it whenever a doc changes in meaning |
 | Whole doc | Can someone do the job from this doc alone? | Nothing: the cold read asks what is unclear, but nobody tries the job | A trial in which a fresh agent does the job |
-| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in PIA\_prose\_information\_architecture\_\_AA. Agents follow it when they are told to, but nothing tells them | A step that makes an agent ask "where does this go?" before it writes, and both judges |
+| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md). Agents follow it when someone tells them to, but nothing reminds them automatically | A step that makes an agent ask "where does this go?" before it writes, and both judges |
 | Between docs | Do two docs disagree? Which one wins? | documentation\_expert records the conflicts it meets while answering questions | A judge that goes looking for them |
 | Truth | Does the doc match the code and the world today? | Code review asks whether the docs were updated | A judge that checks what a doc says against the code and its other sources |
-| Authority | Is this a decision, a suggestion or a passing remark? Who approved it, and which version? | The #edit and #suggest tags, and #last\_user\_approval | A record of who said it and how binding it is, and a check that an approval is real |
+| Authority | Is this a decision, a suggestion or a passing remark? Who approved it, and which version? | The `#edit` and `#suggest` tags, and `#last_user_approval` | A record of who said it and how binding it is, and a check that an approval is real |
 | Upkeep | Is this still needed? Has it gone stale? | Only a daily check that exported instructions match their Google Docs | Judges for stale text and for text to cut. When something outside NN changes, such as a tool or a model, often no test shows it, but root-cause analysis of a problem may |
 
 ## What Every Judge Needs
@@ -55,9 +55,9 @@ A judge that lacks any of these will quietly stop mattering.
 
 - **One question.** A judge with many questions misses more.
 - **A trigger.** It starts without anyone having to remember: when the text changes in meaning, and when something the text depends on changes, such as the code it describes or a definition it uses. Logs and other docs that change constantly are left out.
-- **An owner for its findings.** The agent that owns the doc fixes each finding, declines it with a reason, or asks the user. A declined finding is recorded, so that it isn't raised again.
+- **An owner for its findings.** The agent that owns the doc fixes each finding, declines it with a reason, or asks the user. A declined finding is recorded, so that it isn't raised again until the text, or something it depends on, changes.
 - **A score.** What it caught, what it got wrong, and what it missed that was found later. A judge that has caught nothing for a long time gets a test with planted mistakes. If it passes, writers may have stopped making that mistake, and it can run less often. If it fails, it is broken.
-- A stopping point. The goal is clarity, not polish, so stop when a fresh reader isn't confused. Asking "what is unclear?" never reaches that point, because a reader can always find something. Ask pointed questions instead, and stop when the answers match what the writer meant.
+- A stopping point. The goal is clarity, not polish, so stop when a fresh reader isn't confused. Asking "what is unclear?" never reaches that point, because a reader can always find something. Ask pointed questions instead, and stop when the answers match the ones the writer wrote down beforehand. A judge that checks facts, such as a broken link or a conflict, stops when nothing is left to fix.
 
 ## One Stage at a Time
 
@@ -65,21 +65,21 @@ Too many questions at once are bad for prose, and for whoever checks it. So a do
 
 1. Words: are its terms and names fixed, and used correctly? (Words, Names)
 2. Clear: does a fresh reader answer pointed questions the way the writer meant, and can a fresh agent do the job from it? (Sentences, Whole doc)
-3. Code: which parts of the doc should become code? (no judge yet) This waits until the prose is clear, because nobody can turn unclear prose into good code.
+3. Code: which parts of the doc should become code? (no judge yet, so an agent answers it by hand) This waits until the prose is clear, because nobody can turn unclear prose into good code.
 4. Agrees: is it in the right place, and does it conflict with another doc, or with the code or the world it describes? (Place, Between docs, Truth)
 5. Approved: has the user approved this version? (Authority)
 
-Upkeep isn't a stage: its judges run for as long as the doc is in use. A change of meaning sends the doc back to the first stage. If that happens three times, the doc gets a three\_round\_rewrite. An agent makes the judgment in each stage, and code keeps track of which stage each doc is in.
+Upkeep isn't a stage: its judges run for as long as the doc is in use. A fix for a finding repeats only the stage it was found in. Any other change of meaning sends the doc back to its first stage. If a doc goes back three times before it is approved, it gets a `three_round_rewrite`. An agent makes the judgment in each stage, and code keeps track of which stage each doc is in.
 
-Tags choose the path. A #stable doc goes through every stage. An #unstable one stops after the second, a #one\_shot one gets only the second, and a #dynamic one gets none. Tags also tell a reviewer what to keep in mind. A point nobody can settle yet is tagged #deferred, with what we are waiting for. That doesn't hold up the doc, and it doesn't mean the question is closed. It means that this is good enough until we know more. Anything that may go out of date says so, with the date someone last checked it. The date of the last edit isn't enough, because fixing a comma makes an old text look new.
+Tags choose the path. A `#stable` doc goes through every stage. An `#unstable` one stops after the second, a `#one_shot` one gets only the second, and a `#dynamic` one gets none. Tags also tell a reviewer what to keep in mind. A point nobody can settle yet is tagged `#deferred`, with what we are waiting for. That doesn't hold up the doc, and it doesn't mean the question is closed. It means that this is good enough until we know more. Anything that may go out of date says so, with the date someone last checked it. The date of the last edit isn't enough, because fixing a comma makes an old text look new.
 
 ## What the Judges Rely On
 
 | **Piece** | **Why it is needed** | **What NN has** |
 | --- | --- | --- |
-| Fixed words | Two docs can't be compared reliably until their words have fixed meanings | NN\_glossary, which doesn't yet list the other words people use for each term |
-| One canonical\_location for each fact | A copy that isn't linked to its canonical\_location drifts away from it | Guidance in PIA\_prose\_information\_architecture\_\_AA. The hard part is making the right place obvious to the agent that is about to write |
-| Delivery | A fact in its canonical\_location is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the canonical\_location and put in front of the agent before it acts, for example by an IBIR guard |
+| Fixed words | Two docs can't be compared reliably until their words have fixed meanings | [NN\_glossary](../glossaries/docs/NN_glossary.md), which doesn't yet list the other words people use for each term |
+| One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md). The hard part is making the right place obvious to the agent that is about to write |
+| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by an `IBIR` guard |
 | A list of what depends on what | Before changing a term or a doc, an agent needs to see what uses it | Nothing |
 | Reviews and approvals tied to a version | A review of an older text doesn't cover what has changed since | Dates only |
 | A judge\_runner | It starts the right judges, sends each finding to its owner and keeps the scores | A command for cold reads, started by hand |
@@ -89,12 +89,17 @@ Tags choose the path. A #stable doc goes through every stage. An #unstable one s
 Steps 1 and 2 can start together.
 
 1. **Try two word judges by hand on one doc,** and score what they find: does the doc use glossary terms where it should, and does it use them correctly?
-2. **Run the closed loop once, by hand,** on one small project, with a plain code\_to\_design prompt. Expect a poor score. It shows which pieces matter most.
+2. **Run the closed loop once, by hand,** on one small project, with a first, simple version of the `code_to_design` prompt. Expect a poor score. One run can't prove which pieces matter most, but it shows where to look first.
 3. **Make the loop run by itself,** with the comparison rebuild and several runs of each.
 4. Build the judge\_runner, and put the cold read and the word judges on it.
-5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the judges for truth, conflicts and authority. Every other piece in the tables above waits until the loop shows it matters.
+5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the judge for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because it skips approval, and each run writes one design for one project that then stays the same. We build those when problems in our own docs show the need.
 6. **Take a public benchmark,** and publish what helped and what didn't.
 
 ## Notes
 
-- "Judge" is a working name. It isn't in NN\_glossary yet, and a single word needs a clearer form, such as prose\_judge. judge\_runner is a working name too, and goes into tools\_\_list once the user approves this page.
+- "Judge" is a working name. It isn't in [NN\_glossary](../glossaries/docs/NN_glossary.md) yet, and a single word needs a clearer form, such as prose\_reviewer. judge\_runner is a working name too, and goes into [tools\_\_list](../../tools/tools__list.md) once the user approves this page.
+- For the closed loop's own design to settle, from the full cold read of 2026-12-25: who writes the changes and hidden tests for the second score, and who checks that they depend on reasons the code can't show; what the second score is when a rebuild doesn't run; how many runs each version gets, and how the spread between them is measured; whether the comparison rebuild also goes without judges and `design_to_main`, and how much effort is the limit; when the projects kept aside are run, and what happens if an improvement doesn't help there.
+- Also not settled: which of two docs wins when they conflict and neither is the `canonical_location`.
+- Changes this page still needs: a judge that compares a doc before and after a rewrite; exact parts of a design, such as types, interfaces and data formats, kept as code (ask the user whether "this waits until the prose is clear" covers them); and perhaps changing an existing project as the main test, with the rebuild second.
+- Others who test their docs on readers without context: Commonplace (github.com/zby/commonplace, about 40 judges of one question each), Google's Elephant-Goldfish, Anthropic's doc-coauthoring skill and Prisma's doc-review skill. We found nobody who has measured a whole system. Against us: Freehand (arxiv.org/abs/2612.02442) found that the newest models do better with less scaffolding.
+- What the user said while this was planned, and our small tests: \~/.local/state/nn-docs-backup/ia\_research\_2026-12-23 on ned-box, in user\_views\_and\_evidence.md and tests.md.

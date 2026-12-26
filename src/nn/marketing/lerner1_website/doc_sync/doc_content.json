@@ -1,0 +1,3924 @@
+{
+ "tabs": [
+  {
+   "tabProperties": {
+    "tabId": "t.0"
+   },
+   "documentTab": {
+    "body": {
+     "content": [
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "TITLE"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Edward (Ned) Lerner\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Edward (Ned) Lerner is a game developer, technology leader and entrepreneur. His work spans real-time 3D on the Apple II, development tools for PlayStation 4, and games and services that let people play and talk together online. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[1]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-1"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[2]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-2"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[3]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-3"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[4]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-4"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.woetbrb7ka4h"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Blasting Off\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "With Paul Neurath, Lerner developed Deep Space: Operation Copernicus, an early 3D game for the Apple II and Commodore 64. He also provided 3D technology for Neurath’s spacefaring game, Space Rogue. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[29]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-29"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[8]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-8"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[9]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-9"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Lerner Research signed with Electronic Arts in 1985. Chuck Yeager’s Advanced Flight Trainer came out in 1987, followed by Advanced Flight Trainer 2.0. EA later called the original “the company’s first number one best-seller for the IBM PC.” Lerner Research also licensed its 3D system for use in a series of EA games. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[29]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-29"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[5]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-5"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[10]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-10"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[11]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-11"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Lerner designed the hit F-22 Interceptor for Sega Genesis with programmer Gene Kusmiak before taking to the racetrack with Car and Driver on PC. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[49]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-49"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[12]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-12"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[13]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-13"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.89tkbphqzhy3"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "From flying above the world to exploring beneath it\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "At Lerner Research, Chris Green developed a novel texture-mapping system for Car and Driver. That work went on to power the 3D world of Ultima Underworld, a pioneering immersive sim. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[14]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-14"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[15]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-15"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[46]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-46"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[16]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-16"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[17]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-17"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "In 1992, Lerner Research merged with Neurath’s Blue Sky Productions to form Looking Glass Technologies. System Shock and Flight Unlimited followed. Producer Warren Spector later told Polygon that the studio’s influence “can’t be overstated today.” ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[1]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-1"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[29]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-29"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[17]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-17"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[18]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-18"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[46]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-46"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.1wk61zg0zwv"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Building Looking Glass\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "At Looking Glass, Lerner served as Executive Vice President and Chairman. He also produced John Madden Football ’93 for Sega Genesis, bringing the studio’s work from fantasy dungeons to the football field. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[48]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-48"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[47]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-47"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[50]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-50"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Ken Levine described his time at Looking Glass as an education in game design, crediting Neurath and Lerner with creating a studio whose people and games were ahead of their time. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[19]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-19"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": " And System Shock’s Edward Diego face is uncannily similar to Ned’s.\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.dxt01waqy2k8"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Making the Internet a place to play together\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Lerner and Art Min founded Multitude in 1996. Their game FireTeam let teams coordinate by voice while they battled in a multiplayer arena, foreshadowing team-based online games such as League of Legends. An E3 demonstration in 1997 connected players in Atlanta with Multitude’s staff in San Mateo. The game shipped in December 1998. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[2]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-2"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[26]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-26"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[28]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-28"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[27]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-27"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "FireTeam drew coverage from WIRED, GameSpot and Computer Gaming World. The Red Herring put Lerner on its June 1997 cover as “The social engineer” and named him one of its Top 20 Entrepreneurs. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[27]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-27"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[2]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-2"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[26]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-26"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[29]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-29"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[30]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-30"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Multitude’s FireTalk brought Internet voice calls, group conferencing and shared browsing beyond games. The company reported 1.7 million users, and the service found a place in distance education. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[31]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-31"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[32]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-32"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[33]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-33"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.c50tz99y9b2f"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "From making games to making game platforms\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "As chief technology officer of Electronic Arts’ Maxis studio, Lerner worked on architecture and performance for The Sims 2. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[35]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-35"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[3]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-3"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "At Sony Worldwide Studios from 2003 to 2017, Lerner led engineers building tools for Sony’s own studios and eventually for PlayStation developers more broadly. Bill Budge led work on the Authoring Tools Framework (ATF), which supplied reusable components for level editors, animation tools, state machine editors and dozens of other tools. Naughty Dog turned its LevelEditor sample into Charter, used for Uncharted and The Last of Us. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[3]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-3"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[6]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-6"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[4]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-4"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[36]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-36"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Lerner championed making ATF open source. Riot Games and Infinity Ward adopted it alongside Sony’s studios. As the team shifted its focus to the upcoming PlayStation 4, Lerner championed bringing LLVM to the console, with Alex Rosenberg directing the effort. In 2014, Lerner wrote about how sharing software can spread costs, improve tools and help engineers collaborate across companies. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[4]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-4"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[37]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-37"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[38]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-38"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[39]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-39"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.pkfxfc9k4ib7"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Bringing shared experience beyond games\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Lerner founded Hearo in 2017 to bring friends together around the same screen, even when they were far apart. Hearo: Multiplayer TV let people watch and talk together through desktop and mobile apps. During the pandemic, the team expanded plans for live sports to include television and streaming entertainment. The open beta arrived in February 2020, followed by the broader app launch that December. ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[45]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-45"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[7]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-7"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "In 2025, Lerner returned to independent work under the Lerner Research name. He’s incubating a SDLC 2.0 with NedsNodes ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "https://github.com/nedsnodes/NN",
+           "textStyle": {
+            "link": {
+             "url": "https://github.com/nedsnodes/NN"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ". ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "[3]",
+           "textStyle": {
+            "link": {
+             "url": "https://www.lerner1.com/sources#source-3"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": "\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.vkhni2na6io0"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Selected work\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "table": {
+        "tableRows": [
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Title\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Role\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Watch\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Deep Space: Operation Copernicus",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-11416"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1987 | Apple II / DOS\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Design, with Paul Neurath\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=CunLaxKGui0"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Chuck Yeager's Advanced Flight Trainer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-4812"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1987 | PC flight simulation\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Developer\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=mIs49lALMH0"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Space Rogue",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-1635"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1989 | PC\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Programming\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=nsI63pFgplk"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "F-22 Interceptor",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-15596"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1991 | Genesis / Mega Drive\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Design\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Intro & demo",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=K-uNaPPR3cA"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Car and Driver",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-395"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1992 | DOS\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Design\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=D34qYkaWQBY"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Ultima Underworld: The Stygian Abyss",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-690"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1992 | DOS\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Technology & funding\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=GbX1SSSwFKk"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Retrospective",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=KegyZSGhVMg"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "John Madden Football ’93",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-15108"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1992 | Sega Genesis / Mega Drive\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Producer\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=gAiXg7nMtfA"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "System Shock",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-681"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1994 | Original DOS game\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Studio cofounder & executive\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Developer playthrough",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=lq83Yhllyog"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Retrospective",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=NAKz3EdhcuM"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Flight Unlimited",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-806"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1995 | DOS\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Studio leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=oN3CU0V1QEY"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "FireTeam",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-6793"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "1998 | Windows\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Cofounder & design\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Trailer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=ULI245ct46E"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Uncharted 2: Among Thieves",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-42918"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2009 | PlayStation 3\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Trailer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=tlkkceDkT88"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "God of War III",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-45664"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2010 | PlayStation 3\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Developer demo",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=4DuxCj0HGQM"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Uncharted 3: Drake's Deception",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-53611"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2011 | PlayStation 3\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Trailer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=dJuyv_ckh98"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Uncharted: Golden Abyss",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-55429"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2011 / 2012 edition | PlayStation Vita\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Trailer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=YHDezyb6vhk"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gran Turismo 6",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-62212"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2013 | PlayStation 3\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Technology & infrastructure leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Opening movie",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=1NcQjnkPg4o"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "MLB 14 The Show",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-92275"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2014 | PlayStation 4\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Technology & infrastructure leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "PS4 overview",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=YR-l9pdMmy0"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "The Last of Us Remastered",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-67674"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2014 | PS4 · Left Behind\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "PS4 trailer",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=ygVPHxkokAE"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Making of · original PS3",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=R0l7LzC_h8I"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Uncharted 4: A Thief's End",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-78748"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2016 | PlayStation 4\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay demo",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=sB0xy74Zrj8"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Making of",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=3uKia6kb1fk"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Horizon Zero Dawn",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#game-84338"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2017 | PlayStation 4\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tools & technology leadership\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gameplay demo",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=T5Xx3MdqdgM"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Documentary",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=h9tLcD1r-6w"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Hearo: Multiplayer TV",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lerner1.com/sources#work-hearo"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "2020 | Desktop & mobile\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Founder · Watch together, talk together\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Product video",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.youtube.com/watch?v=tRI49kJQmR4"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.dg4hwn5wm9xj"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Colleagues and collaborators\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "table": {
+        "tableRows": [
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Name\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Work\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Ken Levine",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.gamesradar.com/the-worlds-best-game-devs-in-their-own-words/"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass alumnus, Irrational Games cofounder and BioShock creative lead.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Seamus Blackley",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.gamespot.com/articles/hollywood-and-games-helping-hype-each-other/1100-6153383/"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass designer/producer who went on to help create the original Xbox.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Doug Church",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.gamedeveloper.com/business/valve-confirms-hiring-of-i-thief-i-designer-doug-church"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Lead designer/programmer for Ultima Underworld, System Shock and Thief; later joined Valve. The guy the game experts call when they need help. \n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Chris Green",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://advances.realtimerendering.com/s2007/index.html"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Lerner Research graphics expert and inventor of true real-time texture mapping on personal computers. Later a Valve graphics engineer and SIGGRAPH presenter.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Art Min",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.linkedin.com/in/arthurmin/details/experience/"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass programmer/design and Multitude cofounder; later held software leadership roles for the Oculus Quest platform.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Brian Jacobson",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.valvesoftware.com/pl/people"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Flight Unlimited developer, GameFX cofounder and later Valve engine and graphics developer.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Tom Leonard",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.gamedeveloper.com/design/postmortem-i-thief-the-dark-project-i-"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass programmer and Thief: The Dark Project lead programmer; later a Valve developer and GDC presenter on Source’s multicore technology.\n",
+                  "textStyle": {}
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "Valve GDC talk",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://cdn.fastly.steamstatic.com/apps/valve/2007/GDC2007_SourceMulticore.pdf"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Austin Grossman",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.lightspeedmagazine.com/nonfiction/interview-austin-grossman/"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass writer and designer who became the novelist behind Soon I Will Be Invincible and YOU.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "tableCells": [
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Gareth Hinds",
+                  "textStyle": {
+                   "link": {
+                    "url": "https://www.candlewick.com/9780763642662/the-odyssey-a-graphic-novel/"
+                   }
+                  }
+                 }
+                },
+                {
+                 "textRun": {
+                  "content": "\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           },
+           {
+            "content": [
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
+                {
+                 "textRun": {
+                  "content": "Looking Glass artist and author of graphic adaptations; his version of The Odyssey is a New York Times bestseller.\n",
+                  "textStyle": {}
+                 }
+                }
+               ]
+              }
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.3evjoerft9v8"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Short biography\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "NORMAL_TEXT"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Edward (Ned) Lerner is a game developer and technology entrepreneur whose career spans early 3D simulation, immersive worlds, online voice and game-development tools. He developed Chuck Yeager’s Advanced Flight Trainer, founded Lerner Research, and cofounded Looking Glass Technologies, Multitude and Hearo.Live. At Multitude, FireTeam integrated team play with live Internet voice, followed by the communications service FireTalk. Lerner served as CTO of EA’s Maxis studio and led tools and technology engineering at Sony Worldwide Studios, where his group’s work included the Authoring Tools Framework, bringing LLVM to Sony, and getting PlayStation to switch to FreeBSD. His Sony credits include MLB the Show, God of War III, Gran Turismo 6, Uncharted 4 and Horizon Zero Dawn. He later founded Hearo, creator of Hearo: Multiplayer TV, bringing shared viewing and voice conversation to online entertainment. He’s currently furiously hacking Claude to build SDLC 2.0 and looking for collaborators. If you’re interested follow or join his NedsNodes project,",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": " https://github.com/nedsnodes/NN",
+           "textStyle": {
+            "link": {
+             "url": "https://github.com/nedsnodes/NN"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ".\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      },
+      {
+       "paragraph": {
+        "paragraphStyle": {
+         "namedStyleType": "HEADING_1",
+         "headingId": "h.q0o3jv5nygry"
+        },
+        "elements": [
+         {
+          "textRun": {
+           "content": "Sources and image credits\n",
+           "textStyle": {}
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

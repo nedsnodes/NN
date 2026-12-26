@@ -3,11 +3,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_start
+from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -57,6 +61,8 @@ class RecordingRun:
         self.environments.append(options.get("env"))
         if self.error:
             raise self.error
+        if command[:2] == ["gh", "config"]:  # gh has no saved sign-in
+            return subprocess.CompletedProcess(command, 1, "", "")
         if command[0] == "gh":
             return subprocess.CompletedProcess(command, 0, json.dumps({"login": self.gh_login, "id": 42}), "")
         if command[0].endswith("nn-gdocs"):
@@ -175,7 +181,8 @@ def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, cap
 # --- The promises in section 2 of agent_systems__contract, through the functions that it names.
 
 NAME, ACCOUNT, TOKEN = "trial", "test-account", "github_pat_test_secret"
-SCRATCHPAD_ID, HANDOFF_ID = "SCRATCHPAD", "HANDOFF"
+GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+SCRATCHPAD_ID, HANDOFF_ID, INSTRUCTIONS_ID = "SCRATCHPAD", "HANDOFF", "INSTRUCTIONS"
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
 NEW_ID = "11111111-2222-4333-8444-555555555555"
@@ -224,6 +231,19 @@ def is_new_session(command):
 
 def is_gh(command):
     return command[0] == "gh"
+
+
+def is_gh_api(command):
+    return command[:2] == ["gh", "api"]
+
+
+OPEN = {"merged_at": None, "base": {"ref": "main"}}
+MERGED = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "main"}}
+MERGED_ELSEWHERE = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "other/task"}}
+
+
+def is_pulls_of_commit(command):
+    return command[:2] == ["gh", "api"] and command[2].endswith("/pulls")
 
 
 def is_gdocs(command):
@@ -460,25 +480,176 @@ def test_presets_needed_is_only_in_a_dry_run_that_would_start(box, start):
     assert "presets_needed" not in start("--dry-run")[1]  # an error
 
 
+OLD_INSTRUCTIONS = "You are trial."
+DOC_WITH_ESCAPES = "Use agent\\_name and \\~/x.\n\n```\necho \\~ a\\_b\n```\n\nThen `c\\_d` and e\\_f.\n"
+TEXT_WITHOUT_ESCAPES = "Use agent_name and ~/x.\n\n```\necho \\~ a\\_b\n```\n\nThen `c\\_d` and e_f.\n"
+
+
+def is_export(command):
+    return is_gdocs(command) and "export" in command
+
+
+def is_list_folder(command):
+    return is_gdocs(command) and "list-folder" in command
+
+
+@pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
+def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes(box, start, crashed):
+    if crashed:
+        crash(box)
+    box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
+    code, output, _ = start()
+    assert (code, output["resumed"], output["warnings"]) == (0, crashed, [])
+    assert box.instructions.read_text().strip() == TEXT_WITHOUT_ESCAPES.strip()
+    [export] = [command for command in box.commands if is_export(command)]
+    assert export[1:3] == ["--account", "claude"]
+
+
+def test_the_instructions_file_is_right_before_the_session_starts(box, start):
+    seen = []
+    box.answers.append(lambda command: seen.append(box.instructions.read_text().strip()) if is_new_session(command) else None)
+    start()
+    assert seen == [box.docs[INSTRUCTIONS_ID]]
+
+
+@pytest.mark.parametrize("title", ["trial__instructions", "trial_trial__instructions"])
+def test_the_instructions_doc_is_found_by_each_of_its_titles_and_no_other(box, start, title):
+    others = ["trial2__instructions", "trial_trial2__instructions", "other__instructions", "my_trial__instructions", "trial__instructions (old)"]
+    box.files[-1:] = [{"id": f"NOT-{number}", "name": name} for number, name in enumerate(others)] + [{"id": INSTRUCTIONS_ID, "name": title}]
+    _, output, _ = start()
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID] and not output["warnings"]
+
+
+def test_an_instructions_file_that_is_already_right_is_not_written_again(box, start):
+    box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
+    start()
+    box.tmux.clear()
+    before = box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino
+    code, output, _ = start("--fresh")
+    assert (code, output["warnings"]) == (0, [])
+    assert (box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino) == before
+
+
+@pytest.mark.parametrize("doc_changed", [True, False])
+def test_a_start_that_fails_in_tmux_counts_a_new_instructions_file_as_a_change(box, start, doc_changed):
+    start()  # makes every other change, so that only the instructions file can still change
+    box.tmux.clear()
+    if doc_changed:
+        box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."
+    box.answers.append(answer(is_new_session))
+    code, output, _ = start()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", doc_changed)
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+
+
+def test_the_instructions_file_is_replaced_in_one_step(box, start):
+    with box.instructions.open() as reader:  # it opened the old file, and reads it only after the start
+        start()
+        assert reader.read() == OLD_INSTRUCTIONS
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+
+
+def export_half_and_fail(command):
+    if not is_export(command):
+        return None
+    Path(command[command.index("-o") + 1]).write_text("You are")
+    return subprocess.CompletedProcess(command, 1, "", "it failed")
+
+
+@pytest.mark.parametrize(
+    "breaking",
+    [
+        lambda box: box.config.unlink(),
+        lambda box: box.write_config(folder_id=None),
+        lambda box: box.files.pop(),
+        lambda box: box.files.append({"id": "SECOND", "name": f"{NAME}__instructions"}),
+        lambda box: box.docs.update({INSTRUCTIONS_ID: ""}),
+        lambda box: box.docs.update({INSTRUCTIONS_ID: "\n"}),
+        lambda box: box.answers.append(answer(is_list_folder)),
+        lambda box: box.answers.append(answer(is_gdocs, error=FileNotFoundError("nn-gdocs"))),
+        lambda box: box.answers.append(answer(is_list_folder, error=subprocess.TimeoutExpired("nn-gdocs", 10))),
+        lambda box: box.answers.append(answer(is_export, error=subprocess.TimeoutExpired("nn-gdocs", 10))),
+        lambda box: box.answers.append(export_half_and_fail),
+    ],
+    ids=[
+        "no config", "no folder_id", "no doc", "two docs", "empty doc", "doc with only a line end",
+        "list-folder fails", "no nn-gdocs", "list-folder hangs", "export hangs", "export fails halfway",
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
+def test_when_the_instructions_cannot_be_exported_the_agent_starts_with_the_old_file_and_a_warning(box, start, breaking, crashed):
+    if crashed:
+        crash(box)
+    breaking(box)
+    box.docs["SECOND"] = "You are the second doc."
+    code, output, _ = start()
+    assert (code, output["output_state"], output["resumed"]) == (0, "started", crashed) and box.tmux == {NAME}
+    assert box.instructions.read_text() == OLD_INSTRUCTIONS and output["warnings"]
+
+
+def test_the_export_gets_ten_seconds_in_all(box):
+    calls = []  # (when it was called, its timeout)
+
+    def run(command, **options):
+        if is_gdocs(command):
+            calls.append((time.monotonic(), options["timeout"]))
+            time.sleep(0.05)  # so that the next command has less time left
+        return box.run(command, **options)
+
+    start_named_agent(NAME, ACCOUNT, box.start_paths, run=run)
+    assert len(calls) >= 2
+    assert all(called - calls[0][0] + timeout <= 10.04 for called, timeout in calls)
+
+
 def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     newest = box.move_main()
     assert start()[0] == 0
     assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
 
 
+def test_a_new_session_leaves_a_branch_without_own_commits_and_the_branch_stays_as_it_was(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
+    old, newest = box.git("rev-parse", "HEAD"), box.move_main()
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest != old and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == old
+
+
+def test_a_new_session_leaves_a_branch_whose_pull_request_was_squash_merged(box, start):
+    newest = box.move_main()
+    box.git("switch", "-q", "-c", "trial/task")
+    own = box.commit("local")
+    box.pull_requests[own] = [OPEN, MERGED_ELSEWHERE, MERGED]
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == own
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        lambda box: box.git("switch", "-q", "-c", "trial/task"),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), box.commit("local")),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), (box.worktree / "first").write_text("edited")),
         lambda box: (box.worktree / "first").write_text("edited"),
         lambda box: ((box.worktree / "first").write_text("edited"), box.git("add", "first")),
         lambda box: (box.worktree / "untracked").write_text("new"),
         lambda box: box.commit("local"),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), (box.worktree / "first").write_text("edited")),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), box.commit("later")),
+        lambda box: box.pull_requests.update({box.commit("local"): [OPEN]}),
+        lambda box: box.pull_requests.update({box.commit("local"): [MERGED_ELSEWHERE]}),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, stdout='{"message": "No commit found"}'))),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=subprocess.TimeoutExpired("gh", 1)))),
         lambda box: box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository),
         lambda box: box.answers.append(answer(lambda command: command[0] == "git" and "fetch" in command, error=subprocess.TimeoutExpired("git", 1))),
     ],
-    ids=["on a branch", "edited", "staged", "untracked", "own commit", "origin can't be reached", "the fetch hangs"],
-)
+    ids=[
+        "own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit",
+        "edited after a merged commit", "own commit after a merged one", "open pull request", "merged into another branch",
+        "GitHub doesn't know the commit", "gh hangs",
+        "origin can't be reached", "the fetch hangs",
+    ],
+)  # fmt: skip
 def test_any_other_worktree_stays_as_it_was_and_the_agent_starts(box, start, change):
     box.move_main()
     change(box)
@@ -528,7 +699,8 @@ def test_the_token_is_on_no_command_line_or_in_tmuxs_environment_and_the_handoff
 # --- a new session, or the crashed one again
 
 
-def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
+def test_a_crashed_session_is_resumed_on_the_branch_and_commit_it_was_on(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
     crash(box)
     box.move_main()
     head = box.git("rev-parse", "HEAD")
@@ -537,6 +709,7 @@ def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
     assert box.git("rev-parse", "HEAD") == head
     record = json.loads(box.record.read_text())
     assert record["session_id"] == OLD_ID and record["resumed_at"] > 1_700_000_000
+    assert box.git("branch", "--show-current") == "trial/task"
 
 
 @pytest.mark.parametrize(
@@ -714,11 +887,83 @@ def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
 
 def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch):
     given = {"PATH": "/bin", "KEPT": "yes"}
-    promised = {**given, "GH_TOKEN": TOKEN, "IS_DEMO": "1", "NN_GDOCS_DEFAULT_FOLDER": "FOLDER"}
+    promised = {
+        **given,
+        "GH_TOKEN": TOKEN,
+        "NN_AGENT_NAME": NAME,
+        "IS_DEMO": "1",
+        "NN_GDOCS_DEFAULT_FOLDER": "FOLDER",
+        "CLAUDE_CODE_TMPDIR": str(box.start_paths.state_folder / "claude_tmp" / NAME),
+    }
     assert launch(environment=given)[1] == promised
+    assert launch(environment={**given, "NN_AGENT_NAME": "another_agent"})[1] == promised
     folder = box.start_paths.nn_gdocs_bin_folder
     folder.mkdir()
     assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
+
+
+GIVEN_TOKENS = {variable: "github_pat_given" for variable in GITHUB_TOKEN_VARIABLES}
+
+
+@pytest.mark.parametrize("given", [{}, GIVEN_TOKENS], ids=["no token given", "tokens given"])
+def test_claude_gets_no_token_when_ghs_saved_sign_in_is_the_agents_account(box, launch, given):
+    environment = {"PATH": "/bin", "KEPT": "yes"}
+    _, with_token = launch(environment=environment)
+    box.saved_sign_in = ACCOUNT
+    command, passed_on = launch(environment={**environment, **given})
+    assert with_token.pop("GH_TOKEN") == TOKEN and passed_on == with_token
+    assert "Do the thing." in command[-1] and not any(TOKEN in part or "github_pat_given" in part for part in command)
+
+
+def is_gh_config(command):
+    return command[:3] == ["gh", "config", "get"]
+
+
+NOT_THE_AGENTS_SIGN_IN = {
+    "another account": lambda box: setattr(box, "saved_sign_in", "someone-else"),
+    "an account whose name only starts the same": lambda box: setattr(box, "saved_sign_in", ACCOUNT + "-2"),
+    "no saved sign-in": lambda box: None,
+    "gh hangs": lambda box: box.answers.append(answer(is_gh_config, error=subprocess.TimeoutExpired("gh", 1))),
+    "no gh": lambda box: box.answers.append(answer(is_gh_config, error=FileNotFoundError("gh"))),
+}
+
+
+@pytest.mark.parametrize("change", NOT_THE_AGENTS_SIGN_IN.values(), ids=NOT_THE_AGENTS_SIGN_IN)
+def test_claude_gets_only_the_token_files_token_when_ghs_saved_sign_in_is_not_the_agents(box, launch, change):
+    change(box)
+    _, environment = launch(environment={"PATH": "/bin", **GIVEN_TOKENS})
+    assert {variable: environment[variable] for variable in GITHUB_TOKEN_VARIABLES & set(environment)} == {"GH_TOKEN": TOKEN}
+
+
+@pytest.mark.parametrize("state_folder_exists", [True, False])
+def test_claude_gets_a_folder_of_its_own_for_temporary_files(box, launch, state_folder_exists):
+    if not state_folder_exists:
+        box.start_paths.state_folder.rmdir()
+    folder = box.start_paths.state_folder / "claude_tmp" / NAME
+    given = {"PATH": "/bin", "CLAUDE_CODE_TMPDIR": "/elsewhere"}
+    assert launch(environment=given)[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
+    (folder / "kept").write_text("from the last session")
+    assert launch(environment=given)[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert (folder / "kept").read_text() == "from the last session"
+
+
+def test_a_temporary_folder_that_others_could_read_is_closed_to_them(box, launch):
+    folder = box.start_paths.state_folder / "claude_tmp" / NAME
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+    assert launch()[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert folder.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("in_the_way", ["claude_tmp", f"claude_tmp/{NAME}"])
+@pytest.mark.parametrize("given", [{"PATH": "/bin"}, {"PATH": "/bin", "CLAUDE_CODE_TMPDIR": "/elsewhere"}], ids=["not given", "given"])
+def test_claude_starts_without_the_variable_when_its_folder_cannot_be_made(box, launch, in_the_way, given):
+    file = box.start_paths.state_folder / in_the_way
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("a file where the folder should be")
+    command, environment = launch(environment=given)
+    assert "CLAUDE_CODE_TMPDIR" not in environment and environment["GH_TOKEN"] == TOKEN and f"--name={NAME}" in command
 
 
 @pytest.mark.parametrize("config", [None, "{}", "{damaged", "[]", '{"folder_id": ""}'])
@@ -768,6 +1013,19 @@ def test_the_docs_are_read_as_claude(box, prompt):
     assert accounts and set(accounts) == {"claude"}
 
 
+@pytest.mark.parametrize("match", [is_gdocs, lambda command: is_gdocs(command) and command[-1] == SCRATCHPAD_ID], ids=["Google Docs", "the scratchpad"])
+def test_a_resumed_session_whose_prompt_fails_unexpectedly_is_told_to_read_the_scratchpad_itself(box, prompt, match):
+    resumed = SessionPlan(OLD_ID, is_resume=True)
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    healthy = prompt(session=resumed)
+    box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
+    text = prompt(session=resumed)
+    assert text.splitlines()[-1] == healthy.splitlines()[-1]
+    assert "crash" in text and "restarted" in text and not any(entry in text for entry in NEW)
+    told = [line for line in text.splitlines() if line not in healthy.splitlines()]
+    assert any(re.search(r"\bread\b", line, re.IGNORECASE) and "scratchpad" in line for line in told)
+
+
 def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, prompt):
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     last_line = prompt().splitlines()[-1]
@@ -776,6 +1034,22 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, p
     assert all(entry in text for entry in NEW) and not any(entry in text for entry in OLD_OR_FOR_OTHERS)
     assert "Do the thing." not in text and "gh api user" not in text and "auth status" not in text
     assert text.splitlines()[-1] == last_line
+
+
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("case", ["all can be read", "long handoff doc", "nothing can be read", "an unexpected failure"])
+def test_the_prompt_says_when_the_scratch_folder_is_emptied_and_where_to_keep_files(box, prompt, is_resume, case):
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    if case == "long handoff doc":
+        box.docs[HANDOFF_ID] += "x" * 30_000
+    if case == "nothing can be read":
+        box.answers.append(answer(lambda command: is_gdocs(command) or is_gh(command)))
+    if case == "an unexpected failure":
+        build_fails(box, is_gdocs)
+    text = " ".join(prompt(session=SessionPlan(OLD_ID, is_resume=is_resume)).split())
+    assert "scratch folder" in text and "90 minutes" in text
+    assert re.search(rf"~/\.local/state/nn-agents/{NAME}(?![\w-])", text)
+    assert not (box.start_paths.state_folder / NAME).exists() and not (Path.home() / ".local/state/nn-agents" / NAME).exists()
 
 
 def test_entries_follow_the_last_entry_that_has_the_cursors_header(box, prompt):
@@ -840,7 +1114,11 @@ def test_when_only_the_scratchpad_fails_the_rest_is_still_there(box, prompt):
 
 @pytest.mark.parametrize(
     "change",
-    [lambda box: box.files.pop(0), lambda box: box.files.append(dict(box.files[0], id="SECOND")), lambda box: box.config.unlink()],
+    [
+        lambda box: box.files.pop(0),
+        lambda box: box.files.append(dict(box.files[0], id="SECOND")),
+        lambda box: box.config.unlink(),
+    ],
     ids=["no handoff doc", "two handoff docs", "no config"],
 )
 def test_a_handoff_doc_that_cannot_be_told_is_not_guessed(box, prompt, change):
@@ -862,6 +1140,57 @@ def test_a_google_docs_sign_in_that_is_not_ok_is_told_to_the_agent(box, prompt):
 def test_a_token_of_another_account_is_told_to_the_agent(box, prompt):
     box.login = "someone-else"
     assert "someone-else" in prompt()
+
+
+# --- the first prompt when building it fails unexpectedly
+
+
+def build_fails(box, match):
+    """The contract lists how a program can fail. An exception of any other kind is one that the tool can't expect."""
+    box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
+
+
+@pytest.mark.parametrize("match", [is_gh_api, is_gdocs], ids=["gh", "nn-gdocs"])
+def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_told_to_do_the_reads_itself(box, prompt, match):
+    last_line = prompt().splitlines()[-1]
+    build_fails(box, match)
+    text = prompt()
+    assert text.startswith("Start up as trial.") and text.splitlines()[-1] == last_line
+    told = "\n".join(text.splitlines()[1:-1])
+    assert all(needed in told for needed in ("gh api user", ACCOUNT, "gh api installation/repositories", "auth status", f"{NAME}__handoff", "Status: active"))
+    assert re.search(r"\bpreloaded\b", told) and re.search(r"\bhello\b", told) and re.search(r"\bwatcher\b", told)
+    assert not re.search(r"[{}]|\b(NAME|ACCOUNT)\b", told)  # every field is filled in
+
+
+@pytest.mark.parametrize("unread", [None, "the scratchpad", "Google Docs", "all"])
+def test_a_preloaded_prompt_does_not_tell_the_agent_to_do_the_reads_itself(box, prompt, unread):
+    matches = {
+        "the scratchpad": lambda command: is_gdocs(command) and command[-1] == SCRATCHPAD_ID,
+        "Google Docs": is_gdocs,
+        "all": lambda command: is_gdocs(command) or is_gh(command),
+    }
+    if unread:
+        box.answers.append(answer(matches[unread]))
+    preloaded = prompt()
+    box.answers.clear()
+    build_fails(box, is_gdocs)
+    told = " ".join(prompt().split("\n", 1)[1].splitlines()[:-1]).strip()
+    # Both prompts say when the scratch folder is emptied, where to keep files, and to send no hello.
+    sentences = [sentence for sentence in re.split(r"(?<=[.:;])\s+", told) if sentence and not re.search(r"scratch folder|nn-agents/|hello", sentence)]
+    assert len(sentences) > 3 and not [sentence for sentence in sentences if sentence in " ".join(preloaded.split())]
+
+
+def test_after_a_hand_off_a_prompt_that_could_not_be_built_still_names_the_previous_dialog(box, prompt):
+    build_fails(box, is_gdocs)
+    without_hand_off = prompt().splitlines()
+    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=write_dialog_transcript(box)))
+    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    assert "THE USER SPOKE" in dialog_file.read_text()
+    lines = text.splitlines()
+    assert lines[0] == without_hand_off[0] and lines[-1] == without_hand_off[-1]
+    [place] = [number for number, line in enumerate(lines) if str(dialog_file) in line]
+    told = [line for line in without_hand_off[1:-1] if line.strip()]
+    assert told and all(line in lines[:place] for line in told)
 
 
 # --- the size of the prompt
@@ -960,23 +1289,32 @@ def test_the_prompt_stays_short_after_a_hand_off_too(box, prompt):
 
 
 @pytest.fixture
-def start_and_read_prompt(box, start, monkeypatch):
+def read_prompt(box, monkeypatch):
+    """Runs the command that a start gave tmux, up to claude. Returns claude's first prompt."""
+
+    def run_inside(tmux_command):
+        monkeypatch.chdir(box.worktree)  # where the tmux session starts
+        calls, launched = [], []
+        with monkeypatch.context() as patch:
+            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
+            main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
+        exec_named_agent_claude(
+            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
+        )
+        [(_, command, _)] = launched
+        return command[-1]
+
+    return run_inside
+
+
+@pytest.fixture
+def start_and_read_prompt(start, read_prompt):
     """Runs the command, and then the command that it gives tmux, up to claude. Returns the first's JSON object and claude's first prompt."""
 
     def run_both(*options):
         code, output, _ = start(*options)
         assert (code, output["output_state"]) == (0, "started")
-        monkeypatch.chdir(box.worktree)  # where the tmux session starts
-        calls, launched = [], []
-        with monkeypatch.context() as patch:
-            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
-            inside = output["tmux_command"]
-            main(inside[inside.index("-m") + 2 :], box.start_paths, run=box.run)
-        exec_named_agent_claude(
-            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
-        )
-        [(_, command, _)] = launched
-        return output, command[-1]
+        return output, read_prompt(output["tmux_command"])
 
     return run_both
 
@@ -1026,3 +1364,513 @@ def test_previous_transcript_without_a_path_is_a_bad_argument(box, capsys):
 def test_start_named_agent_with_a_previous_transcript_starts_a_new_session(box):
     transcript = crash(box)
     assert start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run, previous_transcript=transcript).session.is_resume is False
+
+
+# --- the session list
+
+
+def assert_start_line(line, session_id, *, resumed=False, previous=None):
+    assert datetime.fromisoformat(line["at"]).tzinfo is not None
+    assert {**line, "at": None} == {"event": "start", "at": None, "session_id": session_id, "resumed": resumed, "previous_session_id": previous}
+
+
+def test_each_start_adds_one_line_to_the_session_list(box, start):
+    first = start()[1]["session_id"]
+    box.tmux.clear()
+    box.write_transcript(first)
+    assert start()[1]["resumed"] is True
+    box.tmux.clear()
+    transcript = write_dialog_transcript(box)
+    last = start("--previous_transcript", str(transcript))[1]["session_id"]
+    lines = box.session_list()
+    assert len(lines) == 3
+    assert_start_line(lines[0], first)
+    assert_start_line(lines[1], first, resumed=True)
+    assert_start_line(lines[2], last, previous=OLD_ID)
+
+
+def test_a_start_that_fails_in_tmux_adds_no_line_to_the_session_list(box, start):
+    start()
+    box.tmux.clear()
+    before = box.session_list()
+    box.answers.append(answer(is_new_session))
+    assert start("--fresh")[0] == 2 and box.session_list() == before
+
+
+# --- transcript links: a second name for each transcript
+
+
+STAMPED, NAMED = {"type": "user", "timestamp": "2026-12-26T15:59:30.000Z"}, {"type": "agent-name", "agentName": "some_agent"}
+LINK_NAME = f"2026-12-26_0759__some_agent__{OLD_ID}.jsonl"
+
+
+def write_nn_transcript(box, *records, session_id=OLD_ID, folder="projects/-home-someone-NN-worktrees-some-agent"):
+    """Replaces the whole file, as a newer copy from the Mac does."""
+    file = box.folder / folder / f"{session_id}.jsonl"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    new = file.with_suffix(".new")
+    new.write_text("".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records))  # without spaces, as Claude Code writes it
+    return new.replace(file)
+
+
+@pytest.fixture
+def start_again(box, start):
+    """Starts a new session. Returns the names in the folder of transcript links, and the start's JSON object."""
+
+    def run_start(*options):
+        box.tmux.clear()
+        code, output, _ = start("--fresh", *options)
+        assert code == 0
+        folder = box.start_paths.transcript_links_folder
+        return sorted(file.name for file in folder.iterdir()) if folder.is_dir() else [], output
+
+    return run_start
+
+
+UNSTAMPED = {"type": "summary"}
+LINK_NAMES = {
+    "neither in the first line": ([UNSTAMPED, NAMED, STAMPED], "2026-12-26_0759__some_agent"),
+    "the first of several": (
+        [STAMPED, NAMED, {**STAMPED, "timestamp": "2026-12-26T20:00:00.000Z"}, {**NAMED, "agentName": "later"}],
+        "2026-12-26_0759__some_agent",
+    ),
+    "no agentName": ([STAMPED], "2026-12-26_0759__unnamed"),
+    "only names that can't be used": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "müller"}], "2026-12-26_0759__unnamed"),
+    "a usable name after one that isn't": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "Agent-2_b"}], "2026-12-26_0759__Agent-2_b"),
+    "both in line 60": ([UNSTAMPED] * 59 + [{**STAMPED, **NAMED}], "2026-12-26_0759__some_agent"),
+    "agentName in line 61": ([STAMPED] + [UNSTAMPED] * 59 + [NAMED], "2026-12-26_0759__unnamed"),
+    "the last minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T07:59:59.999Z"}], "2026-12-26_2359__unnamed"),
+    "the first minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T08:00:00.000Z"}], "2026-12-27_0000__unnamed"),
+    "summer time": ([{**STAMPED, "timestamp": "2026-07-01T06:59:59.000Z"}], "2026-06-30_2359__unnamed"),
+}
+
+
+@pytest.mark.parametrize(("records", "name"), LINK_NAMES.values(), ids=LINK_NAMES)
+def test_a_transcript_link_is_named_by_its_time_agent_and_session(box, start_again, records, name):
+    write_nn_transcript(box, *records)
+    names, output = start_again()
+    assert names == [f"{name}__{OLD_ID}.jsonl"] and output["warnings"] == []
+
+
+def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_again):
+    write_nn_transcript(box, NAMED, *[UNSTAMPED] * 59, STAMPED)  # it is in line 61
+    names, output = start_again()
+    assert names == [] and output["warnings"] == []
+    write_nn_transcript(box, NAMED, STAMPED)
+    assert start_again()[0] == [LINK_NAME]
+
+
+NN_FOLDERS = ["-home-someone-NN", "-home-someone-NN-worktrees", "-home-someone-NN-worktrees-x", "-Users-someone-NN", "-Users-someone-NN-worktrees-x"]
+OTHER_FOLDERS = [  # these could hold the user's private conversations
+    "-Users-someone-private-NN",
+    "-home-someone-private-NN-worktrees-x",
+    "-Users-someone-NNother",
+    "-home-someone-NN-src",
+    "-home-someone-NN-worktreesother",
+    "-Users-someone-other",
+    "-srv-home-someone-NN",
+    "-srv-someone-NN",
+    "NN",
+]
+
+
+@pytest.mark.parametrize("parent", ["projects", "state/mac-transcripts"])
+def test_only_transcripts_of_nn_folders_get_a_link(box, start_again, parent):
+    ids = [f"{number:02}{OLD_ID[2:]}" for number in range(len(NN_FOLDERS + OTHER_FOLDERS))]
+    for session_id, folder in zip(ids, NN_FOLDERS + OTHER_FOLDERS, strict=True):
+        write_nn_transcript(box, STAMPED, NAMED, session_id=session_id, folder=f"{parent}/{folder}")
+    assert start_again()[0] == [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids[: len(NN_FOLDERS)]]
+
+
+def test_two_sessions_whose_ids_begin_alike_both_keep_their_links(box, start_again):
+    ids = sorted([OLD_ID, OLD_ID[:-1] + "0"])
+    files = [write_nn_transcript(box, STAMPED, NAMED, session_id=session_id) for session_id in ids]
+    names = [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids]
+    for _ in range(2):
+        assert start_again()[0] == names
+        assert all((box.start_paths.transcript_links_folder / name).samefile(file) for name, file in zip(names, files, strict=True))
+
+
+def test_a_resumed_session_gets_its_link_too(box, start):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    box.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": None}))
+    code, output, _ = start()
+    assert (code, output["resumed"], output["warnings"]) == (0, True, [])
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+def test_a_transcript_link_follows_its_transcript_and_outlives_it(box, start_again):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    assert start_again()[0] == [LINK_NAME]
+    with file.open("a") as stream:
+        stream.write("WRITTEN LATER\n")
+    assert start_again()[0] == [LINK_NAME]  # and no second link
+    whole = file.read_text()
+    file.unlink()
+    assert start_again()[0] == [LINK_NAME]
+    assert "WRITTEN LATER" in whole and (box.start_paths.transcript_links_folder / LINK_NAME).read_text() == whole
+
+
+@pytest.mark.parametrize("older", [[STAMPED, NAMED], [STAMPED]], ids=["same name", "the older copy had no agentName"])
+def test_a_newer_copy_from_the_mac_takes_over_the_link(box, start_again, older):
+    folder = "state/mac-transcripts/-Users-someone-NN"
+    write_nn_transcript(box, *older, folder=folder)
+    assert len(start_again()[0]) == 1
+    newer = write_nn_transcript(box, STAMPED, NAMED, {"type": "user", "text": "NEWER"}, folder=folder)
+    assert start_again()[0] == [LINK_NAME]
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(newer)
+
+
+def test_a_transcript_with_a_hard_link_elsewhere_still_gets_its_own(box, start_again):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    (box.folder / "pushed.jsonl").hardlink_to(file)  # as mac_files_push makes on the Mac
+    for _ in range(2):
+        assert start_again()[0] == [LINK_NAME]
+        assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+@pytest.mark.parametrize("newer", [0, 1], ids=["first folder newer", "second folder newer"])
+def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_again, newer):
+    agents = ["some_agent", "forked"]
+    files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-worktrees-{agent}") for agent in agents]
+
+    def check_link(expected):
+        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID}.jsonl"
+        assert start_again()[0] == [name]
+        assert (box.start_paths.transcript_links_folder / name).samefile(files[expected])
+
+    changed_at = files[0].stat().st_mtime - 1000
+    os.utime(files[1 - newer], (changed_at, changed_at))
+    os.utime(files[newer], (changed_at + 100, changed_at + 100))
+    check_link(newer)
+    check_link(newer)
+    with files[1 - newer].open("a") as stream:
+        stream.write("WRITTEN LATER\n")
+    check_link(1 - newer)
+
+
+def test_an_unnamed_link_gets_the_name_that_its_transcript_gets_later(box, start_again):
+    file = write_nn_transcript(box, STAMPED)
+    assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
+    with file.open("a") as stream:
+        stream.write(json.dumps(NAMED, separators=(",", ":")) + "\n")
+    assert start_again()[0] == [LINK_NAME]
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
+
+
+def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):
+    write_nn_transcript(box, STAMPED, NAMED)
+    box.start_paths.transcript_links_folder.write_text("a file where the folder should be")
+    _, output = start_again()
+    assert output["output_state"] == "started" and len(output["warnings"]) == 1 and box.tmux == {NAME}
+
+
+@pytest.mark.parametrize("case", ["--dry-run", "tmux fails"])
+def test_without_a_started_session_nothing_is_linked(box, start, case):
+    write_nn_transcript(box, STAMPED, NAMED)
+    if case == "tmux fails":
+        box.answers.append(answer(is_new_session))
+    assert start(*(["--dry-run"] if case == "--dry-run" else []))[0] == (0 if case == "--dry-run" else 2)
+    assert not box.start_paths.transcript_links_folder.exists()
+
+
+# --- an agent with session notes
+
+
+NN, NN_GDOCS = "nedsnodes/NN", "nedsnodes/nn-gdocs"
+NOTE = "Parked: the tests are pushed.\n\n- Waiting for the müller review of `a\\_b`\n    - an indented line\n\nNext: read | the | reply."
+TASKS_HEADER = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+TASKS = (
+    TASKS_HEADER
+    + "| own-free | OWN FREE TITLE | trial | $agent_task_priced | none | 5 | 1 | OWN FREE STEP |\n"
+    + "| own-waiting | OWN WAITING TITLE | trial | $agent_task_proposed | event |  |  | OWN WAITING STEP |\n"
+    + "| own-asks | OWN ASKS TITLE | trial | $agent_task_proposed | user, own-free |  |  | OWN ASKS STEP |\n"
+    + "| own-done | OWN DONE TITLE | trial | $agent_task_done | none |  |  | OWN DONE STEP |\n"
+    + "| of-other | OTHER TITLE | other | $agent_task_priced | none | 5 | 1 | OTHER STEP |\n"
+    + "| free | UNCLAIMED TITLE | unclaimed | $agent_task_priced | none | 50 | 1 | UNCLAIMED STEP |\n"
+)
+PULL = "https://github.com/nedsnodes/NN/pull/7 PULL IN NN trial/task"
+GDOCS_PULL = "https://github.com/nedsnodes/nn-gdocs/pull/8 PULL IN GDOCS trial/other"
+
+
+def says(content, **fields):
+    return {"type": "assistant", "message": {"role": "assistant", "content": content}, **fields}
+
+
+def write_noted_transcript(box, session_id, note=NOTE, after=()):
+    records = [
+        {"type": "user", "message": {"role": "user", "content": "THE USER SPOKE"}, "origin": {"kind": "human"}},
+        says([{"type": "text", "text": "AN EARLIER MESSAGE"}]),
+        says([{"type": "tool_use", "name": "Bash", "input": {"command": "A TOOL CALL"}}]),
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "A TOOL RESULT"}]}},
+        says([{"type": "text", "text": note}]),
+        *after,
+    ]
+    return box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
+
+
+@pytest.fixture
+def noted(box):
+    """trial has session notes, something for every part of its prompt, and no handoff doc, which it doesn't need."""
+    box.use_session_notes()
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    box.docs["TASKS"] = TASKS
+    box.files.pop(0)
+    box.open_pull_requests = {NN: PULL + "\n", NN_GDOCS: GDOCS_PULL + "\n"}
+    (box.worktree / "untracked_file").write_text("new")
+    yield box
+    assert not [command for command in box.commands if is_gdocs(command) and {HANDOFF_ID, SCRATCHPAD_ID} & set(command)]
+
+
+@pytest.fixture
+def close(noted):
+    """Ends the running session with the park helper, as a park or a hand-off."""
+
+    def run_helper(session_id, *, hand_off=False):
+        noted.start_session(sessionId=session_id)
+        code = run_named_agent_park_helper(
+            NAME, ACCOUNT, hand_off=hand_off, cursor="", docs_account="claude", paths=noted.park_paths, run=noted.run, sleep=noted.sleep, log=lambda line: None
+        )
+        assert (code, noted.alerts) == (0, [])
+
+    return run_helper
+
+
+@pytest.fixture
+def parked(noted, start, close):
+    """trial has parked, and its session note was its last message."""
+    noted.session_id = start()[1]["session_id"]
+    noted.transcript = write_noted_transcript(noted, noted.session_id)
+    close(noted.session_id)
+    return noted
+
+
+def assert_holds_the_last_session(box, text):
+    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    assert NOTE in text and str(dialog_file) in text and "AN EARLIER MESSAGE" not in text
+    dialog = dialog_file.read_text()
+    assert all(said in dialog for said in ("THE USER SPOKE", "AN EARLIER MESSAGE", NOTE)) and "A TOOL CALL" not in dialog
+
+
+@pytest.mark.parametrize("ending", ["park", "hand-off", "crash that isn't resumed", "crash soon after a resume"])
+def test_the_next_new_session_holds_the_note_of_the_last_one_however_that_ended(noted, start, close, read_prompt, ending):
+    old = start()[1]["session_id"]
+    write_noted_transcript(noted, old)
+    noted.tmux.clear()
+    if ending == "crash soon after a resume":
+        assert start()[1]["resumed"] is True
+        write_noted_transcript(noted, old)
+        noted.tmux.clear()
+    if ending in ("park", "hand-off"):
+        close(old, hand_off=ending == "hand-off")
+    if ending != "hand-off":  # whose helper has started it already
+        assert start(*(["--fresh"] if ending == "crash that isn't resumed" else []))[0] == 0
+    assert_holds_the_last_session(noted, read_prompt(noted.started()[-1]))
+    last = noted.session_list()[-1]
+    assert last["session_id"] != old
+    assert_start_line(last, last["session_id"], previous=old)
+
+
+def test_the_last_line_of_the_session_list_names_the_previous_session(noted, start, close, read_prompt):
+    """A session's ID can change while it runs. The end line then names another session than the start line."""
+    write_noted_transcript(noted, start()[1]["session_id"], note="THE NOTE OF AN OLDER SESSION")
+    write_noted_transcript(noted, OLD_ID)
+    close(OLD_ID)
+    start()
+    text = read_prompt(noted.started()[-1])
+    assert_holds_the_last_session(noted, text)
+    assert "THE NOTE OF AN OLDER SESSION" not in text
+
+
+def test_previous_transcript_names_the_previous_session_instead(parked, start_and_read_prompt):
+    write_noted_transcript(parked, parked.session_id, note="THE NOTE OF THE PARKED SESSION")
+    _, text = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(parked, OLD_ID)))
+    assert_holds_the_last_session(parked, text)
+    assert "THE NOTE OF THE PARKED SESSION" not in text
+
+
+def test_a_new_session_with_notes_is_told_where_its_work_stands(parked, start_and_read_prompt):
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1]
+    assert "gh api user" in text and ACCOUNT in text and "auth status" in text
+    assert "untracked_file" in text and PULL in text and GDOCS_PULL in text
+    for task in ("own-free", "OWN FREE TITLE", "OWN FREE STEP", "own-waiting", "OWN WAITING TITLE", "event", "OWN WAITING STEP", "own-asks", "OWN ASKS STEP"):
+        assert task in text
+    assert re.search(r"\buser\b.*\bown-free\b", text)  # the blockers of own-asks
+    assert not any(other in text for other in ("OWN DONE", "OTHER TITLE", "UNCLAIMED TITLE", "A TOOL RESULT"))
+    assert not any(entry in text for entry in (*NEW, *OLD_OR_FOR_OTHERS))
+    assert "coordination_manager" in text and re.search(r"handoff doc", text)
+    assert "scratch folder" in text and "90 minutes" in text
+
+
+def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
+    parked.docs["TASKS"] = (
+        TASKS_HEADER
+        + "| own-mixed | T | trial | $agent_task_proposed | closed-done, of-other, event |  |  | S |\n"
+        + "| own-freed | T | trial | $agent_task_proposed | closed-done, closed-dropped |  |  | S |\n"
+        + "| own-never | T | trial | $agent_task_proposed | none |  |  | S |\n"
+        + "| of-other | T | other | $agent_task_proposed | none |  |  | S |\n"
+        + "| closed-done | T | other | $agent_task_done | none |  |  | S |\n"
+        + "| closed-dropped | T | other | $agent_task_dropped | none |  |  | S |\n"
+    )
+    _, text = start_and_read_prompt()
+    mixed, freed, never = ([line for line in text.splitlines() if task in line] for task in ("own-mixed", "own-freed", "own-never"))
+    assert re.search(r"\bof-other\b.*\bevent\b", "\n".join(mixed))
+    assert "closed-done" not in text and "closed-dropped" not in text
+    assert freed and [line.replace("own-freed", "own-never") for line in freed] == never  # no blocker, as for a row that never had one
+
+
+def test_a_first_session_is_told_that_no_earlier_one_is_recorded(noted, start_and_read_prompt):
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE)
+    assert PULL in text and "OWN FREE TITLE" in text and "launch command" in text.splitlines()[-1]
+
+
+def test_after_an_end_line_without_an_id_no_earlier_session_is_recorded(parked, start_and_read_prompt):
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text(file.read_text() + json.dumps({"event": "end", "at": "2026-12-08T16:00:00-08:00", "session_id": None, "reason": "parked"}) + "\n")
+    _, text = start_and_read_prompt()
+    assert re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE) and NOTE not in text
+    assert PULL in text and parked.session_list()[-1]["previous_session_id"] is None
+
+
+NOT_A_NOTE = {
+    "a tool call": says([{"type": "tool_use", "name": "Bash", "input": {"command": "A TOOL CALL"}}]),
+    "a message to another agent": says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy", "message": "NOT THE NOTE"}}]),
+    "a subagent's text": says([{"type": "text", "text": "NOT THE NOTE"}], isSidechain=True),
+    "Claude Code's API error": {
+        "type": "assistant",
+        "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "NOT THE NOTE"}]},
+    },
+    "a message from the user": {"type": "user", "message": {"role": "user", "content": "NOT THE NOTE"}, "origin": {"kind": "human"}},
+}
+
+
+@pytest.mark.parametrize("after", NOT_A_NOTE.values(), ids=NOT_A_NOTE)
+def test_what_comes_after_the_last_text_of_the_agent_itself_is_not_the_note(parked, start_and_read_prompt, after):
+    write_noted_transcript(parked, parked.session_id, after=[after])
+    _, text = start_and_read_prompt()
+    assert_holds_the_last_session(parked, text)
+    assert "NOT THE NOTE" not in text
+
+
+@pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
+def test_an_agent_with_notes_starts_after_an_unexpected_failure_and_is_sent_to_its_transcript(parked, start_and_read_prompt, match):
+    _, healthy = start_and_read_prompt()
+    parked.tmux.clear()
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text("".join(json.dumps(line) + "\n" for line in parked.session_list()[:-1]))  # as the park left it
+    parked.record.unlink()
+    inside_only = lambda command: match(command) and parked.tmux == {NAME}  # the start itself uses gh and nn-gdocs too
+    build_fails(parked, inside_only)
+    _, text = start_and_read_prompt()
+    lines = text.splitlines()
+    assert lines[0].startswith("Start up as trial.") and lines[-1] == healthy.splitlines()[-1]
+    assert re.search(r"\bpreloaded\b", text) and str(parked.transcript) in text
+    assert "Status: active" not in text and f"{NAME}__handoff" not in text and not re.search(r"last scratchpad entry", text, re.IGNORECASE)
+
+
+def test_a_crashed_session_with_notes_is_resumed_without_the_scratchpad(noted, start, start_and_read_prompt):
+    old = start()[1]["session_id"]
+    write_noted_transcript(noted, old)
+    noted.tmux.clear()
+    output, text = start_and_read_prompt()
+    assert (output["resumed"], output["session_id"]) == (True, old)
+    assert "crash" in text and "restarted" in text and "launch command" in text.splitlines()[-1]
+    assert not any(entry in text for entry in (*NEW, *OLD_OR_FOR_OTHERS))
+
+
+def is_pr_list(command, repository=None):
+    return command[:3] == ["gh", "pr", "list"] and repository in (None, command[4])
+
+
+def is_git_status(command):
+    return command[0] == "git" and "status" in command
+
+
+def is_tasks_read(command):
+    return is_gdocs(command) and "TASKS" in command
+
+
+HANGS = {"error": subprocess.TimeoutExpired("it", 1)}
+UNREADABLE = {
+    "transcript is gone": (NOTE, lambda box: box.transcript.unlink()),
+    "transcript is damaged": (NOTE, lambda box: box.transcript.write_text("{damaged")),
+    "git status fails": ("untracked_file", lambda box: box.answers.append(answer(is_git_status))),
+    "git status hangs": ("untracked_file", lambda box: box.answers.append(answer(is_git_status, **HANGS))),
+    "gh pr list fails": (PULL, lambda box: box.answers.append(answer(is_pr_list))),
+    "gh pr list hangs": (PULL, lambda box: box.answers.append(answer(is_pr_list, **HANGS))),
+    "gh pr list fails for one repository": (PULL, lambda box: box.answers.append(answer(lambda command: is_pr_list(command, NN)))),
+    "task doc can't be read": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read))),
+    "task doc hangs": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read, **HANGS))),
+    "no task table": ("OWN FREE TITLE", lambda box: box.docs.update(TASKS="No table here.")),
+    "no agent_tasks_id": ("OWN FREE TITLE", lambda box: box.use_session_notes(agent_tasks_id=None)),
+}
+
+
+@pytest.mark.parametrize(("missing", "breaking"), UNREADABLE.values(), ids=UNREADABLE)
+def test_a_part_that_cannot_be_read_is_replaced_by_a_note_and_the_rest_is_there(parked, start_and_read_prompt, missing, breaking):
+    _, healthy = start_and_read_prompt()
+    parked.tmux.clear()
+    parked.record.unlink()
+    (parked.start_paths.state_folder / f"{NAME}_sessions.jsonl").write_text(json.dumps(parked.session_list()[1]) + "\n")  # as the park left it
+    breaking(parked)
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1]
+    assert missing in healthy and missing not in text
+    assert all(part in text for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE") if part != missing)
+    told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines())
+    assert re.search(r"\b(could not|couldn't|cannot|can't|not (be )?read|failed|unreadable)\b", told, re.IGNORECASE), told
+
+
+def make_note_long(box):
+    write_noted_transcript(box, box.session_id, note="é" * 20_000)
+
+
+def make_git_status_long(box):
+    for number in range(150):
+        (box.worktree / f"{number}_{'q' * 150}").write_text("")
+
+
+def make_pull_requests_long(box):
+    box.open_pull_requests = {NN: "".join(f"{PULL}{number} {'ø' * 100}\n" for number in range(200))}
+
+
+def make_rows_long(box):
+    rows = (f"| row-{number} | T | trial | $agent_task_proposed | event |  |  | {'å' * 100} |\n" for number in range(200))
+    box.docs["TASKS"] = TASKS_HEADER + "".join(rows)
+
+
+LONG = {
+    "note": ("é", make_note_long),
+    "git status": ("q", make_git_status_long),
+    "pull requests": ("ø", make_pull_requests_long),
+    "rows": ("å", make_rows_long),
+}
+
+
+@pytest.mark.parametrize("parts", [["note"], ["git status"], ["pull requests"], ["rows"], list(LONG)], ids=[*LONG, "all four"])
+def test_each_part_is_cut_at_10000_bytes_and_the_prompt_says_so(parked, start_and_read_prompt, parts):
+    for part in parts:
+        LONG[part][1](parked)
+    _, text = start_and_read_prompt()
+    assert len(text.encode()) < 48_000 and "launch command" in text.splitlines()[-1]
+    assert len(re.findall(r"\bcut\b", text, re.IGNORECASE)) >= len(parts)
+    for part in parts:
+        letter = LONG[part][0]
+        assert 5_000 < text.count(letter) * len(letter.encode()) <= 10_000, part
+
+
+def test_a_note_of_10000_bytes_is_whole(parked, start_and_read_prompt):
+    note = "é" * 4_998 + "END!"
+    write_noted_transcript(parked, parked.session_id, note=note)
+    assert note in start_and_read_prompt()[1]
+
+
+@pytest.mark.parametrize("value", [False, "true", 1, None], ids=repr)
+def test_any_other_value_of_session_note_means_the_handoff_doc_and_the_scratchpad(box, start_and_read_prompt, value):
+    box.use_session_notes(value)
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    _, text = start_and_read_prompt()
+    assert box.docs[HANDOFF_ID].strip() in text and all(entry in text for entry in NEW)
+    assert not [command for command in box.commands if is_pr_list(command) or is_tasks_read(command)]

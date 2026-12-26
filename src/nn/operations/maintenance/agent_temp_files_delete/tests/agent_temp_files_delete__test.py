@@ -1,0 +1,421 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import AgentTempFilesPaths, run_agent_temp_files_delete_cli
+
+SAVED = "RSYNC Snapshot saved successfully (12s)"
+NO_SESSION = [
+    "can't find session: one",
+    "no server running on /tmp/tmux-1000/default",
+    "error connecting to /tmp/tmux-1000/default (No such file or directory)",
+]
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "newest_snapshot_start", "deleted", "waiting", "running"}
+
+
+def _fingerprint(top: Path) -> dict[str, tuple[int, object]]:
+    """The mode and content of everything in a folder, without following links."""
+    paths = [top, *top.rglob("*")]
+    return {str(path): (path.lstat().st_mode, os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None) for path in paths}
+
+
+def _set_changed(top: Path, when: datetime) -> None:
+    for path in [*top.rglob("*"), top]:
+        os.utime(path, (when.timestamp(), when.timestamp()), follow_symlinks=False)
+
+
+class NedBox:
+    """A temporary home folder and snapshot logs, a clock, and a fake for tmux.
+
+    Times are in minutes from self.base, when the agents' folders last changed. It is hours after the real time, because the
+    status-change times of the test's files are real and can't be set. So only modification times decide, except where a test says so.
+    """
+
+    def __init__(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.capsys = capsys
+        self.home = tmp_path / "home"
+        self.logs = tmp_path / "timeshift"
+        self.outside = tmp_path / "outside"
+        self.claude_tmp = self.home / ".local/state/nn-agents/claude_tmp"
+        self.state_file = self.home / ".local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json"
+        self.claude_tmp.mkdir(parents=True)
+        self.logs.mkdir()
+        self.base = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=10)
+        self.sessions: set[str] = set()
+        self.tmux_failures: dict[str, tuple[int, str] | Exception] = {}
+        self.no_session = NO_SESSION[0]
+        self.other_commands: list[list[str]] = []  # that the contract doesn't name
+        self.stderr = ""
+
+    def at(self, minutes: float) -> datetime:
+        return self.base + timedelta(minutes=minutes)
+
+    def folder(self, name: str, changed: float = 0) -> Path:
+        folder = self.claude_tmp / name
+        (folder / "work").mkdir(parents=True)
+        (folder / "work/file").write_text("x")
+        _set_changed(folder, self.at(changed))
+        return folder
+
+    def snapshot(self, start: float, log_name: str | None = None, saved: str = SAVED, control: str = "Created control file: ", minutes: float = 0.1) -> Path:
+        """Write the log of a snapshot. Its name is the time when the log was begun, a little after the snapshot's start."""
+        form = "%Y-%m-%d_%H-%M-%S"
+        folder = f"/run/timeshift/1234/backup/timeshift/snapshots/{self.at(start).astimezone().strftime(form)}"
+        log = self.logs / (log_name or f"{self.at(start + minutes).astimezone().strftime(form)}_backup.log")
+        log.write_text(f"[10:00:01] Creating new snapshot...(RSYNC)\n[10:00:02] {control}{folder}/info.json\n[10:00:14] {saved}\n")
+        return log
+
+    def closed(self, *names: str, since: float = 0) -> None:
+        """An earlier run found these sessions closed."""
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text(json.dumps(dict.fromkeys(names, self.at(since).isoformat())))
+
+    def due(self, *names: str) -> None:
+        """Give each of these agents a folder that is due at minute 100."""
+        for name in names:
+            self.folder(name)
+        self.closed(*names)
+        self.snapshot(30)
+
+    def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        if command[:3] == ["tmux", "has-session", "-t"] and len(command) == 4 and command[3].startswith("="):
+            name = command[3][1:]
+            failure = self.tmux_failures.get(name, (0, "") if name in self.sessions else (1, self.no_session))
+            if isinstance(failure, Exception):
+                raise failure
+            return subprocess.CompletedProcess(command, failure[0], "", failure[1])
+        self.other_commands.append(command)
+        raise FileNotFoundError(command[0])
+
+    def _paths(self) -> set[str]:
+        return {os.path.join(folder, name) for folder, inner, files in os.walk(self.claude_tmp) for name in inner + files}
+
+    def closed_since(self) -> dict[str, datetime]:
+        return {name: datetime.fromisoformat(at) for name, at in json.loads(self.state_file.read_text()).items()}
+
+    def check(self, minutes: float, *arguments: str) -> tuple[int, dict[str, Any]]:
+        """Run the command at this minute, and return its exit code and its JSON. After a real run, changed must be true to the facts."""
+        paths = AgentTempFilesPaths(home=self.home, timeshift_logs=self.logs)
+        files, state = self._paths(), self.state_file.read_bytes() if self.state_file.exists() else None
+        code = run_agent_temp_files_delete_cli(list(arguments), paths=paths, run=self._run, now=lambda: self.at(minutes))
+        printed = self.capsys.readouterr()
+        self.stderr = printed.err
+        output = json.loads(printed.out)
+        if set(output) != {"output_state", "reasons"}:
+            assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--dry-run" in arguments)
+            if not arguments:
+                state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
+                assert output["changed"] is (bool(files - self._paths()) or state_changed)
+        return code, output
+
+    def deleted(self, minutes: float) -> list[str]:
+        """Run the command without an error, and return the agents whose folders were deleted, sorted. A dry run first says the same."""
+        before = _fingerprint(self.home)
+        dry_code, dry = self.check(minutes, "--dry-run")
+        assert _fingerprint(self.home) == before
+        code, output = self.check(minutes)
+        assert (code, output["output_state"]) == (0, "deleted" if output["deleted"] else "nothing_due")
+        same = ("output_state", "changed", "deleted")
+        assert (dry_code, [dry[field] for field in same]) == (code, [output[field] for field in same])
+        assert all(reason and isinstance(reason, str) for reason in output["waiting"].values())
+        return sorted(output["deleted"])
+
+    def assert_error(self, code: int, output: dict[str, Any], *named: str) -> None:
+        assert (code, output["output_state"]) == (2, "error")
+        assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
+        assert all(name in " ".join(output["reasons"]) for name in named)
+        assert self.stderr and all(line.startswith("agent_temp_files_delete") for line in self.stderr.splitlines())
+
+    def left(self) -> list[str]:
+        return sorted(path.name for path in self.claude_tmp.iterdir())
+
+
+@pytest.fixture
+def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[NedBox]:
+    box = NedBox(tmp_path, capsys)
+    yield box
+    assert box.other_commands == []
+
+
+# When a closed session's folder is due
+
+
+def test_closed_session_is_deleted_and_the_others_are_kept(box: NedBox) -> None:
+    box.due("done", "Busy-1", "fresh_2")
+    _set_changed(box.claude_tmp / "fresh_2", box.at(50))
+    box.sessions = {"Busy-1"}
+    code, output = box.check(100)
+    assert (code, output["output_state"], output["dry_run"]) == (0, "deleted", False)
+    assert output["changed"] is True
+    assert (output["deleted"], list(output["waiting"]), output["running"]) == (["done"], ["fresh_2"], ["Busy-1"])
+    assert box.left() == ["Busy-1", "fresh_2"]
+    assert (box.claude_tmp / "Busy-1/work/file").exists() and (box.claude_tmp / "fresh_2/work/file").exists()
+
+
+def test_90_minutes_count_from_the_run_that_first_found_the_session_closed(box: NedBox) -> None:
+    box.folder("one", changed=-300)
+    box.snapshot(-60)
+    assert box.deleted(0) == []
+    assert box.closed_since() == {"one": box.base}
+    assert box.deleted(45) == box.deleted(89.99) == []
+    _, output = box.check(89.99)
+    assert list(output["waiting"]) == ["one"]
+    assert box.deleted(90) == ["one"]
+
+
+def test_90_minutes_start_again_when_a_session_that_ran_again_closes(box: NedBox) -> None:
+    box.due("one")
+    box.sessions = {"one"}
+    assert box.deleted(100) == []
+    box.sessions = set()
+    assert box.deleted(110) == box.deleted(199.99) == []
+    assert box.deleted(200) == ["one"]
+
+
+@pytest.mark.parametrize("changed", ["one", "one/work/file"])
+def test_90_minutes_count_from_the_last_change_of_anything_in_the_folder(box: NedBox, changed: str) -> None:
+    folder = box.folder("one")
+    _set_changed(folder, box.at(-300))
+    os.utime(box.claude_tmp / changed, (box.at(0).timestamp(),) * 2, follow_symlinks=False)
+    box.closed("one", since=-200)
+    box.snapshot(30)
+    assert box.deleted(89.99) == []
+    assert box.deleted(90) == ["one"]
+
+
+def test_status_change_counts_as_a_change(box: NedBox) -> None:
+    folder = box.folder("one", changed=-6000)  # setting that is itself a status change, at the real time
+    changed = max(path.lstat().st_ctime for path in [folder, *folder.rglob("*")]) / 60 - box.base.timestamp() / 60
+    box.closed("one", since=-3000)
+    box.snapshot(changed + 30)
+    assert box.deleted(changed + 89.99) == []
+    assert box.deleted(changed + 90.01) == ["one"]
+
+
+def test_empty_folder_is_never_due(box: NedBox) -> None:
+    (box.claude_tmp / "one").mkdir()
+    _set_changed(box.claude_tmp / "one", box.at(-6000))
+    box.closed("one", since=-6000)
+    box.snapshot(30)
+    assert box.deleted(100) == []
+    assert box.left() == ["one"]
+
+
+# Snapshots
+
+
+@pytest.mark.parametrize(("start", "deleted"), [(0, []), (1 / 60, ["one"])])
+def test_snapshot_must_have_started_after_the_last_change(box: NedBox, start: float, deleted: list[str]) -> None:
+    box.folder("one")
+    box.closed("one")
+    box.snapshot(start, minutes=20)  # its log is always begun after the change
+    assert box.deleted(200) == deleted
+    assert box.left() == ([] if deleted else ["one"])
+
+
+UNFINISHED = {
+    "not-saved": {"saved": "RSYNC Snapshot failed"},
+    "no-control-file": {"control": "Didn't create control file: "},
+}
+
+
+@pytest.mark.parametrize("missing", UNFINISHED.values(), ids=UNFINISHED)
+def test_unfinished_snapshot_does_not_count(box: NedBox, missing: dict[str, str]) -> None:
+    box.folder("one")
+    box.closed("one")
+    box.snapshot(-10)
+    box.snapshot(60, **missing)
+    code, output = box.check(100)
+    assert (code, output["deleted"], list(output["waiting"])) == (0, [], ["one"])
+    assert datetime.fromisoformat(output["newest_snapshot_start"]).astimezone() == box.at(-10)
+    assert box.left() == ["one"]
+
+
+def test_other_files_beside_the_logs_do_not_count(box: NedBox) -> None:
+    box.folder("one")
+    box.closed("one")
+    box.snapshot(-10)
+    box.snapshot(60, log_name="2199-01-01_00-00-00_restore.log")
+    assert box.deleted(100) == []
+
+
+def test_newest_log_is_the_last_by_name(box: NedBox) -> None:
+    box.folder("one")
+    newest = box.snapshot(60)
+    oldest = box.snapshot(-60)
+    os.utime(newest, (1, 1))
+    os.utime(oldest, (2, 2))
+    _, output = box.check(100)
+    assert datetime.fromisoformat(output["newest_snapshot_start"]).astimezone() == box.at(60)
+
+
+def test_snapshot_start_is_in_local_time(box: NedBox, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "XXX-5:30")  # 5 and a half hours ahead of UTC
+        time.tzset()
+        box.due("one", "two")
+        _set_changed(box.claude_tmp / "two", box.at(31))
+        _, output = box.check(130)
+        start = datetime.fromisoformat(output["newest_snapshot_start"]).astimezone()
+    time.tzset()
+    assert start == box.at(30)
+    assert (output["deleted"], list(output["waiting"])) == (["one"], ["two"])
+
+
+def test_snapshot_of_6_hours_ago_is_new_enough(box: NedBox) -> None:
+    box.due("one", "busy")
+    box.sessions = {"busy"}
+    assert box.deleted(30 + 360) == ["one"]
+    assert box.left() == ["busy"]
+
+
+@pytest.mark.parametrize("logs", ["old", "none"])
+def test_nothing_is_deleted_if_the_backups_have_stopped(box: NedBox, logs: str) -> None:
+    box.due("one", "busy")
+    box.sessions = {"busy"}
+    if logs == "none":
+        shutil.rmtree(box.logs)
+        box.logs.mkdir()
+    before = _fingerprint(box.claude_tmp)
+    code, output = box.check(30 + 360 + 1 / 60)
+    box.assert_error(code, output)
+    assert (_fingerprint(box.claude_tmp), output["deleted"]) == (before, [])
+    assert (output["newest_snapshot_start"] is None) == (logs == "none")
+
+
+@pytest.mark.parametrize("claude_tmp", ["missing", "empty"])
+def test_no_folders(box: NedBox, claude_tmp: str) -> None:
+    if claude_tmp == "missing":
+        box.claude_tmp.rmdir()
+    code, output = box.check(100)  # without a snapshot, which is no error here
+    assert (code, output["output_state"], output["newest_snapshot_start"]) == (0, "nothing_due", None)
+    assert (output["changed"], output["deleted"], output["waiting"], output["running"]) == (False, [], {}, [])
+
+
+# Whether a session is closed
+
+
+@pytest.mark.parametrize("answer", NO_SESSION)
+def test_each_answer_of_tmux_that_means_no_session(box: NedBox, answer: str) -> None:
+    box.due("one")
+    box.no_session = answer
+    assert box.deleted(100) == ["one"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        (1, "error connecting to /tmp/tmux-1000/default (Permission denied)"),
+        subprocess.TimeoutExpired("tmux", 1),
+    ],
+    ids=["not-allowed", "timeout"],
+)
+def test_folder_is_left_alone_if_tmux_cannot_tell(box: NedBox, failure: tuple[int, str] | Exception) -> None:
+    box.due("one", "two", "unclear")
+    box.tmux_failures = {"unclear": failure}
+    before = _fingerprint(box.claude_tmp / "unclear")
+    code, output = box.check(100)
+    box.assert_error(code, output, "unclear")
+    assert sorted(output["deleted"]) == ["one", "two"]  # the others are still handled
+    assert box.left() == ["unclear"]
+    assert _fingerprint(box.claude_tmp / "unclear") == before
+
+
+# What is deleted with a folder, and what never is
+
+
+def test_links_are_deleted_and_never_followed(box: NedBox) -> None:
+    (box.outside / "inner").mkdir(parents=True)
+    (box.outside / "inner/file").write_text("keep")
+    _set_changed(box.outside, box.at(99))  # since the snapshot, but it isn't in the folder
+    before = _fingerprint(box.outside)
+    folder = box.folder("one")
+    for name, target in {"to-folder": box.outside, "to-file": box.outside / "inner/file", "to-nothing": Path("nowhere")}.items():
+        (folder / "work" / name).symlink_to(target)
+    _set_changed(folder, box.at(0))
+    box.closed("one")
+    box.snapshot(30)
+    assert box.deleted(100) == ["one"]
+    assert box.left() == []
+    assert _fingerprint(box.outside) == before
+
+
+OTHER_NAMES = [".hidden", "_one", "a b"]
+
+
+def test_folder_with_another_kind_of_name_is_left_alone(box: NedBox) -> None:
+    box.due("two", *OTHER_NAMES)
+    assert box.deleted(100) == ["two"]
+    assert box.left() == sorted(OTHER_NAMES)
+    assert all((box.claude_tmp / name / "work/file").exists() for name in OTHER_NAMES)
+
+
+# Deletions that fail, and the next session
+
+
+def test_next_session_gets_the_full_90_minutes(box: NedBox) -> None:
+    box.folder("one", changed=-30)
+    box.snapshot(-10)
+    assert box.deleted(0) == []
+    assert box.deleted(120) == ["one"]
+    assert box.closed_since() == {}
+    box.folder("one", changed=126)  # of a session that no run sees, from minute 125 to 178
+    box.snapshot(170)
+    assert box.deleted(180) == []
+    assert box.closed_since() == {"one": box.at(180)}
+    assert box.deleted(269.99) == []
+    assert box.deleted(270) == ["one"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any folder")
+def test_folder_that_cannot_be_deleted_is_an_error_and_the_next_run_tries_again(box: NedBox) -> None:
+    box.due("one", "two", "three")
+    (box.claude_tmp / "two/work").chmod(0o500)  # what is in it can't be deleted
+    try:
+        code, output = box.check(100)
+    finally:
+        (box.claude_tmp / "two/work").chmod(0o700)
+    box.assert_error(code, output, "two")
+    assert (sorted(output["deleted"]), box.left()) == (["one", "three"], ["two"])
+    assert box.check(160)[0] == 0
+    assert box.left() == []
+
+
+# --dry-run and usage
+
+
+def test_dry_run_deletes_and_writes_nothing(box: NedBox) -> None:
+    box.due("one", "busy")
+    box.folder("new", changed=80)
+    box.sessions = {"busy"}
+    before = _fingerprint(box.home)
+    code, output = box.check(100, "--dry-run")
+    assert (code, output["output_state"], output["changed"]) == (0, "deleted", True)
+    assert (output["deleted"], list(output["waiting"]), output["running"]) == (["one"], ["new"], ["busy"])
+    assert output["planned_actions"] and all(isinstance(action, str) for action in output["planned_actions"])
+    assert _fingerprint(box.home) == before
+
+
+@pytest.mark.parametrize(("arguments", "exit_code"), [(["--help"], 0), (["--unknown"], 2), (["--dry"], 2)])
+def test_help_and_usage_errors(box: NedBox, arguments: list[str], exit_code: int) -> None:
+    box.due("one")
+    before = _fingerprint(box.home)
+    with pytest.raises(SystemExit) as exit_info:
+        box.check(100, *arguments)
+    printed = box.capsys.readouterr()
+    assert exit_info.value.code == exit_code
+    if exit_code:
+        assert printed.out == "" and "usage" in printed.err.lower()
+    else:
+        assert "--dry-run" in printed.out
+    assert _fingerprint(box.home) == before

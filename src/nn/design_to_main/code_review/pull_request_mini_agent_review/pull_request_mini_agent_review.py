@@ -2,7 +2,7 @@
 
 Usage:
     uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review NUMBER (--gdocs-account ACCOUNT | --no-scratchpad-entry)
-        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL] [--empty-home] [--capture-requests]]
+        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL]]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
 GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
@@ -27,7 +27,7 @@ except the review itself:
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
-     part (code_review_manager/TASK goes to code_review_manager). Skip it when --repo-dir has the PR's branch
+     part (code_review_system_manager/TASK goes to code_review_system_manager). Skip it when --repo-dir has the PR's branch
      checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
      tool's exit code, and an entry to itself would only cost it a watcher turn. Skip it too with
      --no-scratchpad-entry, which the merge gate's launcher (nn.design_to_main.merge.merge_gate.merge_gate_launch) passes: it has no
@@ -36,12 +36,9 @@ except the review itself:
      time and tokens.
 
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
---effort in place of the setup's (default: claude's own default) and, with --empty-home, claude's HOME an empty temporary
-folder (to tell what its home changes; the login must then come from the environment), but its GitHub token can only read, nothing is posted
+--effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
-if there is no usable answer). With
---capture-requests, replay.capture also holds what claude sent to and got from Anthropic's API, with credentials removed
-(nn.agent_systems.mini_agents.claude_request_capture__common), to find what differs between two logins or machines.
+if there is no usable answer).
 
 Stdout is one JSON object. Exit 0 if the mini-agent approves the head commit (with --dry-run, output_state
 planned: if it would run), 1 if it requests changes or the PR
@@ -63,11 +60,9 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
-from nn.agent_systems.mini_agents.claude_request_capture__common import EMAIL_PATTERN, ClaudeRequestCapture, ClaudeRequestCaptureError
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
@@ -261,6 +256,9 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
     return problems
 
 
+EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+
+
 def remove_email_addresses(text: str) -> str:
     """text without email addresses: a reviewer's context can hold the signed-in account's address, and reviews are public."""
     return EMAIL_PATTERN.sub("(email removed)", text)
@@ -295,42 +293,15 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
     return "\n".join(lines)
 
 
-def find_modules_loaded_outside(allowed: Path, folder: Path) -> list[str]:
-    """Modules imported from folder (the caller's working folder, first on sys.path) rather than from allowed or a venv."""
-    # The interpreter's own standard library and site-packages are never shadowing, wherever they live (uv keeps
-    # Pythons under ~/.local/share/uv, inside a working folder of $HOME).
-    interpreter = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
-    found = []
-    for module in list(sys.modules.values()):
-        path = getattr(module, "__file__", None)
-        if not path:
-            continue
-        resolved = Path(path).resolve()
-        if any(resolved.is_relative_to(prefix) for prefix in interpreter) or ".venv" in resolved.parts:
-            continue
-        if resolved.is_relative_to(folder) and not resolved.is_relative_to(allowed):
-            found.append(str(resolved))
-    return sorted(found)
-
-
 def check_pull_request_mini_agent_review_source_is_main(
     runner: Runner,
     nn_dir: Path,
     ref: str,
-    working_folder: Path | None = None,
     command: str = f"{PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT",
 ) -> None:
-    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref, and no module
-    was imported from the working folder instead. command is what the error tells the caller to run."""
+    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref. command is what
+    the error tells the caller to run."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
-    # This tool's own src folder is where its NN code must come from; anything else under the working folder shadows it.
-    shadowing = find_modules_loaded_outside((Path(__file__).resolve().parents[4]), (working_folder or Path.cwd()).resolve())
-    if shadowing:
-        raise PullRequestMiniAgentReviewError(
-            f"Python loaded {', '.join(shadowing[:3])} from the working folder instead of NN's main code, and this tool's verdict gates "
-            f"merging; nothing was run or posted. Run {command} instead, keeping "
-            "your other options: -P keeps the working folder off the import path"
-        )
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -386,18 +357,6 @@ def read_pull_request_mini_agent_review_scratchpad_id(config_path: Path) -> str:
     return scratchpad_id
 
 
-def build_empty_home_runner(runner: Runner, empty_home: Path) -> Runner:
-    """A runner that starts claude with HOME=empty_home. claude's deny rules written with ~ then name the real home, so
-    the reviewer still can't read the keys there."""
-
-    def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
-        # "//" starts an absolute path in claude's rules.
-        cmd = [part.replace("(~/", f"(/{Path.home()}/") for part in cmd]
-        return runner(cmd, **kwargs | {"env": kwargs["env"] | {"HOME": str(empty_home)}})
-
-    return run
-
-
 def read_pull_request_mini_agent_review_prompt(path: Path, **fields: object) -> str:
     try:
         return read_prompt_file(path, **fields)
@@ -435,7 +394,12 @@ def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pa
         return first
     problems = validate_pull_request_mini_agent_review_answer(first["answer"])
     if problems:
-        return {**{k: v for k, v in first.items() if k != "answer"}, "output_state": "error", "reasons": [f"first pass: {p}" for p in problems]}
+        return {
+            **{k: v for k, v in first.items() if k != "answer"},
+            "output_state": "error",
+            "state": "no_answer",
+            "reasons": [f"first pass: {p}" for p in problems],
+        }
     candidates = first["answer"]["findings"]
     role = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH)
     second = run_job(pack, build_check_brief(brief, candidates, role))
@@ -461,8 +425,6 @@ def review_pull_request_with_mini_agent(
     github_env: dict[str, str] | None = None,
     replay_head: str | None = None,
     replay_effort: str | None = None,
-    replay_empty_home: bool = False,
-    replay_capture_requests: bool = False,
 ) -> PullRequestMiniAgentReviewResult:
     """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done.
 
@@ -546,27 +508,12 @@ def review_pull_request_with_mini_agent(
         if replay_head:
             setup = replace(setup, effort=replay_effort)
 
-        def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str, runner: Runner = runner) -> dict:
+        def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
             return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
 
         if replay_head:
-            empty_home = Path(tmp) / "home"
-            empty_home.mkdir()
-
-            def run_replay(claude_runner: Runner) -> dict:
-                job_runner = build_empty_home_runner(claude_runner, empty_home) if replay_empty_home else claude_runner
-                return run_two_pass_review(partial(run_pass, runner=job_runner), pack, find_brief, brief)
-
-            if replay_capture_requests:
-                try:
-                    with ClaudeRequestCapture() as capture:
-                        record = run_replay(capture.build_runner(runner))
-                    record["capture"] = capture.build_report()
-                except ClaudeRequestCaptureError as exc:
-                    raise PullRequestMiniAgentReviewError(f"--capture-requests failed: {exc}") from exc
-            else:
-                record = run_replay(runner)
-            result.replay = {**record, "effort": setup.effort, "empty_home": replay_empty_home, "claude_version": read_claude_version(runner)}
+            record = run_two_pass_review(run_pass, pack, find_brief, brief)
+            result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
             answered = record["output_state"] == "answered"
             problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
             result.output_state = "replayed" if answered and not problems else "error"
@@ -612,7 +559,7 @@ def review_pull_request_with_mini_agent(
             result.warnings += [warning] if warning else []
             raise PullRequestMiniAgentReviewError(
                 f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {'; '.join(problems)[:500]}. "
-                f"Run this again once; if it fails the same way, tell code_review_manager on the scratchpad"
+                f"Run this again once; if it fails the same way, tell code_review_system_manager on the scratchpad"
             )
         if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
             answer["output_state"] = "request_changes"  # the prompt's rule; the findings, not the label, decide
@@ -735,15 +682,7 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument("--replay-head", type=parse_commit_sha, metavar="SHA", help="review this commit of the PR, post and log nothing, and print the run")
     parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --replay-head: claude's effort (default: claude's own default)")
-    parser.add_argument("--empty-home", action="store_true", help="with --replay-head: run claude with an empty HOME")
-    parser.add_argument(
-        "--capture-requests", action="store_true", help="with --replay-head: add claude's API requests and answers to the output, credentials removed"
-    )
     args = parser.parse_args(argv)
-    if args.capture_requests and not args.replay_head:
-        parser.error("--capture-requests needs --replay-head")
-    if args.empty_home and not args.replay_head:
-        parser.error("--empty-home needs --replay-head")
     if args.effort and not args.replay_head:
         parser.error("--effort needs --replay-head: a real review uses the setup's effort")
     if args.replay_head and args.dry_run:
@@ -767,8 +706,6 @@ def run_pull_request_mini_agent_review_cli(
             github_env=build_github_token_environment(token, dict(os.environ)),
             replay_head=args.replay_head,
             replay_effort=args.effort,
-            replay_empty_home=args.empty_home,
-            replay_capture_requests=args.capture_requests,
             **kwargs,
         )
     except (PullRequestMiniAgentReviewError, GitHubTokenMintError, json.JSONDecodeError, KeyError) as exc:

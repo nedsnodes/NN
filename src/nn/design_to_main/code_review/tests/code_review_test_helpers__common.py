@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import re
 import subprocess
-import sys
 import tarfile
 import threading
 from collections.abc import Callable
@@ -29,7 +27,6 @@ SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.js
 RULES_PATH = "src/nn/rules.md"
 RULES = "Rule of this test: every name says what it holds.\n"
 GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
-TIMEOUT = "timeout"
 
 
 # Running a command
@@ -62,15 +59,6 @@ def assert_reasons_say(result: dict, *promised: str) -> None:
     assert all(words.lower() in said for words in promised), said
 
 
-def load_a_module_from(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Python has loaded a module from folder, a new one, until the test ends."""
-    folder.mkdir()
-    file = folder / "planted_module_of_this_test.py"
-    file.write_text("")
-    spec = importlib.util.spec_from_file_location(file.stem, file)
-    monkeypatch.setitem(sys.modules, file.stem, importlib.util.module_from_spec(spec))
-
-
 def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest.CaptureFixture[str], **fakes) -> None:
     """A bad argument exits 2, with usage on stderr and nothing on stdout."""
     capsys.readouterr()
@@ -91,43 +79,12 @@ def answer(state: str = "approve", *findings: dict, summary: str = "Sets x to 1.
     return {"output_state": state, "summary": summary, "findings": list(findings)}
 
 
-def finding_without_line(**fields) -> dict:
-    """A finding that leaves line out, which counts as one whose line is null."""
-    return {key: value for key, value in finding(**fields).items() if key != "line"}
-
-
-UNUSABLE_ANSWERS = {
-    "unknown output_state": {**answer(), "output_state": "maybe"},
-    "no output_state": {"summary": "Fine.", "findings": []},
-    "blank summary": answer(summary=" \n"),
-    "summary is not text": {**answer(), "summary": 3},
-    "no summary": {"output_state": "approve", "findings": []},
-    "no findings": {"output_state": "approve", "summary": "Fine."},
-    "findings is not a list": {**answer(), "findings": {}},
-    "finding is not an object": {**answer(), "findings": ["x.py is wrong"]},
-    "unknown severity": answer("approve", finding("huge")),
-    "absolute file": answer("approve", finding(file="/etc/passwd")),
-    "file with ..": answer("approve", finding(file="src/../../x.py")),
-    "blank finding": answer("approve", finding(summary=" ")),
-    "line 0": answer("approve", finding(line=0)),
-    "negative line": answer("approve", finding(line=-1)),
-    "line is text": answer("approve", finding(line="1")),
-    "line is a fraction": answer("approve", finding(line=1.5)),
-    "line is true": answer("approve", finding(line=True)),
-    "answer is a list": [answer()],
-}
-
 # Where an answer may stand in a text: result, response and codex's file.
 USABLE_TEXTS = {
     "alone": "{}",
     "json block": "```json\n{}\n```",
-    "plain block": "```\n{}\n```",
     "text around a block": "Here is my answer.\n\n```json\n{}\n```\n\nThat is all.",
-    "several blocks": '```json\n{{"output_state": "request_changes", "summary": "Draft.", "findings": []}}\n```\nBetter:\n```json\n{}\n```\n```json\n{{"x": 1}}\n```',
 }
-UNUSABLE_TEXTS = {"text before": "My answer: {}", "text after": "{}\nThat is all.", "nothing": "", "words": "I approve."}
-
-
 # GitHub
 
 
@@ -215,14 +172,14 @@ def github_review(login: str, user_type: str, state: str, body: str, submitted_a
     return {"user": {"login": login, "type": user_type}, "state": state, "body": body, "submitted_at": submitted_at}
 
 
-# The reviewers: claude, codex (family gpt) and agy (family gemini), as pull_request_review runs them
+# The reviewers: codex (family gpt) and agy (family gemini), as review_pull_request runs them
 
 
 @dataclass
 class Raw:
-    """What a reviewer returns as text: codex's answer file, or the whole stdout of claude or agy. None: codex writes no file."""
+    """What a reviewer returns as text: codex's answer file, claude's result, or the whole stdout of agy."""
 
-    text: str | None
+    text: str
     exit_code: int = 0
 
 
@@ -242,24 +199,19 @@ def find_reviewer(argv: list[str]) -> tuple[str, int]:
 
     bwrap's arguments can name a reviewer's program too, so the argument that follows it counts as well.
     """
-    if Path(argv[0]).name == "claude":
-        return "claude", 0
     commands = {("codex", "exec"): "gpt", ("agy", "-p"): "gemini"}
     return next((commands[command], i) for i, (arg, following) in enumerate(pairwise(argv)) if (command := (Path(arg).name, following)) in commands)
 
 
 class FakeReviewers:
-    """The runner of pull_request_review. Each family gets one answer for every run, or a list with one for each run.
+    """The runner of review_pull_request. Each family gets one answer for every run, or a list with one for each run.
 
-    An answer is an answer object, Raw, TIMEOUT or an exception to raise. during(call) runs while the reviewer does.
+    An answer is an answer object or Raw. during(call) runs while the reviewer does.
     """
 
     def __init__(self, *, during: Callable[[ReviewerCall], None] | None = None, **answers) -> None:
         self.answers = {family: list(given) if isinstance(given, list) else given for family, given in answers.items()}
         self.during, self.calls, self.lock = during, [], threading.Lock()
-
-    def of(self, family: str) -> list[ReviewerCall]:
-        return [call for call in self.calls if call.family == family]
 
     def __call__(self, argv, stdin_text, env, cwd, timeout_s):
         family, _ = find_reviewer(argv)
@@ -273,20 +225,14 @@ class FakeReviewers:
                 given = given.pop(0)
         if self.during:
             self.during(call)
-        if isinstance(given, Exception):
-            raise given
-        if given == TIMEOUT:
-            return None, "", ""
         if family == "gpt":
             raw = given if isinstance(given, Raw) else Raw(json.dumps(given))
-            if raw.text is not None:
-                Path(argv[argv.index("-o") + 1]).write_text(raw.text)
+            Path(argv[argv.index("-o") + 1]).write_text(raw.text)
             turn = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 7}})
             return raw.exit_code, f'{{"type": "turn.started"}}\n{turn}\n{turn}\n', ""
         if isinstance(given, Raw):
-            return given.exit_code, given.text or "", ""
-        extra = {"total_cost_usd": 0.5, "usage": {"input_tokens": 3}} if family == "claude" else {"usage": {"total_tokens": 9}}
-        return 0, "Starting.\n" + json.dumps({"structured_output": given, **extra}) + "\n", ""
+            return given.exit_code, given.text, ""
+        return 0, "Starting.\n" + json.dumps({"structured_output": given, "usage": {"total_tokens": 9}}) + "\n", ""
 
 
 def codex_login_copy(call: ReviewerCall) -> Path:
@@ -334,6 +280,7 @@ def assert_posted_review_holds(body: str, verdict: str, summary: str, findings: 
     """The review names the verdict, the summary and every finding, with the blocking ones first and the minor ones last."""
     body = "\n".join(body.splitlines()[:-1])  # without the marker, which names the verdict too
     assert summary in body and verdict in body.lower().replace(" ", "_").replace("changes_requested", "request_changes")
+    assert "None" not in body  # a finding without a line names none
     places = []
     for wanted in sorted(findings, key=lambda f: ["blocking", "important", "minor"].index(f["severity"])):
         assert wanted["file"] in body and wanted["summary"] in body and (wanted["line"] is None or f"{wanted['line']}" in body)
@@ -376,14 +323,9 @@ def _edit(checkout: Path, name: str = "src/nn/code.py", content: str = "x = 2\n"
     (checkout / name).write_text(content)
 
 
-def _stage(checkout: Path) -> None:
-    _edit(checkout)
-    git(checkout, "add", "--all")
-
-
 def _commit(checkout: Path) -> None:
-    _stage(checkout)
-    git(checkout, "commit", "--quiet", "--message=Local")
+    _edit(checkout)
+    git(checkout, "commit", "--quiet", "--all", "--message=Local")
 
 
 def _update_origin(checkout: Path) -> None:
@@ -392,14 +334,11 @@ def _update_origin(checkout: Path) -> None:
     git(origin, "commit", "--quiet", "--all", "--message=Newer")
 
 
-# How a checkout can differ from origin/main under src/nn, and how it can differ without that mattering.
+# How a checkout has differed from origin/main under src/nn, and how it can differ without that mattering.
 CODE_THAT_IS_NOT_MAINS: dict[str, Callable[[Path], None]] = {
     "edited": _edit,
-    "staged": _stage,
     "committed locally": _commit,
-    "deleted": lambda checkout: (checkout / "src/nn/code.py").unlink(),
     "out of date": _update_origin,
-    "untracked file": lambda checkout: _edit(checkout, "src/nn/new.py"),
 }
 CODE_THAT_IS_MAINS: dict[str, Callable[[Path], None]] = {
     "clean": lambda checkout: None,

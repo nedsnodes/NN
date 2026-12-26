@@ -45,11 +45,12 @@ def test_no_cursor_is_usable_on_a_scratchpad_without_entries():
     assert is_scratchpad_cursor_usable("Intro only\n", "[2026-12-10 09:00 PST — agy]") is False
 
 
-def test_find_handoff_doc_ids_gives_every_doc_with_that_agents_exact_title() -> None:
+def test_find_handoff_doc_ids_gives_every_doc_with_that_agents_title() -> None:
     files = [
-        {"id": "a", "name": "NN trial__handoff"},
-        {"id": "b", "name": "NN trial__handoff"},
-        {"id": "other", "name": "NN trial_2__handoff"},
+        {"id": "a", "name": "trial__handoff"},
+        {"id": "b", "name": "trial__handoff"},
+        {"id": "other", "name": "trial_2__handoff"},
+        {"id": "other", "name": "my_trial__handoff"},
         {"id": "untitled"},
     ]
     assert find_handoff_doc_ids(files, "trial") == ["a", "b"]

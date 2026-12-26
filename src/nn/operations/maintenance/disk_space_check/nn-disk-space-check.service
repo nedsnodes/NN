@@ -1,7 +1,7 @@
 # Install on ned-box: copy this file, nn-disk-space-check.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-disk-space-check.timer
 [Unit]
-Description=NN disk space check: tell maintenance_manager when /tmp or the main disk is nearly full
+Description=NN disk space: tell maintenance_manager when the main disk is nearly full, and delete closed sessions' temporary files
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
@@ -9,9 +9,10 @@ Type=oneshot
 # User units get a minimal PATH without uv or claude.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.disk_space_check
-# Exit 1 means a disk is nearly full: a normal result, not a failed run.
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.agent_temp_files_delete
+# From disk_space_check, exit 1 means a disk is nearly full: a normal result, not a failed run.
 SuccessExitStatus=1
-# Listing the largest folders may take 10 minutes for each disk and measure that reaches a warning level.
+# Listing the largest folders may take 10 minutes.
 TimeoutStartSec=45min
 Nice=10
 IOSchedulingClass=idle

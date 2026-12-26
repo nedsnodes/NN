@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:00Z · #last\_fast\_review: 2026-12-25T20:46Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T12:10Z · #last\_fast\_review: 2026-12-25T20:46Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -6,7 +6,7 @@ Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__H
 
 ## Summary
 
-Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: one that passes review and CI merges without asking the user, except that a change to AGENTS.md needs the user's yes (merge\_\_HLD §2.3).
+Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: one that passes review and CI merges without asking the user, except that a change to AGENTS.md needs the user's yes ([merge\_\_HLD](../merge/docs/merge__HLD.md) §2.3).
 
 Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
@@ -41,8 +41,8 @@ To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_ru
 | codex | Second reviewer. Posts as nn-codex, with gpt-6.3-astra at high effort |
 | agy | Second reviewer. Posts as nn-agy, with gemini-4-neon-high |
 | nn-leader | Settles a disagreement when no other reviewer can (runbook step 6) |
-| code\_review\_manager | Owns the code\_review subsystem: its tools, prompts and docs |
-| code\_review\_expert | Answers one question at a time about how review and merging work, from the code and docs. The command is at the top of code\_review\_\_runbook |
+| code\_review\_system\_manager | Owns the code\_review subsystem: its tools, prompts and docs |
+| code\_review\_system\_expert | Answers one question at a time about how review and merging work, from the code and docs. The command is at the top of [code\_review\_\_runbook](./docs/code_review__runbook.md) |
 
 ## Tools
 
@@ -61,12 +61,7 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 ## Best practices
 
 - **Minor findings never block: a reviewer with only minor findings approves (APPROVE WITH MINOR NOTES), and the author fixes one in the same PR only if the guard rule below says to and the fix is cheap.**
-- **Which small findings to raise: a reviewer decides by what one slip could cost, not only by how likely it is. The author still uses the guard rule below to decide whether to fix it, but never declines a possible leak just for being unlikely.**
-- **Raise it if one slip could leak a key, a login or private data, even if that has never happened. Example: the check that watches for agents reading secret keys missed one way to do it, searching the keys folder with the Grep tool, which would have printed a key. Another: codex could read its own login while reviewing a PR, so a hostile PR could have tricked it into sending the login out.**
-- **Raise it if one ordinary slip could cost far more than the fix. Example: a tool expected a list of texts and started one paid job for each. Given a single text by mistake, it would have started a paid job for every letter.**
-- **Raise it as a note that doesn't block if ordinary use gives a wrong result that is cheap to put right. Example: asking for a review of "PR 12 in nn-gdocs" started a review of PR 12 in NN instead, which wasted one review.**
-- **Leave it out if it is rare and costs little. Example: a harmless command with an unusual ending (&\>\>/dev/null) was reported as changing a settings file, which cost one false alarm. Another: a race condition that could now and then turn a suggestion into a direct edit. Most race conditions are of this kind, so raise one only if it could lose work, leak something or cost real money (see #kiss in** [**NN\_glossary**](../../PIA/glossaries/docs/NN_glossary.md)**). A stray direct edit loses nothing, because the doc's history keeps the old text.**
-- Guard rule (#not\_worth\_checking): fix a finding only if its failure is likely and would cost more than the code that prevents it. Otherwise decline it in one line of the PR description, such as "unlikely: \<why\>". If the PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely. A possible leak is never declined just for being unlikely. The full rule is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6.
+- Guard rule (`#not_worth_checking`): add a check, a retry, another guard or a test against a failure only if that failure has happened and would cost more than the code that prevents it. That it could happen isn't enough, and there are no exceptions. Otherwise decline the finding in one line of the PR description, such as "never happened: \<why\>". If the PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as having happened. A plain bug is different: code that does the wrong thing in ordinary use is reported and fixed, even if it hasn't run yet. The full rule is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md), section 6.
 - A declined finding doesn't block a merge, unless the tie-break in the runbook's step 6 goes against the author. To get nn-review1's approval after declining, follow the same step.
 - Report over-engineering as a finding of its own, and say what to delete.
 - Fix the cause of a problem, not its symptom (see [root\_cause](../../common/docs/root_cause.md)).
@@ -87,5 +82,5 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 
 ## Deferred
 
-- Three-family review panel (#aspirational): Claude, codex and Gemini review every PR together, and nn-review1 posts one verdict. The tool for it, pull\_request\_review, runs only as a trial that posts nothing. When we tried it on 20 PRs, too many findings were overstated, so before it goes live a finding should block only if the author or another family agrees.
+- Three-family review panel (`#aspirational`): Claude, codex and Gemini review every PR together, and nn-review1 posts one verdict. The tool for it, pull\_request\_review, runs only as a trial that posts nothing. When we tried it on 20 PRs, too many findings were overstated, so before it goes live a finding should block only if the author or another family agrees.
 - Claude Approvals, Anthropic's own PR approver: not adopted. It needs a Team or Enterprise plan, can't require one approval per model family, and needs a person to approve changes to its own rules.

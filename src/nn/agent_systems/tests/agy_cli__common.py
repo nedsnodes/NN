@@ -11,7 +11,6 @@ import os
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
@@ -22,7 +21,6 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
 
 AGY_MODEL = "gemini-4-neon-low"
 AGY_PRINT_TIMEOUT_S = 90
-AGY_PASS_MAX_AGE = timedelta(days=7)
 MERGE_GATE_SIGN_IN_COMMAND = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-agy-sign-in"]
 AGY_UNAVAILABLE_PATTERN = re.compile(
     rf"{OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.pattern}|no such host|network is unreachable|too many requests|quota|RESOURCE_EXHAUSTED|UNAVAILABLE",
@@ -48,23 +46,6 @@ def validate_agy_version(run: Runner) -> str:
     if completed.returncode != 0 or not re.match(r"\d+\.\d+", version):
         raise OutsideDependencyFailed(f"agy --version exited {completed.returncode} and printed {version[:100]!r}: {completed.stderr.strip()[-200:]}")
     return version
-
-
-def why_agy_run_not_due(version: str, last_pass_file: Path, now: datetime) -> str | None:
-    """Why no paid run is due, or None if one is: another version than the last that passed, a pass 7 or more days old, or no pass yet."""
-    try:
-        last_pass = json.loads(last_pass_file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    passed_at = datetime.fromisoformat(last_pass["passed_at"])
-    if last_pass["version"] != version or now - passed_at >= AGY_PASS_MAX_AGE:
-        return None
-    return f"not due: agy {version} passed at {passed_at.isoformat(timespec='seconds')}, less than {AGY_PASS_MAX_AGE.days} days ago"
-
-
-def record_agy_pass(version: str, last_pass_file: Path, now: datetime) -> None:
-    last_pass_file.parent.mkdir(parents=True, exist_ok=True)
-    last_pass_file.write_text(json.dumps({"version": version, "passed_at": now.isoformat()}) + "\n", encoding="utf-8")
 
 
 def validate_merge_gate_agy_sign_in(run: Runner) -> None:

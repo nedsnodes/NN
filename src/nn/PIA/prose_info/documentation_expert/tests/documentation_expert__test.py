@@ -33,7 +33,7 @@ OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
 CODE = "src/nn/design_to_main"
 CODE_FILES = {
     ".agents/skills/merge/SKILL.md": "# Merge skill\n",
-    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\n",
+    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\nprint(args, 2 ** 3)\n",
     f"{CODE}/merge/docs/merge.md": "# Merging\n",
     "src/nn/agent_systems/mini_agents/mini_agent_start/start.py": "START = 1\n",
 }
@@ -47,6 +47,7 @@ NN_FILES = [
     str(path.relative_to(REPO)) for top in ("src/nn", ".agents") for path in (REPO / top).rglob("*") if path.is_file() and "__pycache__" not in path.parts
 ]
 CLOCK = 1_800_000_000.0
+STDERR = "START" + "." * 473 + "claude is out of paper"  # exactly 500 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
@@ -153,7 +154,7 @@ class World:
         if self.slow and kind == "copy":
             raise subprocess.TimeoutExpired(command, options["timeout"])
         if self.fails == kind:
-            return subprocess.CompletedProcess(command, 1, "", "claude is out of paper")
+            return subprocess.CompletedProcess(command, 1, "", f"CUT OFF{STDERR}")
         self.sessions += 1
         session = f"session-{self.sessions}"
         lines, usage = [], {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": self.build_tokens}
@@ -197,7 +198,12 @@ class World:
             now=lambda: datetime(2026, 12, 24, tzinfo=UTC),
             agents_config=config,
         )
-        return self.output(code)
+        code, output = self.output(code)
+        logged = json.loads((self.home / "asks.jsonl").read_text(encoding="utf-8").rstrip("\n").split("\n")[-1])
+        named = self.asker in self.agents and self.fails != "tmux"
+        assert (logged["output_state"], logged["asker"], logged["answer"]) == (output["output_state"], self.asker if named else None, output.get("answer"))
+        assert "asker" not in output
+        return code, output
 
     def spawn(self, command: list[str], log: Path) -> None:
         self.spawned.append([str(part) for part in command])
@@ -309,6 +315,15 @@ def asked_to_rebuild(world: World) -> tuple[str, ...]:
     return ("--rebuild",)
 
 
+def other_instructions(world: World) -> tuple[str, ...]:
+    """The session's record says that it was built with other instructions, or another reading list."""
+    path = world.home / "state.json"
+    state = json.loads(path.read_text())
+    assert state["fingerprint"]
+    path.write_text(json.dumps({**state, "fingerprint": "of-other-instructions"}))
+    return ()
+
+
 def compacted(world: World) -> tuple[str, ...]:
     with (world.transcripts / "session-1.jsonl").open("a") as transcript:
         transcript.write(COMPACTED + "\n")
@@ -323,7 +338,13 @@ def too_much_changed(world: World) -> tuple[str, ...]:
 
 @pytest.mark.parametrize(
     "cause, words",
-    [(other_model, "reading list changed"), (asked_to_rebuild, "--rebuild was given"), (compacted, "compacted"), (too_much_changed, "past 400000")],
+    [
+        (other_model, "reading list changed"),
+        (other_instructions, "reading list changed"),
+        (asked_to_rebuild, "--rebuild was given"),
+        (compacted, "compacted"),
+        (too_much_changed, "past 400000"),
+    ],
 )
 def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[str, ...]], words: str) -> None:
     arguments = cause(expert)
@@ -429,7 +450,7 @@ def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -
     expert.git("commit", "-qam", "x")
     expert.git("push", "-q", "origin", "main")
     code, output = expert.refresh()
-    assert (code, output["action"], output["changed_files"], expert.commands) == (0, "diff", [], [])
+    assert (code, output["output_state"], output["action"], output["changed_files"], expert.commands) == (0, "refreshed", "diff", [], [])
     assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
     assert expert.refresh()[1]["output_state"] == "current"
 
@@ -544,8 +565,8 @@ def failed_git(world: World) -> None:
 @pytest.mark.parametrize(
     "cause, words",
     [
-        (no_session, "claude is out of paper"),
-        (failed_question, "claude is out of paper"),
+        (no_session, STDERR),
+        (failed_question, STDERR),
         (slow_question, "no answer within 5s"),
         (no_answer, "no structured answer"),
         (compacted_session, "compacted"),
@@ -559,13 +580,13 @@ def failed_git(world: World) -> None:
 def test_every_error_says_why_and_to_search_the_files(world: World, cause: Callable[[World], None], words: str, expert_name: str, advice: str) -> None:
     if expert_name == "code_review":
         world.commit(CODE_FILES, stubs=True)
-    world.expert = expert_name
+    world.expert, world.asker = expert_name, "tools_manager"
     cause(world)
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
     assert advice in reasons
-    assert words in reasons
+    assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
 @pytest.mark.parametrize("kind, code, state", [("answered", 0, "answered"), ("not-in-docs", 1, "not_in_docs"), ("docs-conflict", 1, "docs_conflict")])
@@ -589,6 +610,7 @@ def test_a_question_reaches_the_expert_as_it_is(expert: World, question: str) ->
 
 @pytest.mark.parametrize("arguments, stdin", [(("",), ""), ((" \n",), ""), (("-",), " \n")])
 def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...], stdin: str) -> None:
+    expert.asker = "tools_manager"
     code, output = expert.ask(*arguments, stdin=stdin)
     assert (code, expert.commands) == (2, [])
     assert "blank" in " ".join(output["reasons"])
@@ -601,10 +623,14 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(quote='no TOOL uses   a code\nabove 2, and it says "why".'), None),
         (cite(section="Nowhere", quote="Every tool"), "does not contain the quote"),
         (cite(quote="Every tool uses a code above 2"), "does not contain the quote"),
+        (cite(quote="...tool uses a code above..."), None),
+        (cite(quote="\u00a0...\ttool uses a code above\t...\u00a0"), None),
+        (cite(quote="No tool uses a cod"), "does not contain the quote"),
+        (cite(quote="o tool uses a code..."), "does not contain the quote"),
         (cite(), None),
         (cite("./docs/rules.md"), None),
         (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
-        (cite(section="4. Something Else"), ""),
+        (cite(section="4. Something Else"), "no quote to check"),
         (cite("docs/missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
         (cite("src/unlisted.md", quote="Never read by the expert"), "not in the corpus"),
         (cite("src/unlisted.md", "Never read by the expert"), "not in the corpus"),
@@ -631,15 +657,15 @@ def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_te
 
 
 def test_changed_files_are_named_and_one_refresh_starts_behind_the_answer(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "src/unlisted.md": "x\n"})
+    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "docs/new.md": "# New\n", "src/unlisted.md": "x\n"})
     code, output = expert.ask("q")
-    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/rules.md"], True)
+    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], True)
     (warning,) = output["warnings"]
-    assert "2" in warning and "changed since" in warning
+    assert re.search(r"(?<!\w)3(?!\w)", warning) and "changed since" in warning  # a 3 in a commit's hash doesn't count
     (command,) = expert.spawned
     assert "documentation_expert_refresh" in " ".join(command)
     code, output = expert.ask("--no-refresh", "q")
-    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 2, False, 1)
+    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 3, False, 1)
 
 
 @pytest.mark.parametrize("asker, agents", [("tools_manager", ["tools_manager"]), ("tools_manager", []), (None, ["tools_manager"])])
@@ -691,6 +717,14 @@ def test_an_ask_without_a_session_builds_one_first_and_says_so(world: World) -> 
     (warning,) = output["warnings"]
     assert "built a new warm session first" in warning
     assert world.ask("q")[1]["warnings"] == [] and len(world.commands) == 3
+
+
+def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first(expert: World) -> None:
+    other_instructions(expert)
+    code, output = expert.ask("q")
+    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-2")
+    (warning,) = output["warnings"]
+    assert "built a new warm session first" in warning
 
 
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
@@ -762,10 +796,11 @@ def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> N
     for citations in (both, both, (cite(), cite("README.md", "Readme"))):
         expert.answer = answer("docs-conflict", *citations, conflict="They disagree.")
         expert.ask("q")
-    expert.answer = answer()
+    expert.answer, expert.asker = {**answer(), "answer": 'Two "lines":\n caf\u00e9'}, "tools_manager"
     expert.ask("the last one")
     lines = (expert.home / "asks.jsonl").read_text().splitlines()
-    assert len(lines) == 4 and "the last one" in json.loads(lines[-1]).values()
+    last = json.loads(lines[-1])
+    assert (len(lines), last["question"], last["asker"], last["answer"]) == (4, "the last one", "tools_manager", 'Two "lines":\n caf\u00e9')
     assert len((expert.home / "conflicts.jsonl").read_text().splitlines()) == 2
 
 
@@ -791,7 +826,13 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     assert [citation["verified"] for citation in output["citations"]] == [True, False]
     (warning,) = output["warnings"]
     assert "unverified citation" in warning and "no quote to check" in warning
-    assert output["passed_on"] is True and "code_review_manager" in world.spawned[0][1:]
+    assert output["passed_on"] is True and "code_review_system_manager" in world.spawned[0][1:]
+    others = [
+        cite(quoted["doc"], "MAX_ROUNDS", quote=quote)
+        for quote in ("max_rounds = 3", "`MAX_ROUNDS` = 3", "MAX_ROUNDS = 3.", "*args", "`args`", "**", "...\targs\u00a0...")
+    ]
+    world.answer = answer("answered", *others)
+    assert [citation["verified"] for citation in world.ask("q")[1]["citations"]] == [False, False, True, False, False, True, True]
     world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
     assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
     world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})
@@ -817,8 +858,17 @@ def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -
 @pytest.mark.parametrize("module, question", [(documentation_expert_ask, ["q"]), (documentation_expert_refresh, [])])
 @pytest.mark.parametrize("arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "nobody"], 2, "nobody")])
 def test_help_exits_0_and_a_bad_argument_2_with_no_json(
-    module: Any, question: list[str], arguments: list[str], code: int, named: str, capsys: pytest.CaptureFixture[str]
+    module: Any,
+    question: list[str],
+    arguments: list[str],
+    code: int,
+    named: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    for name in ("HOME", "PATH"):  # so that a command which goes on by mistake finds no real session and no claude
+        monkeypatch.setenv(name, str(tmp_path))
     with pytest.raises(SystemExit) as stopped:
         module.main([*arguments, *question])
     captured = capsys.readouterr()
@@ -840,7 +890,7 @@ print(json.dumps({{"session_id": session, "is_error": False, "duration_ms": 1, "
 """
 
 
-@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_expert")])
+@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_system_expert")])
 def test_the_commands_as_real_processes_use_the_promised_places(world: World, tmp_path: Path, expert_name: str, folder: str) -> None:
     if expert_name == "code_review":
         world.commit(CODE_FILES, stubs=True)

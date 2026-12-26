@@ -1,13 +1,23 @@
 import json
+import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main, strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main
+from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
+CONFIG = {
+    "folder_id": "FOLDER",
+    "scratchpad_id": "SCRATCH",
+    "agents_roster_id": "ROSTER",
+    "handoffs_folder_id": "HANDOFFS",
+    "instructions_folder_id": "INSTRUCTIONS",
+}
 INSTRUCTIONS = "You are NAME. Handoff doc: HANDOFF-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"
 
 
@@ -22,6 +32,8 @@ class FakeWorld:
         self.session_running = session_running
         self.uv_fails = uv_fails
         self.commands = []
+        self.created = {}  # the title of each doc that a create command made, to the folder it was made in
+        self.from_md_files = []
 
     def __call__(self, command, **options):
         command = list(command)
@@ -40,7 +52,10 @@ class FakeWorld:
                 if title == self.create_fails_for:
                     return subprocess.CompletedProcess(command, 2, "", "Drive quota exceeded")
                 doc_id = f"DOC{len(self.files)}"
-                self.files[doc_id] = (title, Path(command[command.index("--from-md") + 1]).read_text())
+                from_md = Path(command[command.index("--from-md") + 1])
+                self.files[doc_id] = (title, from_md.read_text())
+                self.from_md_files.append(from_md)
+                self.created[title] = command[command.index("--folder") + 1]
                 return ok(json.dumps({"output_state": "ok", "document_id": doc_id}))
             if verb == "export":
                 assert "--drive-export" not in command  # it would merge pending suggestions into the instructions
@@ -50,8 +65,8 @@ class FakeWorld:
             if "worktree" in command:
                 Path(command[-2]).mkdir(parents=True)
             return ok()
-        if command[0] == "git" and "symbolic-ref" in command:  # named_agent_start's worktree refresh: on a branch, so it stays
-            return ok()
+        if command[0] == "git" and "config" not in command:  # named_agent_start's worktree refresh: git fails, so the worktree stays
+            return subprocess.CompletedProcess(command, 128, "", "fatal: not a git repository")
         if command[0] == "git":  # the git-author step: report it already set, as named_agent_start's own tests cover it
             return ok({"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "42+mac-claude@users.noreply.github.com"}[command[-1]])
         if command[0] == "uv":
@@ -82,19 +97,21 @@ def paths(tmp_path):
         github_token_folder=tmp_path / "nedsnodes",
         claude_json=tmp_path / ".claude.json",
         state_folder=tmp_path / "state",
-        config=tmp_path / "nn-agents.json",
-        nn_gdocs=tmp_path / "nn-gdocs",
+        config=tmp_path / "nn-agents" / "nn-agents.json",  # in instructions_folder, where named_agent_start reads it
+        nn_gdocs_bin_folder=tmp_path / "gdocs-bin",
+        nn_gdocs=tmp_path / "gdocs-bin" / "nn-gdocs",  # in nn_gdocs_bin_folder, where named_agent_start runs it
         repo=tmp_path / "NN",
     )
+    paths.instructions_folder.mkdir()
     paths.github_token_folder.mkdir()
     paths.github_token("mac-claude").write_text("github_pat_secret\n")
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": "ROSTER"}))
-    (tmp_path / "instructions.md").write_text(INSTRUCTIONS)
+    paths.config.write_text(json.dumps(CONFIG))
+    (paths.config.parent / "instructions.md").write_text(INSTRUCTIONS)
     return paths
 
 
-def run_main(capsys, paths, world, *extra, name="docs-manager"):
-    code = main([name, "mac-claude", "--instructions-md", str(paths.config.parent / "instructions.md"), *extra], paths, run=world)
+def run_main(capsys, paths, world, *extra, name="docs-manager", **fakes):
+    code = main([name, "mac-claude", "--instructions-md", str(paths.config.parent / "instructions.md"), *extra], paths, run=world, **fakes)
     captured = capsys.readouterr()
     output = json.loads(captured.out)
     assert code == {"created": 0, "not_in_roster": 1}.get(output["output_state"], 2)
@@ -107,9 +124,9 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world)
     assert code == 0 and output["output_state"] == "created" and output["changed"] is True
-    state = world.doc("NN docs-manager__handoff")
+    state = world.doc("docs-manager__handoff")
     assert "Status: parked" in state and "Last scratchpad entry handled: [2026-12-08 17:50 PST — nn-leader → agy]" in state
-    instructions = world.doc("NN docs-manager__instructions")
+    instructions = world.doc("docs-manager__instructions")
     assert f"Handoff doc: {output['handoff_doc_id']}. Scratchpad: SCRATCH." in instructions
     assert paths.instructions("docs-manager").read_text() == instructions
     assert paths.worktree("docs-manager").is_dir()
@@ -187,8 +204,8 @@ def test_trial_skips_the_roster_check(paths, capsys):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, "--trial", "--no-start", name="nn-create-trial")
     assert code == 0 and "start nn-create-trial (--no-start)" in output["skipped"]
-    world.doc("NN Test — NN nn-create-trial__instructions")
-    world.doc("NN nn-create-trial__handoff")  # unprefixed: park finds it by this title
+    world.doc("trial_nn-create-trial__instructions")
+    world.doc("nn-create-trial__handoff")  # no trial_ in front: park finds it by this title
     assert not any(c[3:5] == ["read", "ROSTER"] for c in world.commands if len(c) > 4)
 
 
@@ -202,19 +219,19 @@ def test_dry_run_reads_everything_and_writes_nothing(paths, capsys):
 
 
 def test_failure_partway_reports_what_was_done_and_a_rerun_finishes(paths, capsys):
-    world = FakeWorld(paths, create_fails_for="NN docs-manager__instructions")
+    world = FakeWorld(paths, create_fails_for="docs-manager__instructions")
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "Drive quota exceeded" in output["reasons"][0]
     assert "run the same command again" in output["reasons"][0]
-    assert output["done"][-1].startswith("create 'NN docs-manager__handoff'")
+    assert output["done"][-1].startswith("create 'docs-manager__handoff'")
     world.create_fails_for = None
     code, output = run_main(capsys, paths, world)
-    assert code == 0 and output["done"][0].startswith("create 'NN docs-manager__instructions'")
-    assert len([t for t, _ in world.files.values() if t == "NN docs-manager__handoff"]) == 1
+    assert code == 0 and output["done"][0].startswith("create 'docs-manager__instructions'")
+    assert len([t for t, _ in world.files.values() if t == "docs-manager__handoff"]) == 1
 
 
 def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys):
-    files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__instructions", "edited by hand")}
+    files = FakeWorld(paths).files | {"OLD": ("docs-manager__instructions", "edited by hand")}
     world = FakeWorld(paths, files=files)
     code, output = run_main(capsys, paths, world, "--no-start")
     assert code == 0 and output["instructions_doc_id"] == "OLD"
@@ -223,10 +240,10 @@ def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys)
 
 
 def test_duplicate_doc_titles_stop_the_run(paths, capsys):
-    files = FakeWorld(paths).files | {"A": ("NN docs-manager__handoff", ""), "B": ("NN docs-manager__handoff", "")}
+    files = FakeWorld(paths).files | {"A": ("docs-manager__handoff", ""), "B": ("docs-manager__handoff", "")}
     world = FakeWorld(paths, files=files)
     code, output = run_main(capsys, paths, world)
-    assert code == 2 and "found 2 docs titled" in output["reasons"][0]
+    assert code == 2 and re.search(r"\b2\b", output["reasons"][0]) and "docs-manager__handoff" in output["reasons"][0]
     assert world.writes() == []
 
 
@@ -255,7 +272,7 @@ def test_failed_uv_sync_is_retried_on_the_next_run(paths, capsys):
 
 def test_export_strips_google_markdown_escapes_but_keeps_other_backslashes(paths, capsys):
     escaped = "Run \\~/NN/named\\_agent\\_start; cursor \\[HEADER\\]; a real \\n stays.\n"
-    files = FakeWorld(paths).files | {"OLD": ("NN docs-manager__instructions", escaped)}
+    files = FakeWorld(paths).files | {"OLD": ("docs-manager__instructions", escaped)}
     run_main(capsys, paths, FakeWorld(paths, files=files), "--no-start")
     assert paths.instructions("docs-manager").read_text() == "Run ~/NN/named_agent_start; cursor [HEADER]; a real \\n stays.\n"
 
@@ -263,7 +280,7 @@ def test_export_strips_google_markdown_escapes_but_keeps_other_backslashes(paths
 def test_rerun_without_instructions_md_refreshes_the_export(paths, capsys):
     world = FakeWorld(paths)
     run_main(capsys, paths, world, "--no-start")
-    world.files["DOC3"] = ("NN docs-manager__instructions", "edited in Drive")
+    world.files["DOC3"] = ("docs-manager__instructions", "edited in Drive")
     code = main(["docs-manager", "mac-claude", "--no-start"], paths, run=world)
     output = json.loads(capsys.readouterr().out)
     assert code == 0 and output["output_state"] == "created" and output["warnings"] == []
@@ -292,7 +309,7 @@ def test_park_helper_suffix_is_refused(paths, capsys, name, extra):
 
 def test_config_flag_points_at_another_drive_folder_and_roster(paths, capsys, tmp_path):
     test_config = tmp_path / "nn-agents__test.json"
-    test_config.write_text(json.dumps({"folder_id": "TESTFOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": "TESTROSTER"}))
+    test_config.write_text(json.dumps(CONFIG | {"folder_id": "TESTFOLDER", "agents_roster_id": "TESTROSTER"}))
     world = FakeWorld(paths)
     world.files["TESTROSTER"] = ("test roster", ROSTER)
     code, _ = run_main(capsys, paths, world, "--dry-run", "--config", str(test_config))
@@ -331,7 +348,7 @@ def test_empty_export_leaves_the_live_instructions_file_alone(paths, capsys):
         return None
 
     world = PatchedWorld(paths, empty_export)
-    world.files = FakeWorld(paths).files | {"S": ("NN docs-manager__handoff", "x"), "I": ("NN docs-manager__instructions", "x")}
+    world.files = FakeWorld(paths).files | {"S": ("docs-manager__handoff", "x"), "I": ("docs-manager__instructions", "x")}
     code, output = run_main(capsys, paths, world, "--no-start")
     assert code == 2 and "export of instructions doc I is empty" in output["reasons"][0]
     assert paths.instructions("docs-manager").read_text() == before
@@ -360,7 +377,7 @@ def test_roster_is_found_by_id_whatever_its_title(paths, capsys):
 
 @pytest.mark.parametrize("roster_id", [None, "", " ", 7])
 def test_missing_or_bad_roster_id_is_an_error_before_any_write(paths, capsys, roster_id):
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": roster_id}))
+    paths.config.write_text(json.dumps(CONFIG | {"agents_roster_id": roster_id}))
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world)
     assert code == 2 and "lacks 'agents_roster_id'" in output["reasons"][0]
@@ -460,3 +477,82 @@ def test_nn_gdocs_failure_is_reported_with_its_cause(paths, capsys, verb):
     world = PatchedWorld(paths, lambda c: answer(c, 2, "", "Drive API 503") if verb in c else None)
     code, output = run_main(capsys, paths, world)
     assert code == 2 and f"nn-gdocs {verb} exited 2: Drive API 503" in output["reasons"][0]
+
+
+# --- The promises in section 8 of agent_systems__contract ---
+
+HANDOFF_TITLE = "docs-manager__handoff"
+INSTRUCTIONS_TITLE = "docs-manager__instructions"
+FOLDER_KEYS = {HANDOFF_TITLE: "handoffs_folder_id", INSTRUCTIONS_TITLE: "instructions_folder_id"}
+
+
+def world_with(paths, *titles):
+    """A FakeWorld whose Drive already holds a doc with each of these titles."""
+    return FakeWorld(paths, files=FakeWorld(paths).files | {f"OLD{i}": (title, "text") for i, title in enumerate(titles)})
+
+
+@pytest.mark.parametrize(
+    "name, extra, instructions_title",
+    [("docs-manager", [], INSTRUCTIONS_TITLE), ("nn-create-trial", ["--trial"], "trial_nn-create-trial__instructions")],
+)
+def test_each_new_doc_is_created_in_its_own_folder(paths, capsys, name, extra, instructions_title):
+    world = FakeWorld(paths)
+    code, _ = run_main(capsys, paths, world, "--no-start", *extra, name=name)
+    assert code == 0
+    assert world.created == {f"{name}__handoff": "HANDOFFS", instructions_title: "INSTRUCTIONS"}
+    assert not any(file.exists() for file in world.from_md_files)
+
+
+@pytest.mark.parametrize("existing", [[HANDOFF_TITLE], [INSTRUCTIONS_TITLE], [HANDOFF_TITLE, INSTRUCTIONS_TITLE]])
+def test_an_existing_doc_is_used_and_its_folder_key_is_not_checked(paths, capsys, existing):
+    unneeded = [FOLDER_KEYS[title] for title in existing]
+    paths.config.write_text(json.dumps({key: value for key, value in CONFIG.items() if key not in unneeded}))
+    world = world_with(paths, *existing)
+    code, output = run_main(capsys, paths, world, "--no-start")
+    assert code == 0
+    assert set(world.created) == set(FOLDER_KEYS) - set(existing)
+    listed = {c[4] for c in world.commands if c[3:4] == ["list-folder"]}
+    assert "FOLDER" in listed
+    ids = {HANDOFF_TITLE: output["handoff_doc_id"], INSTRUCTIONS_TITLE: output["instructions_doc_id"]}
+    assert {title: ids[title] for title in existing} == {title: f"OLD{i}" for i, title in enumerate(existing)}
+
+
+def test_the_existing_docs_of_a_trial_agent_are_used_and_no_others_are_created(paths, capsys):
+    world = world_with(paths, "nn-create-trial__handoff", "trial_nn-create-trial__instructions")
+    code, output = run_main(capsys, paths, world, "--no-start", "--trial", name="nn-create-trial")
+    assert (code, output["handoff_doc_id"], output["instructions_doc_id"], world.created) == (0, "OLD0", "OLD1", {})
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"], ["--trial"]], ids=["plain", "dry run", "trial"])
+@pytest.mark.parametrize("value", ["missing", "", " ", 7, None])
+@pytest.mark.parametrize("key", FOLDER_KEYS.values())
+def test_a_bad_folder_key_is_an_error_before_anything_is_created(paths, capsys, key, value, extra):
+    config = CONFIG | {key: value}
+    if value == "missing":
+        del config[key]
+    paths.config.write_text(json.dumps(config))
+    world = FakeWorld(paths)
+    name = "nn-create-trial" if "--trial" in extra else "docs-manager"
+    code, output = run_main(capsys, paths, world, *extra, name=name)
+    assert code == 2 and output["output_state"] == "error"
+    assert key in output["reasons"][0] and str(paths.config) in output["reasons"][0]
+    assert world.writes() == [] and not paths.worktree(name).exists()
+
+
+@pytest.mark.parametrize("missing_doc", FOLDER_KEYS)
+def test_a_bad_folder_key_is_an_error_when_only_its_doc_is_missing(paths, capsys, missing_doc):
+    key = FOLDER_KEYS[missing_doc]
+    paths.config.write_text(json.dumps(CONFIG | {key: ""}))
+    world = world_with(paths, *(title for title in FOLDER_KEYS if title != missing_doc))
+    code, output = run_main(capsys, paths, world)
+    assert code == 2 and key in output["reasons"][0]
+    assert world.writes() == []
+
+
+def test_a_new_handoff_doc_says_in_utc_when_it_was_created(paths, capsys):
+    now = datetime(2026, 12, 24, 23, 59, 59, tzinfo=timezone(timedelta(hours=-8)))
+    world = FakeWorld(paths)
+    code, _ = run_main(capsys, paths, world, "--no-start", now=lambda: now)
+    assert code == 0
+    header = next(line for line in world.doc(HANDOFF_TITLE).splitlines() if line.strip())
+    assert "#last_edit: 2026-12-25T07:59Z" in header

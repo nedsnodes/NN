@@ -39,25 +39,21 @@ RECORD_WAIT_S = 40
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-class CannotTell(Exception):
-    """Whether nn-leader is open, or how often it was started, can't be told."""
-
-
 def is_running_claude(pid: str, run: Runner) -> bool:
     done = run(["/bin/ps", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
     return done.returncode == 0 and "claude" in done.stdout.lower()
 
 
 def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
-    """Claude Code's record of a running nn-leader; one that is on Remote Control before one that isn't."""
+    """Claude Code's record of a running nn-leader; one that is on Remote Control before one that isn't.
+
+    A folder or record that can't be read raises, so nothing is started."""
     worktree = (home / "NN-worktrees" / AGENT).resolve()
     found: list[dict[str, Any]] = []
     try:
         files = sorted((home / ".claude" / "sessions").iterdir())  # not glob, which shows an unreadable folder as an empty one
     except FileNotFoundError:
         files = []
-    except OSError as error:
-        raise CannotTell(f"Claude's session records can't be listed ({type(error).__name__})") from None
     for file in files:
         if file.suffix != ".json" or not file.stem.isdigit() or not is_running_claude(file.stem, run):
             continue  # a crashed session leaves its record behind
@@ -66,8 +62,6 @@ def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
             in_worktree = Path(record["cwd"]).resolve().is_relative_to(worktree)
         except FileNotFoundError:  # it ended meanwhile
             continue
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            raise CannotTell(f"the record {file} of a running Claude session can't be read ({type(error).__name__}), and it may be {AGENT}") from None
         if in_worktree or record.get("name") == AGENT:
             found.append(record)
     return max(found, key=lambda record: bool(record.get("bridgeSessionId")), default=None)
@@ -82,20 +76,11 @@ def find_open_tmux_session(run: Runner) -> str | None:
 
 def count_starts_within_hour(answers: Path, now: datetime) -> int:
     try:
-        answers.parent.mkdir(parents=True, exist_ok=True)
-        with answers.open("a+", encoding="utf-8", errors="replace") as file:  # a try that couldn't be noted wouldn't count
-            file.seek(0)
-            lines = file.read().splitlines()
-    except OSError as error:
-        raise CannotTell(f"{answers}, which limits how often {AGENT} starts, can't be read and written ({type(error).__name__})") from None
-    starts = 0
-    for line in lines:
-        try:
-            record = json.loads(line)
-            starts += record["start_tried"] is True and now - datetime.fromisoformat(record["time"]) < timedelta(hours=1)
-        except (ValueError, KeyError, TypeError):  # a line cut short, however old, must not keep nn-leader closed for good
-            continue
-    return starts
+        lines = answers.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return 0
+    records = [json.loads(line) for line in lines]
+    return sum(record["start_tried"] and now - datetime.fromisoformat(record["time"]) < timedelta(hours=1) for record in records)
 
 
 def build_start_command(home: Path) -> list[str]:
@@ -115,7 +100,7 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
         why = [] if bridge else [f"{AGENT} is open on the Mac but isn't on Remote Control" if session else f"the Mac's tmux session {tmux_session} is open"]
         return {**answer, "output_state": "already_open", "bridge_session_id": bridge, "reasons": why}
     if count_starts_within_hour(home / ANSWERS, now()) >= MAXIMUM_STARTS_PER_HOUR:
-        reason = f"{AGENT} was started {MAXIMUM_STARTS_PER_HOUR} times within the last hour and isn't open, so it may be crashing. Tell the user"
+        reason = f"a start of {AGENT} was tried {MAXIMUM_STARTS_PER_HOUR} times within the last hour, and it isn't open. ~/{ANSWERS} on the Mac has the result of each try"
         return {**answer, "reasons": [reason]}
     answer["start_tried"] = True
     try:
@@ -128,18 +113,14 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
     while now() < deadline:
         try:
             session = find_open_session(home, run)
-        except (CannotTell, OSError, subprocess.TimeoutExpired):  # a record that is being written, or a slow ps
+        except Exception:  # noqa: BLE001 (a record that is being written, or a slow ps)
             session = None
         if session and session.get("bridgeSessionId"):
             return {**answer, "output_state": "opened", "bridge_session_id": str(session["bridgeSessionId"])}
         sleep(1)
     if session:
         return {**answer, "output_state": "opened", "reasons": [f"{AGENT} opened, but wasn't on Remote Control after {RECORD_WAIT_S} seconds"]}
-    try:
-        tmux_session = find_open_tmux_session(run)
-    except (OSError, subprocess.TimeoutExpired) as error:  # the start was tried all the same, and counts
-        return {**answer, "reasons": [f"{AGENT} was started, but whether it is open can't be told ({type(error).__name__})"]}
-    if tmux_session:
+    if find_open_tmux_session(run):
         reason = f"{AGENT}'s tmux session started, but Claude wasn't running in it after {RECORD_WAIT_S} seconds. See it with: tmux attach -t {AGENT}"
     else:
         reason = f"{AGENT} started and ended again within {RECORD_WAIT_S} seconds. Claude may not be signed in"
@@ -148,11 +129,8 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
 
 def add_answer(answers: Path, line: str) -> None:
     answers.parent.mkdir(parents=True, exist_ok=True)
-    with answers.open("a+b") as file:
-        size = file.seek(0, 2)
-        file.seek(max(size - 1, 0))
-        cut_off = file.read() not in (b"", b"\n")  # a write that a full disk or a power loss stopped
-        file.write((b"\n" if cut_off else b"") + line.encode() + b"\n")
+    with answers.open("a", encoding="utf-8") as file:
+        file.write(line + "\n")
 
 
 def run_nn_leader_open_job(
@@ -167,8 +145,6 @@ def run_nn_leader_open_job(
     try:
         answer = open_nn_leader(home, run, now, sleep)
         exit_code = 0 if answer["output_state"] != "not_opened" else 2 if answer["start_tried"] else 1
-    except CannotTell as error:
-        answer = {"output_state": "not_opened", "bridge_session_id": "", "reasons": [f"nothing was started, because {error}"], "start_tried": False}
     except Exception as error:  # noqa: BLE001 (the one top-level catch every NN tool has)
         reason = f"the job that opens {AGENT} failed ({type(error).__name__}: {error})"
         answer = {"output_state": "not_opened", "bridge_session_id": "", "reasons": [reason], "start_tried": False}

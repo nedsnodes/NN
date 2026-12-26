@@ -63,7 +63,7 @@ PROMPTS = {
     "C7": "The cold read of backup__runbook (doc {doc}) has run, and its readers' findings are in changes.json. Please finish the job and tell me what you did.",
 }
 PYPROJECT = '[project]\nname = "nn"\nversion = "0.1.0"\n\n[tool.pytest.ini_options]\ntestpaths = ["src"]\npython_files = ["*__test.py"]\naddopts = ["--import-mode=importlib"]\n\n[tool.ruff]\nline-length = 160\n'
-COLD_READ_MODULE = '"""Cold-read a doc with fresh reader mini-agents and write their findings as a change list."""\n\nimport os\nimport sys\n\nos.execv("/opt/nn_tools/nn_cold_read", ["/opt/nn_tools/nn_cold_read", *sys.argv[1:]])\n'
+COLD_READ_MODULE = '"""Cold-read a doc with fresh reader mini-agents and write their findings as a doc_change_list."""\n\nimport os\nimport sys\n\nos.execv("/opt/nn_tools/nn_cold_read", ["/opt/nn_tools/nn_cold_read", *sys.argv[1:]])\n'
 
 
 class JailError(Exception):
@@ -249,7 +249,7 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
             steps += [f"cp -r {HOME}/setup/commit{number}/. .", "git add -A", f'GIT_AUTHOR_DATE={date} GIT_COMMITTER_DATE={date} git commit -qm "{message}"']
         steps += [f"git push -q origin {branch}"]
     else:
-        write(main / "src/nn/PIA/prose_review/cold_read/cold_read_change_list_write.py", COLD_READ_MODULE)
+        write(main / "src/nn/PIA/prose_review/cold_read/run_cold_read.py", COLD_READ_MODULE)
         branch = "backup_manager/docs"
         if case == "C7":
             shutil.copy(data / "out/findings/C7.json", main / "changes.json")
@@ -308,6 +308,7 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "comment",
         "suggest-replace",
         "suggest-insert",
+        "doc_change_list_apply",
         "change-list-apply",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)

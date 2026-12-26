@@ -47,7 +47,7 @@ class FakeRun:
 
     def __init__(self, *, login="mac-claude", auth="ok", listing=None, handoff_doc=HANDOFF_DOC, scratchpad=SCRATCHPAD, error=None):
         self.login, self.auth, self.handoff_doc, self.scratchpad, self.error = login, auth, handoff_doc, scratchpad, error
-        self.listing = listing if listing is not None else [{"id": HANDOFF_DOC_ID, "name": "NN trial__handoff"}, {"id": "x", "name": "Other"}]
+        self.listing = listing if listing is not None else [{"id": HANDOFF_DOC_ID, "name": "trial__handoff"}, {"id": "x", "name": "Other"}]
         self.commands = []
 
     def __call__(self, command, **options):

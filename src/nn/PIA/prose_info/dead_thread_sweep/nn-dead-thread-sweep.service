@@ -1,0 +1,16 @@
+# Install on ned-box: copy this file, nn-dead-thread-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-dead-thread-sweep.timer
+[Unit]
+Description=NN docs: delete the finished comment threads and suggestion records that the claude account started
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.dead_thread_sweep --apply --account claude --min-age-hours 24 --max-delete 100
+# Exit 1: nn-gdocs refused a thread, for example because someone changed the doc at that moment. The next run tries it again.
+SuccessExitStatus=1
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle

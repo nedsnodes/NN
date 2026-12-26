@@ -14,9 +14,20 @@ from itertools import pairwise
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import DESTINATION, DOC_ID, REFUSAL_START, Mac, NedBox, files_under, log_time
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
+    DESTINATION,
+    DOC_ID,
+    REFUSAL_START,
+    Mac,
+    NedBox,
+    assert_promises_no_retry,
+    files_under,
+    log_time,
+    who_is_to_be_told,
+)
 
 NAME = "open_nn_leader_on_mac"
 REQUEST = "wake nn-leader"
@@ -74,6 +85,41 @@ def test_an_answer_that_is_written_in_two_parts_is_read_whole(mac: Mac) -> None:
     assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
 
 
+DAMAGED = {
+    "cut off": answer()[:-9].encode(),
+    "not text": b"\xff\xfe",
+    "a list": b"[]",
+    "no time": b'{"output_state": "opened", "bridge_session_id": "", "reasons": [], "start_tried": true}',
+}
+
+
+def add_damaged_line(mac: Mac, damage: str) -> str:
+    """A script for the fake launchctl that adds the damaged line to the job's answers."""
+    line = mac.folder / "damaged-line"
+    line.write_bytes(DAMAGED[damage] + b"\n")
+    mac.leader_answers.parent.mkdir(parents=True)
+    return f"cat {shlex.quote(str(line))} >> {shlex.quote(str(mac.leader_answers))}"
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_damaged_last_line_is_no_answer(mac: Mac, damage: str) -> None:
+    mac.leader_timeout = 1.0
+    mac.launchctl_with(add_damaged_line(mac, damage))
+    result = mac.run(REQUEST)
+    assert (result.returncode, result.stdout) == (8, "")
+    assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines())
+    assert mac.outcomes() == ["accepted", "open-failed"]
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_good_answer_after_a_damaged_line_counts(mac: Mac, damage: str) -> None:
+    line, file = answer("already_open"), shlex.quote(str(mac.leader_answers))
+    mac.launchctl_with(f"{add_damaged_line(mac, damage)}\n(sleep 1; printf '%s\\n' {shlex.quote(line)} >> {file}) >/dev/null 2>&1 &")
+    result = mac.run(REQUEST)
+    assert (result.returncode, result.stdout.splitlines()[-1:]) == (0, [ACKNOWLEDGEMENT]), result.stderr
+    assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
+
+
 @pytest.mark.parametrize("failure", ["not_opened", "no answer", "only an old answer", "launchctl exits 1", "launchctl is missing"])
 def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
     mac.leader_timeout = 1.0
@@ -94,6 +140,19 @@ def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
     assert len(mac.launchctl_calls()) == (0 if failure == "launchctl is missing" else 1)
 
 
+def test_a_launchctl_that_takes_too_long_is_a_failure_even_with_an_answer(mac: Mac) -> None:
+    mac.open_timeout = 1.0  # launchctl's limit too
+    mac.leader_answers.parent.mkdir(parents=True)
+    mac.launchctl_with(f"printf '%s\\n' {shlex.quote(answer())} >> {shlex.quote(str(mac.leader_answers))}\nexec sleep 20")
+    started = time.monotonic()
+    result = mac.run(REQUEST)
+    assert time.monotonic() - started < 15
+    assert (result.returncode, result.stdout) == (8, "")
+    assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines())
+    assert mac.outcomes() == ["accepted", "open-failed"]
+    assert len(mac.launchctl_calls()) == 1
+
+
 def test_the_accepted_line_is_written_before_launchctl_runs(mac: Mac) -> None:
     seen = mac.folder / "log-when-launchctl-ran"
     mac.launchctl_with(f"cp '{mac.log}' '{seen}'; exit 1")
@@ -107,6 +166,16 @@ def test_a_request_for_the_leader_that_cannot_be_logged_starts_nothing(mac: Mac)
     mac.log.chmod(0o400)
     result = mac.run(REQUEST)
     assert (result.returncode, result.stdout, mac.launchctl_calls()) == (3, "", [])
+
+
+@pytest.mark.parametrize(("opens", "exit_code"), [(True, 0), (False, 8)])
+def test_a_second_log_line_that_fails_keeps_the_exit_and_is_reported(mac: Mac, opens: bool, exit_code: int) -> None:
+    mac.leader_answers.parent.mkdir(parents=True)
+    then = f"printf '%s\\n' {shlex.quote(answer())} >> {shlex.quote(str(mac.leader_answers))}" if opens else "exit 1"
+    mac.launchctl_with(f"rm '{mac.log}'; mkdir '{mac.log}'; {then}")
+    result = mac.run(REQUEST)
+    assert result.returncode == exit_code
+    assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test
 
 
 def test_the_hourly_limit_of_docs_does_not_stop_the_leader(mac: Mac) -> None:
@@ -153,16 +222,18 @@ def run(ned_box: NedBox, *arguments: str, **options) -> dict:
     assert result.returncode == {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}[state]
     assert isinstance(given["bridge_session_id"], str)
     assert all(isinstance(reason, str) for reason in given["reasons"])
-    if state in ("opened", "already_open"):
-        assert given["reasons"] or given["bridge_session_id"] or given.get("dry_run")
-    else:
+    assert_promises_no_retry(given["reasons"])
+    if state not in ("opened", "already_open"):
         assert given["reasons"] and given["bridge_session_id"] == ""
         assert stderr.startswith(NAME) and "Traceback" not in stderr
-        advice = " ".join(given["reasons"])
-        if given.get("dry_run"):
-            assert "retries" not in advice  # it made no request
-        else:
-            assert "retr" in advice and "user" in advice  # nothing retries it, and when to tell the user
+        assert who_is_to_be_told(" ".join(given["reasons"])) == []
+    if state in ("opened", "already_open") or given.get("dry_run"):
+        assert "warnings" not in given and "retries" not in stderr + " ".join(given["reasons"])
+    else:
+        (warning,) = given["warnings"]
+        assert warning not in " ".join(given["reasons"])
+        for text in (warning, stderr):
+            assert "retries" in text and "user" in text  # nothing retries it, and when to tell the user
     return given
 
 
@@ -180,16 +251,13 @@ def test_an_open_leader_is_reported_with_its_session(ned_box: NedBox, state: str
     [
         pytest.param("exit 0", id="nothing printed"),
         pytest.param(prints(answer()), id="no acknowledgement"),
-        pytest.param(prints(ACKNOWLEDGEMENT), id="no answer"),
-        pytest.param(prints("not JSON", ACKNOWLEDGEMENT), id="an answer that isn't JSON"),
-        pytest.param(prints("[]", ACKNOWLEDGEMENT), id="an answer that is a list"),
         pytest.param(prints(answer("not_opened", "", "why"), ACKNOWLEDGEMENT), id="not_opened with an acknowledgement"),
         pytest.param(prints(answer(), "nn-wake-ack nn-leader"), id="an old Mac's acknowledgement"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT + "x"), id="a longer acknowledgement"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=8), id="exit 8"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=255), id="the connection failed"),
+        pytest.param("echo 'login@mac.example: Permission denied (publickey).' >&2; exit 255", id="the key is refused"),
         pytest.param("echo 'sh: not found' >&2; exit 2", id="another program's exit 2"),
-        pytest.param("printf '\\377\\n'; printf '\\377\\n' >&2; exit 0", id="unreadable text"),
     ],
 )
 def test_anything_less_is_not_confirmed_and_not_tried_again(ned_box: NedBox, script: str) -> None:
@@ -304,6 +372,28 @@ def test_a_missing_ssh_program_is_not_confirmed(ned_box: NedBox) -> None:
 def test_an_unknown_host_key_says_to_compare_its_fingerprint(ned_box: NedBox) -> None:
     ned_box.answer_with("echo 'Host key verification failed.' >&2; exit 255")
     assert re.search("fingerprint", " ".join(run(ned_box)["reasons"]))
+
+
+def test_a_message_that_the_hook_denies_carries_only_the_hooks_own_advice(ned_box: NedBox) -> None:
+    """Both programs together: the hook on SendMessage runs this command, whose ssh key the Mac refuses."""
+    ned_box.answer_with("echo 'login@mac.example: Permission denied (publickey).' >&2; exit 255")
+    answers = []
+
+    def run_the_command(command: list[str], **options) -> subprocess.CompletedProcess[str]:
+        assert [str(part) for part in command[1:]] == ["-m", f"nn.identity_and_security.mac_requests.{NAME}"]
+        result = run_raw(ned_box)  # with the fake ssh, which the hook can't pass
+        answers.append(json.loads(result.stdout))
+        return subprocess.CompletedProcess(command, result.returncode, result.stdout.decode(), result.stderr.decode())
+
+    event = {"tool_name": "SendMessage", "tool_input": {"to": "nn-leader", "message": "hi"}, "permission_mode": "default", "cwd": "/w/a_sender"}
+    paths = WakePaths(config=ned_box.config, requests=ned_box.folder / "requests", sessions=ned_box.folder / "sessions")
+    decision = decide(event, paths, run_the_command, platform="linux")
+    (given,) = answers
+    assert decision["permissionDecision"] == "deny"
+    denial = decision["permissionDecisionReason"]
+    assert all(reason in denial for reason in given["reasons"])
+    assert set(who_is_to_be_told(denial)) == {"coordination_manager"}
+    assert given["warnings"][0] not in denial
 
 
 def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox) -> None:

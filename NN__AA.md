@@ -19,7 +19,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 - [PIA\_prose\_information\_architecture\_\_AA](src/nn/PIA/PIA_prose_information_architecture__AA.md) · pia\_manager
   - [documentation\_\_AA](src/nn/PIA/prose_info/documentation__AA.md) · prose\_info\_manager
-  - [prose\_review\_\_AA](src/nn/PIA/prose_review/prose_review__AA.md) · prose\_review\_manager
+  - [prose\_review\_\_AA](src/nn/PIA/prose_review/prose_review__AA.md) · prose\_review\_system\_manager
   - [glossaries\_\_AA](src/nn/PIA/glossaries/glossaries__AA.md) · glossaries\_manager
   - [directory\_structure\_\_AA](src/nn/PIA/directory_structure/directory_structure__AA.md) · directory\_structure\_manager
 - [agent\_systems\_\_AA](src/nn/agent_systems/agent_systems__AA.md) · agent\_systems\_manager
@@ -27,7 +27,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
   - [agent\_instructions\_\_AA](src/nn/agent_systems/agent_instructions/agent_instructions__AA.md) · agent\_instructions\_manager
 - [code\_to\_design\_\_AA](src/nn/code_to_design/code_to_design__AA.md) · code\_to\_design\_manager
 - [design\_to\_main\_\_AA](src/nn/design_to_main/design_to_main__AA.md) · design\_to\_main\_manager
-  - [code\_review\_\_AA](src/nn/design_to_main/code_review/code_review__AA.md) · code\_review\_manager
+  - [code\_review\_\_AA](src/nn/design_to_main/code_review/code_review__AA.md) · code\_review\_system\_manager
   - [git\_and\_github\_\_AA](src/nn/design_to_main/git_and_github/git_and_github__AA.md) · git\_and\_github\_manager
 - [test\_systems\_\_AA](src/nn/test_systems/test_systems__AA.md) · test\_systems\_manager
 - [benchmark\_systems\_\_AA](src/nn/benchmark_systems/benchmark_systems__AA.md) · benchmark\_systems\_manager
@@ -45,7 +45,8 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 - [NN\_principles](src/nn/common/docs/NN_principles.md)
 - [NN\_glossary](src/nn/PIA/glossaries/docs/NN_glossary.md)
-- [naming\_\_AA](src/nn/PIA/naming/naming__AA.md)
+- [root\_cause](src/nn/common/docs/root_cause.md)
+- [naming\_\_AA](src/nn/PIA/naming__AA.md)
 - [AGENTS](AGENTS.md)
 - user\_tasks\_\_list (Drive only)
 - [NN Agents Roster](src/nn/agent_systems/named_agents/agents_roster.md)

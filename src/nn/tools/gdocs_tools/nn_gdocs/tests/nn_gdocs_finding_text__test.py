@@ -172,13 +172,13 @@ def test_an_edit_that_becomes_a_suggestion_counts_pending_insertions(google, run
     ],
     ids=lambda c: c["op"],
 )
-def test_a_change_list_reports_repeated_text_as_ambiguous(google, run_mcp_tool, change) -> None:
+def test_a_doc_change_list_reports_repeated_text_as_ambiguous(google, run_mcp_tool, change) -> None:
     doc = google.add(google.text(HEADER), google.text("One beta, two beta.\n"))
     before = doc.snapshot()
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert out["output_state"] == "refused" and out["changes"][0]["status"] == "ambiguous", out
     assert doc.snapshot() == before
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{**change, "occurrence": 2}])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{**change, "occurrence": 2}])
     assert out["output_state"] == "applied", out
     new = {"replace": "NEW", "insert_after": "betaNEW", "comment": "{beta: Why?}beta"}[change["op"]]
     assert doc.view() == f"{HEADER}One beta, two {new}.\n"
@@ -205,9 +205,9 @@ def test_edit_links_occurrence_skips_pending_insertions(google, run_command, hea
 
 
 @pytest.mark.parametrize(("matches", "shown"), [(7, 3), (2, 2)])
-def test_a_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
+def test_a_doc_change_list_marks_the_first_three_matches_in_the_changes_matches(google, run_mcp_tool, matches, shown) -> None:
     google.add(google.text(HEADER), google.text("".join(f"Line before{n} beta after{n} it.\n" for n in range(1, matches + 1))))
     change = {"op": "replace", "find": "beta", "text": "NEW"}
-    (entry,) = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["changes"]
+    (entry,) = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["changes"]
     assert entry["status"] == "ambiguous", entry
     assert [_marked_matches(match) for match in entry["matches"]] == [[(f"before{n}", f"after{n}")] for n in range(1, shown + 1)], entry

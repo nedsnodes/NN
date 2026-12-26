@@ -43,6 +43,7 @@ class _AppendClient(Protocol):
         write_mode: Any = "EDIT",
         tab_id: str | None = None,
         dry_run: bool = False,
+        link_names: bool = True,
     ) -> WriteResult: ...
 
 
@@ -140,7 +141,9 @@ def format_entry(
     clean_body = normalize_entry_body(body)
     timestamp = format_entry_timestamp(now)
     header = f"[{timestamp} — {clean_sender} → {', '.join(clean_recipients)}]"
-    entry_text = f"{header} {clean_body}"
+    # A code fence opens only at the start of a line; after the header, its closing line would open one for all later entries.
+    separator = "\n" if clean_body.startswith(("```", "~~~")) else " "
+    entry_text = f"{header}{separator}{clean_body}"
     return header, timestamp, clean_sender, clean_recipients, entry_text
 
 
@@ -171,11 +174,13 @@ def post_entry(
         write_mode="EDIT",
         tab_id=tab_id,
         dry_run=dry_run,
+        link_names=False,
     )
     return {
         "output_state": "ok",
         "dry_run": dry_run,
         "changed": True,
+        "warnings": res.warnings,
         "header": header,
         "account": client.account,
         "sender": clean_sender,
@@ -184,6 +189,7 @@ def post_entry(
         "document_id": res.document_id,
         "write_mode": res.write_mode,
         "revision_id": res.revision_id,
+        "last_edit": res.last_edit.model_dump() if res.last_edit else None,
         "url": res.url,
     }
 

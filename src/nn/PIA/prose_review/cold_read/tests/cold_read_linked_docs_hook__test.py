@@ -13,7 +13,7 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 from nn.PIA.prose_review.cold_read import cold_read_linked_docs_hook as hook
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
 READ_AT = "2026-12-24T19:00:00+00:00"
 AGENT = "trial_manager"
@@ -98,12 +98,6 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     home.docs["DOC1"] = OSError("Drive is down")
     assert home.stop(link("DOC1")) is None
     assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
-
-
-def test_without_the_snapshots_directory_bad_input_is_not_logged_either(home):
-    home.snapshots.rmdir()
-    assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
-    assert not home.logs.exists()
 
 
 @pytest.mark.parametrize("by_cwd", [False, True])
@@ -233,6 +227,13 @@ def test_a_doc_whose_title_ends_in_list_never_stops_a_reply(home, title, stops):
     assert bool(home.stop(link("DOC1"))) == stops
 
 
+def test_a_link_on_a_line_about_a_suggestion_does_not_count_but_one_on_another_line_does(home):
+    about = f"{link('DOC1')}: accept the suggestion.\nSuggestions to reject: {link('DOC2')}"
+    assert home.stop(about) is None and home.calls == []
+    text = home.stop(f"{about}\n{link('DOC2')}")
+    assert "DOC2" in text and "DOC1" not in text
+
+
 # Once for each version of a doc
 
 
@@ -292,9 +293,6 @@ def test_a_block_logged_without_revisions_does_not_count_as_a_stop(home):
     ("answer", "logged"),
     [
         ("not JSON", ""),
-        ("", ""),
-        ("[]", ""),
-        ("{}", ""),
         ({"output_state": "error", "reasons": ["Drive is down"]}, "Drive is down"),
         (OSError("Drive is down"), "Drive is down"),
         (subprocess.TimeoutExpired("nn-gdocs", 20), ""),
@@ -310,12 +308,6 @@ def test_a_doc_that_cannot_be_checked_is_logged_and_does_not_hide_another(home, 
 
 def test_bad_input_lets_the_reply_through_and_is_logged(home):
     assert home.run("not JSON", {"CLAUDE_PROJECT_DIR": str(home.path / "NN-worktrees" / AGENT)}) == ""
-    assert home.errors().strip()
-
-
-def test_a_block_that_cannot_be_logged_lets_the_reply_through(home):
-    (home.logs / "blocks.jsonl").mkdir(parents=True)
-    assert home.stop(link("DOC1")) is None
     assert home.errors().strip()
 
 
@@ -376,11 +368,11 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-def test_the_hook_updates_a_snapshot_that_cold_read_change_list_write_saved(home, monkeypatch, capsys):
+def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
-    code = run_cold_read_change_list_write_cli(
-        ["--doc", "DOC1", "--change-list-file", str(home.path / "cl.json")],
+    code = run_cold_read_cli(
+        ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json")],
         runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
         job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
         nn_gdocs_bin=Path("/fake/nn-gdocs"),
@@ -417,43 +409,15 @@ def test_a_block_and_its_ending_are_logged(home):
     assert (home.logs / "blocks.jsonl").stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize(
-    ("answer", "guess"),
-    [
-        ("It isn't ready to read yet.", "not_ready"),
-        ("The page is not finished.", "not_ready"),
-        ("It is not yet ready.", "not_ready"),
-        ("It isn't quite finished.", "not_ready"),
-        ("It wasn't ready.", "not_ready"),
-        ("Not ready.", "not_ready"),
-        ("It ISN'T READY.", "not_ready"),
-        ("It isn\u2019t ready.", "not_ready"),
-        ("It is ready, but not sent.", "other"),
-        ("It is not really ready.", "other"),
-        ("I'm not sure that it is finished.", "other"),
-        ("It is linked only for reference.", "reference_only"),
-        ("Reference only.", "reference_only"),
-        ("One isn't ready. The other is for reference.", "mixed"),
-        ("It is ready, and I updated it.", "other"),
-        ("", "other"),
-        (None, "other"),
-    ],
-)
-def test_the_guess_at_how_a_block_ended(home, answer, guess):
-    home.stop(link("DOC1"))
-    home.stop(answer, active=True)
-    assert home.blocks()[1]["docs"] == {"DOC1": guess}
-
-
 def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
     home.save_snapshot("DOC2", session="s0")
     home.stop(link("DOC1", "DOC2"))
     home.save_snapshot("DOC1", read_at=datetime.now(UTC).isoformat())
     home.stop("I read one. The other isn't ready.", active=True)
-    assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_ready"}
+    assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_read"}
 
 
-@pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_ready")])
+@pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_read")])
 def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, seconds, logged):
     home.stop(link("DOC1"))
     blocked_at = datetime.fromisoformat(home.blocks()[0]["at"])

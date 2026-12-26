@@ -1,12 +1,15 @@
 """src/nn/conftest.py keeps this very run away from the machine, and leaves outside_dependency_test runs alone."""
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -75,12 +78,18 @@ def test_report():
 NORMAL, OUTSIDE = "a__test.py", "b__outside_dependency_test.py"
 
 
-def _pytest_run(tmp_path: Path, *arguments: str) -> dict[str, dict]:
-    """Run pytest on two reporting test files and return what each one saw."""
+def _nn_folder(tmp_path: Path) -> Path:
+    """A temporary src/nn/ with a copy of conftest.py."""
     folder = tmp_path / "src" / "nn"
     folder.mkdir(parents=True)
     shutil.copy(nn.conftest.__file__, folder / "conftest.py")
     (tmp_path / "pytest.ini").write_text("[pytest]\npython_files = *__test.py *__outside_dependency_test.py\n", encoding="utf-8")
+    return folder
+
+
+def _pytest_run(tmp_path: Path, *arguments: str) -> dict[str, dict]:
+    """Run pytest on two reporting test files and return what each one saw."""
+    folder = _nn_folder(tmp_path)
     for name in (NORMAL, OUTSIDE):
         (folder / name).write_text(REPORT, encoding="utf-8")
     home = tmp_path / "real_home"
@@ -114,6 +123,55 @@ def test_a_run_with_any_other_path_is_protected(tmp_path, arguments, ran) -> Non
         assert "SECRET_TOKEN" not in report["names"] and "LC_TEST" in report["names"]
         assert report["outside_git_config"] == [], "only the protection sets git's configuration"
         assert not Path(report["home"]).exists(), "the temporary home must be removed afterwards"
+
+
+SLOW = """
+import time
+from pathlib import Path
+import pytest
+@pytest.mark.parametrize("number", range(4))
+def test_slow(number):
+    part = Path(__file__).with_name(f"{number}.part")
+    part.write_text(str(Path.home()))
+    part.rename(part.with_suffix(".started"))
+    time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize(
+    ("options", "at_once"),
+    [([], 1), (["-n", "2"], 2)],
+    ids=["one process", "-n 2"],
+)
+def test_sigterm_in_the_middle_of_a_test_ends_pytest_and_removes_the_home(tmp_path, options, at_once) -> None:
+    """Every process of the run gets the signal, as from timeout."""
+    folder, temporary = _nn_folder(tmp_path), tmp_path / "temporary"
+    temporary.mkdir()
+    (folder / NORMAL).write_text(SLOW, encoding="utf-8")
+    environment = {**{name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}, "TMPDIR": str(temporary)}
+    command = [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", *options]
+    with (tmp_path / "output").open("w") as output:
+        run = subprocess.Popen(command, cwd=folder, env=environment, stdout=output, stderr=output, start_new_session=True)
+    try:
+        _wait_until(lambda: len(list(folder.glob("*.started"))) == at_once, 30)
+        homes = [Path(started.read_text(encoding="utf-8")) for started in folder.glob("*.started")]
+        assert all(home.is_dir() and home.is_relative_to(temporary) for home in homes)
+        os.killpg(run.pid, signal.SIGTERM)
+        assert run.wait(timeout=10) != 0
+        # pytest keeps its own folder, pytest-of-USER. Everything else there is the protection's, one home for each process.
+        _wait_until(lambda: all(path.name.startswith("pytest-of-") for path in temporary.iterdir()), 5)
+        assert len(list(folder.glob("*.started"))) == at_once, "no other test may start"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(run.pid, signal.SIGKILL)
+        run.wait()
+
+
+def _wait_until(condition, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "it didn't happen in time"
+        time.sleep(0.05)
 
 
 @pytest.mark.parametrize("arguments", [[OUTSIDE], [f"{OUTSIDE}::test_report"], ["-k", "report", OUTSIDE]], ids=["a file", "a test in it", "with an option"])

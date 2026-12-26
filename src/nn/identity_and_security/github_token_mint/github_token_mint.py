@@ -112,8 +112,8 @@ def read_github_app(role: str, app_folder: Path = GITHUB_APP_FOLDER) -> GitHubAp
     key_path = app_folder / f"{role}.pem"
     if role in MERGE_GATE_APP_ROLES and not (metadata_path.is_file() and key_path.is_file()) and Path.home().name == "nn-merge-gate":
         raise GitHubTokenMintError(
-            f"the merge gate has no {role} key in {app_folder}: run sudo python3 -I ~/NN/src/nn/design_to_main/merge/merge_gate/merge_gate_install.py "
-            "--copy-keys, or restore it from the gate's key-backup folder or /root/nn-app-keys (NN GitHub Accounts and Tokens__hld, section 5)."
+            f"the merge gate has no {role} key in {app_folder}: restore it "
+            "from the gate's key-backup folder or /root/nn-app-keys (NN GitHub Accounts and Tokens__hld, section 5)."
         )
     if role in MERGE_GATE_APP_ROLES and not (metadata_path.is_file() and key_path.is_file()):
         raise GitHubTokenMintError(
@@ -276,17 +276,8 @@ def mint_github_token(
         raise GitHubTokenMintError(
             f"GitHub's access-token answer for App {role} had no token. Run it again once; if it fails the same way, tell tools_manager."
         )
-    granted_permissions = answer.get("permissions")
-    if granted_permissions is None:
-        granted_permissions = {}
+    granted_permissions = answer.get("permissions") or {}
     granted_repositories = answer.get("repositories")
-    if not isinstance(granted_permissions, dict) or not (
-        granted_repositories is None or (isinstance(granted_repositories, list) and all(isinstance(repository, dict) for repository in granted_repositories))
-    ):
-        raise GitHubTokenMintError(
-            f"GitHub's access-token answer for App {role} described its permissions or repositories in an unknown form. "
-            "Run it again once; if it fails the same way, tell tools_manager."
-        )
     return GitHubToken(
         role=role,
         token=token,
@@ -415,10 +406,14 @@ def build_github_token_mint_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("role", metavar="ROLE", help="the App's slug: nn-tools, nn-review1, nn-merge, or a named agent's App such as nn-tools-manager")
     parser.add_argument(
-        "--repos", type=parse_repositories, help="narrow the token to these repositories of the nedsnodes organization, comma-separated (NN,nn-gdocs)"
+        "--repos",
+        type=parse_repositories,
+        help="narrow the token to these repositories of the nedsnodes organization, comma-separated (NN,nn-gdocs)",
     )
     parser.add_argument(
-        "--permissions", type=parse_permissions, help="narrow the token to these permissions, NAME=LEVEL comma-separated (contents=read,pull_requests=write)"
+        "--permissions",
+        type=parse_permissions,
+        help="narrow the token to these permissions, NAME=LEVEL comma-separated (contents=read,pull_requests=write)",
     )
     parser.add_argument(
         "--cache-file",

@@ -1,0 +1,52 @@
+Edward (Ned) Lerner
+Game developer and technical entrepreneur
+
+Edward (Ned) Lerner is a game developer and technology entrepreneur whose career spans early 3D simulation, immersive worlds, online voice and game-development tools. He developed Chuck Yeager’s Advanced Flight Trainer, founded Lerner Research, and cofounded Looking Glass Technologies, Multitude and Hearo.Live. At Multitude, FireTeam integrated team play with live Internet voice, followed by the communications service FireTalk. Lerner served as CTO of EA’s Maxis studio and led tools and technology engineering at Sony Worldwide Studios, where his group’s work included the Authoring Tools Framework, bringing LLVM to Sony, and getting PlayStation to switch to FreeBSD. His Sony credits include MLB the Show, God of War III, Gran Turismo 6, Uncharted 4 and Horizon Zero Dawn. He later founded Hearo, creator of Hearo: Multiplayer TV, bringing shared viewing and voice conversation to online entertainment. He’s currently furiously hacking Claude to build SDLC 2.0 and looking for collaborators. If you’re interested follow or join his NedsNodes project, https://github.com/nedsnodes/NN.
+
+FULL BIOGRAPHY
+
+Edward (Ned) Lerner is a game developer, technology leader and entrepreneur. His work spans real-time 3D on the Apple II, development tools for PlayStation 4, and games and services that let people play and talk together online.
+
+Blasting Off
+
+With Paul Neurath, Lerner developed Deep Space: Operation Copernicus, an early 3D game for the Apple II and Commodore 64. He also provided 3D technology for Neurath’s spacefaring game, Space Rogue.
+
+Lerner Research signed with Electronic Arts in 1985. Chuck Yeager’s Advanced Flight Trainer came out in 1987, followed by Advanced Flight Trainer 2.0. EA later called the original “the company’s first number one best-seller for the IBM PC.” Lerner Research also licensed its 3D system for use in a series of EA games.
+
+Lerner designed the hit F-22 Interceptor for Sega Genesis with programmer Gene Kusmiak before taking to the racetrack with Car and Driver on PC.
+
+From flying above the world to exploring beneath it
+
+At Lerner Research, Chris Green developed a novel texture-mapping system for Car and Driver. That work went on to power the 3D world of Ultima Underworld, a pioneering immersive sim.
+
+In 1992, Lerner Research merged with Neurath’s Blue Sky Productions to form Looking Glass Technologies. System Shock and Flight Unlimited followed. Producer Warren Spector later told Polygon that the studio’s influence “can’t be overstated today.”
+
+Building Looking Glass
+
+At Looking Glass, Lerner served as Executive Vice President and Chairman. He also produced John Madden Football ’93 for Sega Genesis, bringing the studio’s work from fantasy dungeons to the football field.
+
+Ken Levine described his time at Looking Glass as an education in game design, crediting Neurath and Lerner with creating a studio whose people and games were ahead of their time. And System Shock’s Edward Diego face is uncannily similar to Ned’s.
+
+Making the Internet a place to play together
+
+Lerner and Art Min founded Multitude in 1996. Their game FireTeam let teams coordinate by voice while they battled in a multiplayer arena, foreshadowing team-based online games such as League of Legends. An E3 demonstration in 1997 connected players in Atlanta with Multitude’s staff in San Mateo. The game shipped in December 1998.
+
+FireTeam drew coverage from WIRED, GameSpot and Computer Gaming World. The Red Herring put Lerner on its June 1997 cover as “The social engineer” and named him one of its Top 20 Entrepreneurs.
+
+Multitude’s FireTalk brought Internet voice calls, group conferencing and shared browsing beyond games. The company reported 1.7 million users, and the service found a place in distance education.
+
+From making games to making game platforms
+
+As chief technology officer of Electronic Arts’ Maxis studio, Lerner worked on architecture and performance for The Sims 2.
+
+At Sony Worldwide Studios from 2003 to 2017, Lerner led engineers building tools for Sony’s own studios and eventually for PlayStation developers more broadly. Bill Budge led work on the Authoring Tools Framework (ATF), which supplied reusable components for level editors, animation tools, state machine editors and dozens of other tools. Naughty Dog turned its LevelEditor sample into Charter, used for Uncharted and The Last of Us.
+
+Lerner championed making ATF open source. Riot Games and Infinity Ward adopted it alongside Sony’s studios. As the team shifted its focus to the upcoming PlayStation 4, Lerner championed bringing LLVM to the console, with Alex Rosenberg directing the effort. In 2014, Lerner wrote about how sharing software can spread costs, improve tools and help engineers collaborate across companies.
+
+Bringing shared experience beyond games
+
+Lerner founded Hearo in 2017 to bring friends together around the same screen, even when they were far apart. Hearo: Multiplayer TV let people watch and talk together through desktop and mobile apps. During the pandemic, the team expanded plans for live sports to include television and streaming entertainment. The open beta arrived in February 2020, followed by the broader app launch that December.
+
+In 2025, Lerner returned to independent work under the Lerner Research name. He’s incubating a SDLC 2.0 with NedsNodes https://github.com/nedsnodes/NN.
+
+References and credit scope: https://www.lerner1.com/sources

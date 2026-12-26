@@ -1,7 +1,7 @@
 # Install on ned-box: copy this file, nn-doc-header-sweep-hourly.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-doc-header-sweep-hourly.timer
 [Unit]
-Description=NN doc headers: write the #last-edit time after edits nn-gdocs didn't make
+Description=NN doc headers: write the #last-edit time after edits nn-gdocs didn't make, and report new docs that aren't in the PIA
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
@@ -10,9 +10,7 @@ Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # When it can't finish, OnFailure tells maintenance_manager, at most once a day, and the next hour tries again. Only the evening run,
 # nn-doc-header-sweep.service, sends prose_info_manager the reasons.
-# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
-ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.doc_header_sweep --help >/dev/null || exit 2'
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.doc_header_sweep --apply --field owner --field last_edit
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.doc_header_sweep --apply --field owner --field last_edit --check_new_docs
 # Exit 1 means nn-gdocs refused a direct edit, for example because a suggestion is pending there: the next run tries again.
 SuccessExitStatus=1
 TimeoutStartSec=20min

@@ -1,0 +1,14 @@
+# Install on ned-box: copy this file, nn-leftover-processes-stop.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+# list for a day what it would stop, with a drop-in nn-leftover-processes-stop.service.d/no-apply.conf whose [Service] has an empty ExecStart= and
+# then the ExecStart below without --apply. Delete the drop-in only after nn-leader has seen that list and agreed.
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-leftover-processes-stop.timer
+[Unit]
+Description=NN leftover processes: stop programs left running for nothing, and report others that look wrong
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# User units get a minimal PATH without uv or claude.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.leftover_processes_stop --apply
+TimeoutStartSec=10min

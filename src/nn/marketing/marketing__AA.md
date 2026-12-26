@@ -1,14 +1,16 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/marketing/marketing\_\_AA.md · Owner: marketing\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:50Z · #last\_fast\_review: 2026-12-25T06:50Z · #last\_full\_review: pending
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/marketing/marketing\_\_AA.md · Owner: marketing\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T06:45Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
 
 ---
 
 What we publish: NedsNodes.com, which presents NN; Lerner1.com, the user's biography; and other public writing about NN.
 
-The user must approve all text before it is published. Agents ask through nn-leader.
+The page source and build of each site are in NN: NedsNodes.com in src/nn/marketing/nedsnodes\_website/, and Lerner1.com in src/nn/marketing/lerner1\_website/. The words on Lerner1.com come from the Google Doc ned\_lerner\_biography (Drive only): the copy in lerner1\_website/ is only a fallback, so don’t edit the biography there. NedsNodes.com’s words come from the manifesto’s Google Doc, and go public only when a release is made (website\_publishing\_\_runbook (Drive only)).
 
-Never draft in the first tab of ned\_lerner\_biography, even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers small fixes and cold-read fixes too, so leave that Doc out of cold-read runs. Don't add a header or tags to it. Draft in a separate Google Doc in the marketing folder, kept in Drive only, and copy the text into the first tab once the user approves it.
+The user must approve all text before it is published, including one-line changes and typo fixes. Agents ask through nn-leader: send a link to the draft and say exactly what changes. The yes comes back through nn-leader in the user’s exact words, which you check yourself before you publish. Only fixing a broken link needs no approval, on either site: correct or remove the link, and leave the words as they are. For the biography, make a link fix directly in the first tab, after checking the limits in website\_publishing\_\_runbook (Drive only). Other public writing has no such exception. Draft it in a Google Doc in the marketing folder too.
+
+Never draft in the first tab of ned\_lerner\_biography (Drive only), even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers small wording fixes and cold-read fixes too, so leave that Doc out of cold-read runs and cold-read the draft instead. Don't add a header or tags to it. For each change, make a new draft Google Doc in the marketing folder of the NN Drive folder, kept in Drive only. Once the user approves it, check that the first tab hasn’t changed since you made the draft, then copy the text in.
 
 | **Doc** | **What it covers** |
 | --- | --- |
-| website\_publishing\_\_HLD (Drive only) | How we publish NedsNodes.com and Lerner1.com |
+| website\_publishing\_\_runbook (Drive only) | How we publish NedsNodes.com and Lerner1.com |
 | ned\_lerner\_biography (Drive only) | The master text of the biography on Lerner1.com |

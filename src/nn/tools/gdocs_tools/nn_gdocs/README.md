@@ -75,7 +75,7 @@ OAuth token JSON files are OS-independent. On a headless Linux server:
 
 ## 3. Wire Into Antigravity, Claude Code, and Codex
 
-Each agent runs the same local MCP server binary, locked to its own Gmail identity via `NN_GDOCS_ACCOUNT` (and defaulting folder listing / doc creation to `NN_GDOCS_DEFAULT_FOLDER`). Optional env vars:
+Each agent runs the same local MCP server binary, locked to its own Gmail identity via `NN_GDOCS_ACCOUNT` (and defaulting folder listing / doc creation to `NN_GDOCS_DEFAULT_FOLDER`; without that variable, the command and the server use `folder_id` in `~/.config/nn-agents/nn-agents.json`, and the variable set to nothing means no folder). Optional env vars:
 - `NN_GDOCS_CONFIG_DIR`: custom config/token directory (default `~/.config/nn-gdocs`).
 - `NN_GDOCS_EXPORT_DIR`: enables writing exported Markdown files over MCP strictly inside this directory (when unset, `gdocs_export_md` returns Markdown inline only).
 
@@ -139,7 +139,7 @@ approval_mode = "approve"
 
 ### MCP reads are trimmed to save agent context
 
-Whatever an MCP tool returns stays in the agent's context for the rest of the session, so `gdocs_read` returns the doc's text (pending suggestions inline) plus `counts` of open comments, open suggestion threads and inline suggestion ranges, and `threads_awaiting_agent`, and nothing else by default. `threads_awaiting_agent` lists every open comment or suggestion thread in the whole doc whose last message is from a person: its `kind`, `id`, the text it is `on`, `last_message`, `author` and `time`. The CLI's `read` prints it too, above the text. When a count is nonzero and you'll act on the doc, read again with `include_comments=true` and/or `include_suggestions=true` (open threads only); `include_links=true` adds link targets. Narrow the text with `section` (words from a heading), `outline_only` or `tail_chars`. Measured 2026-12-08: NN Glossary went from 151 KB to 21 KB by default, and 1 KB as an outline. `gdocs_probe_doc` (CLI `probe-doc`) runs a lightweight Drive metadata probe (`version`, `modified_time`, `last_modifying_user`), fetching comments only when `since_modified_time` or `include_comments=true` is passed. `gdocs_list_folder` returns `{"output_state": "ok", "folder_id": "...", "files": [...]}` for the folder and every folder below it, where each item in `files` holds `id`, `name`, `folder` (its path below the listed folder) and `modifiedTime` unless `include_links=true`. The CLI's `read` still prints the full result.
+Whatever an MCP tool returns stays in the agent's context for the rest of the session, so `gdocs_read` returns the doc's text (pending suggestions inline) plus `counts` of open comments, open suggestion threads and inline suggestion ranges, and `threads_awaiting_agent`, and nothing else by default, except `code_blocks` when the doc has any of Google's own code blocks: the [start, end] of each in the text. `threads_awaiting_agent` lists every open comment or suggestion thread in the whole doc whose last message is from a person: its `kind`, `id`, the text it is `on`, `last_message`, `author` and `time`. The CLI's `read` prints it too, above the text. When a count is nonzero and you'll act on the doc, read again with `include_comments=true` and/or `include_suggestions=true` (open threads only); `include_links=true` adds link targets. Narrow the text with `section` (words from a heading), `outline_only` or `tail_chars`. Measured 2026-12-08: NN Glossary went from 151 KB to 21 KB by default, and 1 KB as an outline. `gdocs_probe_doc` (CLI `probe-doc`) runs a lightweight Drive metadata probe (`version`, `modified_time`, `last_modifying_user`), fetching comments only when `since_modified_time` or `include_comments=true` is passed. `gdocs_list_folder` returns `{"output_state": "ok", "folder_id": "...", "files": [...]}` for the folder and every folder below it, where each item in `files` holds `id`, `name`, `folder` (its path below the listed folder) and `modifiedTime` unless `include_links=true`. The CLI's `read` prints the full result, except closed threads (a resolved comment, an accepted or rejected suggestion). Every read says in `closed_threads_left_out` how many of those it doesn't show; only the CLI can add them, with `--include-closed`.
 
 ## 4. CLI Quick Reference
 
@@ -151,8 +151,12 @@ nn-gdocs -a agy auth status
 # Browse shared folder:
 nn-gdocs -a agy list-folder <FOLDER_ID>
 
-# Read doc (text, clickable links, inline suggestions, comments, suggestion threads):
+# Read doc (text, clickable links, inline suggestions, open comments and suggestion threads; --include-closed adds the closed ones):
 nn-gdocs -a agy read <DOC_ID>
+
+# Delete finished threads that this account started, for good (closed ones, and open comments whose text is gone and that end in an agent's Done).
+# Google keeps no copy, so save one first, and pass its newest time as --not-newer-than:
+nn-gdocs -a claude delete-dead-threads <DOC_ID> --comment-id <ID> --dry-run
 
 # Lightweight Drive version/author probe (omits comments unless --since-modified-time or --include-comments is passed):
 nn-gdocs -a agy probe-doc <DOC_ID>
@@ -160,9 +164,9 @@ nn-gdocs -a agy probe-doc <DOC_ID>
 # Export accepted Google Doc content to Markdown (.md) via Docs API PREVIEW_WITHOUT_SUGGESTIONS (pass --drive-export --unescape for legacy Drive export):
 nn-gdocs -a agy export <DOC_ID> --output docs/my-doc.md
 
-# Apply a whole change list in one call (one read, one write pinned to it, one verify; two when a #suggest doc gets both suggestions and header edits); prefer this over
+# Apply a whole doc_change_list in one call (one read, one write pinned to it, one verify; two when a #suggest doc gets both suggestions and header edits); prefer this over
 # several single edit/suggest/comment/reply calls. Edits or suggests by the doc's #edit/#suggest header tag:
-nn-gdocs -a agy change-list-apply <DOC_ID> --changes changes.json
+nn-gdocs -a agy doc_change_list_apply <DOC_ID> --changes changes.json
 #   changes.json: [{"op": "replace", "find": "old", "text": "new"}, {"op": "insert_after", "find": "x", "text": " y"},
 #                  {"op": "append", "text": "..."}, {"op": "comment", "find": "x", "text": "why?"},
 #                  {"op": "reply", "comment_id": "<ID>", "text": "done", "resolve": true}]  (resolve: only a thread an agent started)
@@ -193,6 +197,10 @@ nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 # Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode):
 nn-gdocs -a agy create --title "My Doc" --from-md draft.md
 
+# Link the names of NN docs that are already in a doc's text (refused on a #suggest doc; no words change; "links" in the result lists them):
+nn-gdocs -a agy link_doc_names <DOC_ID> --dry-run
+nn-gdocs -a agy link_doc_names <DOC_ID>
+
 # Resize all tables in the first tab (or --tab TAB) to the column widths that need the fewest lines, at most 468 PT in all (US Letter less 1-inch margins), or up to 648 PT (the same paper sideways) for a table that would otherwise split words (skips unchanged widths):
 nn-gdocs -a agy format-tables <DOC_ID> --dry-run
 nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
@@ -208,9 +216,15 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 
 > **Inline link syntax & link preservation:** `suggest-replace`, `edit-replace`, `suggest-insert`, `edit-insert`, and `edit-append` (CLI & MCP) automatically convert inline `[Title](https://...)` Markdown links into native clickable Google Docs hyperlinks (including inside Suggested Edits). Replacing a uniformly linked span preserves its existing hyperlink by default (`preserve_link=True` in MCP); pass `preserve_link=False` or an inline `[Title](url)` when changing the link target.
 
-> **Edit commands follow the doc's tag:** `edit-replace-all` and `format-tables` (MCP `gdocs_overwrite_body_below_rule`, `gdocs_format_tables`) can't make suggestions, so on a #suggest doc they are refused unless `--mode edit` is passed, only for an edit the user approved. A #suggest tag in the first tab covers every tab. `edit-replace`, `edit-insert`, `edit-append` and `edit-link` (MCP `gdocs_edit_replace`, `gdocs_edit_insert`, `gdocs_edit_append`, `gdocs_edit_link`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, unless the change lies wholly inside one header line (Parent, Index, Owner, Exports To, Status or Related) and leaves the #edit or #suggest tag alone; then the edit is direct. The result's `write_mode` and `mode_reason` say which. (`edit-append` adds to the end of the doc, so there it always suggests.) `change-list-apply` follows the same rule for each change, and `accept-suggestion` accepts an agent's suggestion on a #suggest doc only when all of it is such a header change. `--mode edit` (MCP `mode="edit"`) forces a direct edit, for one the user approved.
+> **Edit commands follow the doc's tag:** `edit-replace-all` and `format-tables` (MCP `gdocs_overwrite_body_below_rule`, `gdocs_format_tables`) can't make suggestions, so on a #suggest doc they are refused unless `--mode edit` is passed. A #suggest tag in the first tab covers every tab. `edit-replace`, `edit-insert`, `edit-append` and `edit-link` (MCP `gdocs_edit_replace`, `gdocs_edit_insert`, `gdocs_edit_append`, `gdocs_edit_link`) read the doc's header tag on their own read. On a #suggest doc they make a Suggested Edit, unless the change lies wholly inside one header line (Parent, Index, Owner, Exports To, Status or Related) and leaves the #edit or #suggest tag alone; then the edit is direct. The result's `write_mode` and `mode_reason` say which. (`edit-append` adds to the end of the doc, so there it always suggests.) `doc_change_list_apply` follows the same rule for each change, and `accept-suggestion` accepts an agent's suggestion on a #suggest doc only when all of it is such a header change. `--mode edit` (MCP `mode="edit"`) forces a direct edit. On a #suggest doc it is only for PAC (pre-approved changes, defined in NN_glossary); a change that alters a rule is PAC there only if the user approved it. The tool can't check that.
+>
+> #kiss: if someone changes the tag while a write is under way, the write may land as an edit instead of a suggestion. That is fine.
+>
+> **Bullets and headings in new text:** a line that starts with `- ` becomes a real bullet, and one that starts with `# ` to `###### ` a real heading. Table cells keep both as typed. `# ` also stays as typed in code blocks, and in docs whose title ends in `__prompt` or `__instructions`, which may hold a file's exact source (only `edit-replace-all` makes headings there). A line added after a heading is normal text.
 
-> **Cold reads:** `check_cold_read DOC` says whether a doc has changed by more than 30 words since its last cold read, from the record that NN's cold-read tool keeps on ned-box; `--with_text` adds the text a cold read covers. When a doc needs a cold read, reads and edits say so in `cold_read`. A single edit judges the doc as it stood just before that edit; `change-list-apply` judges it afterwards.
+> **Names of NN docs in new text:** the exact title of a Google Doc in the NN folder (section 3) becomes a link to it, if the title holds an underscore or starts with `NN `. Names in code, paths, web addresses and links stay plain, and so does a title that two docs share (the result's `warnings` say so). When linked text is replaced, its old link stays, unless the whole new text is one such name: then that name's link wins. To take the link off a name, replace it with the same text and `--no-preserve-link`; the doc change watcher links it again soon after. No name is linked by itself in docs whose title ends in `__prompt`, `__instructions` or `__handoff`, by `entry-post`, or in comments; `[[TITLE]]` (below) is, except in comments. `read` shows a link to an NN doc by its exact title as `[[TITLE]]`, without the address, and `[[TITLE]]` in new text or in text to find means that link; `create --from-md` keeps it as typed in code (without an NN folder, reads show addresses, and `[[TITLE]]` in new text stays as typed, with a warning); `read --link_addresses` (or `--include-links`, MCP `include_links`) gives the addresses. The titles are kept for an hour in `~/.local/state/nn-gdocs/doc-titles/`.
+
+> **Cold reads:** `check_cold_read DOC` says whether a doc has changed by more than 30 words since its last cold read, from the record that NN's cold-read tool keeps on ned-box; `--with_text` adds the text a cold read covers. When a doc needs a cold read, reads and edits say so in `cold_read`. A single edit judges the doc as it stood just before that edit; `doc_change_list_apply` judges it afterwards.
 
 > **Automatic `#last_edit` stamping & `--dry-run`:** Every direct-edit write (`edit-replace`, `edit-insert`, `edit-append` without `--suggest` on a doc that isn't #suggest or with `--mode edit`, `edit-replace-all`, `edit-link`, and `format-tables` when changes are applied — both CLI and MCP) atomically updates an existing header `#last_edit` (or the old spelling, `#last-edit`, which it leaves as spelled) to the current UTC time to the minute, such as `#last_edit: 2026-12-24T15:36Z`, in the same `batchUpdate`. It replaces an older time, a plain date or `pending`, and never adds `#last_edit` where it is missing. Suggestion and comment writes leave `#last_edit` untouched, and so does a write that changes only the header. `accept-suggestion` stamps it when the accepted text is outside the header. Pass `--dry-run` (CLI) or `dry_run=True` (MCP) to preview the write and its `last_edit` stamp status without modifying the doc.
 
@@ -243,6 +257,8 @@ nn-gdocs -a claude human-edits-watch <DOC_ID> --ignore-accounts agy,claude,codex
 # Print current parsed answers and hashes as one JSON line and exit immediately:
 nn-gdocs -a claude human-edits-watch <DOC_ID> --print-state
 ```
+
+A `reply` event has `comment_id` for a reply on a comment, or `suggestion_id` for one on a suggestion; `quote` is then the suggested change. A reply on a suggestion shows up only when Drive raises the doc's `version`, which took 4 to 70 seconds when measured on 2026-12-26.
 
 When Drive's `version` coalesces a human `Answer:` edit with a nearby ignored-agent edit (so `lastModifyingUser` reports the agent), `human-edits-watch` still emits the answer event tagged with `"coalesced_with_agent_edit": true` so downstream consumers know an agent edited the doc in the same window.
 

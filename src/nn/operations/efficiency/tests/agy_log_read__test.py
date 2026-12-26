@@ -64,22 +64,9 @@ def test_last_time_before_the_first_is_an_error(read):
         read([call("10:00:10", 1, 1, 1), call("10:00:05", 1, 1, 1)])
 
 
-@pytest.mark.parametrize("bad", [None, 5, ["2026-12-08T10:00:00Z"]], ids=["null", "number", "list"])
-def test_created_at_that_is_not_text_counts_as_missing(read, bad):
-    untimed = call(None, 1, 1, 1) | {"created_at": bad}
-    records = [untimed, call("10:00:10", 1, 1, 1), call("10:00:30", 1, 1, 1), untimed]
-    reading = read(records)
+def test_start_and_length_skip_records_without_a_time(read):
+    reading = read([call(None, 1, 1, 1), call("10:00:10", 1, 1, 1), call("10:00:30", 1, 1, 1), call(None, 1, 1, 1)])
     assert (reading.started_at, reading.wall_s, reading.calls) == ("2026-12-08T10:00:10Z", 20.0, 4)
-    assert read(records, since="2026-12-08T10:00:00Z").calls == 2
-    with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
-        read([untimed])
-
-
-@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
-def test_since_that_is_invalid_or_has_no_time_zone_is_a_plain_valueerror(read, since):
-    with pytest.raises(ValueError) as raised:
-        read([call("10:00:10", 1, 1, 1), call("10:00:30", 1, 1, 1)], since=since)
-    assert not isinstance(raised.value, HarnessLogError)
 
 
 def test_transcript(read):
@@ -97,14 +84,6 @@ def test_transcript(read):
     assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (14966, 17000, 22630)
     assert (reading.calls, reading.compactions, reading.model) == (3, 1, MODEL)
     assert (reading.started_at, reading.wall_s) == ("2026-12-08T01:00:00Z", 50.0)
-
-
-@pytest.mark.parametrize("since", ["2026-12-08T01:05:00Z", "2026-12-07T17:05:00-08:00"])
-def test_since_keeps_transcript_records_at_or_after_it(read, since):
-    records = [call("01:00:00", 5000, 0, 50), at("CHECKPOINT", "01:04:59"), at("CHECKPOINT", None), call("01:05:00", 1200, 8000, 90)]
-    reading = read(records, since=since)
-    assert (reading.calls, reading.compactions, reading.tokens.input_uncached, reading.filled_start) == (1, 0, 1200, 9200)
-    assert reading.started_at == "2026-12-08T01:05:00Z"
 
 
 @pytest.mark.parametrize("name", ["model", *NUMBERS])
@@ -151,7 +130,7 @@ def test_stream_without_calls_uses_the_result(read, turns, calls):
     assert (reading.calls, reading.filled_start, reading.filled_end, reading.filled_peak) == (calls, 18881, 18881, 18881)
 
 
-@pytest.mark.parametrize("bad", [None, -1, "1", True, float("nan"), float("inf"), 10**400], ids=lambda bad: str(bad)[:5])
+@pytest.mark.parametrize("bad", [None, -1, "1", True, float("nan"), float("inf")], ids=str)
 def test_stream_duration_that_is_not_a_number_is_an_error(read, bad):
     with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
         read([INIT, result(duration_seconds=bad)])
@@ -159,17 +138,6 @@ def test_stream_duration_that_is_not_a_number_is_an_error(read, bad):
 
 def test_stream_model_may_come_from_the_result(read):
     assert read([result(model=MODEL)]).model == MODEL
-
-
-def test_since_does_not_filter_a_stream(read):
-    assert read([INIT, step(usage(1, 2, 3)), result()], since="2099-01-01T00:00:00Z").calls == 1
-
-
-@pytest.mark.parametrize("since", ["yesterday", "2026-12-08T10:00:00"])
-def test_bad_since_is_a_plain_valueerror_for_a_stream_too(read, since):
-    with pytest.raises(ValueError) as raised:
-        read([INIT, result()], since=since)
-    assert not isinstance(raised.value, HarnessLogError)
 
 
 def check_stream_usage_is_refused(read, tokens):
@@ -223,35 +191,31 @@ def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, reco
 
 
 @pytest.mark.parametrize(
-    "records, since",
+    "records",
     [
-        ([at("USER_INPUT", "01:00:00")], None),
-        ([call(None, 1, 1, 1)], None),
-        ([call("01:00:00", 1, 1, 1) | {"created_at": "yesterday"}], None),
-        ([call("01:00:00", 1, 1, 1)], "2026-12-08T02:00:00Z"),
-        ([INIT], None),
-        ([INIT, result(status="ERROR", error="invalid model")], None),
-        ([INIT, result(duration_seconds=DELETE)], None),
-        ([INIT, result(usage=DELETE)], None),
-        ([result()], None),
-        ([call("01:00:00", 1, 1, 1), INIT, result()], None),
+        [at("USER_INPUT", "01:00:00")],
+        [call(None, 1, 1, 1)],
+        [call("01:00:00", 1, 1, 1) | {"created_at": "yesterday"}],
+        [INIT],
+        [INIT, result(status="ERROR", error="invalid model")],
+        [INIT, result(duration_seconds=DELETE)],
+        [INIT, result(usage=DELETE)],
+        [result()],
     ],
     ids=[
         "no usage",
         "no times",
         "bad time",
-        "nothing since",
         "no result",
         "failed status",
         "no duration",
         "no result usage",
         "no model",
-        "mixed formats",
     ],
 )
-def test_unusable_log_is_an_error_naming_the_file(read, records, since):
+def test_unusable_log_is_an_error_naming_the_file(read, records):
     with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
-        read(records, since=since)
+        read(records)
 
 
 @pytest.mark.parametrize("bad", ["{oops", "[]"])

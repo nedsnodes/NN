@@ -25,7 +25,7 @@ It can't see a workflow change pushed with any other token that carries the work
 GitHub records that push under the person, not nn-tools.
 
 With --post-new (the hourly timer) it posts each flag, and each failure to check, not posted in the last 8 days to
-maintenance_manager and code_review_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
+maintenance_manager and code_review_system_manager in a message, keeping keys in ~/.local/state/nn-agents/maintenance_manager/.
 A failed post is retried by the next run. Exit 0 if nothing is flagged, 1 if anything is, 2 if it could not check.
 """
 
@@ -54,7 +54,7 @@ ORGANIZATION = "nedsnodes"
 NN_TOOLS_ACTOR = "nn-tools[bot]"
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
 SENDER = "github-workflow-push-audit"
-INVESTIGATOR = "code_review_manager"  # checks the flagged pushes, so flags it didn't get are posted again
+INVESTIGATOR = "code_review_system_manager"  # checks the flagged pushes, so flags it didn't get are posted again
 RECIPIENTS = f"maintenance_manager,{INVESTIGATOR}"
 ACTIVITY_PERIOD = "week"
 SEEN_KEEP = timedelta(days=8)  # longer than the week of activity each run reads, so no flag is posted twice
@@ -290,7 +290,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
     if flag["kind"] == "nn_tools_push_unverified":
         return (
             f"nn-tools pushed {flag['before'][:7]}→{flag['after'][:7]} to {where}, which GitHub doesn't show as a reviewed workflow move: "
-            f"{'; '.join(flag['problems'])}. code_review_manager: check whether pull_request_workflow_push made it; if not, nn-leader "
+            f"{'; '.join(flag['problems'])}. code_review_system_manager: check whether pull_request_workflow_push made it; if not, nn-leader "
             "reverts it and asks who minted nn-tools"
         )
     if flag["kind"] == "nn_tools_push_unlogged":
@@ -301,7 +301,7 @@ def describe_flag(flag: dict[str, Any]) -> str:
         )
     return (
         f"pull_request_workflow_push.jsonl says it pushed {flag['after'][:7]} to {flag['repo']} PR {flag['pull_request']} at "
-        f"{flag['at']}, but GitHub shows no such nn-tools push; code_review_manager checks the PR's branch history (a forged or edited log line?)"
+        f"{flag['at']}, but GitHub shows no such nn-tools push; code_review_system_manager checks the PR's branch history (a forged or edited log line?)"
     )
 
 
@@ -357,7 +357,9 @@ def run_github_workflow_push_audit_cli(
         allow_abbrev=False,
     )
     parser.add_argument(
-        "--post-new", action="store_true", help="post flags not posted in the last 8 days to maintenance_manager and code_review_manager (the hourly timer)"
+        "--post-new",
+        action="store_true",
+        help="post flags not posted in the last 8 days to maintenance_manager and code_review_system_manager (the hourly timer)",
     )
     args = parser.parse_args(argv)
     paths = paths or AuditPaths()

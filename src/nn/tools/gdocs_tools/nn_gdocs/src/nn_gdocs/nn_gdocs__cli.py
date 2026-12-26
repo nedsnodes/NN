@@ -6,7 +6,6 @@ import argparse
 import datetime as dt
 import json
 import math
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,6 @@ from nn_gdocs.agent_oauth_tokens import (
     refresh_token_expires_in,
     token_path,
 )
-from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.check_table_widths import check_table_widths
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
 from nn_gdocs.coordination_doc_entries_archive import DEFAULT_ARCHIVE_MAX_CHARS, DEFAULT_MIN_AGE_HOURS, archive_entries
@@ -35,7 +33,10 @@ from nn_gdocs.coordination_doc_entry_post import (
     post_entry,
     validate_sender,
 )
-from nn_gdocs.doc_read_trim import trim_doc_read
+from nn_gdocs.dead_threads_delete import delete_dead_threads
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list
+from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
+from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
@@ -52,6 +53,8 @@ from nn_gdocs.human_edits_watch import (
     resolve_ignored_accounts,
     watch_human_edits,
 )
+from nn_gdocs.link_doc_names import link_doc_names
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -64,6 +67,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
 
@@ -88,8 +92,8 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
 OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
 EDIT_MODE_HELP = (
     "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
-    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; only for a direct edit "
-    "the user approved on a #suggest doc."
+    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; on a #suggest doc, "
+    "only for PAC (NN_glossary)."
 )
 
 
@@ -99,7 +103,7 @@ def _edit_write_mode(mode: str) -> str:
 
 
 def _default_folder(explicit: str | None) -> str | None:
-    return explicit or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return explicit or nn_folder()
 
 
 # auth status warns when a refresh token has fewer hours left than this (two days' notice).
@@ -383,6 +387,16 @@ def _run_entry_post(args: argparse.Namespace) -> int:
     return 0
 
 
+def _time_with_zone(value: str) -> dt.datetime:
+    try:
+        time = dt.datetime.fromisoformat(value)
+    except ValueError:
+        time = None
+    if time is None or time.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
+    return time
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nn-gdocs",
@@ -391,6 +405,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if the command succeeded, 1 if the target was not found / check failed / "
             "write was refused, 2 on usage, config, auth, API, or unexpected error "
             "(watch streams events and may exit 130 on Ctrl-C)."
+        ),
+        epilog=(
+            "Read a doc before you change it: read's how_to_change says what its #edit or #suggest tag allows. Before your first change in a "
+            "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
+            "whoever gave you the task."
         ),
     )
     parser.add_argument(
@@ -445,7 +464,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="List files in a shared Google Drive folder and the folders below it.",
         description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
-    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
     # check-table-widths
     twc = sub.add_parser(
@@ -457,7 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if none, 1 if any (or folder not found), 2 on error."
         ),
     )
-    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
     twc.add_argument(
         "--max-width",
         type=float,
@@ -484,12 +503,24 @@ def build_parser() -> argparse.ArgumentParser:
     # read
     rd = sub.add_parser(
         "read",
-        help="Read doc text, inline suggestions, links, and comments.",
+        help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
-        "whose last message is from a person. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
+        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
+        "to the NN doc with that title, also in text that you write. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
-    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
+    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
+    rd.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="Give closed threads too (resolved comments, accepted or rejected suggestions). With a trimmed read, only the kinds it asks for.",
+    )
+    rd.add_argument(
+        "--link_addresses",
+        action="store_true",
+        help="Give every link's address, also of a link to an NN doc by its title, which otherwise reads as [[TITLE]]. For programs that need the addresses.",
+    )
     trim = rd.add_argument_group(
         "trimmed read",
         "Any of these returns only what is asked for plus counts of open comments and suggestion threads, "
@@ -501,7 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     narrow.add_argument("--outline-only", action="store_true", help="Only the headings.")
     trim.add_argument("--include-comments", action="store_true", help="Add the open comment threads.")
     trim.add_argument("--include-suggestions", action="store_true", help="Add the open suggestion threads.")
-    trim.add_argument("--include-links", action="store_true", help="Add the link targets.")
+    trim.add_argument("--include-links", action="store_true", help="Add the links with their addresses, and show every address in the text too.")
 
     # probe-doc
     pd = sub.add_parser(
@@ -512,6 +543,17 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("doc", help="Document ID or URL.")
     pd.add_argument("--since-modified-time", help="Optional RFC 3339 UTC timestamp; when set, includes comments modified since then.")
     pd.add_argument("--include-comments", action="store_true", help="Include all comments even without --since-modified-time.")
+
+    # list-changes
+    lc = sub.add_parser(
+        "list-changes",
+        help="List the files in the account's Drive that changed since an earlier call.",
+        description=(
+            "List the files that changed after TOKEN, with their modified_time, and give the token for the next call as next_token. "
+            "A rename or a move is listed too, and one change can be listed twice: compare modified_time. Exit 0 if listed, 2 on error."
+        ),
+    )
+    lc.add_argument("--since", metavar="TOKEN", help="The next_token of an earlier call. Without it, no change is listed, and next_token stands for now.")
 
     # watch
     wt = sub.add_parser(
@@ -692,7 +734,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ea.add_argument("doc", help="Document ID or URL.")
     ea.add_argument("--archive-title-prefix", required=True, help="Archive docs are titled 'PREFIX YYYY-MM-DD', by their first entry's date.")
-    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: NN_GDOCS_DEFAULT_FOLDER).")
+    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: the NN folder).")
     ea.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS, help="Move only entries older than this (default: %(default)g).")
     ea.add_argument(
         "--hold-header",
@@ -746,7 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cr.add_argument("--title", required=True, help="Document title.")
     cr_place = cr.add_mutually_exclusive_group()
-    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
     cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
     cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
     cr.add_argument(
@@ -833,7 +875,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+        help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ap.add_argument(
         "--dry-run",
@@ -874,7 +916,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
+        help="auto (default): refused if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ra.add_argument(
         "--dry-run",
@@ -882,14 +924,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
     )
 
-    # change-list-apply
+    # doc_change_list_apply
     ca = sub.add_parser(
-        "change-list-apply",
+        "doc_change_list_apply",
+        aliases=["change-list-apply"],  # its name until 2026-12-26
         help="Apply a batch of replace/insert/append/comment/reply changes in one read, one pinned write, and one verify.",
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
-            'and listed; the rest are applied. A change list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
+            'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
@@ -907,7 +950,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "auto (default): direct edits, except on a doc whose header carries #suggest: there, a change wholly inside one header line "
             "is direct, unless it touches the #edit or #suggest tag, and every other change is a Suggested Edit. A list with both kinds "
-            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change.'
+            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change. '
+            "edit: always direct; on a #suggest doc, only for PAC (NN_glossary). suggest: every text change is a Suggested Edit."
         ),
     )
     ca.add_argument("--tab", help="Optional tab ID or title.")
@@ -940,6 +984,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate inputs and preview the hyperlink (including any #last_edit stamp) without modifying the doc.",
     )
 
+    # link_doc_names
+    ln = sub.add_parser(
+        "link_doc_names",
+        help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
+        description=(
+            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
+            "stay as they are. The result's links list says what was linked. "
+            "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
+        ),
+    )
+    ln.add_argument("doc", help="Document ID or URL.")
+    ln.add_argument("--tab", help="Optional tab ID or title.")
+    ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
+    ln.add_argument(
+        "--unattended",
+        action="store_true",
+        help="For a program that runs this again and again: works on the first tab, also links a name again whose link someone took off, and gives a link_state: "
+        "linked, nothing_to_link, or left_alone (exit 1) for a #suggest doc, a website doc or one outside the NN folder.",
+    )
+
     # format-tables
     ft = sub.add_parser(
         "format-tables",
@@ -955,7 +1019,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
+        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ft.add_argument(
         "--max-width",
@@ -1015,18 +1079,26 @@ def build_parser() -> argparse.ArgumentParser:
     # rename
     rn = sub.add_parser(
         "rename",
-        help="Rename a doc in Drive (its title only).",
+        help="Rename a doc, and give the links to it in other NN docs the new title.",
         description=(
-            "Rename one Drive file; the doc's body is untouched. With --expect-title, refuses unless the current "
-            "title is exactly OLD. A doc already titled NEW reports renamed with changed false. Refuses a trashed "
-            "file or one Drive says you cannot rename. "
-            "Exit 0 if renamed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
+            "Rename one Drive file, or with --changes many. Then, in the other NN docs, change the words of each link to it that are exactly the old "
+            "title: everywhere in the text of #edit docs (not in footnotes, page headers or page footers), and in the header of #suggest docs. links_changed counts them; links_left lists those that stay, because "
+            "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
+            "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
+            "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
+            "with --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
+            "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
         ),
     )
-    rn.add_argument("doc", help="Document ID or URL.")
-    rn.add_argument("--title", required=True, metavar="NEW", help="The new title.")
+    rn.add_argument("doc", nargs="?", help="Document ID or URL; leave it out with --changes.")
+    rn.add_argument("--title", metavar="NEW", help="The new title; required without --changes.")
     rn.add_argument("--expect-title", metavar="OLD", help="The doc's exact current title; refuse if it differs.")
-    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without renaming.")
+    rn.add_argument(
+        "--changes",
+        metavar="FILE",
+        help='Rename many docs, looking through the NN docs only once: a JSON list of {"doc": ID, "title": NEW, "expect_title": OLD}, expect_title optional; - reads stdin.',
+    )
+    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without changing anything.")
 
     # trash
     tr = sub.add_parser(
@@ -1035,25 +1107,40 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Move one doc to Drive Trash. Refuses unless the calling account owns it, created it and is its only "
             "editor in Drive's revision history, and it is in My Drive (not a shared drive). Drive keeps trashed "
-            "files restorable for 30 days. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset), at any depth, it also refuses unless the title starts "
-            "with 'NN Test \u2014' or '[EXP COPY]', unless the user approved the trash (--approved-by-user with --expect-title). "
+            "files restorable for 30 days. Inside the NN folder (refused if none is set), at any depth, it also refuses unless the title starts "
+            "with 'NN Test \u2014', 'trial_' or '[EXP COPY]', unless the doc is junk (--junk with --expect-title) or the user approved the trash (--approved-by-user with --expect-title). "
             "A doc of yours already in the trash reports trashed with changed false. "
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
         ),
     )
     tr.add_argument("doc", help="Document ID or URL.")
     tr.add_argument("--dry-run", action="store_true", help="Run every check and report, without trashing.")
-    tr.add_argument(
+    why_trash = tr.add_mutually_exclusive_group()
+    why_trash.add_argument(
+        "--junk",
+        metavar="REASON",
+        help=(
+            "Why nobody needs the doc any more. Needs no approval by the user, and takes about half a minute. First make sure that what is still "
+            "useful in the doc is where it belongs. Goes with --expect-title. Skips the throwaway-title and sole-editor rules, but refuses a doc "
+            "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
+            "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. Links from the scratchpad and from folders "
+            "named archived don't count. Drive can credit a person's edit to an agent that edited within the same half minute, so if you know "
+            "of such an edit, ask the user. The trash is logged to "
+            "~/.local/state/nn-gdocs/trash-junk.jsonl first. If your own session's permission check blocks trashing, stop and say so: "
+            "this command is no way around it."
+        ),
+    )
+    why_trash.add_argument(
         "--approved-by-user",
         metavar="QUOTE",
         help=(
-            "The user's words approving this trash, quoted. With --expect-title, trashes a doc in the NN folder "
-            "that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
+            "The user's words approving the trash of this very doc, quoted; for general words about junk, use --junk. "
+            "With --expect-title, trashes a doc in the NN folder that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
             "the throwaway-title and sole-editor rules are skipped, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-approved-by-user.jsonl first."
         ),
     )
-    tr.add_argument("--expect-title", metavar="TITLE", help="The doc's exact current title; required with --approved-by-user.")
+    tr.add_argument("--expect-title", metavar="TITLE", help="The doc's exact current title; required with --junk and --approved-by-user.")
 
     acc = sub.add_parser(
         "accept-suggestion",
@@ -1083,7 +1170,39 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("doc", help="Document ID or URL.")
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
 
+    # delete-dead-threads
+    ddt = sub.add_parser(
+        "delete-dead-threads",
+        help="Delete dead threads that your account started, for good.",
+        description=(
+            "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
+            "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
+            "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
+            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account or was followed by someone else's edit. "
+            "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
+        ),
+    )
+    ddt.add_argument("doc", help="Document ID or URL.")
+    ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
+    ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
+    ddt.add_argument(
+        "--not-newer-than",
+        type=_time_with_zone,
+        metavar="TIME",
+        help="Refuse a thread in which anything was written or edited after TIME (ISO 8601 with a time zone), such as the newest time in your saved copy.",
+    )
+    ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
+
     return parser
+
+
+def _load_json_list(file: str) -> Any:
+    """What --changes FILE holds; - reads stdin."""
+    raw_json = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    try:
+        return json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -1134,7 +1253,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
-            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab))
+            short_links = not (args.link_addresses or args.include_links)
+            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links))
             trim_args = {
                 "include_comments": args.include_comments,
                 "include_suggestions": args.include_suggestions,
@@ -1143,10 +1263,15 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 "outline_only": args.outline_only,
                 "tail_chars": args.tail_chars,
             }
+            how = result.pop("how_to_change", None)
             if any(v is not None and v is not False for v in trim_args.values()):
-                result = trim_doc_read(result, **trim_args)
+                result = trim_doc_read(result, include_closed=args.include_closed, **trim_args)
+            else:
+                result = drop_closed_threads(result, include_closed=args.include_closed)
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
+            if how:
+                result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
         elif args.command == "check_cold_read":
             checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
@@ -1235,13 +1360,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
-        elif args.command == "change-list-apply":
-            raw_json = sys.stdin.read() if args.changes == "-" else Path(args.changes).read_text(encoding="utf-8")
-            try:
-                changes = json.loads(raw_json)
-            except json.JSONDecodeError as exc:
-                parser.error(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.")
-            out = apply_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
+        elif args.command in ("doc_change_list_apply", "change-list-apply"):
+            changes = _load_json_list(args.changes)
+            out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
@@ -1255,6 +1376,16 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "link_doc_names":
+            if args.unattended and args.tab is not None:
+                parser.error("--unattended works on the first tab, so it can't go with --tab.")
+            linked = link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run, unattended=args.unattended)
+            _print_json(linked)
+            if linked.get("link_state") == "left_alone":
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(linked['reasons']))}", file=sys.stderr)
+                return 1
+        elif args.command == "list-changes":
+            _print_json(list_drive_changes(client, args.since))
         elif args.command == "format-tables":
             _print_json(
                 _with_output_state(
@@ -1292,7 +1423,18 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "rename":
-            _print_json(client.rename_doc(args.doc, title=args.title, expect_title=args.expect_title, dry_run=args.dry_run))
+            if args.changes is not None:
+                if args.doc or args.title is not None or args.expect_title is not None:
+                    parser.error("--changes can't go with DOC, --title or --expect-title.")
+                report = rename_docs(client, _load_json_list(args.changes), dry_run=args.dry_run)
+            elif args.doc and args.title is not None:
+                report = rename_doc_and_links(client, args.doc, title=args.title, expect_title=args.expect_title, dry_run=args.dry_run)
+            else:
+                parser.error("rename needs DOC and --title NEW, or --changes FILE.")
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+            return {"renamed": 0, "would_rename": 0, "error": 2}.get(report["output_state"], 1)
         elif args.command == "archive-entries":
             folder = _default_folder(args.folder)
             if not folder:
@@ -1310,9 +1452,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 )
             )
         elif args.command == "trash":
-            if (args.approved_by_user is None) != (args.expect_title is None):
-                parser.error("--approved-by-user and --expect-title go together.")
-            _print_json(client.trash_doc(args.doc, dry_run=args.dry_run, approved_by_user=args.approved_by_user, expect_title=args.expect_title))
+            if (args.approved_by_user is None and args.junk is None) != (args.expect_title is None):
+                parser.error("--expect-title goes with --junk or --approved-by-user, and each of them needs it.")
+            _print_json(
+                client.trash_doc(args.doc, dry_run=args.dry_run, approved_by_user=args.approved_by_user, junk=args.junk, expect_title=args.expect_title)
+            )
         elif args.command == "accept-suggestion":
             res = client.accept_suggestions(args.doc, suggestion_ids=args.suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=args.dry_run)
             _print_json(_with_output_state(res.model_dump()))
@@ -1322,6 +1466,22 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "delete-suggestion":
             res = client.delete_suggestion(args.doc, suggestion_id=args.suggestion_id)
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "delete-dead-threads":
+            if not (args.comment_ids or args.suggestion_ids):
+                parser.error("Name the threads to delete with --comment-id or --suggestion-id.")
+            report = delete_dead_threads(
+                client,
+                args.doc,
+                is_agent=agent_account_matcher().matches,
+                comment_ids=args.comment_ids,
+                suggestion_ids=args.suggestion_ids,
+                not_newer_than=args.not_newer_than,
+                dry_run=args.dry_run,
+            )
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+            return {"deleted": 0, "would_delete": 0, "error": 2}.get(report["output_state"], 1)
     return 0
 
 

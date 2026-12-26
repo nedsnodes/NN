@@ -16,10 +16,11 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.coordination_doc_entry_post import post_entry
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -32,6 +33,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 
@@ -39,7 +41,7 @@ INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 def load_server_instructions() -> str:
     """The server instructions every client receives at initialize, from the packaged file.
 
-    The file is exported from its Google Doc master, NN nn-gdocs MCP__instructions, by NN's
+    The file is exported from its Google Doc master, nn_gdocs_MCP__instructions, by NN's
     plain_text_masters_export; edit the doc, never the file. A missing or empty file stops the server, so it never starts
     silently without its instructions.
     """
@@ -105,7 +107,7 @@ def _client() -> GoogleDocsClient:
 
 
 def _folder(folder_id_or_url: str | None) -> str | None:
-    return folder_id_or_url or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return folder_id_or_url or nn_folder()
 
 
 @_tool
@@ -117,7 +119,7 @@ def gdocs_whoami() -> dict[str, Any]:
 
 @_tool
 def gdocs_list_folder(folder_id_or_url: str | None = None, include_links: bool = False) -> dict[str, Any]:
-    """List files in the shared folder (default NN_GDOCS_DEFAULT_FOLDER) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
+    """List files in the shared folder (default: the NN folder) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
     folder = _folder(folder_id_or_url)
     if not folder:
         raise ValueError("Provide folder_id_or_url or set NN_GDOCS_DEFAULT_FOLDER.")
@@ -144,16 +146,19 @@ def gdocs_read(
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on.
     When a count is nonzero and you will act on the doc, read again with include_comments or
-    include_suggestions (open threads only). include_links lists link targets. Narrow the text
+    include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
-    A real list item reads as ``- item`` (a heading as ``# ``); every write tool turns a line-start
-    ``- `` into a real bullet, so text you read can be written back as is.
+    A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
+    back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
+    with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
+    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. code_blocks, given only
+    when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
         doc_ref, from_title = client.resolve_doc_title(doc_id_or_url, _folder(None))
-        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id))
+        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links))
     trimmed = trim_doc_read(
         result,
         include_comments=include_comments,
@@ -255,7 +260,8 @@ def gdocs_suggest_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -293,7 +299,7 @@ def gdocs_suggest_insert(
 
 
 @_tool
-def gdocs_change_list_apply(
+def gdocs_doc_change_list_apply(
     changes: list[dict[str, Any]],
     doc_id_or_url: str | None = None,
     mode: Literal["auto", "edit", "suggest"] = "auto",
@@ -314,17 +320,20 @@ def gdocs_change_list_apply(
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
     unless it touches the #edit or #suggest tag, and the rest are Suggested Edits. A list with both kinds takes two
     writes, and the result has write_mode "MIXED" plus a write_mode on each change.
+    On a #suggest doc, pass mode "edit" only for PAC (NN_glossary).
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
-    A change list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
+    A doc_change_list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
     output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
-    In text, a line starting ``- `` becomes a real bullet (table cells keep it literal).
+    In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
+    Table cells keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
-        return apply_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
+        return apply_doc_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
 
 
 @_tool
@@ -342,12 +351,13 @@ def gdocs_edit_replace(
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
-    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
-    user approved on a #suggest doc.
+    ``write_mode`` and ``mode_reason`` in the result say which. On a #suggest doc, pass ``mode="edit"``
+    only for PAC (NN_glossary).
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -376,8 +386,8 @@ def gdocs_edit_insert(
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
     Suggested Edit, unless it lies wholly inside one header line and leaves the #edit or #suggest tag alone.
-    ``write_mode`` and ``mode_reason`` in the result say which. Pass ``mode="edit"`` only for a direct edit the
-    user approved on a #suggest doc.
+    ``write_mode`` and ``mode_reason`` in the result say which. On a #suggest doc, pass ``mode="edit"``
+    only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.insert_after(
@@ -403,8 +413,8 @@ def gdocs_edit_append(
     """Append text to the end of a doc/tab (live edit stamps header ``#last_edit`` when present; ``as_suggestion=True`` leaves it untouched).
 
     ``mode="auto"`` (default) follows the doc's header tag: on a #suggest doc the change is made as a
-    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. Pass ``mode="edit"`` only
-    for a direct edit the user approved on a #suggest doc.
+    Suggested Edit, and ``write_mode`` and ``mode_reason`` in the result say so. On a #suggest doc,
+    pass ``mode="edit"`` only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.append_text(
@@ -425,7 +435,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an edit the user approved there. Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -446,10 +456,10 @@ def gdocs_replace_all(
     mode: str | None = None,
     dry_run: bool | None = None,
 ) -> dict[str, Any]:
-    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_change_list_apply."""
+    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_doc_change_list_apply."""
     reason = (
         "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
-        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
+        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_doc_change_list_apply for more than one change."
     )
     return {"output_state": "refused", "reasons": [reason]}
 
@@ -467,7 +477,7 @@ def gdocs_edit_link(
     """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last_edit`` when present, unless only the header changes).
 
     mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
-    one header line. Pass mode="edit" only for a direct edit the user approved on a #suggest doc.
+    one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
     """
     with _client() as client:
         return client.link_text(
@@ -535,14 +545,17 @@ def gdocs_rename(
     expect_title: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Rename a doc in Drive (its title only; the body is untouched).
+    """Rename a doc in Drive, and change the words of links to it in other NN docs that are exactly the old title (half a minute).
 
-    expect_title (the exact current title) refuses the rename if the title differs. A doc already
-    titled `title` reports changed false. Refused for a trashed file or one Drive says you cannot
+    links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. Links that are only in
+    a pending suggestion aren't listed. output_state unfinished: docs_failed names docs whose links may still show the old
+    title; rename again with expect_title OLD to finish them.
+    expect_title (the exact current title) refuses the rename if the title differs, unless the doc is
+    titled `title` already. Refused for a trashed file or one Drive says you cannot
     rename. dry_run runs every check without renaming.
     """
     with _client() as client:
-        return client.rename_doc(doc_id_or_url, title=title, expect_title=expect_title, dry_run=dry_run)
+        return rename_doc_and_links(client, doc_id_or_url, title=title, expect_title=expect_title, dry_run=dry_run)
 
 
 @_tool
@@ -551,18 +564,21 @@ def gdocs_trash(
     dry_run: bool = False,
     approved_by_user: str | None = None,
     expect_title: str | None = None,
+    junk: str | None = None,
 ) -> dict[str, Any]:
     """Move a doc you created, and only you have edited, to Drive Trash (restorable for 30 days).
 
     Refused unless the calling account owns it, every Drive revision is its own, and it is
-    in My Drive. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset) it is also refused unless the title starts with
-    "NN Test —" or "[EXP COPY]". For a doc the user approved trashing, pass approved_by_user (the user's words,
-    quoted) and expect_title (its exact title) together: owner rules still apply, the title must
-    match, the throwaway-title and sole-editor rules are skipped, and the trash is logged first.
+    in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
+    "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
+    (its exact title) and are logged first. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
+    published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
+    suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
+    approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.
     dry_run runs every check without trashing.
     """
     with _client() as client:
-        return client.trash_doc(doc_id_or_url, dry_run=dry_run, approved_by_user=approved_by_user, expect_title=expect_title)
+        return client.trash_doc(doc_id_or_url, dry_run=dry_run, approved_by_user=approved_by_user, junk=junk, expect_title=expect_title)
 
 
 @_tool
@@ -659,7 +675,7 @@ def gdocs_format_tables(
     share identical widths. Empty columns, jagged rows, and nested tables are reported as
     warnings and never deleted. Pass ``expected_revision_id`` from a ``dry_run=True`` call to
     pin the revision before applying. On a #suggest doc a change, or its dry run, is refused unless ``mode="edit"``,
-    which is only for one the user approved there.
+    which is only for PAC (NN_glossary), such as a cosmetic_change.
     """
     with _client() as client:
         return client.format_tables(

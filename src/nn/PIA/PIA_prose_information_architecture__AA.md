@@ -1,6 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: #aspirational · #suggest · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T18:46Z · #last\_user\_approval: 2026-12-24T07:09Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: #aspirational · #suggest · #last\_edit: 2026-12-25T23:40Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T18:46Z · #last\_user\_approval: 2026-12-24T07:09Z
 
-Prose Information Architecture (PIA): what it is, what it’s for and why
+Prose Information Architecture (`PIA`): what it is, what it’s for and why
 
 Terms are defined in [NN\_glossary](./glossaries/docs/NN_glossary.md).
 
@@ -16,13 +16,13 @@ Now tell an AI agent: **"Check the backup before you delete the old files."** Ch
 
 **In prose, which document, section, paragraph, line, or phrase it’s written in matters.** A correctly written code module doesn’t care which module comes before it or after it. But no sentence is independent of the context around it. It takes its meaning from the paragraphs around it. Put it in a new place, and it might mean something unexpected. The closest analog to a code module is a whole document. Documents are read as standalone ‘modules’.
 
-**P**rose **I**nformation **A**rchitecture (NN\_PIA) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining prose information: the docs, prompts, instructions and handoffs we write. The SDLC term, information architecture (IA), often blurs the information with the method. We use PIA only for the method.
+**P**rose **I**nformation **A**rchitecture (`NN_PIA`) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining prose information: the docs, prompts, instructions and handoffs we write. The SDLC term, information architecture (IA), often blurs the information with the method. We use `PIA` only for the method.
 
 Our prose info covers what code and data can’t: how to design, write, review, test, benchmark and maintain code, databases, prose, internal tools and the project as a whole. We also document how to work with external systems, such as Claude, codex, antigravity, git and GitHub, and with our development environment and team. We don’t document what our code does, because agents can read the code. We do document designs so we can test if the design criteria were met, and to ensure the high level design meets the needs and goals of the project.
 
-Each prose statement is checked to match the project’s canonical term glossary. Each statement also has one canonical document, and any copy of it elsewhere cites that document. The doc has parent and children docs, like well organized code and directories. The main points come first and get the most room. Agents who have never seen a doc test whether it can be misread and independent reviewers judge whether it follows our PIA methods. Whenever things change, new discussions, new facts emerge from research or testing, new problems arise, or old problems are solved, or if designs change, we check if the doc needs to match that change.
+Each prose statement is checked to match the project’s canonical term glossary. Each statement also has one canonical document, and any copy of it elsewhere cites that document. The doc has parent and children docs, like well organized code and directories. The main points come first and get the most room. Agents who have never seen a doc test whether it can be misread and independent reviewers judge whether it follows our `PIA` methods. Whenever things change, new discussions, new facts emerge from research or testing, new problems arise, or old problems are solved, or if designs change, we check if the doc needs to match that change.
 
-**Actionable prose can be tested.** Do the agents who read our prose do what they are supposed to do? But since this is a neglected area of AI development our first step is to build benchmarks that can test how effective our PIA is, and compare us to other solutions we can find.
+**Actionable prose can be tested.** Do the agents who read our prose do what they are supposed to do? But since this is a neglected area of AI development our first step is to build benchmarks that can test how effective our `PIA` is, and compare us to other solutions we can find.
 
 ## Principles for Good Prose
 
@@ -40,9 +40,9 @@ Good prose is unambiguous and crisp; clear, specific, and direct. When a stateme
 2. **Minimize the number of words (and documents) that must be read (or found) to build the necessary context for the job at hand.** Keep documents clear and focused, and push off details to child documents. This enables work to be done with just the needed context, which is important because an agent with less to read, that is a smaller context, stays more focused, and does its job better and faster.
 3. **One meaning.** Each statement can be understood in only one way. Each key term is defined in our glossary or exactly matches the standard SDLC usage.
 4. **The right context.** Facts rarely are meaningful by themselves, a rule may need its reason, its exceptions and limitations - its context.  So statements that depend on each other are kept together, like the lines of a function. A sentence takes its meaning from its paragraph, and the paragraph from its doc, so choosing where prose should go is choosing a context. Between docs, a link signals what else should be read, and as agents have learned for code, sharing a directory, or part of a file name, can help too.
-5. **Canonical statements.** Each statement has one canonical place. It may be repeated wherever that helps, so that nobody has to read a whole doc to learn one sentence. A copy cites the canonical place, in a link or a footnote or (perhaps better) a purpose built citation system, so that the two are easy to keep in sync. NN’s [citations\_\_best\_practices](./prose_info/docs/citations__best_practices.md) are #aspirational.
+5. **Canonical statements.** Each statement has one canonical place. It may be repeated wherever that helps, so that nobody has to read a whole doc to learn one sentence. A copy cites the canonical place, in a link or a footnote or (perhaps better) a purpose built citation system, so that the two are easy to keep in sync. NN’s [citations\_\_best\_practices](./prose_info/docs/citations__best_practices.md) are `#aspirational`.
 6. **Accurate at the moment it’s read.** The world, company, project,  team, and the system change, and so the text is synchronized, in real time, as changes are detected, or at least in regular maintenance cycles.
-7. **Unlike code on main, or being prepared for main, not all prose is ‘live’.** Some documents are live and working, like [AGENTS](../../../AGENTS.md) or skills. But prose is key to planning, so many documents or sections are #aspirational, or #placeholder. Or #reviewed or #archived. Or just #raw\_notes. The status and review status of prose is critical metadata, and needs careful treatment, and systems to keep it up to date.
+7. **Unlike code on main, or being prepared for main, not all prose is ‘live’.** Some documents are live and working, like [AGENTS](../../../AGENTS.md) or skills. But prose is key to planning, so many documents or sections are `#aspirational`, or `#placeholder`. Or `#reviewed` or `#archived`. Or just `#raw_notes`. The status and review status of prose is critical metadata, and needs careful treatment, and systems to keep it up to date.
 8. **In proportion.** Every token read takes a share of the reader's attention, so length is weight, importance and emphasis at the same time. What matters most comes first and gets the most room, sometimes more than the minimum to convey the literal meaning clearly. A doc that spends most of its words on a side or secondary point hides its key ones. Detail goes in the child doc, or better yet in code and data, which can hold everything forever perfectly. Except on the key points, the shorter of two versions that say the same thing is better.
 9. **In its best form: prose, code or data.** Each does things the others do badly or not at all. Ideally, exact behavior is in code and facts are in data. Prose holds what fits in neither, and much of that is processes, references, plans and meta, rather than facts. Prose is the broadest, most strategic and hardest to write clearly. These three work together, and one can often be used to check another.
 
@@ -58,9 +58,9 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 | **Definitions** | Types and declarations | NN\_glossary. Each term has one meaning across NN |
 | **Formalization** | A language with exact rules | Predefined kinds of docs, sections, metadata and various tags to indicate state or status. Agents get guidance for the kind of prose they are writing. |
 | **Testing** | Tests | Cold read tests if documents are readable by minimal-context agents. All docs need to be cold-read. Some skills or actionable statements can also be tested under a variety of conditions or contexts. |
-| **Review** | Compilers, linters and reviewers | Judges: agents or programs, each looking for categories of problems. #aspirational |
-| **Maintenance** | Bug fixes and refactoring | #aspirational |
-| **Benchmarks** | Tests that provide measurements that can be compared | #aspirational |
+| **Review** | Compilers, linters and reviewers | Judges: agents or programs, each looking for categories of problems. `#aspirational` |
+| **Maintenance** | Bug fixes and refactoring | `#aspirational` |
+| **Benchmarks** | Tests that provide measurements that can be compared | `#aspirational` |
 
 ## To go deeper
 
@@ -68,7 +68,7 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 | --- | --- |
 | [PIA\_\_runbook](./docs/PIA__runbook.md) | Which sections a subsystem's page has, how to find something, and where to put it |
 | [documentation\_\_AA](./prose_info/documentation__AA.md) | How docs are written, given a header and a status, and exported to Git. It links to [citations\_\_best\_practices](./prose_info/docs/citations__best_practices.md) |
-| [naming\_\_AA](./naming/naming__AA.md) | How to name anything, including tags |
+| [naming\_\_AA](./naming__AA.md) | How to name anything, including tags |
 | [glossaries\_\_AA](./glossaries/glossaries__AA.md) | How terms are defined and kept consistent |
 | [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) | The directory tree that Google Drive and the repo share |
 | [prose\_review\_\_AA](./prose_review/prose_review__AA.md) | Cold reads and other reviews of prose |

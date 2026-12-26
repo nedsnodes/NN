@@ -135,8 +135,8 @@ def test_check_answer_recounts_drops_invented_signatures_and_keeps_missed_repeat
     answer = {
         "output_state": "answered",
         "repeats": [
-            {"name": "merged exits", "signatures": [boom, bang, "made | up"], "count": 99, "fix_kind": "instructions", "owner": "a", "fix": "do X"},
-            {"name": "lonely", "signatures": [boom], "fix_kind": "tool"},
+            {"name": "merged exits", "signatures": [boom, bang, "made | up"], "count": 99, "fix_place": "instructions", "owner": "a", "fix": "do X"},
+            {"name": "lonely", "signatures": [boom], "fix_place": "tool"},
             "junk",
         ],
     }
@@ -155,6 +155,7 @@ def test_setup_loads_and_its_pack_is_the_prompt():
     assert setup.kind == "failed-calls-digest"
     assert setup.tools == ()
     assert "Copy each signature exactly as given" in pack.text
+    assert "fix_place" in pack.text and "fix_kind" not in pack.text  # else every real answer would count as unsure
 
 
 def test_read_known_drops_old_entries_and_rejects_a_non_object(tmp_path):
@@ -219,7 +220,7 @@ class _Model:
             if answer is not None
             else {
                 "output_state": "answered",
-                "repeats": [{"name": "guessed paths", "signatures": [LS_SIGNATURE], "fix_kind": "instructions", "owner": "a", "fix": "ls first"}],
+                "repeats": [{"name": "guessed paths", "signatures": [LS_SIGNATURE], "fix_place": "instructions", "owner": "a", "fix": "ls first"}],
             }
         )
         self.state = state
@@ -522,7 +523,7 @@ def test_an_unusable_line_does_not_hide_the_repeats_in_its_file(tmp_path, capsys
 # --- malformed answers, denials, owners and a broken known file ---
 
 
-GOOD_REPEAT = {"name": "guessed paths", "signatures": [LS_SIGNATURE], "cause": "c", "fix_kind": "instructions", "fix": "ls first", "owner": "a"}
+GOOD_REPEAT = {"name": "guessed paths", "signatures": [LS_SIGNATURE], "cause": "c", "fix_place": "instructions", "fix": "ls first", "owner": "a"}
 
 UNUSABLE_ANSWERS = {
     "no repeats": {},
@@ -553,6 +554,22 @@ def test_a_good_answer_gives_no_warning(tmp_path, capsys):
     assert not result["warnings"]
 
 
+@pytest.mark.parametrize(
+    ("repeats", "expected"),
+    [
+        *(([{**GOOD_REPEAT, "fix_place": place}], place) for place in ("tool", "instructions", "unsure")),
+        ([], "unsure"),  # the model left the repeat out
+        ([{**GOOD_REPEAT, "fix_place": "elsewhere"}], "unsure"),
+    ],
+    ids=["tool", "instructions", "unsure", "left out", "another word"],
+)
+def test_the_output_and_the_log_say_where_the_fix_belongs(tmp_path, capsys, repeats, expected):
+    _, result = _run(_home(tmp_path, REPEATED), capsys, runner=_Runner(), model=_Model(answer={"repeats": repeats}))
+    (line,) = (tmp_path / ".local/state/nn-agents/maintenance_manager/failed-calls-digest.jsonl").read_text().splitlines()
+    for (repeat,) in (result["repeats"], json.loads(line)["repeats"]):
+        assert repeat["fix_place"] == expected and "fix_kind" not in repeat
+
+
 TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]
 
 
@@ -567,7 +584,7 @@ def test_a_malformed_repeat_does_not_hide_the_good_one_beside_it(tmp_path, capsy
     assert result["warnings"]
 
 
-@pytest.mark.parametrize("field", ["name", "cause", "fix_kind", "fix", "owner"])
+@pytest.mark.parametrize("field", ["name", "cause", "fix_place", "fix", "owner"])
 @pytest.mark.parametrize("value", [None, 3, ["x"], {"x": 1}], ids=repr)
 def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_path, capsys, field, value):
     paths, runner = _home(tmp_path, REPEATED), _Runner()
@@ -575,7 +592,7 @@ def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_pat
     assert (code, len(runner.calls)) == (1, 1)
     (repeat,) = result["repeats"]
     assert (repeat["signatures"], repeat["count"]) == ([LS_SIGNATURE], 2)
-    assert repeat["fix_kind"] in ("tool", "instructions", "unsure")
+    assert repeat["fix_place"] in ("tool", "instructions", "unsure")
 
 
 def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
@@ -621,7 +638,7 @@ class _JoinAll:
     def __call__(self, setup, pack, brief, *, cwd, pack_dir):
         self.briefs.append(brief)
         signatures = [item["signature"] for item in _items(brief)]
-        repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_kind": "tool", "fix": "f", "owner": "o"}
+        repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_place": "tool", "fix": "f", "owner": "o"}
         return {"output_state": "answered", "model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
 
 

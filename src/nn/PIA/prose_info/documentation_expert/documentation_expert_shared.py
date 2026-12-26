@@ -1,4 +1,4 @@
-"""What documentation_expert_ask and documentation_expert_refresh share: each system expert's config, home folder, state,
+"""What documentation_expert_ask, documentation_expert_refresh and documentation_expert_check share: each system expert's config, home folder, state,
 corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
 
 Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
@@ -21,6 +21,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
+from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_visible_text
 from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -55,10 +56,11 @@ MODEL_PRICES_PER_MILLION = {
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
 DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
-CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_expert__system__prompt.md")
+CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_system_expert__system__prompt.md")
 DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
+DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert__check__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -130,11 +132,11 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
 )
-# code_review_manager owns this reading list and the brief.
-CODE_REVIEW_EXPERT_CONFIG = SystemExpertConfig(
+# code_review_system_manager owns this reading list and the brief.
+CODE_REVIEW_SYSTEM_EXPERT_CONFIG = SystemExpertConfig(
     key="code_review",
-    name="code_review_expert",
-    manager="code_review_manager",
+    name="code_review_system_expert",
+    manager="code_review_system_manager",
     source="the code_review code and docs",
     search_yourself="Search ~/NN/src/nn/design_to_main yourself instead and carry on; a failed ask never blocks your work.",
     corpus_description="NN's code and docs on reviewing and merging pull requests, from origin/main",
@@ -148,11 +150,11 @@ CODE_REVIEW_EXPERT_CONFIG = SystemExpertConfig(
         "src/nn/common/docs/root_cause.md",
         "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md",
     ),
-    system_prompt_file=CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE,
+    system_prompt_file=CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_folders=("src/nn/design_to_main/code_review", "src/nn/design_to_main/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"),
     corpus_excluded_parts=("tests", "__init__.py"),
 )
-SYSTEM_EXPERTS = {config.key: config for config in (DOCUMENTATION_EXPERT_CONFIG, CODE_REVIEW_EXPERT_CONFIG)}
+SYSTEM_EXPERTS = {config.key: config for config in (DOCUMENTATION_EXPERT_CONFIG, CODE_REVIEW_SYSTEM_EXPERT_CONFIG)}
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,18 @@ class DocumentationExpertPaths:
     @property
     def conflicts_file(self) -> Path:
         return self.home / "conflicts.jsonl"
+
+    @property
+    def findings_file(self) -> Path:
+        return self.home / "findings.json"
+
+    @property
+    def checks_file(self) -> Path:
+        return self.home / "checks.json"
+
+    @property
+    def check_lock_file(self) -> Path:
+        return self.home / "check.lock"
 
     @property
     def asks_log(self) -> Path:
@@ -284,8 +298,15 @@ def append_json_line(path: Path, record: dict) -> None:
 @contextmanager
 def hold_refresh_lock(paths: DocumentationExpertPaths) -> Iterator[bool]:
     """Yield True while this process holds the refresh lock, False if another refresh holds it (never waits)."""
-    paths.home.mkdir(parents=True, exist_ok=True)
-    with paths.lock_file.open("w") as lock:
+    with hold_lock(paths.lock_file) as held:
+        yield held
+
+
+@contextmanager
+def hold_lock(lock_file: Path) -> Iterator[bool]:
+    """Yield True while this process holds the lock, False if another process holds it (never waits)."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file.open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -421,10 +442,15 @@ def price_new_model_calls(transcript: Path, source_transcript: Path | None) -> f
 
 
 def normalize_for_match(text: str) -> str:
-    """Lowercase, with Markdown escapes, emphasis marks and runs of whitespace removed, so a quote matches its source."""
-    text = text.replace("\\", "").replace("*", "").replace("`", "")
-    text = re.sub(r"[‘’]", "'", re.sub(r"[“”]", '"', text))
-    return re.sub(r"\s+", " ", text).strip().lower()
+    """The text as citation_check compares it."""
+    return show_visible_text(text, is_prose=True).text
+
+
+def file_contains_quote(quote: str, path: str, text: str) -> bool:
+    """Whether the file holds the quote as whole words. The dots may stand for what the expert left out at either end."""
+    is_prose = path.endswith(".md")
+    left_out = r"[\s.…*`\\]+" if is_prose else r"[\s.…]+"
+    return bool(find_quote(re.sub(rf"^{left_out}|{left_out}$", "", quote), text, is_prose=is_prose))
 
 
 def list_headings(text: str) -> list[str]:
@@ -443,9 +469,9 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     if not doc or ".." in Path(doc).parts or not path.is_file():
         return [f"cites {doc or 'no doc'}, which is not in the corpus"]
     text = path.read_text(encoding="utf-8")
-    quote = normalize_for_match(str(citation.get("quote", ""))).strip(".… ")
-    if quote:
-        return [] if quote in normalize_for_match(text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
+    quote = str(citation.get("quote", ""))
+    if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
+        return [] if file_contains_quote(quote, doc, text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
     if path.suffix != ".md":
         return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))

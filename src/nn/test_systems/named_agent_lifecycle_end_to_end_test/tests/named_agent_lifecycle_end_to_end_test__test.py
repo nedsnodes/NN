@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -117,9 +119,19 @@ class FakeLifecycle:
         with (folder / f"{self.session_id}.jsonl").open("a", encoding="utf-8") as transcript:
             transcript.write(text)
 
+    def make_socket(self, pid: int) -> None:
+        folder = self.paths.park_log_folder / "claude_tmp" / NAME / "cc-socks"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{pid}.sock").unlink(missing_ok=True)
+        # The full path can be longer than the 107 bytes that bind accepts, so bind the bare name from inside the folder.
+        with contextlib.chdir(folder), socket.socket(socket.AF_UNIX) as messages:
+            messages.bind(f"{pid}.sock")
+
     def start(self, *, resumed: bool = False) -> None:
         self.next_pid += 1
         self.sessions[NAME] = self.next_pid
+        if not self.faults.get("no_socket"):
+            self.make_socket(self.next_pid + self.faults.get("socket_pid_offset", 0))
         self.starts = getattr(self, "starts", 0) + 1
         if not resumed:
             self.session_id = f"session-{self.starts}"
@@ -300,7 +312,7 @@ class FakeLifecycle:
             return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
         sub = cmd[3]
         if sub == "list-folder":
-            return ok(json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__handoff"}]}))
+            return ok(json.dumps({"files": [{"id": "STATE", "name": f"{NAME}__handoff"}]}))
         if sub == "read":
             if cmd[4] == "STATE":
                 return ok(json.dumps({"text": self.state_text, "revision_id": "R"}))
@@ -359,7 +371,7 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     for key in ("start_first_turn_s", "crash_first_turn_s", "late_entry_restart_s", "late_entry_first_turn_s", "resume_first_turn_s", "hand_off_first_turn_s"):
         assert key in out["timings"]
     line = json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert line["output_state"] == "pass" and (paths.results_folder / "named_agent_lifecycle.last-run").is_file()
+    assert line["output_state"] == "pass"
     assert not getattr(world, "alerts", []) and not (paths.results_folder / "alerts").exists()
     assert not world.sessions
 
@@ -501,7 +513,7 @@ def test_a_name_without_trial_suffix_is_refused(paths, capsys) -> None:
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "nn-leader")
     (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "nn-leader__instructions.md")
     _write_config(paths, agents={"nn-leader": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "NN nn-leader__handoff"}]})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "nn-leader__handoff"}]})
     world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
     out = _input_error(paths, capsys, world, "--name", "nn-leader")
     assert out["reasons"] and out["failed_step"] == "preflight"
@@ -512,7 +524,7 @@ def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "other-trial")
     (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "other-trial__instructions.md")
     _write_config(paths, agents={"other-trial": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "NN other-trial__handoff"}]})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "other-trial__handoff"}]})
     world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
     code, out = _run(paths, world, capsys, "--name", "other-trial", "--dry-run")
     assert (code, out["output_state"]) == (0, "pass"), out
@@ -670,8 +682,14 @@ def _is_tool(module: str):
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "resume"),
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "resume"),
         (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight"),
+        # A doc with the old title doesn't count.
         (
-            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN {NAME}__handoff"} for i in "AB"]}))),
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__handoff"}]}))),
+            "error",
+            "preflight",
+        ),
+        (
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"{NAME}__handoff"} for i in "AB"]}))),
             "error",
             "preflight",
         ),
@@ -766,7 +784,7 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     options = build_named_agent_resume_daemon_parser().parse_args(arguments)
     assert str(options.config) == str(paths.checkout.parent / "test.json") and options.account == "other"
     assert f"{options.state_file}.wake-requests" == _requests_folder(send)
-    assert not options.once and not options.dry_run
+    assert not options.once
 
 
 @pytest.mark.parametrize(
@@ -871,6 +889,12 @@ def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> N
 
     code, out = _run(paths, FakeLifecycle(override=started_nothing), capsys)
     assert code == 1 and out["failed_step"] == "start" and out["reasons"]
+
+
+@pytest.mark.parametrize("faults", [{"no_socket": True}, {"socket_pid_offset": 50}], ids=["no socket", "only another process's socket"])
+def test_an_agent_without_its_socket_in_the_promised_place_fails_the_start_step(paths, capsys, faults) -> None:
+    code, out = _run(paths, FakeLifecycle(**faults), capsys)
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "start") and out["reasons"], out
 
 
 def test_a_resume_of_another_session_fails_the_crash_step(paths, capsys) -> None:
@@ -984,18 +1008,15 @@ def test_only_the_test_scratchpad_and_the_handoff_doc_are_written(paths, capsys)
     assert writes and {call[4] for call in writes} <= {"TEST-SCRATCH", "STATE"}
 
 
-def test_each_run_adds_a_line_and_the_stamp_holds_its_start(paths, capsys) -> None:
+def test_each_run_adds_a_line(paths, capsys) -> None:
     lines = []
     for faults in ({}, {"drive_down": True}):
-        if lines:
-            (paths.results_folder / "named_agent_lifecycle.last-run").write_text("2026-01-01T00:00:00-0800\n", encoding="utf-8")
         code, out = _run(paths, FakeLifecycle(**faults), capsys)
         text = (paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8")
         assert text.splitlines()[:-1] == lines
         lines = text.splitlines()
         recorded = json.loads(lines[-1])
         assert recorded["output_state"] == out["output_state"] and recorded["started_at"] == out["started_at"]
-        assert (paths.results_folder / "named_agent_lifecycle.last-run").read_text(encoding="utf-8").strip() == out["started_at"]
     (alert,) = (paths.results_folder / "alerts").iterdir()
     assert "named_agent_lifecycle" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "no_answer" and code == 2
 

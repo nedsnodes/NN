@@ -15,7 +15,7 @@ RESULT_FIELDS = {"output_state", "changed", "dry_run", "document_id", "url", "wr
 
 
 def _apply(run_mcp_tool, google, *changes, **more):
-    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
+    return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **more)
 
 
 def _replace(run_command, google, find: str, new: str, *more: str):
@@ -363,10 +363,10 @@ def test_the_old_name_of_the_overwriting_tool_only_names_the_new_ones(google, ru
     assert google.requests_received == 0 and doc.snapshot() == before
 
 
-# change-list-apply.
+# doc_change_list_apply.
 
 
-def test_a_change_list_finds_everything_in_one_read_whatever_the_order(google, run_mcp_tool) -> None:
+def test_a_doc_change_list_finds_everything_in_one_read_whatever_the_order(google, run_mcp_tool) -> None:
     changes = [
         {"op": "replace", "find": "one", "text": "a much longer one"},
         {"op": "replace", "find": "two", "text": ""},
@@ -396,7 +396,7 @@ def test_a_refused_change_does_not_stop_the_others(google, run_command, tmp_path
     changes = [{"op": "replace", "find": "two", "text": "2"}, *(change for change, _ in bad), {"op": "replace", "find": "five", "text": "5"}]
     path = tmp_path / "changes.json"
     path.write_text(json.dumps(changes))
-    result = run_command("change-list-apply", google.doc_id, "--changes", str(path))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
     assert (result.state, result.exit_code) == ("partly_applied", 1), result
     statuses = [c["status"] for c in result.out["changes"]]
     assert statuses[2] == "overlaps_other_change" or statuses[0] == "overlaps_other_change", result
@@ -411,15 +411,15 @@ def test_a_list_with_nothing_written_is_refused_and_an_empty_one_is_an_error(goo
     path = tmp_path / "changes.json"
     path.write_text(json.dumps([{"op": "replace", "find": "absent", "text": "x"}]))
     for options in ([], ["--dry-run"]):
-        result = run_command("change-list-apply", google.doc_id, "--changes", str(path), *options)
+        result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *options)
         assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
     path.write_text("[]")
-    result = run_command("change-list-apply", google.doc_id, "--changes", str(path))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
 @pytest.mark.parametrize(("others", "state"), [(1, "applied"), (2, "conflict")])
-def test_a_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_tool, others, state) -> None:
+def test_a_doc_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_tool, others, state) -> None:
     doc = google.add(google.text(HEADER + "First.\nA beta.\n"))
     google.before_write = lambda: doc.someone_inserts("First", "More. ") if google.writes_received <= others else None
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": "beta", "text": "NEW"})
@@ -431,7 +431,7 @@ def test_each_doc_in_the_result_is_named_by_its_bare_id(google, run_mcp_tool) ->
     google.add(google.text(HEADER + "A beta.\n"))
     ids = [google.doc_id, "MissingDoc_abcdefghijklmnopqrstuvwxyz"]
     change = {"op": "replace", "find": "beta", "text": "NEW"}
-    out = run_mcp_tool("gdocs_change_list_apply", changes=[change | {"doc": f"https://docs.google.com/document/d/{doc_id}/edit"} for doc_id in ids])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=[change | {"doc": f"https://docs.google.com/document/d/{doc_id}/edit"} for doc_id in ids])
     assert {d["document_id"]: d["output_state"] for d in out["docs"]} == dict(zip(ids, ("applied", "not_found"), strict=True)), out
 
 

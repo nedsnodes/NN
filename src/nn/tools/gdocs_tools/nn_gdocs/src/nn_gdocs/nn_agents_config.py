@@ -1,0 +1,68 @@
+"""Read this machine's settings for NN's agents: the NN Drive folder and the IDs of a few docs.
+
+NN's repo is public, so no private doc's or folder's ID goes in the code. They are in ~/.config/nn-agents/nn-agents.json.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+
+
+def scratchpad_id() -> str | None:
+    """The scratchpad's doc ID, or None on a machine without NN's agents. Raises if the file can't be used."""
+    try:
+        found: str | None = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8")).get("scratchpad_id")
+    except FileNotFoundError:
+        return None
+    return found
+
+
+def _setting(key: str, default: Any = None) -> Any:
+    """The value in the agents' config file, or the default if the file can't be used or has no such key."""
+    try:
+        return json.loads(AGENTS_CONFIG.read_text(encoding="utf-8"))[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def green_glossary_id(doc_id: str | None) -> str | None:
+    """The doc ID of NN_glossary if its terms become green in this doc, or None.
+
+    Docs in website_docs are published on websites, so if that setting can't be used, nothing becomes green anywhere.
+    """
+    left_out = _setting("website_docs", [])
+    if not isinstance(left_out, list) or not all(isinstance(left, str) for left in left_out) or doc_id in left_out:
+        return None
+    found = _setting("glossary_id")
+    return found.strip() or None if isinstance(found, str) else None
+
+
+def website_docs() -> list[str]:
+    """The IDs of the docs that are published on websites. Raises ValueError if the setting is missing or damaged."""
+    found = _setting("website_docs")
+    if not isinstance(found, list) or not all(isinstance(doc_id, str) for doc_id in found):
+        raise ValueError(f"website_docs in {AGENTS_CONFIG} is missing or isn't a list of doc IDs")
+    return found
+
+
+def nn_folder() -> str | None:
+    """The NN folder's ID or URL: NN_GDOCS_DEFAULT_FOLDER, or without that variable, folder_id in the agents' config file.
+
+    None if neither gives one. The variable set to nothing means no folder, whatever the file says.
+    """
+    from_variable = os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    if from_variable is not None:
+        return from_variable.strip() or None
+    folder_id = _setting("folder_id")
+    return folder_id.strip() or None if isinstance(folder_id, str) else None
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

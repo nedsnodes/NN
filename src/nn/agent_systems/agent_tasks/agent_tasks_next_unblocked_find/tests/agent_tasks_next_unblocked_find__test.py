@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import run_agent_tasks_next_unblocked_find_cli
 
-COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "Benefit $/day", "Cost $/day", "Next step")
+COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
 PRICED_STATES = ("$agent_task_priced", "$agent_task_researched", "$agent_task_tested", "$agent_task_vetted")
 CLOSED_STATES = ("$agent_task_done", "$agent_task_dropped")
 
@@ -25,12 +26,12 @@ def header(columns=COLUMNS) -> str:
     return line(columns) + line(["---"] * len(columns))
 
 
-def row(task_id, *, owner="agy", state="$agent_task_priced", blocked_by="none", benefit="2", cost="1") -> str:
-    return line([task_id, f"Title of {task_id}", owner, state, blocked_by, benefit, cost, f"Next for {task_id}"])
+def row(task_id, *, owner="agy", state="$agent_task_priced", blocked_by="none", savings="2", cost="1") -> str:
+    return line([task_id, f"Title of {task_id}", owner, state, blocked_by, savings, cost, f"Next for {task_id}"])
 
 
 def unpriced(task_id, **cells) -> str:
-    return row(task_id, **{"state": "$agent_task_proposed", "benefit": "", "cost": "", **cells})
+    return row(task_id, **{"state": "$agent_task_proposed", "savings": "", "cost": "", **cells})
 
 
 @dataclass
@@ -81,12 +82,12 @@ def find(tmp_path, capsys):
 
 
 def test_a_task_is_listed_with_all_its_fields(find):
-    answer = find(header() + row("a-1", benefit="about $8", cost="3", blocked_by="old") + row("b", blocked_by="a-1") + row("old", state="$agent_task_done"))
+    answer = find(header() + row("a-1", savings="about 8", cost="3", blocked_by="old") + row("b", blocked_by="a-1") + row("old", state="$agent_task_done"))
     assert answer.code == 0 and answer.output["owner"] is None and answer.output["warnings"] == []
     assert answer.output["tasks"] == [
         {
             "id": "a-1", "title": "Title of a-1", "owner": "agy", "state": "agent_task_priced", "blocked_by": ["old"], "blocking": ["b"],
-            "benefit_per_day": 8, "cost_per_day": 3, "ratio": 2.67, "price_is_estimate": True, "next_step": "Next for a-1",
+            "nn_savings": 8, "nn_cost": 3, "ratio": 2.67, "price_is_estimate": True, "next_step": "Next for a-1",
         }
     ]  # fmt: skip
 
@@ -94,7 +95,7 @@ def test_a_task_is_listed_with_all_its_fields(find):
 def test_a_task_without_a_price_has_null_numbers_and_a_warning_names_it(find):
     answer = find(header() + unpriced("a"))
     [task] = answer.output["tasks"]
-    assert (task["benefit_per_day"], task["cost_per_day"], task["ratio"]) == (None, None, None)
+    assert (task["nn_savings"], task["nn_cost"], task["ratio"]) == (None, None, None)
     assert re.search(r"\ba\b", " ".join(answer.output["warnings"]))
 
 
@@ -129,10 +130,12 @@ def test_the_header_may_be_in_any_case(find, change):
     [
         [column.replace("$task_progress", "$state") for column in COLUMNS],
         [column.replace("#blocked_by", "#blocked-by") for column in COLUMNS],
+        [column.replace("NN_savings", "Benefit $/day") for column in COLUMNS],
+        [column.replace("NN_cost", "Cost $/day") for column in COLUMNS],
         [COLUMNS[1], COLUMNS[0], *COLUMNS[2:]],
         COLUMNS[:-1],
     ],
-    ids=["$state", "#blocked-by", "another order", "a column less"],
+    ids=["$state", "#blocked-by", "Benefit $/day", "Cost $/day", "another order", "a column less"],
 )
 def test_any_other_header_is_no_task_table_and_the_reason_names_every_column(find, columns):
     answer = find(header(columns) + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1", "x"][: len(columns)]))
@@ -145,7 +148,7 @@ def test_pending_suggestions_are_ignored(find):
         header()
         + row("a", state="[-SUGGESTED_DEL:$agent_task_priced][+SUGGESTED_INS:$agent_task_done]")
         + inserted
-        + row("b", benefit="1")
+        + row("b", savings="1")
         + f"[+SUGGESTED_INS:{row('d').strip()}]\n"
     )
     assert answer.ids == ["a", "b"] and answer.output["tasks"][0]["state"] == "agent_task_priced"
@@ -155,14 +158,14 @@ def test_links_asterisks_and_a_hash_before_an_id_are_read_as_nn_gdocs_renders_th
     link = "[{}](https://docs.google.com/document/d/ID/edit)".format
     answer = find(
         header()
-        + row("**a**", owner=link("agy"), state="**$agent_task_vetted**", blocked_by=f"#c, {link('#d')}, {link('c-2')}", benefit="*about $8*", cost=link("2"))
+        + row("**a**", owner=link("agy"), state="**$agent_task_vetted**", blocked_by=f"#c, {link('#d')}, {link('c-2')}", savings="*about 8*", cost=link("2"))
         + line([link("b"), link("Title"), "agy", "$agent_task_priced", "none", "2", "1", f"Read *{link('this')}*"])
         + row("waiting", blocked_by="#a")
         + "".join(row(closed, state="$agent_task_dropped") for closed in ("c", "d", "c-2"))
     )
     task, other = answer.output["tasks"]
     assert (task["id"], task["owner"], task["state"], task["blocked_by"], task["blocking"]) == ("a", "agy", "agent_task_vetted", ["c", "d", "c-2"], ["waiting"])
-    assert (task["benefit_per_day"], task["cost_per_day"], task["price_is_estimate"]) == (8, 2, True)
+    assert (task["nn_savings"], task["nn_cost"], task["price_is_estimate"]) == (8, 2, True)
     assert (other["id"], other["title"], other["next_step"]) == ("b", link("Title"), f"Read *{link('this')}*")  # these two cells stay as they are
 
 
@@ -184,9 +187,10 @@ def test_a_row_with_another_number_of_cells_is_an_error_that_names_the_line(find
     assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
 
 
-def test_a_task_called_user_is_an_error_that_names_blocked_by(find):
-    answer = find(ABOVE + row("user"))
-    assert answer.code == 2 and re.search(r"\buser\b", answer.reason) and "#blocked_by" in answer.reason
+@pytest.mark.parametrize("word", ["user", "event"])
+def test_a_task_called_like_a_blocker_that_is_no_task_is_an_error_that_names_blocked_by(find, word):
+    answer = find(ABOVE + row(word))
+    assert answer.code == 2 and re.search(rf"\b{word}\b", answer.reason) and "#blocked_by" in answer.reason
 
 
 def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
@@ -194,7 +198,7 @@ def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
     assert answer.code == 2 and "twice" in answer.reason and "fine" not in answer.reason
 
 
-PRICE = ("Benefit $/day", "Cost $/day")
+PRICE = ("NN_savings", "NN_cost")
 
 
 @pytest.mark.parametrize(
@@ -203,10 +207,10 @@ PRICE = ("Benefit $/day", "Cost $/day")
         (["Owner"], {"owner": ""}),
         *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
         *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
-        (["Benefit $/day"], {"benefit": "lots"}),
-        *((["Cost $/day"], {"cost": cost}) for cost in ("0", "-1", "roughly 1")),
-        *((PRICE, {"benefit": "", "cost": "", "state": state}) for state in PRICED_STATES + CLOSED_STATES),
-        *((PRICE, {blank: "", "state": state}) for blank in ("benefit", "cost") for state in ("$agent_task_proposed", "$agent_task_priced")),
+        *((["NN_savings"], {"savings": savings}) for savings in ("lots", "1,000", "-1", "$5", "about $5")),
+        *((["NN_cost"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1", "$5", "about $5")),
+        *((PRICE, {"savings": "", "cost": "", "state": state}) for state in PRICED_STATES),
+        *((PRICE, {blank: "", "state": state}) for blank in ("savings", "cost") for state in ("$agent_task_proposed", "$agent_task_priced", *CLOSED_STATES)),
     ],
     ids=str,
 )
@@ -217,12 +221,12 @@ def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_and_the_column
         assert answer.code == 2 and "the-task" in answer.reason and any(column in answer.reason for column in columns)
 
 
-@pytest.mark.parametrize("price", [("8", 8, False), ("$8", 8, False), ("about 8", 8, True), ("about $0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
-@pytest.mark.parametrize("column", ["benefit", "cost"])
-def test_a_price_may_have_about_and_a_dollar_sign(find, column, price):
+@pytest.mark.parametrize("price", [("8", 8, False), ("about 8", 8, True), ("about 0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
+@pytest.mark.parametrize(("cell", "field"), [("savings", "nn_savings"), ("cost", "nn_cost")])
+def test_a_price_may_have_a_decimal_point_and_about(find, cell, field, price):
     text, number, is_estimate = price
-    [task] = find(header() + row("a", **{column: text})).output["tasks"]
-    assert (task[f"{column}_per_day"], task["price_is_estimate"]) == (number, is_estimate)
+    [task] = find(header() + row("a", **{cell: text})).output["tasks"]
+    assert (task[field], task["price_is_estimate"]) == (number, is_estimate)
 
 
 @pytest.mark.parametrize("blocked_by", ["", "none", "-", "—"])
@@ -235,7 +239,7 @@ def test_no_blockers(find, blocked_by):
 
 @pytest.mark.parametrize("state", ["$agent_task_proposed", *PRICED_STATES])
 def test_an_open_task_is_listed_and_blocks_others_whoever_owns_it(find, state):
-    text = header() + row("a", state=state) + row("b", owner="codex", blocked_by="a", benefit="9")
+    text = header() + row("a", state=state) + row("b", owner="codex", blocked_by="a", savings="9")
     answer = find(text)
     assert answer.ids == ["a"] and answer.output["tasks"][0]["blocking"] == ["b"]
     assert find(text, "--owner", "codex").code == 1
@@ -243,16 +247,38 @@ def test_an_open_task_is_listed_and_blocks_others_whoever_owns_it(find, state):
 
 @pytest.mark.parametrize("state", CLOSED_STATES)
 def test_a_closed_task_is_not_listed_and_neither_blocks_nor_waits(find, state):
-    answer = find(header() + row("a", state=state, blocked_by="c") + row("b", blocked_by="a") + row("c", benefit="1"))
+    answer = find(header() + row("a", state=state, blocked_by="c") + row("b", blocked_by="a") + row("c", savings="1"))
     assert answer.ids == ["b", "c"] and answer.output["tasks"][1]["blocking"] == []
 
 
-@pytest.mark.parametrize("blocked_by", ["user", "closed-7, user", "closed-7,open-9", "open-9, closed-7"])
-def test_one_open_blocker_or_the_user_is_enough_and_the_reason_names_only_those(find, blocked_by):
+@pytest.mark.parametrize("state", CLOSED_STATES)
+def test_a_closed_task_may_have_no_price_and_no_warning_names_it(find, state):
+    answer = find(header() + unpriced("gone", state=state) + row("a"))
+    assert answer.ids == ["a"] and "gone" not in " ".join(answer.output["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("blocked_by", "waits_on"),
+    [
+        ("user", "user"),
+        ("closed-7, user", "user"),
+        ("event", "event"),
+        ("closed-7, event", "event"),
+        ("closed-7,open-9", "open-9"),
+        ("open-9, closed-7", "open-9"),
+    ],
+)
+def test_one_open_blocker_or_the_user_or_an_event_is_enough_and_the_reason_names_only_those(find, blocked_by, waits_on):
     text = header() + row("closed-7", state="$agent_task_done") + row("open-9") + row("waiting-5", blocked_by=blocked_by, owner="codex")
     answer = find(text, "--owner", "codex")
-    assert answer.code == 1 and "waiting-5" in answer.reason and ("user" if "user" in blocked_by else "open-9") in answer.reason
+    assert answer.code == 1 and "waiting-5" in answer.reason and re.search(rf"\b{waits_on}\b", answer.reason)
     assert "closed-7" not in answer.reason
+
+
+@pytest.mark.parametrize("word", ["user", "event"])
+def test_a_small_waiting_job_needs_no_price_and_blocks_others(find, word):
+    text = header() + unpriced("job", blocked_by=word) + row("after-it", blocked_by="job") + row("free")
+    assert find(text).ids == ["free"]
 
 
 def test_when_every_open_task_is_blocked_each_one_is_named_with_what_it_waits_on(find):
@@ -274,28 +300,28 @@ def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_liste
     answer = find(
         header()
         + unpriced("mine")
-        + row("mine-low", benefit="0.1")
+        + row("mine-low", savings="0.1")
         + row("mine-blocked", blocked_by="mine")
-        + "".join(row(f"free-{number}", owner="unclaimed", state=state, benefit="50") for number, state in enumerate(PRICED_STATES))
-        + row("free-proposed", owner="unclaimed", state="$agent_task_proposed", benefit="50")
-        + row("free-blocked", owner="unclaimed", blocked_by="mine", benefit="50")
-        + row("other", owner="codex", benefit="50"),
+        + "".join(row(f"free-{number}", owner="unclaimed", state=state, savings="50") for number, state in enumerate(PRICED_STATES))
+        + row("free-proposed", owner="unclaimed", state="$agent_task_proposed", savings="50")
+        + row("free-blocked", owner="unclaimed", blocked_by="mine", savings="50")
+        + row("other", owner="codex", savings="50"),
         "--pickable-by",
         "agy",
     )
     assert sorted(answer.ids) == sorted(["mine", "mine-low", "free-0", "free-1", "free-2", "free-3"])
 
 
-@pytest.mark.parametrize(("benefit", "cost", "is_listed"), [("5", "1", True), ("0.35", "0.07", True), ("4.99", "1", False), ("4.996", "1", False)])
-def test_an_unclaimed_task_is_pickable_from_exactly_5_times_its_cost(find, benefit, cost, is_listed):
-    assert find(header() + row("a", owner="unclaimed", benefit=benefit, cost=cost), "--pickable-by", "agy").code == (0 if is_listed else 1)
+@pytest.mark.parametrize(("savings", "cost", "is_listed"), [("5", "1", True), ("0.35", "0.07", True), ("4.99", "1", False), ("4.996", "1", False)])
+def test_an_unclaimed_task_is_pickable_from_exactly_5_times_its_cost(find, savings, cost, is_listed):
+    assert find(header() + row("a", owner="unclaimed", savings=savings, cost=cost), "--pickable-by", "agy").code == (0 if is_listed else 1)
 
 
 # --- the order
 
 
 def test_the_highest_ratio_comes_first(find):
-    assert find(header() + row("a", benefit="100", cost="100") + row("b", benefit="3") + row("c", benefit="1", cost="0.1")).ids == ["c", "b", "a"]
+    assert find(header() + row("a", savings="100", cost="100") + row("b", savings="3") + row("c", savings="1", cost="0.1")).ids == ["c", "b", "a"]
 
 
 def test_of_equal_ratios_the_task_that_more_open_tasks_wait_on_comes_first_and_then_the_id_decides(find):
@@ -307,12 +333,12 @@ def test_of_equal_ratios_the_task_that_more_open_tasks_wait_on_comes_first_and_t
 @pytest.mark.parametrize("nearly", [("0.3", "0.1"), ("3.004", "1"), ("2.996", "1")])
 def test_ratios_are_compared_to_two_decimals(find, nearly):
     """b would come second with an exact comparison in one of these cases, and first in another, so the task waiting on it must decide."""
-    text = header() + row("a", benefit="3") + row("b", benefit=nearly[0], cost=nearly[1])
+    text = header() + row("a", savings="3") + row("b", savings=nearly[0], cost=nearly[1])
     assert find(text).ids == ["a", "b"] and find(text + unpriced("w", blocked_by="b")).ids == ["b", "a"]
 
 
 def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
-    answer = find(header() + unpriced("no-price-2") + unpriced("no-price-1") + row("low", benefit="0.01") + unpriced("w", blocked_by="no-price-2"))
+    answer = find(header() + unpriced("no-price-2") + unpriced("no-price-1") + row("low", savings="0.01") + unpriced("w", blocked_by="no-price-2"))
     assert answer.ids == ["low", "no-price-1", "no-price-2"]
     warnings = " ".join(answer.output["warnings"])
     assert "no-price-1" in warnings and "no-price-2" in warnings
@@ -324,13 +350,42 @@ def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
 @pytest.mark.parametrize(
     ("options", "command"),
     [
-        ([], ["/bin/fake", "read", "DOC"]),
-        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC"]),
-        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER"]),
+        ([], ["/bin/fake", "read", "DOC", "--link_addresses"]),
+        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC", "--link_addresses"]),
+        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER", "--link_addresses"]),
     ],
 )
 def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):
     assert find(header() + row("a"), *options).commands == [command]
+
+
+def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # so that no run can ever touch the real nn-gdocs
+    usual = tmp_path / "home" / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+    given, in_environment, on_path = (tmp_path / place / "nn-gdocs" for place in ("given", "environment", "path"))
+    for program in (given, in_environment, usual, on_path):
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+    monkeypatch.setenv("NN_GDOCS_BIN", str(in_environment))
+    monkeypatch.setenv("PATH", f"{on_path.parent}{os.pathsep}{os.environ['PATH']}")
+    programs = []
+
+    def nn_gdocs(command):
+        programs.append(command[0])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"text": header() + row("a")}), "")
+
+    def find_one(*options):
+        assert run_agent_tasks_next_unblocked_find_cli(["--doc-id", "DOC", *options], run=nn_gdocs) == 0
+
+    find_one("--nn-gdocs-bin", str(given))
+    find_one()
+    monkeypatch.delenv("NN_GDOCS_BIN")
+    find_one()
+    usual.unlink()
+    find_one()
+    assert programs[:3] == [str(given), str(in_environment), str(usual)]
+    assert programs[3] in ("nn-gdocs", str(on_path))
 
 
 @pytest.mark.parametrize("content", [None, "{damaged", "[]", "{}", '{"agent_tasks_id": ""}', '{"agent_tasks_id": 5}'])

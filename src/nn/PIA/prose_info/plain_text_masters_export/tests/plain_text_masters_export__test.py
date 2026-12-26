@@ -131,6 +131,28 @@ def test_check_and_dry_run_together_are_a_bad_argument(setup: Setup) -> None:
     assert setup.capsys.readouterr().out == ""
 
 
+# Titles
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "NN merge SKILL.md__instructions",
+        "NN merge_skill__instructions",
+        "merge skill__instructions",
+        "Merge_skill__instructions",
+        "merge_skill__instructions (copy)",
+    ],
+)
+def test_a_title_that_is_only_like_a_masters_is_not_the_master(setup: Setup, title: str) -> None:
+    master = "merge_skill__instructions"
+    setup.folder.append({"id": "ID_OTHER", "name": title, "folder": "x"})
+    assert setup.run()[0] == 0
+    setup.folder = [entry for entry in setup.folder if entry["name"] != master]
+    reason = setup.error_with_nothing_written()
+    assert "no doc titled" in reason and (master in reason or PLAIN_TEXT_MASTERS[master] in reason)
+
+
 # The text it writes
 
 
@@ -182,7 +204,7 @@ def missing_doc(setup: Setup, path: str) -> None:
 
 
 def second_doc_with_the_title(setup: Setup, path: str) -> None:
-    setup.docs["ID_SECOND"] = doc("another text\n")
+    setup.docs["ID_SECOND"] = setup.docs[path]  # the same text, so only the title is wrong
     setup.folder.append({"id": "ID_SECOND", "name": TITLES[path], "folder": "elsewhere"})
 
 
@@ -335,7 +357,7 @@ def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments:
     setup.run(*arguments)
     program = str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs")
     assert setup.calls[0] == [program, "--account", account, "list-folder", "FOLDER"]
-    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path]] for path in FILES)
+    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path], "--link_addresses"] for path in FILES)
 
 
 FAKE_NN_GDOCS = """#!{python}

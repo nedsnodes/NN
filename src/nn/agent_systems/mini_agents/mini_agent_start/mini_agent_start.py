@@ -6,7 +6,7 @@ Usage:
         [--post-to DOC --post-account ACCOUNT [--post-from SENDER] [--post-to-handles HANDLES]] [--dry-run]
 
 A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
-    {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/PIA/naming/naming__AA.md"],
+    {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/PIA/naming__AA.md"],
      "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
 into the context pack, whose sha256 names it. Byte-identical packs let the provider's cache serve the pack cheaply
@@ -31,8 +31,9 @@ so a caller that handed off in the meantime still hears about it.
 job survives the caller's session ending. --dry-run checks every input, builds the pack, and lists the planned
 actions and the command, and writes and runs nothing.
 
-Stdout is one JSON object. Exit 0 if answered (or, with --detach, started), 1 if the answer was unparsed, 2 on
-any error.
+Stdout is one JSON object, whose state is the standard state (nn.common.external_tool_wrapper__common): pass if
+answered (or, with --detach, started), timed_out if claude ran out of time, and no_answer for an unparsed answer and
+every other error. Exit 0 for pass, 2 for the others.
 """
 
 from __future__ import annotations
@@ -51,18 +52,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
+from typing import Literal, NoReturn, get_args
 
+from nn.common.external_tool_wrapper__common import (
+    EXTERNAL_TOOL_EXIT_CODES,
+    ExternalToolTypeError,
+    read_external_tool_input,
+    read_external_tool_output,
+)
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 
 MINI_AGENT_START_TOOL_NAME = "mini_agent_start"
 MINI_AGENT_START_MODULE = "nn.agent_systems.mini_agents.mini_agent_start"
-MINI_AGENT_START_EXIT_CODES = {"answered": 0, "started": 0, "unparsed_answer": 1, "error": 2}
 MINI_AGENT_PACK_DIR = Path.home() / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 MINI_AGENT_DEFAULT_TIMEOUT_S = 900
 MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
-MINI_AGENT_SETUP_KEYS = frozenset({"kind", "model", "files", "tools", "timeout_s", "effort"})
-MINI_AGENT_EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort's levels
+MiniAgentEffort = Literal["low", "medium", "high", "xhigh", "max"]  # claude --effort's levels
+MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
@@ -103,9 +109,37 @@ class MiniAgentSetup:
     kind: str
     model: str
     files: tuple[str, ...]
-    tools: tuple[str, ...]
-    timeout_s: int
-    effort: str | None = None  # None: whatever claude defaults to
+    tools: tuple[str, ...] = ()
+    timeout_s: int = MINI_AGENT_DEFAULT_TIMEOUT_S
+    effort: MiniAgentEffort | None = None  # None: whatever claude defaults to
+
+
+@dataclass(frozen=True)
+class ClaudeOutputTokensDetails:
+    thinking_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class ClaudeUsage:
+    input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    output_tokens: int | None = None
+    output_tokens_details: ClaudeOutputTokensDetails = ClaudeOutputTokensDetails()
+
+
+@dataclass(frozen=True)
+class ClaudeOutput:
+    """The fields that this tool uses of the JSON object that claude -p --output-format json prints."""
+
+    result: str = ""
+    is_error: bool = False
+    subtype: str | None = None
+    session_id: str | None = None
+    total_cost_usd: float | None = None
+    num_turns: int | None = None
+    permission_denials: tuple[object, ...] = ()
+    usage: ClaudeUsage = ClaudeUsage()
 
 
 @dataclass(frozen=True)
@@ -114,9 +148,9 @@ class MiniAgentContextPack:
     sha256: str
 
 
-def check_mini_agent_model(model: object) -> str | None:
+def check_mini_agent_model(model: str) -> str | None:
     """Return why model can't be passed to claude --model, or None if it can."""
-    if not isinstance(model, str) or not model.strip():
+    if not model.strip():
         return "model must be a non-empty string"
     if model.startswith("-") or model != model.strip():
         return f"model {model!r} must not start with '-' or have surrounding spaces"
@@ -139,36 +173,27 @@ def read_mini_agent_setup(path: Path) -> MiniAgentSetup:
         raise MiniAgentStartError(f"can't read setup {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise MiniAgentStartError(f"setup {path} is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise MiniAgentStartError(f"setup {path} must be a JSON object")
-    unknown_keys = sorted(set(data) - MINI_AGENT_SETUP_KEYS)
-    if unknown_keys:
-        raise MiniAgentStartError(f"setup {path}: unknown keys {unknown_keys}; the keys are {sorted(MINI_AGENT_SETUP_KEYS)}")
-    kind, model = data.get("kind"), data.get("model")
-    if not isinstance(kind, str) or not MINI_AGENT_KIND_PATTERN.fullmatch(kind):
-        raise MiniAgentStartError(f"setup {path}: kind must be lowercase letters, digits and hyphens, got {kind!r}")
-    model_problem = check_mini_agent_model(model)
+    try:
+        setup = read_external_tool_input(MiniAgentSetup, data)
+    except ExternalToolTypeError as exc:
+        raise MiniAgentStartError(f"setup {path}: {exc}") from exc
+    if not MINI_AGENT_KIND_PATTERN.fullmatch(setup.kind):
+        raise MiniAgentStartError(f"setup {path}: kind must be lowercase letters, digits and hyphens, got {setup.kind!r}")
+    model_problem = check_mini_agent_model(setup.model)
     if model_problem:
         raise MiniAgentStartError(f"setup {path}: {model_problem}")
-    files, tools = data.get("files"), data.get("tools", [])
-    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
+    if not setup.files or not all(setup.files):
         raise MiniAgentStartError(f"setup {path}: files must be a non-empty list of paths")
-    for name in files:
+    for name in setup.files:
         file_problem = check_mini_agent_setup_file_path(name)
         if file_problem:
             raise MiniAgentStartError(f"setup {path}: {file_problem}")
-    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
-        raise MiniAgentStartError(f"setup {path}: tools must be a list of claude tool names")
-    refused = sorted(set(tools) - CLAUDE_READ_ONLY_TOOL_NAMES)
+    refused = sorted(set(setup.tools) - CLAUDE_READ_ONLY_TOOL_NAMES)
     if refused:
         raise MiniAgentStartError(f"setup {path}: tools {refused} are refused, because a mini-agent only reads; use only {sorted(CLAUDE_READ_ONLY_TOOL_NAMES)}")
-    timeout_s = data.get("timeout_s", MINI_AGENT_DEFAULT_TIMEOUT_S)
-    if isinstance(timeout_s, bool) or not isinstance(timeout_s, int) or timeout_s <= 0:
+    if setup.timeout_s <= 0:
         raise MiniAgentStartError(f"setup {path}: timeout_s must be a positive integer")
-    effort = data.get("effort")
-    if effort is not None and effort not in MINI_AGENT_EFFORTS:
-        raise MiniAgentStartError(f"setup {path}: effort must be one of {list(MINI_AGENT_EFFORTS)}, got {effort!r}")
-    return MiniAgentSetup(kind=kind, model=model, files=tuple(files), tools=tuple(tools), timeout_s=timeout_s, effort=effort)
+    return setup
 
 
 def build_mini_agent_context_pack(setup: MiniAgentSetup, base_dir: Path) -> MiniAgentContextPack:
@@ -274,53 +299,56 @@ def run_mini_agent_job(
         return {
             **record,
             "output_state": "error",
+            "state": "timed_out",
             "wall_s": round(clock() - t0, 1),
             "reasons": [f"claude timed out after {setup.timeout_s}s; raise timeout_s in the setup or shorten the brief"],
         }
     except OSError as exc:
-        return {**record, "output_state": "error", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
+        return {**record, "output_state": "error", "state": "no_answer", "reasons": [f"could not start claude: {exc}; check that claude is on PATH"]}
     record["wall_s"] = round(clock() - t0, 1)
     stderr_tail = proc.stderr.strip().splitlines()[-1:] or ["(no stderr)"]
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        return {**record, "output_state": "error", "reasons": [f"claude exited {proc.returncode} without JSON output: {stderr_tail[0]}"]}
+        return {**record, "output_state": "error", "state": "no_answer", "reasons": [f"claude exited {proc.returncode} without JSON output: {stderr_tail[0]}"]}
     if not isinstance(out, dict):
         return {
             **record,
             "output_state": "error",
+            "state": "no_answer",
             "reasons": [f"claude exited {proc.returncode} with JSON that is not an object ({type(out).__name__}): {stderr_tail[0]}"],
         }
-    usage = out.get("usage") if isinstance(out.get("usage"), dict) else {}
+    claude = read_external_tool_output(ClaudeOutput, out)
     record.update(
         {
-            "session_id": out.get("session_id"),
-            "cost_usd": out.get("total_cost_usd"),
-            "num_turns": out.get("num_turns"),
-            "input_tokens": usage.get("input_tokens"),
-            "cache_read_input_tokens": usage.get("cache_read_input_tokens"),
-            "cache_creation_input_tokens": usage.get("cache_creation_input_tokens"),
-            "output_tokens": usage.get("output_tokens"),
-            "thinking_tokens": (usage.get("output_tokens_details") or {}).get("thinking_tokens"),
-            "permission_denials": len(out.get("permission_denials") or []),
+            "session_id": claude.session_id,
+            "cost_usd": claude.total_cost_usd,
+            "num_turns": claude.num_turns,
+            "input_tokens": claude.usage.input_tokens,
+            "cache_read_input_tokens": claude.usage.cache_read_input_tokens,
+            "cache_creation_input_tokens": claude.usage.cache_creation_input_tokens,
+            "output_tokens": claude.usage.output_tokens,
+            "thinking_tokens": claude.usage.output_tokens_details.thinking_tokens,
+            "permission_denials": len(claude.permission_denials),
         }
     )
-    result_text = out.get("result") if isinstance(out.get("result"), str) else ""
-    if proc.returncode != 0 or out.get("is_error"):
+    if proc.returncode != 0 or claude.is_error:
         return {
             **record,
             "output_state": "error",
-            "reasons": [f"claude reported an error (exit {proc.returncode}, subtype {out.get('subtype')!r}): {result_text[:300] or stderr_tail[0]}"],
+            "state": "no_answer",
+            "reasons": [f"claude reported an error (exit {proc.returncode}, subtype {claude.subtype!r}): {claude.result[:300] or stderr_tail[0]}"],
         }
-    answer = parse_mini_agent_answer(result_text)
+    answer = parse_mini_agent_answer(claude.result)
     if answer is None:
         return {
             **record,
             "output_state": "unparsed_answer",
-            "result": result_text,
+            "state": "no_answer",
+            "result": claude.result,
             "reasons": ["the mini-agent's answer is not a JSON object with a non-blank output_state; read result, and tighten the brief's answer format"],
         }
-    return {**record, "output_state": "answered", "answer": answer, "result": result_text}
+    return {**record, "output_state": "answered", "state": "pass", "answer": answer, "result": claude.result}
 
 
 def post_mini_agent_entry(
@@ -402,7 +430,7 @@ class MiniAgentStartArgumentParser(argparse.ArgumentParser):
 def build_mini_agent_start_parser() -> argparse.ArgumentParser:
     p = MiniAgentStartArgumentParser(
         prog=MINI_AGENT_START_TOOL_NAME,
-        description="Exit 0 if the mini-agent answered (with --detach: if its job started), 1 if its answer was unparsed, 2 on error. "
+        description="Exit 0 if the mini-agent answered (with --detach: if its job started), 2 if its answer was unparsed or on any error. "
         "Runs one read-only mini-agent job (context pack + task brief) in an isolated headless claude.",
         allow_abbrev=False,
     )
@@ -449,17 +477,17 @@ def run_mini_agent_start_cli(
     try:
         result = _run(args, runner=runner, pack_dir=pack_dir, now=now, nonce=nonce)
     except MiniAgentStartError as exc:
-        result = {"output_state": "error", "reasons": [str(exc)]}
+        result = {"output_state": "error", "state": "no_answer", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+        result = {"output_state": "error", "state": "no_answer", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
     if not args.detach and not args.dry_run:
         _report_finished_job(args, result, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    if result["output_state"] in ("error", "unparsed_answer"):
+    if result["state"] != "pass":
         print_mini_agent_start_stderr(f"{result['output_state']}: {result['reasons'][0]}")
     for warning in result.get("warnings", []):
         print_mini_agent_start_stderr(f"warning: {warning}")
     print(json.dumps(result))
-    return MINI_AGENT_START_EXIT_CODES[result["output_state"]]
+    return EXTERNAL_TOOL_EXIT_CODES[result["state"]]
 
 
 def _report_finished_job(args: argparse.Namespace, result: dict, *, runner: Runner, nn_gdocs_bin: Path) -> None:
@@ -474,6 +502,7 @@ def _report_finished_job(args: argparse.Namespace, result: dict, *, runner: Runn
         if result["output_state"] != "error":
             result["job_output_state"] = result["output_state"]
             result["output_state"] = "error"
+        result["state"] = "no_answer"
         result["reasons"] = [
             (
                 f"could not write answer file {answer_file}: {exc}; the job's answer is only in this JSON, so save it from here, "
@@ -519,6 +548,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
         if args.dry_run:
             return {
                 "output_state": "started",
+                "state": "pass",
                 "dry_run": True,
                 "changed": True,
                 "planned_actions": [f"start tmux session {session}, which runs this job without --detach and writes {answer_file}"],
@@ -541,6 +571,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
             raise MiniAgentStartError(f"tmux new-session failed, so no job started: {proc.stderr.strip()}; run this again, or without --detach")
         return {
             "output_state": "started",
+            "state": "pass",
             "changed": True,
             "tmux_session": session,
             "answer_file": str(answer_file),
@@ -557,6 +588,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
             planned.append(f"post a scratchpad entry to {args.post_to} as {args.post_account}")
         return {
             "output_state": "answered",
+            "state": "pass",
             "dry_run": True,
             "changed": True,
             "planned_actions": planned,

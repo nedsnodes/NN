@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -55,6 +56,19 @@ def log_time(**ago: float) -> str:
     return (datetime.now(UTC) - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def assert_promises_no_retry(reasons: list[str]) -> None:
+    """For the commands that nothing retries: open_doc_on_mac and open_nn_leader_on_mac."""
+    text = " ".join(reasons)
+    assert "mac_agent_wake" not in text
+    assert "retries" not in re.sub("nothing retries", "", text, flags=re.IGNORECASE)
+
+
+def who_is_to_be_told(text: str) -> list[str]:
+    """Whom TEXT says to tell. "Can't tell whether" names no one."""
+    verbs = r"\b(?:tell|ask|notify|inform|alert|message|report (?:it |this )?to)"
+    return re.findall(rf"{verbs} (the user|nn-leader|\w+_manager)", text, flags=re.IGNORECASE)
+
+
 class NedBox:
     """A made-up ned-box: its HOME, and a fake ssh that notes how it was called and then runs a shell script."""
 
@@ -87,7 +101,7 @@ class NedBox:
     def environment(self, **changes: str) -> dict[str, str]:
         return {"PATH": os.environ["PATH"], "HOME": str(self.home), "NN_MAC_SSH_PROGRAM": str(self.ssh), **changes}
 
-    def run_raw(self, command: Command, *arguments: str | bytes, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
+    def run_raw(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
         start = ["-m", f"nn.identity_and_security.mac_requests.{command.name}"]
         if time_limit is not None:
             package = "nn.identity_and_security.mac_requests"
@@ -104,12 +118,21 @@ class NedBox:
             input=b"input that is not for ssh\n",
         )
 
-    def run(self, command: Command, *arguments: str | bytes, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
+    def run(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
         """Return (exit code, the JSON on stdout, stderr)."""
         result = self.run_raw(command, *arguments, time_limit=time_limit, **environment)
         stderr = result.stderr.decode(errors="replace")
         assert result.stdout, f"exit {result.returncode} and no JSON; stderr: {stderr}"
-        return result.returncode, json.loads(result.stdout), stderr
+        given = json.loads(result.stdout)
+        reasons = given["reasons"]
+        assert reasons or (given.get("dry_run") and given["output_state"] == "opened")
+        if given["output_state"] in ("not_woken", "not_opened"):
+            assert "nn-leader" in who_is_to_be_told(" ".join(reasons))
+        if given["output_state"] == "not_opened":
+            assert "give the user the link" in " ".join(reasons)
+        if command is OPEN:
+            assert_promises_no_retry(reasons)
+        return result.returncode, given, stderr
 
 
 class Mac:
