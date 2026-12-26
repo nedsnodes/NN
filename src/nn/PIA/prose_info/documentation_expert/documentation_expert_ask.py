@@ -195,7 +195,7 @@ def ask_documentation_expert(
     spawn: Spawner,
     now: Callable[[], datetime],
     pass_on: bool,
-    agents_config: Path,
+    asker: str | None,
 ) -> str:
     state = ensure_warm_session(paths, config, read_state(paths, config), run, environment, output)
     if state.get("compacted_at_build"):
@@ -258,7 +258,7 @@ def ask_documentation_expert(
     elif output_state == "not_in_docs":
         output["reasons"].append(f"{config.source} don't answer this.")
     if output_state != "answered" and pass_on:
-        output["reasons"].append(pass_on_question(paths, config, question, output, find_asker(environment, run, agents_config), spawn))
+        output["reasons"].append(pass_on_question(paths, config, question, output, asker, spawn))
     latest = find_latest_corpus_commit(paths, config, run)
     stale = [] if latest == state["corpus_commit"] else list_changed_corpus_files(paths, config, state["corpus_commit"], latest, run)
     output["stale_files"] = [path for _, path in stale]
@@ -342,6 +342,7 @@ def main(
     try:
         question = stdin() if args.question == "-" else args.question
         output["question"] = question
+        asker = find_asker(environment, run, agents_config or WakePaths().config)
         try:
             if not question.strip():
                 raise DocumentationExpertError(f"the question is blank; pass one question about {config.source}")
@@ -358,12 +359,12 @@ def main(
                 spawn=spawn,
                 now=now,
                 pass_on=not args.no_pass_on,
-                agents_config=agents_config or WakePaths().config,
+                asker=asker,
             )
         except DocumentationExpertError as error:
             output["output_state"] = "error"
             output["reasons"].append(f"{str(error).rstrip('.')}. {config.search_yourself}" if question.strip() else str(error))
-        _log_ask(paths, output, now, time.monotonic() - started)
+        _log_ask(paths, output, asker, now, time.monotonic() - started)
         return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell prose_info_manager about this error."
@@ -371,14 +372,16 @@ def main(
         return print_ask_output(output, f"error: {reason}")
 
 
-def _log_ask(paths: DocumentationExpertPaths, output: dict, now: Callable[[], datetime], seconds: float) -> None:
-    """One line per ask in asks.jsonl, for pricing and tuning; a failure to log never fails the ask."""
+def _log_ask(paths: DocumentationExpertPaths, output: dict, asker: str | None, now: Callable[[], datetime], seconds: float) -> None:
+    """One line per ask in asks.jsonl, for pricing, tuning and checking the answers; a failure to log never fails the ask."""
     try:
         append_json_line(
             paths.asks_log,
             {
                 "time": now().isoformat(timespec="seconds"),
+                "asker": asker,
                 "question": output.get("question"),
+                "answer": output.get("answer"),
                 "output_state": output["output_state"],
                 "passed_on": output["passed_on"],
                 "cost_usd": output.get("cost_usd"),
