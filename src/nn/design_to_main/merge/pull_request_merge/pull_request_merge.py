@@ -325,7 +325,10 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
-    """The latest run of every check on the head commit; GitHub gives 30 per page."""
+    """The latest run of every check on the head commit; GitHub gives 30 per page.
+
+    GitHub itself leaves out older runs only within one check suite, and reopening a PR starts CI in a new suite.
+    """
     checks: list[dict] = []
     page = 1
     while True:
@@ -334,10 +337,16 @@ def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> 
         found = answer.get("check_runs", [])
         checks += found
         if len(checks) >= answer.get("total_count", 0):
-            return checks
+            break
         if not found:
             raise GhError(f"GitHub listed only {len(checks)} of the {answer['total_count']} check runs on {head[:7]}. Run the merge check again.")
         page += 1
+    latest: dict[tuple[int | None, str], dict] = {}
+    for check in checks:
+        key = ((check.get("app") or {}).get("id"), check["name"])  # GitHub allows a null app.
+        if key not in latest or check["id"] > latest[key]["id"]:  # A later run has a higher ID.
+            latest[key] = check
+    return list(latest.values())
 
 
 @contextmanager
