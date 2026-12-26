@@ -131,17 +131,22 @@ def build_unanswered_message(threads: list[dict[str, str]]) -> str:
     )
 
 
+def build_told_key(thread: dict[str, str]) -> str:
+    """The thread's key in the state file. A reminder of an unanswered comment mustn't hold back the first report of a question in the same thread."""
+    return f"{QUESTION_ON_GONE_TEXT}:{thread['id']}" if thread["kind"] == QUESTION_ON_GONE_TEXT else thread["id"]
+
+
 def tell_owners_of_unanswered_threads(
     threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess], *, dry_run: bool
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Return the threads that were reported, or in a dry run would be, each with its recipient in to, and what went wrong."""
     agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
     told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-    ages = {thread_id: now - datetime.fromisoformat(time) for thread_id, time in told.items()}
-    told = {thread_id: time for thread_id, time in told.items() if ages[thread_id] < FORGET_AFTER}
+    ages = {key: now - datetime.fromisoformat(time) for key, time in told.items()}
+    told = {key: time for key, time in told.items() if ages[key] < FORGET_AFTER}
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
-        if ages.get(thread["id"], FORGET_AFTER) >= (FORGET_AFTER if thread["kind"] == QUESTION_ON_GONE_TEXT else REPEAT_AFTER):
+        if ages.get(build_told_key(thread), FORGET_AFTER) >= (FORGET_AFTER if thread["kind"] == QUESTION_ON_GONE_TEXT else REPEAT_AFTER):
             owner = normalize_agent_name(thread["owner"])
             recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
@@ -152,7 +157,7 @@ def tell_owners_of_unanswered_threads(
     # Only a few parked agents can be started at once, so the ones who have waited longest for a message come first.
     def get_order(item: tuple[str, list[dict[str, str]]]) -> tuple[str, str, str]:
         recipient, found = item
-        return min(told.get(thread["id"], "") for thread in found), min(thread["time"] for thread in found), recipient
+        return min(told.get(build_told_key(thread), "") for thread in found), min(thread["time"] for thread in found), recipient
 
     ordered = sorted(by_recipient.items(), key=get_order)
     if dry_run:
@@ -163,7 +168,7 @@ def tell_owners_of_unanswered_threads(
             errors.append(f"{recipient} may not have been told about {len(found)} threads: {outcome.problem}. The next run tries again.")
             continue
         reported += found
-        told |= {thread["id"]: told_at for thread in found}
+        told |= {build_told_key(thread): told_at for thread in found}
         # After each message: starting several parked owners can take longer than the job may run.
         # The log holds the user's words, so only this account may read it.
         log_path = state_path.with_suffix(".alerts.jsonl")
