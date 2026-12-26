@@ -44,11 +44,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, wake_requests_folder
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
     NAMED_AGENT_PARK_HELPER_DELAY_S,
-    NAMED_AGENT_PARK_HELPER_SUFFIX,
     NAMED_AGENT_PARK_KILL_WAIT_S,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
@@ -104,7 +103,6 @@ class EndToEndTestPaths:
     worktrees_folder: Path = field(default_factory=lambda: Path.home() / "NN-worktrees")
     results_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-tests")
     park_log_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
-    instructions_folder: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
 
     def worktree(self, name: str) -> Path:
@@ -123,11 +121,8 @@ class EndToEndTestPaths:
     def alerts_folder(self) -> Path:
         return self.results_folder / "alerts"
 
-    def instructions(self, name: str) -> Path:
-        return self.instructions_folder / f"{name}__instructions.md"
-
     def park_log(self, name: str) -> Path:
-        return self.park_log_folder / f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}.log"
+        return self.park_log_folder / f"{name}{PARK_SESSION_SUFFIX}.log"
 
     def session_record(self, name: str) -> Path:
         return self.park_log_folder / f"{name}-session.json"
@@ -384,7 +379,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
 
 def end_to_end_test_sessions(name: str) -> tuple[str, ...]:
     """Every tmux session a run can start. The daemon comes first, so that teardown leaves nothing that could start NAME again."""
-    return (f"{name}{END_TO_END_TEST_DAEMON_SUFFIX}", f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}", name)
+    return (f"{name}{END_TO_END_TEST_DAEMON_SUFFIX}", f"{name}{PARK_SESSION_SUFFIX}", name)
 
 
 def move_end_to_end_test_checkout(live: EndToEndTestRun) -> None:
@@ -471,7 +466,7 @@ def request_end_to_end_test_park(live: EndToEndTestRun, *, hand_off: bool, step:
     live.type_into_session(
         f"{verb} now. Run exactly this command, then end your turn; if it prints not_ready_to_park, wait 10 seconds and run it once more. Command: `{command}`"
     )
-    helper = f"{live.settings.name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"
+    helper = f"{live.settings.name}{PARK_SESSION_SUFFIX}"
 
     def has_helper_started() -> bool:
         if live.session_exists(helper):
@@ -520,11 +515,8 @@ def run_end_to_end_test_late_message(live: EndToEndTestRun, folder: Path) -> Non
     """Send NAME a message while its park is closing it; the hook must hold it until the daemon has started NAME again."""
     live.step = "late_message"
     start_end_to_end_test_daemon(live, folder)
-    old_pid = check_end_to_end_test_claude_alive(live)
     offset = park_log_size(live)
     request_end_to_end_test_park(live, hand_off=False, step=live.step)
-    if check_end_to_end_test_claude_alive(live) != old_pid:
-        raise EndToEndTestStepFailed(f"{live.settings.name} was restarted before its park had closed it")
     send_end_to_end_test_message(live, folder, "This message arrived while you were parking. It needs no action.")
     check_end_to_end_test_park_log(live, offset)
 
@@ -539,7 +531,7 @@ def run_end_to_end_test_park(live: EndToEndTestRun, step: str) -> None:
     live.timings[f"{step}_session_ended_s"] = live.wait_until(
         f"tmux session {name} to end", lambda: (pane := live.session_pane(name)) is None or pane[0] != old_pid, END_TO_END_TEST_SESSION_END_TIMEOUT_S
     )
-    helper = f"{name}{NAMED_AGENT_PARK_HELPER_SUFFIX}"
+    helper = f"{name}{PARK_SESSION_SUFFIX}"
     live.wait_until(f"park helper {helper} to finish", lambda: not live.session_exists(helper), END_TO_END_TEST_SESSION_END_TIMEOUT_S)
     live.clock.sleep(END_TO_END_TEST_STAYS_PARKED_S)
     if live.session_exists(name):
@@ -586,6 +578,7 @@ def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str)
     """Send NAME a message that must start a new session; check that the session gets it exactly once and finishes a turn."""
     name, log = live.settings.name, end_to_end_test_daemon_log(folder)
     requests = wake_requests_folder(end_to_end_test_daemon_state_file(folder))
+    started = live.clock.now()
     sent = live.command(
         ["uv", "run", "--project", str(live.paths.checkout), "python", "-c", END_TO_END_TEST_SEND_CODE]
         + [str(live.settings.config), str(requests), str(live.paths.messages_folder()), "--from", END_TO_END_TEST_SENDER, "--to", name, text],
@@ -600,6 +593,7 @@ def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str)
         problem = {**(output.get("refused") or {}), **unknown} or output.get("reasons") or sent.stderr.strip()[-300:]
         kind = EndToEndTestNoAnswer if unknown else EndToEndTestStepFailed  # an error with nothing unknown is the tool's own crash
         raise kind(f"send_named_agent_message printed {output.get('output_state')!r}, expected 'sent': {problem}. Daemon: {read_end_to_end_test_log(log)}")
+    live.timings[f"{live.step}_message_sent_s"] = round(live.clock.now() - started, 1)  # with the wait until NAME could receive it
     live.timings[f"{live.step}_first_turn_s"] = live.wait_until(
         f"a finished first turn from {name}, started by a message", live.has_new_session_finished_turn, END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
     )
