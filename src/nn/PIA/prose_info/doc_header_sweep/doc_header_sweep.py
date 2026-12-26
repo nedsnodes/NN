@@ -119,6 +119,7 @@ class DocHeaderSweepConfig:
     scratchpad_id: str
     export: ExportConfig
     settled_owners: dict[str, str]  # doc name -> owner
+    named_agents: frozenset[str] = frozenset()  # the agents that can be sent a message
 
 
 @dataclass
@@ -328,7 +329,12 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_o
     ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
-    return DocHeaderSweepConfig(*ids, export=load_export_config(export_path), settled_owners={name: entry["owner"] for name, entry in settled.items()})
+    return DocHeaderSweepConfig(
+        *ids,
+        export=load_export_config(export_path),
+        settled_owners={name: entry["owner"] for name, entry in settled.items()},
+        named_agents=frozenset(agents.get("agents") or ()),
+    )
 
 
 def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader]:

@@ -1,12 +1,14 @@
-"""Tell pia_manager about new Google Docs that aren't properly in the PIA. It changes no doc.
+"""Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
 
 A new doc has one of three problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, or the parent page doesn't
 link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
 Drive's list has no creation time, so "new" means that no earlier run listed the doc. The state file keeps, per doc, the time it was
-first listed, or DONE once it has been checked. The first run records every doc as DONE, so older docs are never reported.
-A doc is checked WAIT after it was first listed, since its author may still be writing it, and only once.
+first listed; then, if its author was told of a problem, "told AUTHOR TIME"; and in the end DONE. The first run records every doc as DONE,
+so older docs are never reported. A doc is checked WAIT after it was first listed, since its author may still be writing it, and again
+WAIT_FOR_AUTHOR after its author was told. All NN agents share a few Google accounts, so Drive can't say which agent made a doc:
+nn-gdocs create writes that to a file on this machine.
 """
 
 from __future__ import annotations
@@ -30,16 +32,44 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     DocTree,
     GdocsRunner,
     compare_parent,
+    normalize_agent_name,
     parse_doc_header,
     read_doc_tree,
 )
 from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIRECT_RE, INLINE_LINK_RE, unwrap_google_redirect
 
 WAIT = timedelta(minutes=30)
+WAIT_FOR_AUTHOR = timedelta(hours=24)
 DONE = "done"
+LAST_RECIPIENT = "pia_manager"
+_TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 # An escaped character, or inline code; its delimiters are longer when the code holds backquotes. An export writes a code block as
 # inline code too, line by line, and escapes typed backquotes, so it never has a fenced block.
 _ESCAPE_OR_CODE_RE = re.compile(r"\\(?P<escaped>.)|(?<!`)(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)")
+
+
+def parse_record(record: str) -> tuple[str, datetime]:
+    """The author who was told, or "" before that; and the time from which the next check is due. Not for DONE."""
+    told = _TOLD_RE.fullmatch(record)
+    if told:
+        return told["author"], datetime.fromisoformat(told["time"]) + WAIT_FOR_AUTHOR
+    return "", datetime.fromisoformat(record) + WAIT
+
+
+def read_doc_authors(path: Path) -> dict[str, str]:
+    """The agent that created each doc, "" where it isn't known. A bad line is skipped: its doc then goes to LAST_RECIPIENT."""
+    authors = {}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return {}
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            authors[entry["doc_id"]] = normalize_agent_name(entry["agent"] or "")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return authors
 
 
 def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
@@ -48,7 +78,7 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
         records = json.loads(state_path.read_text(encoding="utf-8"))
         for value in records.values():
             if value != DONE:
-                datetime.fromisoformat(value)
+                parse_record(value)
     except FileNotFoundError:
         return None
     except OSError as error:
@@ -99,15 +129,24 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
     return {"doc": doc.name, "doc_id": doc.doc_id, "owner": header.owner, "missing": missing, "expected_parent": expected}
 
 
-def build_new_docs_message(problems: list[dict[str, str]]) -> str:
+def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told: dict[str, str]) -> str:
+    """told: by doc ID, the author who was told a day ago."""
+    if recipient == LAST_RECIPIENT:
+        opening = "These new Google Docs aren't properly in the PIA. Please get each one fixed; each is reported to you only once."
+    else:
+        opening = (
+            "You created these Google Docs, and they aren't properly in the PIA. Please fix each one, or ask its Owner to. "
+            f"If a problem is still there a day from now, {LAST_RECIPIENT} is told."
+        )
     lines = [
         f"- [{re.sub(r'([][])', r'\\\1', found['doc'])}](https://docs.google.com/document/d/{found['doc_id']}/edit) (Owner: {found['owner'] or 'none'}): {found['missing']}. "
         f"Parent page: {found['expected_parent'] or 'unclear from its folder'}."
+        + (f" Its author, {told[found['doc_id']]}, was told a day ago." if found["doc_id"] in told else "")
         for found in problems
     ]
     return "\n".join(
         [
-            "These new Google Docs aren't properly in the PIA. Please get each one fixed; each is reported only once.",
+            opening,
             "",
             *lines,
             "",
@@ -117,53 +156,83 @@ def build_new_docs_message(problems: list[dict[str, str]]) -> str:
 
 
 def check_new_docs(
-    run: GdocsRunner, config: DocHeaderSweepConfig, state_path: Path, now: datetime, send: Callable[[str], str | None], *, dry_run: bool
+    run: GdocsRunner,
+    config: DocHeaderSweepConfig,
+    state_path: Path,
+    created_docs_path: Path,
+    now: datetime,
+    send: Callable[[str, str], str | None],
+    *,
+    dry_run: bool,
 ) -> dict[str, Any]:
-    """send delivers the message and returns why it failed, or None. Each doc listed in reasons is tried again by the next run."""
+    """send(recipient, text) returns why it failed, or None. Each doc listed in reasons is tried again by the next run."""
     old_records = load_new_doc_records(state_path)
     tree = read_doc_tree(run, config)
     first_run = old_records is None
     records = dict(old_records or {})
-    unseen = [doc_id for doc_id in tree.docs if doc_id not in records]
     reasons = []
-    records |= dict.fromkeys(unseen, DONE if first_run else now.astimezone(UTC).isoformat())
+    try:
+        authors = read_doc_authors(created_docs_path)
+    except OSError as error:
+        authors = {}
+        reasons.append(f"Can't read {created_docs_path}: {error}. So no author is known, and {LAST_RECIPIENT} is told instead.")
+    time = now.astimezone(UTC).isoformat()
+    unseen = [doc_id for doc_id in tree.docs if doc_id not in records]
+    records |= dict.fromkeys(unseen, DONE if first_run else time)
 
     @cache
     def export_tab(doc_id: str, tab_id: str = "") -> dict[str, Any]:
         return run(["export", doc_id, "--pending-suggestions", "apply", *(["--tab", tab_id] if tab_id else [])])
 
-    unchecked = [doc for doc_id, doc in tree.docs.items() if records[doc_id] != DONE]
-    due = [doc for doc in unchecked if now - datetime.fromisoformat(records[doc.doc_id]) >= WAIT]
-    checked, problems = [], []
+    unchecked = {doc_id: parse_record(records[doc_id]) for doc_id in tree.docs if records[doc_id] != DONE}
+    due = [tree.docs[doc_id] for doc_id, (_, due_at) in unchecked.items() if now >= due_at]
+    told = {doc.doc_id: unchecked[doc.doc_id][0] for doc in due if unchecked[doc.doc_id][0]}
+    checked, by_recipient = 0, {}
     for doc in sorted(due, key=lambda doc: (doc.folder, doc.name)):
         try:
             problem = find_new_doc_problem(doc, tree, export_tab)
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             reasons.append(f"Not checked: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again.")
             continue
-        checked.append(doc.doc_id)
-        if problem:
-            problems.append(problem)
+        checked += 1
+        if not problem:
+            records[doc.doc_id] = DONE
+            continue
+        author = told.get(doc.doc_id) or authors.get(doc.doc_id, "")
+        recipient = author if author in config.named_agents and doc.doc_id not in told else LAST_RECIPIENT
+        by_recipient.setdefault(recipient, []).append({**problem, "author": author, "to": recipient})
 
-    failure = send(build_new_docs_message(problems)) if problems and not dry_run else None
-    if failure:
-        reasons.append(f"The message about new docs may not have arrived: {failure}. The next run sends it again.")
-    reported = {found["doc_id"] for found in problems}
-    records |= {doc_id: DONE for doc_id in checked if not (failure and doc_id in reported)}
-    if not dry_run and records != old_records:
-        try:
-            write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
-        except OSError as error:
-            reasons.append(f"Couldn't save {state_path}: {error}. The next run may repeat the message.")
-    if not dry_run and problems and not failure:
-        log_path = state_path.with_suffix(".alerts.jsonl")
+    def save_records() -> None:
+        if not dry_run and records != old_records:
+            try:
+                write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
+            except OSError as error:
+                reasons.append(f"Couldn't save {state_path}: {error}. The next run may repeat a message.")
+
+    save_records()
+    sent = False
+    log_path = state_path.with_suffix(".alerts.jsonl")
+    for recipient, problems in sorted(by_recipient.items()):
+        if dry_run:
+            break
+        if failure := send(recipient, build_new_docs_message(problems, recipient, told)):
+            reasons.append(f"The message to {recipient} about new docs may not have arrived: {failure}. The next run sends it again.")
+            continue
+        sent = True
+        records |= {found["doc_id"]: DONE if recipient == LAST_RECIPIENT else f"told {recipient} {time}" for found in problems}
+        save_records()  # after each message: starting several parked agents can take longer than the job may run
         try:
             with log_path.open("a", encoding="utf-8") as log:
-                log.writelines(json.dumps({"time": now.astimezone(UTC).isoformat(), **found}, ensure_ascii=False) + "\n" for found in problems)
+                log.writelines(json.dumps({"time": time, **found}, ensure_ascii=False) + "\n" for found in problems)
         except OSError as error:
             reasons.append(f"Couldn't write {log_path}: {error}. The message was sent, so nothing else is lost.")
-    # Like the header writes: what was done, or in a dry run what would be.
-    return {"changed": bool(problems) and not failure, "checked": len(checked), "waiting": len(unchecked) - len(due), "problems": problems, "reasons": reasons}
+    return {
+        "changed": sent or (dry_run and bool(by_recipient)),  # like the header writes: what was done, or in a dry run what would be
+        "checked": checked,
+        "waiting": len(unchecked) - len(due),
+        "problems": [found for _, problems in sorted(by_recipient.items()) for found in problems],
+        "reasons": reasons,
+    }
 
 
 if __name__ == "__main__":
