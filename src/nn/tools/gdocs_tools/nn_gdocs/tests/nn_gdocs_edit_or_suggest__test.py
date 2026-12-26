@@ -38,7 +38,14 @@ def _assert_reason(out: dict, *, tag_chose_suggest: bool) -> None:
     """Only when the tag chose to suggest, mode_reason says what to do if a change is PAC. The MCP tools may write the names their own way."""
     reason = out.get("mode_reason") or ""
     if tag_chose_suggest:
-        key_words = (r"\bPAC\b", r"\bAGENTS\b", r"delete[-_]suggestion", r"\bmode\W{1,2}edit\b", r"\bother changes\b.*\bleave\b|\bleave\b.*\bother changes\b")
+        key_words = (
+            r"\bPAC\b",
+            r"\bAGENTS\b",
+            r"\ball\b.*\bsuggestions\b",
+            r"delete[-_]suggestion",
+            r"\bmode\W{1,2}edit\b",
+            r"\bother changes\b.*\bleave\b|\bleave\b.*\bother changes\b",
+        )
         missing = [words for words in key_words if not re.search(words, reason)]
         assert missing == [], out
     else:
@@ -543,6 +550,25 @@ def test_a_change_list_that_is_only_direct_does_not_say_to_withdraw_a_suggestion
     assert out["output_state"] == "applied" and not doc.suggestions, out
     _assert_reason(out, tag_chose_suggest=False)
     assert out["write_mode"] == written, out
+
+
+@pytest.mark.parametrize(
+    ("change", "options"),
+    [
+        (TEXT_CHANGE, {"dry_run": True}),
+        ({"op": "comment", "find": "end", "text": "Why?"}, {}),
+        ({"op": "reply", "comment_id": "comment.a", "text": "Done"}, {}),
+    ],
+    ids=["dry_run", "comment", "reply"],
+)
+def test_a_change_list_that_makes_no_suggestion_gives_the_same_reason_as_one_that_does(google, run_mcp_tool, change, options) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text(BODY))
+    doc.add_thread("comment", "comment.a", "The user")
+    out = _apply(run_mcp_tool, google, change, **options)
+    assert out["output_state"] == "applied" and not doc.suggestions, out
+    _assert_reason(out, tag_chose_suggest=True)
+    suggested = _apply(run_mcp_tool, google, TEXT_CHANGE)
+    assert doc.suggestions and out["mode_reason"] == suggested["mode_reason"], (out, suggested)
 
 
 # The #last_edit time.
