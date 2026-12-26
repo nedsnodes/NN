@@ -30,6 +30,7 @@ from nn.agent_systems.named_agents.named_agent_github_app import write_file_atom
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     SPECIAL_SUBTYPES,
     Doc,
+    DocHeader,
     DocHeaderSweepConfig,
     DocHeaderSweepError,
     DocTree,
@@ -49,7 +50,7 @@ TEMP_FOLDER = "temp"
 HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
-_GIT_PATH_RE = re.compile(r"(?:Exports To:|master of)[ \t\[]*src/nn/([\w./-]*\w)", re.IGNORECASE)
+_MASTER_OF_RE = re.compile(r"master of[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 
 
@@ -113,24 +114,27 @@ def name_drive_folder(folder: str) -> str:
     return f"the Drive folder {folder}/" if folder else "the top of the NN Drive folder"
 
 
-def find_folder_of_git_path(header_text: str) -> str | None:
+def find_folder_of_git_path(header: DocHeader, header_text: str) -> str | None:
     """The Drive folder that matches the src/nn/ path in the header; None without one, or if it lies in a package with its own src/, as nn_gdocs has."""
-    path = _GIT_PATH_RE.search(header_text)
-    if not path or "/src/" in path[1]:
+    master = _MASTER_OF_RE.search(header_text)
+    path = header.exports_to or (master[1] if master else "")
+    below_nn = path.removeprefix("src/nn/")
+    if below_nn == path or "/src/" in below_nn:
         return None
-    return path[1].rpartition("/")[0]
+    return below_nn.rpartition("/")[0]
 
 
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
     markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
     header = parse_doc_header(markdown)
-    right_folder = find_folder_of_git_path(extract_header_text(markdown))
+    right_folder = find_folder_of_git_path(header, extract_header_text(markdown))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
     if right_folder is not None and doc.folder != right_folder:
-        expected_page = tree.find_expected_parent(replace(doc, folder=right_folder))
+        moved = replace(doc, folder=right_folder)
+        expected_page = replace(tree, docs={**tree.docs, doc.doc_id: moved}).find_expected_parent(moved)
         expected = expected_page.name if expected_page else ""
         missing = (
             f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "

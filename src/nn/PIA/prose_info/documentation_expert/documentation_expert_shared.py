@@ -111,7 +111,7 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
     manager="prose_info_manager",
     source="the docs",
-    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on; a failed ask never blocks your work.",
+    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
     corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",
     corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,

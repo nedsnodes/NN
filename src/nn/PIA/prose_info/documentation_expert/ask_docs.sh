@@ -3,6 +3,7 @@
 # with the same arguments, output and exit codes. On any machine but ned-box, it runs there through ssh.
 # Install it once on each machine: ln -s ~/NN/src/nn/PIA/prose_info/documentation_expert/ask_docs.sh ~/.local/bin/ask_docs
 if [ "$(hostname -s)" = ned-box ]; then
+    export PATH="$HOME/.local/bin:$PATH" # the ask starts claude and uv by name
     exec ~/.local/bin/uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "$@"
 fi
 
@@ -17,7 +18,7 @@ done
 ssh $stdin_option -o BatchMode=yes -o ConnectTimeout=10 ned-box "~/.local/bin/ask_docs$arguments"
 exit_code=$?
 [ $exit_code = 255 ] || exit $exit_code
-reason="ssh to ned-box failed, so documentation-expert wasn't reached. Search the docs yourself (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on."
+reason="ssh to ned-box failed, so documentation-expert wasn't reached. Search the docs yourself (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on."
 echo "ask_docs: $reason" >&2
 echo "{\"output_state\": \"error\", \"reasons\": [\"$reason\"], \"warnings\": []}"
 exit 2
