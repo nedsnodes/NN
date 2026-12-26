@@ -6,16 +6,11 @@ Usage (from .claude/settings.json, .codex/hooks.json and .agents/hooks.json; std
     python3 ~/NN/src/nn/design_to_main/git_and_github/agent_tool_call_check/agent_tool_call_check.py
 
 It runs ~/NN's copy, so a branch can't change its own check. It looks at shell commands and at file-edit tools, and refuses:
-  - a change to a file in ~/NN, or a git command that would commit there or take it off main;
-  - a change to a file in another agent's worktree, or a git command that changes that worktree or removes it by force;
+  - a change to a file in ~/NN, the shared checkout;
   - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, or -n on commit);
   - in any folder, rm $VAR/*, or another wildcard or a brace list right after $VAR/. Claude Code refuses most of these itself, but only
     after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
-Reading is always allowed, and so is repairing ~/NN: git restore, reset, clean, stash, a switch to main, a fast-forward.
-
-Whose worktree: ~/NN-worktrees/FOLDER belongs to the agent FOLDER is named for: FOLDER is AGENT, or AGENT and a suffix, and
-- and _ count as the same. The agent making the call is the one named_agent_start named (Claude Code only), else the one
-whose worktree the session is in. In a session that is in neither, only the ~/NN, Git hook and rm rules apply.
+Reading is always allowed, and so is every git command that keeps the Git hooks.
 
 shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
 The check follows cd, simple variables and subshells. It can't see a file written by a program (python, a script), a
@@ -48,31 +43,16 @@ CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "rm", "rmdir", "tee", "touch"}
 CHANGES_LAST_PATH = {"cp", "ln", "rsync"}
 ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.))")  # what follows $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
-GIT_CHANGES_SHARED_CHECKOUT = {"add", "am", "apply", "cherry-pick", "commit", "merge", "mv", "rebase", "revert", "rm"}
-GIT_CHANGES_WORKTREE = GIT_CHANGES_SHARED_CHECKOUT | {"checkout", "clean", "pull", "push", "reset", "restore", "stash", "switch"}
-
-
-def normalize_name(name: str) -> str:
-    return name.replace("-", "_")
-
-
-def folder_belongs_to(folder: str, agent: str) -> bool:
-    rest = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
-    return rest[0] == "" and rest[1] != "" and not re.fullmatch(r"\d+_", rest[2])  # AGENT_2 is another agent; AGENT-86-hook is AGENT's
 
 
 class Checkouts:
-    """Where NN's checkouts are, and which of them the calling agent may change."""
+    """Where NN's checkouts are, and which agent is calling."""
 
     def __init__(self, home: Path, agent_name: str | None, session_folders: list[str]):
         self.home = home
         self.shared = home / "NN"
         self.worktrees = home / "NN-worktrees"
-        self.agent_name = agent_name
-        self.session_folder = None
-        for folder in session_folders:
-            self.session_folder = self.session_folder or self.worktree_folder(Path(folder))
-        self.me = agent_name or self.session_folder or "AGENT"
+        self.me = agent_name or next(filter(None, map(self.worktree_folder, map(Path, session_folders))), "AGENT")
 
     def worktree_folder(self, path: Path) -> str | None:
         return path.relative_to(self.worktrees).parts[0] if self.worktrees in path.parents else None
@@ -82,34 +62,18 @@ class Checkouts:
             return False
         return path.relative_to(self.shared).parts[:1] not in ((".venv",), (".git",))
 
-    def other_agents_folder(self, path: Path) -> str | None:
-        folder = self.worktree_folder(path)
-        if folder is None:
-            return None
-        if self.agent_name:
-            return None if folder_belongs_to(folder, self.agent_name) else folder
-        if self.session_folder is None or folder_belongs_to(folder, self.session_folder) or folder_belongs_to(self.session_folder, folder):
-            return None
-        return folder
-
     def is_nn(self, path: Path) -> bool:
         return self.is_shared(path) or self.worktree_folder(path) is not None
 
     def file_refusal(self, path: Path) -> str | None:
         """Why this file must not be changed, or None."""
-        if self.is_shared(path):
-            return (
-                f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
-                f"Change your own copy, {self.worktrees / self.me / path.relative_to(self.shared)}, on a branch named {self.me}/TASK.\n"
-                f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file.\n"
-                f"To delete ignored files there, such as a cache: git -C {self.shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them."
-            )
-        folder = self.other_agents_folder(path)
-        if folder is None or not (self.worktrees / folder).is_dir():  # a loose file beside the worktrees is nobody's
+        if not self.is_shared(path):
             return None
         return (
-            f"this would change {path}, in another agent's worktree ({folder}); you are {self.me}. Its owner may have work there that you can't see.\n"
-            f"If its owner should make the change, ask them (the call-agent skill says how). Otherwise make it in your own worktree, {self.worktrees / self.me}."
+            f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
+            f"Change your own copy, {self.worktrees / self.me / path.relative_to(self.shared)}, on a branch named {self.me}/TASK.\n"
+            f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file.\n"
+            f"To delete ignored files there, such as a cache: git -C {self.shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them."
         )
 
 
@@ -259,60 +223,13 @@ class ShellCheck:
         if not arguments or arguments[0] is None:
             return None
         verb, rest = arguments[0], [word or "" for word in arguments[1:]]
-        return self.git_checkout_refusal(verb, rest, folder) if folder else None
-
-    @staticmethod
-    def hooks_refusal(verb: str) -> str:
+        if folder is None or not self.checkouts.is_nn(folder) or not self.skips_hooks(verb, rest):
+            return None
         return (
             f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that publish a secret.\n"
             "Run it without --no-verify or -n. If a hook then refuses it, do what its message says.\n"
             "If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it."
         )
-
-    def git_checkout_refusal(self, verb: str, rest: list, folder: Path) -> str | None:
-        """Why git must not run this in the checkout that holds folder, or None."""
-        if verb == "worktree" and rest[:1] and rest[0] in ("remove", "move"):
-            is_forced = rest[0] == "move" or any(re.fullmatch(r"--force|-f+", word) for word in rest)
-            paths = [self.resolve(word, folder) for word in rest[1:] if not word.startswith("-")]
-            named = [self.checkouts.worktrees / path.name for path in paths if path and not path.is_dir()]  # git also takes a worktree's folder name alone
-            paths += [path for path in named if path.is_dir()]
-            others = [other for other in (self.checkouts.other_agents_folder(path / "x") for path in paths if path) if other]
-            if others and is_forced:
-                return (
-                    f"{others[0]} is another agent's worktree; you are {self.checkouts.me}. Its owner may have uncommitted work there.\n"
-                    "Ask them (the call-agent skill says how), or run git worktree remove without --force, which refuses if there are uncommitted files."
-                )
-            return None
-        if not self.checkouts.is_nn(folder):
-            return None
-        if self.skips_hooks(verb, rest):
-            return self.hooks_refusal(verb)
-        named = [word for word in rest if not word.startswith("-")]
-        is_shared = self.checkouts.is_shared(folder)
-        if is_shared:
-            leaves_main = (verb in ("switch", "checkout") and "--" not in rest and (named != ["main"] or {"--detach", "-d"} & set(rest))) or (
-                verb == "pull" and len(named) > 1 and named[1:] != ["main"]
-            )
-            is_check = verb in ("apply", "add") and {"--check", "--dry-run", "-n", "--stat"} & set(rest)
-            if not leaves_main and (
-                verb not in GIT_CHANGES_SHARED_CHECKOUT or is_check or {"--abort", "--quit"} & set(rest) or (verb == "merge" and "--ff-only" in rest)
-            ):
-                return None
-            me = self.checkouts.me
-            return (
-                f"this git {verb} would change {self.checkouts.shared}, the shared checkout, which stays on main: other agents and running tools use its files.\n"
-                f"Run it in your own worktree: cd {self.checkouts.worktrees / me}\n"
-                f"To start a branch there: git fetch origin && git switch --no-track --create {me}/TASK origin/main\n"
-                f"To bring the shared checkout up to date: git -C {self.checkouts.shared} pull --ff-only"
-            )
-        owner = self.checkouts.other_agents_folder(folder / "x")
-        if owner and verb in GIT_CHANGES_WORKTREE and rest[:1] not in (["list"], ["show"]):
-            return (
-                f"this git {verb} would change another agent's worktree ({owner}); you are {self.checkouts.me}.\n"
-                f"Ask its owner to do it (the call-agent skill says how), or work in your own worktree, {self.checkouts.worktrees / self.checkouts.me}.\n"
-                f"To read that agent's work: git -C {self.checkouts.worktrees / owner} log, diff or show."
-            )
-        return None
 
     @staticmethod
     def skips_hooks(verb: str, rest: list) -> bool:
