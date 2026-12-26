@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-25T07:00Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T05:09Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming__AA.md)
 
@@ -18,11 +18,11 @@ When code, a doc, an agent or the user is wrong or weak, say so and propose a be
 
 ## 4. Turn repeated work into code
 
-Code is about 100 times faster, cheaper and more reliable than a prompt, and it can be fully tested. Find the mechanical steps in prompts (other than simple sequences or simple pass/fail) and move them into code, leaving only the judgment to a model (CPC). Where judgment is needed, use a mini\_agent or a meta\_tool rather than an agent with a full context. Organize repeated processes into a state\_machine.
+Code is about 100 times faster, cheaper and more reliable than a prompt, and it can be fully tested. Find the mechanical steps in prompts (other than simple sequences or simple pass/fail) and move them into code, leaving only the judgment to a model (`CPC`). Where judgment is needed, use a `mini_agent` or a `smart_meta_tool` rather than an agent with a full context. Organize repeated processes into a `state_machine`.
 
 ## 5. Keep everything minimal, simple and said once
 
-Code, tests, prose and docs should be as easy as possible to reuse, change, test and maintain. Split them into parts, remove duplicates and keep the syntax simple. Use full typing and precise inputs and outputs.
+Code, tests, prose and docs should be as easy as possible to reuse, change, test and maintain. Split them into parts, remove duplicates and keep the syntax simple. Use full typing and precise inputs and outputs. Clean up as part of the work that made the mess, right away. Leave a cleanup to a scheduled job only when something could otherwise slip through the cracks.
 
 ## 6. Don't be paranoid
 
@@ -30,7 +30,7 @@ Don't add complexity to guard against unlikely problems nobody has seen. If a pr
 
 ## 7. Give instructions at the moment they are needed
 
-Use IBIR to stop a mistake before it happens. Use WCRC to correct one that can only be seen afterwards.
+Use `IBIR` to stop a mistake before it happens. Use `WCRC` to correct one that can only be seen afterwards.
 
 ## 8. Work together in Google Docs
 
@@ -42,4 +42,4 @@ Research best practices, run quick and dirty experiments or A/B tests, and learn
 
 ## 10. Do the most valuable work first
 
-NN\_value is the time and tokens a change saves, minus what it costs, over 1000 days. Count or estimate how often it happens and how many people and agents it affects: something that happens 10 times a day to each of 10 agents matters 100 times more than something that happens once a day to one.
+`NN_value` is the time and tokens a change saves, minus what it costs, over 1000 days. Count or estimate how often it happens and how many people and agents it affects: something that happens 10 times a day to each of 10 agents matters 100 times more than something that happens once a day to one.
