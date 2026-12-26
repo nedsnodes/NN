@@ -337,6 +337,28 @@ def test_of_two_pages_the_one_whose_name_starts_with_the_folders_counts(sweep: S
     assert (found, output["folders_with_no_main_page"]) == ({"wrong__HLD": ("fix", main)}, {})
 
 
+@pytest.mark.parametrize(
+    "pages, main",
+    [
+        (("naming__AA", "naming_rules__AA"), "naming__AA"),
+        (("a__AA", "naming_rules__AA"), "naming_rules__AA"),
+        (("a__AA", "namings__AA"), None),
+        (("a__AA", "my_naming__AA"), None),
+        (("naming_a__AA", "naming_b__AA"), None),
+    ],
+)
+def test_which_of_two_pages_is_named_after_the_folder(sweep: Sweep, pages: tuple[str, str], main: str | None) -> None:
+    add_pia(sweep.drive)
+    for title in pages:
+        sweep.drive.add(title, page("pia_manager", parent="PIA__AA"), "PIA/naming")
+    sweep.drive.add("b__HLD", page("pia_manager", parent="PIA__AA"), "PIA/naming")
+    _, output = sweep.run("--field", "parent")
+    entry = difference(output, "b__HLD", "parent")
+    assert (entry["kind"], entry.get("should_be")) == (("fix", main) if main else ("decide", None))
+    listed = {folder: sorted(titles) for folder, titles in output["folders_with_no_main_page"].items()}
+    assert listed == ({} if main else {"PIA/naming": sorted(pages)})
+
+
 def test_two_pages_and_none_named_after_the_folder_is_to_be_decided(sweep: Sweep) -> None:
     add_pia(sweep.drive)
     for title, parent in [("one__AA", "PIA__AA"), ("two__AA", "PIA__AA"), ("b__HLD", "PIA__AA")]:
