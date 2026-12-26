@@ -18,6 +18,8 @@ from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer
 
 NOW = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
 IN_WINDOW = "2026-12-09T01:30:00.000Z"
+CONFIG = {"agents": {"alpha": {}, "beta": {}, "maintenance_manager": {}}, "mac_agents": ["agy"]}
+MESSAGE_TOOL = "nn.agent_systems.named_agents.send_named_agent_message"
 
 
 def _call(call_id, command, msg_id):
@@ -40,7 +42,7 @@ def _home(tmp_path: Path, records) -> TimerPaths:
     (folder / "s.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
     config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
     config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"scratchpad_id": "PAD"}))
+    config.write_text(json.dumps(CONFIG))
     return TimerPaths(home=tmp_path)
 
 
@@ -68,11 +70,10 @@ def _gh_answer(argv, prs):
 
 
 class _Runner:
-    """Fake nn-gdocs and send tool (records each call) and gh."""
+    """Fake send tool (records each call) and gh."""
 
-    def __init__(self, returncode=0, prs=None, gh_returncode=0, fail=""):
+    def __init__(self, returncode=0, prs=None, gh_returncode=0):
         self.calls = []
-        self.fail = fail  # an argument naming the calls that fail
         self.returncode = returncode
         self.prs = prs or []
         self.gh_returncode = gh_returncode
@@ -81,17 +82,17 @@ class _Runner:
         if argv[0] == "gh":
             return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=_gh_answer(argv, self.prs), stderr="gh down" if self.gh_returncode else "")
         self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
-        returncode = 1 if self.fail in argv else self.returncode
-        return subprocess.CompletedProcess(argv, returncode, stdout="{}", stderr="boom" if returncode else "")
+        return subprocess.CompletedProcess(argv, self.returncode, stdout="{}", stderr="boom" if self.returncode else "")
 
 
-def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, title="tool: a change"):
+def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, title="tool: a change", branch="alpha/task"):
     return {
         "number": number,
         "title": title,
         "url": f"https://github.com/nedsnodes/NN/pull/{number}",
         "author": {"login": "mac-claude"},
         "isDraft": draft,
+        "headRefName": branch,
         "headRefOid": _head(number),
         "committed": committed,  # not in the list: gh api gives it
         "reviews": [{"author": {"login": login}, "commit": {"oid": oid}} for login, oid in reviews],
@@ -145,13 +146,6 @@ def test_failed_post_exits_2_and_retries_next_run(tmp_path, capsys):
     assert (code, out["output_state"]) == (1, "posted")
 
 
-def test_missing_config_is_a_post_failure(tmp_path, capsys):
-    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
-    paths.config.unlink()
-    code, out = _run(paths, _Runner(prs=[_pr()]), capsys=capsys)
-    assert code == 2 and "FileNotFoundError" in out["reasons"][0]
-
-
 def test_a_failed_message_is_an_error_and_retries_next_run(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
     code, out = _run(paths, _Runner(returncode=1), capsys=capsys)
@@ -169,18 +163,6 @@ def test_a_flag_whose_message_failed_twice_is_sent_by_the_third_hourly_run(tmp_p
     last_run = first_run + timedelta(hours=2, minutes=2)  # as late as the timer's random delay makes it
     assert _run(paths, runner, now=last_run, capsys=capsys)[0] == 1 and len(runner.calls) == 1
     assert "window" in json.loads(paths.runs_log.read_text().splitlines()[-1])
-
-
-@pytest.mark.parametrize("failed, told", [("agy", "agent_systems_manager"), ("agent_systems_manager", "agy")])
-def test_only_the_half_of_a_stuck_review_that_failed_is_retried(tmp_path, capsys, failed, told):
-    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
-    runner = _Runner(prs=[_pr()], fail=failed)
-    code, out = _run(paths, runner, capsys=capsys)
-    assert code == 2 and len(out["reasons"]) == 1 and failed in out["reasons"][0]
-    assert any(told in argv for argv in runner.calls)
-    runner = _Runner(prs=[_pr()])
-    assert _run(paths, runner, now=NOW + timedelta(hours=1), capsys=capsys)[0] == 1
-    assert [failed in argv for argv in runner.calls] == [True]
 
 
 def test_dry_run_writes_and_posts_nothing(tmp_path, capsys):
@@ -218,22 +200,6 @@ def test_usage_error_exits_2():
     assert exc.value.code == 2
 
 
-def test_stuck_review_is_posted_for_agy_and_sent_to_agent_systems_manager_once(tmp_path, capsys):
-    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
-    runner = _Runner(prs=[_pr()])
-    code, out = _run(paths, runner, capsys=capsys)
-    assert (code, out["output_state"]) == (1, "posted")
-    assert [(pr["number"], pr["waiting_minutes"]) for pr in out["new_stuck_reviews"]] == [(7, 60)]
-    post, message = runner.calls
-    assert post[3:5] == ["entry-post", "PAD"] and post[post.index("--to") + 1] == "agy"
-    assert message[2] == "nn.agent_systems.named_agents.send_named_agent_message" and message[message.index("--to") + 1] == "agent_systems_manager"
-    for argv in runner.calls:
-        assert "https://github.com/nedsnodes/NN/pull/7" in argv[-1] and "60 min" in argv[-1]
-    code, out = _run(paths, runner, now=NOW + timedelta(minutes=30), capsys=capsys)
-    assert (code, out["new_stuck_reviews"]) == (0, [])
-    assert len(runner.calls) == 2
-
-
 @pytest.mark.parametrize(
     "pr",
     [
@@ -263,15 +229,6 @@ def test_gh_failure_is_a_warning_not_an_error(tmp_path, capsys):
     assert any("couldn't list open PRs in nedsnodes/NN" in w and "gh down" in w for w in out["warnings"])
 
 
-def test_failed_stuck_review_post_retries_next_run(tmp_path, capsys):
-    paths = _home(tmp_path, [_call("c1", "ls", "m1")])
-    code, out = _run(paths, _Runner(returncode=2, prs=[_pr()]), capsys=capsys)
-    assert (code, out["output_state"]) == (2, "error") and "couldn't post to agy" in out["reasons"][0]
-    runner = _Runner(prs=[_pr()])
-    code, out = _run(paths, runner, now=NOW + timedelta(minutes=5), capsys=capsys)
-    assert code == 1 and len(runner.calls) == 2
-
-
 @pytest.mark.parametrize("line", ["{oops", "[1, 2]", '{"type": "user", "timestamp": "2026-12-09T01:30:00"}'])
 def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_path, capsys, line):
     paths = _home(tmp_path, [_call("c1", "git push --force origin main", "m1")])
@@ -284,19 +241,24 @@ def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_pa
 
 
 class _Gh:
-    """Fake gh whose list of pull requests is given as text or as pull requests, newest first; every message is received.
-    commits maps a commit to what gh api does for it instead of answering: print a text, or exit with a number."""
+    """Fake gh whose list of pull requests is given as text or as pull requests, newest first; it accepts no other
+    program but the message tool. Every message is received, except those for which fails(recipient, text) is true. commits maps a commit to what gh api does for it instead of answering: print a text, or exit with a number."""
 
-    def __init__(self, prs=(), commits=None):
+    def __init__(self, prs=(), commits=None, fails=lambda to, text: False):
         self.prs = prs
+        self.fails = fails
         self.commits = commits or {}
         self.gh_calls = []
         self.sent = []
+        self.messages = []  # (recipient, text)
 
     def __call__(self, argv, **kwargs):
         if argv[0] != "gh":
-            self.sent.append(" ".join([*argv, kwargs.get("input") or ""]))
-            return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+            assert MESSAGE_TOOL in argv and argv[argv.index("--from") + 1] == "transcript-sweep"
+            to, text = argv[argv.index("--to") + 1], kwargs["input"]
+            self.sent.append(" ".join([*argv, text]))
+            self.messages.append((to, text))
+            return subprocess.CompletedProcess(argv, 2 if self.fails(to, text) else 0, stdout="{}", stderr="")
         self.gh_calls.append(argv)
         answer = self.commits.get(_commit_sha(argv))
         if isinstance(answer, int):
@@ -388,7 +350,6 @@ def test_only_NN_is_read_and_only_the_heads_that_may_be_stuck(tmp_path, capsys):
     _, out = _run(_quiet_home(tmp_path), gh, capsys=capsys)
     assert {(pr["repo"], pr["number"]) for pr in out["new_stuck_reviews"]} == {("nedsnodes/NN", 4), ("nedsnodes/NN", 5), ("nedsnodes/NN", 6)}
     assert gh.commits_asked_for() == {_head(4), _head(5), _head(6)}
-    assert not [argv for argv in gh.gh_calls if "nn-gdocs" in " ".join(argv)]
 
 
 # --- the rest of the timer run's promises ---
@@ -460,12 +421,12 @@ def test_the_edges_of_a_stuck_review(tmp_path, capsys, pr, stuck):
 
 def test_a_stuck_review_is_told_again_after_4_hours_or_a_new_commit(tmp_path, capsys):
     paths, gh = _quiet_home(tmp_path), _Gh([_pr()])
-    for minutes, sent in ((0, 2), (180, 2), (250, 4)):
-        _run(paths, gh, now=NOW + timedelta(minutes=minutes), capsys=capsys)
-        assert len(gh.sent) == sent
+    for minutes, sent in ((0, 1), (180, 1), (250, 2)):
+        code, out = _run(paths, gh, now=NOW + timedelta(minutes=minutes), capsys=capsys)
+        assert len(gh.sent) == sent and (code, len(out["new_stuck_reviews"])) == ((0, 0) if minutes == 180 else (1, 1))
     gh.prs = [{**_pr(), "headRefOid": "f" * 10}]
     _run(paths, gh, now=NOW + timedelta(minutes=260), capsys=capsys)
-    assert len(gh.sent) == 6
+    assert len(gh.sent) == 3 and {to for to, _ in gh.messages} == {"alpha"}
 
 
 def test_a_dry_run_asks_gh_and_plans_but_sends_and_writes_nothing(tmp_path, capsys):
@@ -495,3 +456,114 @@ def test_a_program_that_is_missing_or_hangs(tmp_path, capsys, program, error):
     else:
         assert (code, out["output_state"]) == (2, "error") and out["reasons"]
         assert captured.err.startswith("transcript_sweep_timer_run") and "Traceback" not in captured.err
+
+
+# --- who is told about a stuck review ---
+
+
+def _listed(text, prs):
+    """The numbers of the pull requests whose link is in a message."""
+    return [pr["number"] for pr in prs if re.search(re.escape(pr["url"]) + r"(?!\d)", text)]
+
+
+def _is_flag_message(text):
+    return "Please judge them" in text
+
+
+def test_a_stuck_review_is_told_once_to_its_author_and_is_in_the_output_and_the_log(tmp_path, capsys):
+    paths, gh = _quiet_home(tmp_path), _Gh([_pr()])
+    code, out = _run(paths, gh, capsys=capsys)
+    assert (code, out["output_state"]) == (1, "posted")
+    review = {
+        "repo": "nedsnodes/NN",
+        "number": 7,
+        "title": "tool: a change",
+        "url": "https://github.com/nedsnodes/NN/pull/7",
+        "branch": "alpha/task",
+        "waiting_minutes": 60,
+    }
+    (found,) = out["new_stuck_reviews"]
+    assert _log(tmp_path)[0]["new_stuck_reviews"] == [found]
+    head = found.pop("head")
+    assert found == review and head and _head(7).startswith(head)
+    assert [(to, _listed(text, gh.prs)) for to, text in gh.messages] == [("alpha", [7])]
+    code, out = _run(paths, gh, now=NOW + timedelta(minutes=30), capsys=capsys)
+    assert (code, out["new_stuck_reviews"], len(gh.messages)) == (0, [], 1)
+
+
+@pytest.mark.parametrize(
+    ("branch", "told"),
+    [
+        ("alpha/task", "alpha"),
+        ("alpha/task/part", "alpha"),
+        ("alpha", "maintenance_manager"),  # no /
+        ("alphabet/task", "maintenance_manager"),
+        ("fix/alpha/task", "maintenance_manager"),
+        ("agy/task", "maintenance_manager"),  # in mac_agents, not in agents
+    ],
+)
+def test_the_branch_decides_who_is_told(tmp_path, capsys, branch, told):
+    gh = _Gh([_pr(branch=branch)])
+    code, _ = _run(_quiet_home(tmp_path), gh, capsys=capsys)
+    assert (code, [to for to, _ in gh.messages]) == (1, [told])
+
+
+def test_each_agent_gets_one_message_with_all_its_stuck_reviews_apart_from_the_flags(tmp_path, capsys):
+    branches = ["alpha/a", "nobody/a", "beta/a", "alpha/b", "maintenance_manager/a", "main"]
+    gh = _Gh([_pr(number=number, branch=branch) for number, branch in enumerate(branches, start=11)])
+    code, _ = _run(_quiet_home(tmp_path, "git push --force"), gh, capsys=capsys)
+    told = sorted((to, _is_flag_message(text), _listed(text, gh.prs)) for to, text in gh.messages)
+    expected = [("alpha", False, [11, 14]), ("beta", False, [13]), ("maintenance_manager", False, [12, 15, 16]), ("maintenance_manager", True, [])]
+    assert (code, told) == (1, expected)
+
+
+FAILING_MESSAGES = {
+    "one author": (lambda to, text: to == "beta", ("beta", False)),
+    "maintenance_manager's reviews": (lambda to, text: to == "maintenance_manager" and not _is_flag_message(text), ("maintenance_manager", False)),
+    "the flags": (lambda to, text: _is_flag_message(text), ("maintenance_manager", True)),
+}
+
+
+@pytest.mark.parametrize(("fails", "failed"), FAILING_MESSAGES.values(), ids=FAILING_MESSAGES.keys())
+def test_only_the_message_that_failed_is_sent_again(tmp_path, capsys, fails, failed):
+    prs = [_pr(number=11, branch="alpha/a"), _pr(number=12, branch="beta/a"), _pr(number=13, branch="nobody/a")]
+    paths, gh = _quiet_home(tmp_path, "git push --force"), _Gh(prs, fails=fails)
+    code, out = _run(paths, gh, capsys=capsys)
+    assert (code, out["output_state"], len(gh.messages)) == (2, "error", 4) and out["reasons"]  # the others are still tried
+    gh = _Gh(prs)
+    code, out = _run(paths, gh, now=NOW + timedelta(hours=1), capsys=capsys)
+    assert (code, [(to, _is_flag_message(text)) for to, text in gh.messages]) == (1, [failed])
+    assert [pr["number"] for pr in out["new_stuck_reviews"]] == _listed(gh.messages[0][1], prs)
+    assert len(out["new_flags"]) == int(failed[1])
+
+
+@pytest.mark.parametrize("config", [None, "{oops", "[]", "{}", '{"agents": {}}'], ids=["missing", "not JSON", "a list", "no agents", "empty agents"])
+def test_without_a_usable_config_only_the_flags_are_sent_and_the_reviews_wait(tmp_path, capsys, config):
+    paths, gh = _quiet_home(tmp_path, "git push --force"), _Gh([_pr(), _pr(number=8, branch="main")])
+    file = tmp_path / ".config/nn-agents/nn-agents.json"
+    file.unlink()
+    if config is not None:
+        file.write_text(config)
+    code, out = _run(paths, gh, argv=["--dry-run"], capsys=capsys)
+    assert (code, out["output_state"], gh.messages) == (2, "error", [])
+    code, out = _run(paths, gh, capsys=capsys)
+    assert (code, out["output_state"]) == (2, "error") and out["reasons"]
+    assert [(to, _is_flag_message(text), _listed(text, gh.prs)) for to, text in gh.messages] == [("maintenance_manager", True, [])]
+    file.write_text(json.dumps(CONFIG))
+    code, _ = _run(paths, gh, now=NOW + timedelta(hours=1), capsys=capsys)
+    assert (code, sorted((to, _listed(text, gh.prs)) for to, text in gh.messages[1:])) == (1, [("alpha", [7]), ("maintenance_manager", [8])])
+
+
+@pytest.mark.parametrize("argv", [[], ["--dry-run"]])
+def test_a_missing_config_does_not_matter_without_a_stuck_review(tmp_path, capsys, argv):
+    paths = _quiet_home(tmp_path, "git push --force")
+    (tmp_path / ".config/nn-agents/nn-agents.json").unlink()
+    code, out = _run(paths, _Gh([_pr(draft=True)]), argv=argv, capsys=capsys)
+    assert (code, out["output_state"]) == (1, "posted")
+
+
+def test_docs_account_is_an_unknown_option(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        run_transcript_sweep_timer_cli(["--docs-account", "claude"], paths=_quiet_home(tmp_path), now=NOW, run=_Gh())
+    captured = capsys.readouterr()
+    assert (stopped.value.code, captured.out) == (2, "") and "usage" in captured.err
