@@ -1,4 +1,4 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:12Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: 2026-12-25T22:55Z*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:20Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: 2026-12-25T22:55Z*
 
 *Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../PIA/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
@@ -19,7 +19,7 @@
 
 - If the PR changes how NN uses Git or GitHub, name in its description the Git & GitHub doc you updated: [git\_and\_github\_rules](../../git_and_github/git_and_github_rules.md), [merge\_\_HLD](../../merge/docs/merge__HLD.md) or [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md). Otherwise the review tool blocks it.
 - On ned-box, run this in the background: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER --repo OWNER/REPO. It starts every review that the PR's latest commit still needs, all at the same time. For a new PR those are nn-review1's (Claude), nn-codex's and nn-agy's, but codex and agy don't review a PR that they wrote. If a review fails, it runs that review once more.
-- When all reviews are in, it prints one JSON answer with each verdict, all the findings, who couldn't review (couldnt\_review) and next\_step. Do what next\_step says. Exit 0 means that the PR has the approvals it needs. Exit 1 means that something is left to do, such as settling findings or splitting the PR. Exit 2 means that the command itself failed: do what its reasons say, and run it once more. If it fails the same way again, message code\_review\_system\_manager.
+- When all reviews are in, it prints one JSON answer with each verdict, the findings of the reviews it ran, who couldn't review (couldnt\_review) and next\_step. Do what next\_step says. If the same commit had earlier reviews, read their findings on the PR. Exit 0 means that the PR has the approvals it needs. Exit 1 means that something is left to do, such as settling findings or splitting the PR. Exit 2 means that the command itself failed: do what its reasons say, and run it once more. If it fails the same way again, message code\_review\_system\_manager.
 - Push nothing while it runs. Then go to step 4.
 
 ### Step 3: Write a brief, only for a review by hand

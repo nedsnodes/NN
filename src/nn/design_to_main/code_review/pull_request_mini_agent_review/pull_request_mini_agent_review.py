@@ -93,7 +93,7 @@ PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_requ
 PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__opening__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__find__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__check__prompt.md")
-# What this tool's second pass does beyond checking; codex's, whose verdict gates nothing, has its own.
+# What this tool's second pass does beyond checking; codex's and agy's have their own.
 PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__check_role__prompt.md")
 # The brief's reporting rules run from the first of these to the second. The first pass gets the find prompt in their place.
 BRIEF_RULES_START = "What to look for, per your standing context"

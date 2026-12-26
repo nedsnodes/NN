@@ -1,6 +1,6 @@
 ---
 name: root-cause
-description: Find why a problem could happen, in code or prose, and fix that instead of the case in front of you. Use before you fix anything that really went wrong (a bug, a review finding, a misled reader, an agent doing what it shouldn't) if your fix would correct only this case; when you can't say what caused it; when the same kind of problem comes back; or when a fix didn't work.
+description: Find why a problem could happen, in code or prose, and fix that instead of the case in front of you. Use before you fix anything that really went wrong, or that you can predict will (a bug, a review finding, a misled reader, an agent doing what it shouldn't) if your fix would correct only this case; when you can't say what caused it; when the same kind of problem comes back; or when a fix didn't work.
 ---
 
 # Root-Cause a Problem
@@ -11,7 +11,7 @@ A problem is anything that really went wrong, or that you can predict will: a bu
 
 If no, or if you can't tell:
 
-1. **Show the problem.** Reproduce it, or quote the passage and say what it made someone do. A report is evidence, not the diagnosis.
+1. **Show the problem.** Reproduce it, or quote the passage and say what it made someone do, or would. A report is evidence, not the diagnosis.
 2. **Ask why it could happen**, and ask again of each answer, until one change would have prevented this problem and the others like it. "The agent made a mistake" is never the cause: find the instruction, default or missing check that let it happen. Back each answer with something you saw.
 3. **Try to prove yourself wrong.** Name the likeliest other cause, and what rules it out.
 4. **Fix the cause in the one place that covers all the cases**, then correct any copies of the fault. Prefer a better default or a check in code to a line of prose. In prose, cut or reword before you add. If you fix only this case, say so and name the cause you left (root_cause, src/nn/common/docs/root_cause.md, sections 1 and 2).

@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:10Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:20Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -14,7 +14,7 @@ The code\_review subsystem doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge
 
 ## Design
 
-Every PR gets the same reviews: the review tool's (Claude), codex's and agy's, all at the same time. codex and agy don't review a PR that they wrote. To merge, a PR needs nn-review1's approval and codex's or agy's. If neither codex nor agy can review it, it stays open, and the author tells nn-leader. A change to AGENTS.md also needs the user's yes.
+Every PR, except a test\_coder's draft PR into a coder's branch, gets the same reviews: the review tool's (Claude), codex's and agy's, all at the same time. codex and agy don't review a PR that they wrote. To merge, a PR needs nn-review1's approval and codex's or agy's. If neither codex nor agy can review it, it stays open, and the author tells nn-leader. A change to AGENTS.md also needs the user's yes.
 
 - The review tool is a Claude reviewer that posts as nn-review1. No PR merges without its approval. If a run fails twice in the same way, tell code\_review\_system\_manager.
 - An approval counts for one commit only, whoever gave it, so every new commit needs new ones.
