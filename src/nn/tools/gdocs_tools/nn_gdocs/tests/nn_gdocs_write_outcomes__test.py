@@ -555,7 +555,7 @@ def test_a_read_at_the_rate_limit_is_sent_again(google, run_command, limit_reads
     waits = limit_reads(ends_after=1)
     result = run_command("read", google.doc_id)
     assert (result.state, result.exit_code) == ("ok", 0) and "First words." in result.out["text"], result
-    assert len(waits) == 1 and 5 <= waits[0] <= 10
+    assert len(waits) == 1 and 5 <= waits[0] <= 7
 
 
 def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, limit_reads) -> None:
@@ -563,7 +563,7 @@ def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(goo
     result = run_command("read", google.doc_id)
     assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 429), result
     assert google.requests_received == 4 and len(waits) == 3
-    assert all(least <= wait <= least + 5 for wait, least in zip(waits, (5, 20, 40), strict=True)), waits
+    assert all(least <= wait <= least + 2 for wait, least in zip(waits, (5, 15, 25), strict=True)), waits
 
 
 def test_a_write_at_the_rate_limit_is_not_sent_again(google, run_command, doc, limit_reads) -> None:
