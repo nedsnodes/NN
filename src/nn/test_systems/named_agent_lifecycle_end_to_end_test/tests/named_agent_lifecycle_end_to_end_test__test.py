@@ -448,7 +448,9 @@ def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys) ->
         ({"turn_s": 135}, "start"),
         ({"agent_parks_s": 165}, None),
         ({"agent_parks_s": 195}, "late_message"),
-        # The first park isn't here: its message is refused when the old session takes over 180 seconds to end.
+        # In the first park a message waits, and the send tool refuses it 180 seconds after the send began.
+        ({"helper_kills_s": {1: 165}}, None),
+        ({"helper_kills_s": {1: 195}}, "late_message"),
         ({"helper_kills_s": {2: 215, 3: 215, 4: 215}}, None),
         ({"helper_kills_s": {2: 250}}, "park"),
         ({"daemon_ready_s": 50}, None),
