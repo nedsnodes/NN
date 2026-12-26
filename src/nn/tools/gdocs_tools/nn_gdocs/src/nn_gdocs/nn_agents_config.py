@@ -1,4 +1,4 @@
-"""Read this machine's settings for NN's agents: the NN Drive folder and the scratchpad's ID.
+"""Read this machine's settings for NN's agents: the NN Drive folder and the IDs of a few docs.
 
 NN's repo is public, so no private doc's or folder's ID goes in the code. They are in ~/.config/nn-agents/nn-agents.json.
 """
@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 
@@ -22,6 +23,26 @@ def scratchpad_id() -> str | None:
     return found
 
 
+def _setting(key: str, default: Any = None) -> Any:
+    """The value in the agents' config file, or the default if the file can't be used or has no such key."""
+    try:
+        return json.loads(AGENTS_CONFIG.read_text(encoding="utf-8"))[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def green_glossary_id(doc_id: str | None) -> str | None:
+    """The doc ID of NN_glossary if its terms become green in this doc, or None.
+
+    Docs in published_docs are published on websites, so if that setting can't be used, nothing becomes green anywhere.
+    """
+    left_out = _setting("published_docs", [])
+    if not isinstance(left_out, list) or not all(isinstance(left, str) for left in left_out) or doc_id in left_out:
+        return None
+    found = _setting("glossary_id")
+    return found.strip() or None if isinstance(found, str) else None
+
+
 def nn_folder() -> str | None:
     """The NN folder's ID or URL: NN_GDOCS_DEFAULT_FOLDER, or without that variable, folder_id in the agents' config file.
 
@@ -30,10 +51,7 @@ def nn_folder() -> str | None:
     from_variable = os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
     if from_variable is not None:
         return from_variable.strip() or None
-    try:
-        folder_id = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8"))["folder_id"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    folder_id = _setting("folder_id")
     return folder_id.strip() or None if isinstance(folder_id, str) else None
 
 

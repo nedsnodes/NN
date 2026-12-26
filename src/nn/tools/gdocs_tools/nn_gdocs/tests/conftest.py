@@ -97,13 +97,85 @@ def text(
     return tokens
 
 
+# What Google gives the text between Markdown's backticks: Roboto Mono in #188038.
+CODE_STYLE = {
+    "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
+    "foregroundColor": {"color": {"rgbColor": {"red": 0.09411765, "green": 0.5019608, "blue": 0.21960784}}},
+}
+
+
+def _styled(content: str, *names: str) -> list[Token]:
+    """Tokens with these parts of CODE_STYLE."""
+    return [token | {"text_style": {name: copy.deepcopy(CODE_STYLE[name]) for name in names}} for token in text(content)]
+
+
+CODE_OR_LINK = re.compile(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)")
+EMPHASIS = {1: {"italic": True}, 2: {"bold": True}, 3: {"bold": True, "italic": True}}  # by the number of asterisks
+
+
+def _may_open(line: str, marks: re.Match[str], *, closes: bool = False) -> bool:
+    """CommonMark's rule for asterisks: whether they may open emphasis, or close it. In **`x`**s the last ones can't close it, so all stay as typed."""
+    before, after = line[: marks.start()][-1:] or " ", line[marks.end() :][:1] or " "
+    inside, outside = (before, after) if closes else (after, before)
+    return not inside.isspace() and (inside.isalnum() or not outside.isalnum())
+
+
+def _from_markdown_words(line: str) -> list[Token]:
+    """Text between backticks is code, [words](address) is a link, and text between asterisks is bold or italic.
+
+    A backslash before a mark goes outside code, and the rest is typed.
+    """
+    taken = [found.span() for found in CODE_OR_LINK.finditer(line)]
+    marks = [m for m in re.finditer(r"(?<![\\*])\*{1,3}(?!\*)", line) if not any(start <= m.start() < end for start, end in taken)]
+    for number, opening in enumerate(marks):
+        for closing in marks[number + 1 :] if _may_open(line, opening) else []:
+            if closing[0] == opening[0] and _may_open(line, closing, closes=True):
+                inner = _from_markdown_words(line[opening.end() : closing.start()])
+                for token in inner:
+                    token["text_style"] |= EMPHASIS[len(opening[0])]
+                return [*_from_markdown_words(line[: opening.start()]), *inner, *_from_markdown_words(line[closing.end() :])]
+    tokens, position = [], 0
+    for found in CODE_OR_LINK.finditer(line):
+        tokens += text(_without_backslashes(line[position : found.start()]))
+        if found["code"]:
+            tokens += _styled(found["code"], *CODE_STYLE)
+        else:
+            tokens += text(_without_backslashes(found["words"]), link=found["address"])
+        position = found.end()
+    return tokens + text(_without_backslashes(line[position:]))
+
+
+def _without_backslashes(words: str) -> str:
+    return re.sub(r"\\([_\[\]()`*#.-])", r"\1", words)
+
+
 def from_markdown(markdown: str) -> list[Token]:
-    """What Google makes of a Markdown file, as far as the tests need it: [words](address) is a link, a backslash before a mark goes, and the rest is typed."""
-    tokens = []
-    for part in re.split(r"(\[[^\[\]]*\]\(https?://[^()\s]+\))", markdown.rstrip("\n") + "\n"):
-        link = re.fullmatch(r"\[(.*)\]\((.*)\)", part) if part.endswith(")") else None
-        words, address = link.groups() if link else (part, None)
-        tokens += text(re.sub(r"\\([_\[\]()`*#.-])", r"\1", words), link=address)
+    """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does."""
+    tokens: list[Token] = []
+    lines = markdown.rstrip("\n").split("\n")
+    while lines:
+        line = lines.pop(0)
+        if line.startswith("```") and "```" in lines:
+            end = lines.index("```")
+            edge = _styled("\ue907", "foregroundColor")
+            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge), *text("\n")]
+            del lines[: end + 1]
+        elif line.startswith("|") and lines and re.fullmatch(r"[|\s:-]+", lines[0]):
+            del lines[0]
+            rows = [line]
+            while lines and lines[0].startswith("|"):
+                rows.append(lines.pop(0))
+            cells = [[_from_markdown_words(cell.strip()) for cell in row.strip().strip("|").split("|")] for row in rows]
+            tokens.append({"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in cells[0]]})
+            for row in cells:
+                tokens.append({"kind": "row"})
+                for cell in row:
+                    tokens += [{"kind": "cell"}, *cell, *text("\n")]
+            tokens += [{"kind": "table_end"}, *(text("\n") if not lines else [])]
+        else:
+            heading = re.match(r"(#{1,6}) ", line)
+            tokens += _from_markdown_words(line[heading.end() :] if heading else line)
+            tokens += text("\n", style=f"HEADING_{len(heading[1])}" if heading else None)
     return tokens
 
 
@@ -489,10 +561,15 @@ class FakeDoc:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
         fields = _fields(arguments)
-        for token in tab.tokens[start:end]:
+        styled = [(token, fields, new) for token in tab.tokens[start:end]]
+        if end < len(tab.tokens) and tab.tokens[end].get("unit") == "\n":
+            # A font or color that reaches a paragraph's last character also goes on its line break. A link doesn't.
+            spreading = fields & {"weightedFontFamily", "foregroundColor"}
+            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new})] if spreading else []
+        for token, changed, values in styled:
             if token["kind"] != "char":
                 continue
-            style = {k: v for k, v in token["text_style"].items() if k not in fields and "*" not in fields} | new
+            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | values
             if suggestion and suggestion not in token["inserted_by"]:
                 token["style_changes"] = {**token["style_changes"], suggestion: style}
             else:
@@ -543,9 +620,14 @@ class FakeDoc:
         row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
         position = rows[row] if row < len(rows) else end
         by = {"inserted_by": [suggestion] if suggestion else []}
+        beside = rows[cell.get("rowIndex", 0)]
+        cells = [i for i in range(beside, _part_end(tokens, beside)) if tokens[i]["kind"] == "cell"]
         new = [{"kind": "row", **by}]
-        for _ in tokens[start]["columns"]:
-            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", inserted_by=suggestion)]
+        for column in range(len(tokens[start]["columns"])):
+            held = [t for t in tokens[cells[column] : _part_end(tokens, cells[column])] if t["kind"] == "char"]
+            # A new cell takes the text style, but no link, of the first character of the cell beside it.
+            style = {name: value for name, value in held[0]["text_style"].items() if name != "link"}
+            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
@@ -687,6 +769,7 @@ class FakeGoogle:
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
     chip, picture = staticmethod(chip), staticmethod(picture)
+    code_style = CODE_STYLE
 
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
@@ -694,6 +777,7 @@ class FakeGoogle:
         self.requests_received = 0  # reads and writes
         self.writes_received = 0
         self.lists_received = 0  # reads of what a Drive folder holds
+        self.docs_read: list[str] = []  # the ID of each doc that was asked for, once for each read
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
@@ -705,6 +789,7 @@ class FakeGoogle:
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
+        self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -768,6 +853,9 @@ class FakeGoogle:
         host, path = request.url.host, request.url.path
         last = path.rsplit("/", 1)[-1]
         if host == "docs.googleapis.com" and path == f"/v1/documents/{last}":
+            self.docs_read.append(last)
+            if last in self.doc_failures:
+                return self._fail(self.doc_failures[last], request)
             doc = self.docs.get(last)
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":

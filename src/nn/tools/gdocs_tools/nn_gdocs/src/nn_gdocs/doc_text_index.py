@@ -520,6 +520,10 @@ class TextAround:
     after: str = ""
     fence: str | None = None  # the typed code fence that is open here
     is_code: bool = False  # in one of Google's own code blocks, or takes a monospaced font
+    green_run: str | None = None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side
+    replaces_green_run: bool = False  # it takes the place of exactly that run
+    in_header: bool = False  # it starts in one of the doc's header lines
+    is_whole_text: bool = False  # it is the doc's whole text, which may hold header lines of its own
 
 
 def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
@@ -537,17 +541,25 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     text, starts, *_ = build_char_index_map([last])
     after = "".join(ch for ch, char_start in zip(text, starts, strict=True) if char_start >= end).rstrip("\n")
     font_index = end - 1 if end > last["startIndex"] else end
-    fonts = [
-        ((run.get("textRun") or {}).get("textStyle") or {}).get("weightedFontFamily") or {}
-        for run in last["paragraph"].get("elements") or []
-        if run.get("startIndex", 0) <= font_index < run.get("endIndex", 0)
-    ]
+    font_run: dict[str, Any] = next(
+        (run for run in last["paragraph"].get("elements") or [] if run.get("startIndex", 0) <= font_index < run.get("endIndex", 0)), {}
+    )
+    run_style = (font_run.get("textRun") or {}).get("textStyle") or {}
+    in_code_block = any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
+    fence = _open_fence_at(body, start)
+    run_text = str((font_run.get("textRun") or {}).get("content") or "").rstrip("\n")
+    run_start = font_run.get("startIndex", 0)
+    run_end = run_start + utf16_len(run_text)
+    beside_run = end in (run_start, run_end) if start == end else start <= run_start and end == run_end
+    is_green = bool(run_text) and beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
     return TextAround(
         before=before,
         after=after,
-        fence=_open_fence_at(body, start),
-        is_code=any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
-        or any(_is_monospace_font(font.get("fontFamily")) for font in fonts),
+        fence=fence,
+        is_code=in_code_block or _is_monospace_font((run_style.get("weightedFontFamily") or {}).get("fontFamily")),
+        green_run=run_text if is_green else None,
+        replaces_green_run=is_green and (start, end) == (run_start, run_end),
+        in_header=any(first is el for _, elements in find_header_lines(body) for el in elements),
     )
 
 
@@ -1216,6 +1228,38 @@ class AcceptedMarkdownResult:
     tab_count: int
     skipped_tabs: list[dict[str, Any]]
     dropped_elements: dict[str, int]
+
+
+# The style that Drive gives Markdown's backticks, so it doesn't tell a glossary term from code: only the text does.
+GREEN_TERM_STYLE: dict[str, Any] = {
+    "foregroundColor": {"color": {"rgbColor": {"red": 0.09411765, "green": 0.5019608, "blue": 0.21960784}}},
+    "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
+}
+
+
+def is_green_term_style(text_style: dict[str, Any]) -> bool:
+    """Whether a run has the font and color of a green glossary term; its weight, which bold text changes, doesn't count."""
+    rgb = ((text_style.get("foregroundColor") or {}).get("color") or {}).get("rgbColor") or {}
+    green = GREEN_TERM_STYLE["foregroundColor"]["color"]["rgbColor"]
+    font = (text_style.get("weightedFontFamily") or {}).get("fontFamily")
+    return font == "Roboto Mono" and all(abs(rgb.get(part, 0) - value) < 0.002 for part, value in green.items())
+
+
+def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
+    """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
+
+    ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
+    """
+    start = -1 if in_header else None
+    if start is None:
+        filled = [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]
+        start = next((n for n in filled if _FIELD_LINE_RE.match(lines[n].strip())), None)
+        if start is None:
+            return range(0)
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or _FIELD_LINE_RE.match(lines[end].strip())):
+        end += 1
+    return range(max(start, 0), end)
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

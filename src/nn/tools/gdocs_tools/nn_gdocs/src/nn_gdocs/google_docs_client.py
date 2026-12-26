@@ -26,9 +26,19 @@ from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
-from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, NameFinder, delete_kept_titles, find_no_names, load_doc_titles
+from nn_gdocs.doc_name_links import (
+    DocNameLinker,
+    InlineLinkSpan,
+    NameFinder,
+    NamesFound,
+    delete_kept_titles,
+    find_no_names,
+    load_doc_titles,
+    load_glossary_terms,
+)
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
+    GREEN_TERM_STYLE,
     LIST_MARKER,
     ParagraphPlace,
     TextAround,
@@ -50,7 +60,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
-from nn_gdocs.nn_agents_config import nn_folder
+from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -532,6 +542,36 @@ def replace_changes_nothing(
     return False
 
 
+def _replaces_mixed(place: ParagraphPlace) -> bool:
+    """Whether the text replaces parts of several paragraphs that are not all normal text or all list items."""
+    first = place.replaced_from
+    return first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
+
+
+def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool) -> bool:
+    """Whether the text is whole lines right above a heading or a list, which leave that paragraph as it is."""
+    is_whole_lines = len(lines) > 1 and (not last_line_ends_paragraph or not lines[-1])
+    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list) and is_whole_lines
+
+
+def heading_lines_after_write(
+    plain_text: str, *, list_lines: Collection[int], headings: Collection[int], place: ParagraphPlace, last_line_ends_paragraph: bool
+) -> set[int]:
+    """The lines of the new text that are in a heading or title once build_list_paragraph_requests has run."""
+    lines = plain_text.split("\n")
+    last = len(lines) - 1
+    found = set(headings)
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
+    replaces_mixed = _replaces_mixed(place)
+    if 0 not in list_lines and not goes_above:
+        first = place.replaced_from if replaces_mixed and last > 0 and place.replaced_from else place
+        found |= {0} if first.in_heading else set()
+    keeps_last_line = last == 0 or replaces_mixed or goes_above or not last_line_ends_paragraph
+    if place.in_heading and last not in list_lines and keeps_last_line:
+        found.add(last)
+    return found
+
+
 def build_list_paragraph_requests(
     *,
     base_index: int,
@@ -560,10 +600,10 @@ def build_list_paragraph_requests(
     """
     headings = headings or {}
     first = place.replaced_from
-    replaces_mixed = first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
     lines = plain_text.split("\n")
     last = len(lines) - 1
-    goes_above = first is None and place.at_start and (place.in_heading or place.starts_list) and last > 0 and (not last_line_ends_paragraph or not lines[last])
+    replaces_mixed = _replaces_mixed(place)
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
     if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
         return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
@@ -663,6 +703,27 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
     return rng
 
 
+def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: str | None) -> list[dict[str, Any]]:
+    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green.
+
+    A font or color that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
+    #suggest doc it is a second suggestion. So a spare character stands before the line break until the style is set.
+    """
+    text = plain_text.encode("utf-16-le")
+    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
+    requests: list[dict[str, Any]] = []
+    for start, end, style in [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]:
+        rng = _api_range(base_index + start, base_index + end, tab_id)
+        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+        if text[2 * end : 2 * end + 2].decode("utf-16-le", "replace") in ("", "\n"):
+            location = {"index": base_index + end, **({"tabId": tab_id} if tab_id else {})}
+            spare = _api_range(base_index + end, base_index + end + 1, tab_id)
+            requests += [{"insertText": {"location": location, "text": "."}}, request, {"deleteContentRange": {"range": spare}}]
+        else:
+            requests.append(request)
+    return requests
+
+
 def _build_inline_link_style_requests(
     *,
     base_index: int,
@@ -673,11 +734,11 @@ def _build_inline_link_style_requests(
     uniform_link_url: str | None = None,
     ends_in_link: bool,
     preserve_link: bool,
-    name_links: list[InlineLinkSpan],
+    names: NamesFound,
 ) -> list[dict[str, Any]]:
     """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``.
 
-    ``inline_links`` were typed as links; ``name_links`` are names of NN docs. A typed link takes the place of the old text's
+    ``inline_links`` were typed as links; ``names`` holds the names of NN docs and the glossary terms. A typed link takes the place of the old text's
     link, and names don't, unless one name is the whole text.
     """
     if not plain_text:
@@ -685,9 +746,11 @@ def _build_inline_link_style_requests(
     inserted_len = utf16_len(plain_text)
     effective_uniform_link = dict(uniform_link) if uniform_link else ({"url": uniform_link_url} if uniform_link_url else None)
     boundary_has_link = bool(ends_in_link or effective_uniform_link)
-    reqs: list[dict[str, Any]] = []
-    is_one_name = [(link.utf16_start, link.utf16_end) for link in name_links] == [(0, inserted_len)]
-    if effective_uniform_link and preserve_link and not inline_links and not is_one_name:
+    is_one_name = [(link.utf16_start, link.utf16_end) for link in names.links] == [(0, inserted_len)]
+    keeps_link = bool(effective_uniform_link and preserve_link and not inline_links and not is_one_name)
+    # Fonts come before links, because clearing a color would also take a link's blue.
+    reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
+    if keeps_link:
         reqs.append(
             {
                 "updateTextStyle": {
@@ -708,7 +771,7 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
-        for span in [*inline_links, *name_links]:
+        for span in [*inline_links, *names.links]:
             reqs.append(
                 {
                     "updateTextStyle": {
@@ -769,7 +832,13 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
-                name_links=find_names(plain_replacement, inline_links),
+                names=find_names(
+                    plain_replacement,
+                    inline_links,
+                    heading_lines_after_write(
+                        plain_replacement, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
+                    ),
+                ),
             )
         )
         requests.extend(
@@ -828,7 +897,11 @@ def build_insert_after_requests(
             uniform_link_url=None,
             ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
             preserve_link=False,
-            name_links=find_names(plain_text, inline_links),
+            names=find_names(
+                plain_text,
+                inline_links,
+                heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end),
+            ),
         )
     )
     requests.extend(
@@ -881,8 +954,9 @@ def build_append_requests(
         write_control["requiredRevisionId"] = required_revision_id
 
     needs_paragraphs = bool(list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
-    name_links = find_names(plain_text, inline_links)
-    if inline_links or name_links or needs_paragraphs or (ends_in_link and insert_index is not None):
+    in_headings = heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
+    names = find_names(plain_text, inline_links, in_headings)
+    if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
         loc: dict[str, Any] = {"index": insert_index}
@@ -898,7 +972,7 @@ def build_append_requests(
                 uniform_link_url=None,
                 ends_in_link=ends_in_link,
                 preserve_link=False,
-                name_links=name_links,
+                names=names,
             )
         )
         requests.extend(
@@ -989,7 +1063,8 @@ def build_replace_all_requests(
     if not full_plain.strip():
         raise ValueError("Replacement text must not be empty after normalizing control characters.")
     full_u16 = utf16_len(full_plain)
-    link_spans += find_names(full_plain, link_spans)
+    names = find_names(full_plain, link_spans, headings)
+    link_spans += names.links
 
     def _range(start: int, end: int) -> dict[str, Any]:
         rng: dict[str, Any] = {"startIndex": start, "endIndex": end}
@@ -1027,6 +1102,11 @@ def build_replace_all_requests(
             }
         }
     )
+    # The old body's font and color go too, also from the last line break, which Google includes in a range that reaches it.
+    # This comes before the links are set, because clearing a color would also take a link's blue.
+    clear_range = _range(body_start, body_start + full_u16)
+    requests.append({"updateTextStyle": {"range": clear_range, "textStyle": {}, "fields": "foregroundColor,weightedFontFamily"}})
+    requests.extend(_font_requests(body_start, full_plain, NamesFound(green=names.green), tab_id))
     for h_start, h_end, style in heading_ranges:
         requests.append(
             {
@@ -1707,8 +1787,8 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
-def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str) -> DocNameLinker:
-    """The linker for one command's writes to one doc. Without an NN folder it links nothing."""
+def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str, colors_terms: bool = True) -> DocNameLinker:
+    """The linker for one command's writes to one doc. Without an NN folder it links nothing, and without a glossary it colors nothing."""
     folder = nn_folder()
 
     def load_titles() -> dict[str, str]:
@@ -1716,7 +1796,13 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
-    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title)
+    glossary = green_glossary_id(doc_id) if colors_terms else None
+
+    def load_terms() -> list[str]:
+        assert glossary is not None
+        return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
+
+    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title, load_terms=load_terms if glossary else None)
 
 
 @contextlib.contextmanager
@@ -2279,7 +2365,7 @@ class GoogleDocsClient:
 
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
-            markdown = names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True))
+            markdown = names.color_terms_in_markdown(names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True)))
         with _titles_change():
             created = self._create_file(metadata, markdown)
 
@@ -2462,6 +2548,7 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
             )
+        takes_link_off = replace == find or (not preserve_link and replace == short_links_as_words(find))
         payload = build_replace_requests(
             target,
             new_text,
@@ -2472,9 +2559,9 @@ class GoogleDocsClient:
             at_paragraph_end=place.at_text_end,
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
-            find_names=find_no_names
-            if replace == find or (not preserve_link and replace == short_links_as_words(find))
-            else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
+            find_names=(names.without_links_at if takes_link_off else names.at)(
+                text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
+            ),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2602,9 +2689,13 @@ class GoogleDocsClient:
         at_start, ends_in_list_item = place.at_start, place.bulleted
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if link_names else find_no_names
-        name_links = find_names(plain, inline_links)
-        base_pinned = bool(inline_links or name_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
+        find_names = names.at(around) if link_names else names.only_font_at(around)
+        in_headings = heading_lines_after_write(plain, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
+        names_found = find_names(plain, inline_links, in_headings)
+        base_pinned = bool(
+            inline_links or names_found or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain)
+        )
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             payload = build_append_requests(
@@ -3033,7 +3124,7 @@ class GoogleDocsClient:
             body_start=start_idx,
             tab_id=resolved_tab,
             required_revision_id=expected_rev,
-            find_names=names.at(TextAround()),
+            find_names=names.at(TextAround(is_whole_text=True)),
         )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
