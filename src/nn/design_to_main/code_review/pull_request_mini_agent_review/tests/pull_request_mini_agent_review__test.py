@@ -458,7 +458,8 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_t
 folder = Path(sys.argv[1])
 def send_sigterm_and_go_on(call):
     (folder / "cwd").write_text(str(call.cwd))
-    script = f"echo $$ > '{folder}/pid'; kill -TERM $PPID; exec sleep 50"
+    # Without the wait, the signal can come while subprocess.run is still starting the child, and has nothing to stop yet.
+    script = f"echo $$ > '{folder}/pid'; sleep 1; kill -TERM $PPID; exec sleep 50"
     subprocess.run(["sh", "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 world = World(folder / "world", None, during=send_sigterm_and_go_on)
 real_cli = tool.run_pull_request_mini_agent_review_cli
