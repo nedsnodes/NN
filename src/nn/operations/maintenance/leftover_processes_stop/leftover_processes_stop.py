@@ -39,6 +39,7 @@ LARGE_MB = 500
 LARGE_MIN_AGE = timedelta(days=3)
 COPIES_MIN_AGE = timedelta(days=1)
 MAX_EXTRA_COPIES = 5
+MAX_STOPS = 40  # a run
 SWAP_MAX_PERCENT = 50
 STOP_WAIT_S = 20
 
@@ -128,7 +129,7 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
         return target.name
     name = _first_word(process.argv[0])
     if name == "node":
-        scripts = (argument for argument in process.argv[1:] if argument.endswith((".js", ".mjs", ".cjs")))
+        scripts = (argument for argument in process.argv[1:] if argument.endswith((".js", ".mjs", ".cjs", "/codex")))
         return next(scripts, name).rpartition("/")[2]
     return name
 
@@ -256,7 +257,7 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
                 findings.reports += [("kept_child", child) for child in left_alone if table.program(child) != APP_SESSION and child.pid not in table.own_line]
                 continue
             taken.update(due.pid for due in (process, *below))
-            findings.due += [("app_session_idle", due) for due in (process, *below)]
+            findings.due += [("app_session_idle", due) for due in (*reversed(below), process)]  # parents last, so that MAX_STOPS leaves no orphans
         elif unused is None:
             findings.reports.append(("unmatched_session", process))
     for process in own:
@@ -380,9 +381,9 @@ def run_leftover_processes_stop(
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
     reasons: list[str] = []
-    stopped = findings.due
+    stopped, deferred = findings.due[:MAX_STOPS], findings.due[MAX_STOPS:]
     if apply:
-        stopped, ignored = stop_processes(findings.due, processes, signaler, sleep, reasons)
+        stopped, ignored = stop_processes(stopped, processes, signaler, sleep, reasons)
         findings.reports += [("ignored_stop", process) for process in ignored]
     reports = summarize_reports(findings.reports, table)
     if swap > SWAP_MAX_PERCENT:
@@ -410,6 +411,7 @@ def run_leftover_processes_stop(
         "dry_run": not apply,
         "changed": changed,
         "stopped": [describe_due(rule, process, table) for rule, process in stopped],
+        "deferred": [describe_due(rule, process, table) for rule, process in deferred],
         "reports": reports,
     }
     if reasons:
