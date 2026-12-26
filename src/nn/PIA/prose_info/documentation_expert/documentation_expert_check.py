@@ -164,7 +164,7 @@ class _Check:
         if again or doc_id not in self.live_docs:
             self.live_docs.pop(doc_id, None)
             try:
-                done = self.call_gdocs(["read", doc_id])
+                done = self.call_gdocs(["read", doc_id, "--include-closed"])
                 doc = json.loads(done.stdout) if done.returncode == 0 else None
             except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
                 raise DocumentationExpertError(f"nn-gdocs couldn't read {path}: {type(error).__name__}: {error}") from error
@@ -221,7 +221,7 @@ def build_check_prompt(check: _Check, old: str, new: str, changed: list[tuple[st
     if len(changes.encode()) > MAX_DIFF_BYTES:
         changes = "The diff is too long to show. You hold the new text of each changed file (A added, M changed, D deleted):\n"
         changes += "\n".join(f"{status} {path}" for status, path in changed)
-    recent = [f for f in check.findings if f.get("why") != "not_in_files" and datetime.fromisoformat(f["found_at"]) > check.now - REPEAT_AFTER]
+    recent = [f for f in check.findings if f["status"] != "dropped" and datetime.fromisoformat(f["found_at"]) > check.now - REPEAT_AFTER]
     earlier = "\n".join(json.dumps({key: f[key] for key in ("doc", "quote", "problem")}, ensure_ascii=False) for f in recent)
     return read_documentation_expert_prompt(DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE, earlier=earlier or "(none)", changes=changes)
 
@@ -274,7 +274,7 @@ def why_dropped(check: _Check, finding: Finding, commit: str, corpus_files: set[
             return "not_in_files"
     quote = normalize_for_match(finding["quote"])
     for other in earlier:
-        if other.get("why") == "not_in_files":  # its quotes were wrong, so it must not hide a right finding
+        if other["status"] == "dropped":  # nobody was told, so it must not hide a later finding
             continue
         other_quote = normalize_for_match(other["quote"])
         if other["doc"] == finding["doc"] and other_quote and (quote in other_quote or other_quote in quote):
@@ -426,10 +426,10 @@ def check_documentation(check: _Check, since: str | None) -> str:
             f"documentation-expert's session was built with other instructions or another reading list; run {_CONFIG.refresh_command}"
         )
 
-    old = run_git(paths, ["rev-parse", "--verify", f"{since}^{{commit}}"], check.run).strip() if since else record.get("checked_commit")
+    old = run_git(paths, ["rev-parse", "--verify", f"{since}^{{commit}}"], check.run).strip() if since is not None else record.get("checked_commit")
 
     def save_record(**fields: object) -> None:
-        if since:  # an ordinary run still checks everything after its own last commit, so that no change is skipped
+        if since is not None:  # an ordinary run still checks everything after its own last commit, so that no change is skipped
             return
         output["changed"] = True
         if check.apply:
@@ -452,7 +452,7 @@ def check_documentation(check: _Check, since: str | None) -> str:
     try:
         find_new_findings(check, state, old, new, changed)
     except _FailedCheckError as error:
-        if since:  # the record may already be past these changes, so an ordinary run wouldn't try them again
+        if since is not None:  # the record may already be past these changes, so an ordinary run wouldn't try them again
             raise DocumentationExpertError(f"{error}. To try these changes again, run the same command with --since {old}") from error
         if not check.apply:
             raise
@@ -466,7 +466,8 @@ def check_documentation(check: _Check, since: str | None) -> str:
             f"to check them after all, run {DOCUMENTATION_EXPERT_CHECK_COMMAND} --apply --since {old}"
         ) from error
     # The findings come first: if the run dies here, the next one asks again and drops the repeats.
-    check.save()
+    if len(check.handled) > len(waiting):
+        check.save()
     save_record(checked_commit=new, failed_tries=0)
     check.live_docs.clear()  # the expert took minutes, and a doc may have changed meanwhile
     deliver(check, [finding for finding in check.handled if finding["status"] == "waiting" and finding not in waiting])
