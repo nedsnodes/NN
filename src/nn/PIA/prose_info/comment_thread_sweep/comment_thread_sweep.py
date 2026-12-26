@@ -641,6 +641,7 @@ def sweep_comment_threads(
     docs_scanned = 0
     human_open_threads = 0
     unanswered: list[dict[str, str]] = []
+    unanswered_warnings: dict[str, list[str]] = {}  # warning -> the docs that have it
 
     for doc_id, doc_title in docs_to_scan:
         if _is_skipped_doc(doc_id, doc_title, config):
@@ -662,7 +663,10 @@ def sweep_comment_threads(
             continue
 
         docs_scanned += 1
-        unanswered += find_unanswered_threads(doc, doc_id, effective_title, run_now)
+        if warning := doc.get("threads_awaiting_agent_warning"):  # it can't tell agents from the user, so its list may be wrong
+            unanswered_warnings.setdefault(str(warning), []).append(effective_title)
+        else:
+            unanswered += find_unanswered_threads(doc, doc_id, effective_title, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
@@ -772,6 +776,10 @@ def sweep_comment_threads(
                 continue
             closed.append(re_record)
 
+    errors += [
+        {"error": f"Unanswered threads weren't looked for in {len(titles)} docs ({', '.join(titles[:5])}{', ...' if len(titles) > 5 else ''}): {warning}"}
+        for warning, titles in unanswered_warnings.items()
+    ]
     output_state = "error" if errors else "swept"
     return {
         "output_state": output_state,
@@ -895,7 +903,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def run_comment_thread_sweep_cli(
     argv: list[str] | None = None,
     run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),  # local, since the audit reply shows it without --tz
+    now: Callable[[], datetime] | None = None,  # None: the real clock, read again before each thread is resolved
 ) -> int:
     parser = _build_parser()
     # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
@@ -905,7 +913,7 @@ def run_comment_thread_sweep_cli(
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     try:
-        run_time = now()
+        run_time = now() if now else None
         config = load_sweep_config(args.config, folder_override=args.folder)
         nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
         runner = make_gdocs_runner(nn_gdocs_bin, account=args.account)
@@ -922,9 +930,10 @@ def run_comment_thread_sweep_cli(
         )
         if args.tell_owners:
             told, problems = tell_owners_of_unanswered_threads(
-                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, run_time, run_message
+                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, resolve_now(now=run_time), run_message
             )
             result["told"] = told
+            result["changed"] = result["changed"] or bool(told)
             if problems:
                 result["errors"] += [{"error": problem} for problem in problems]
                 result["counts"]["errors"] = len(result["errors"])

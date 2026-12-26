@@ -19,19 +19,21 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import normalize_agent_name, parse_doc_header
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
 
 WAIT = timedelta(hours=2)
 # The job runs daily, but not at exactly the same second: a full day here would skip every other run.
 REPEAT_AFTER = timedelta(hours=20)
 NO_OWNER_RECIPIENT = "pia_manager"
+LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 SENDER = "comment_thread_sweep"
 
 
 def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, now: datetime) -> list[dict[str, str]]:
     """doc is what nn-gdocs read printed."""
     block = doc.get("header_before_first_hr") or ""
-    header = parse_doc_header(f"{block}\n---\n" if block.strip() else doc.get("text") or "")
+    text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
+    header = parse_doc_header(text.replace("[-SUGGESTED_DEL:", ""))  # until a new Owner is accepted, the present one stands
     return [
         {
             "doc_id": doc_id,
@@ -46,8 +48,8 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, no
 
 def build_unanswered_message(threads: list[dict[str, str]]) -> str:
     lines = [
-        f"- [{thread['doc_title']}](https://docs.google.com/document/d/{thread['doc_id']}/edit), {thread['kind']} {thread['id']}, waiting since "
-        f"{thread['time']}\n  On: {thread['on'] or '(no text)'}\n  The user's last words: {' '.join(thread['last_message'].split()) or '(a suggested edit without words)'}"
+        f"- [{thread['doc_title']}](https://docs.google.com/document/d/{thread['doc_id']}/edit) (Owner: {thread['owner'] or 'none'}), "
+        f"{thread['kind']} {thread['id']}, waiting since {thread['time']}\n  On: {thread['on'] or '(no text)'}\n  The user's last words: {' '.join(thread['last_message'].split()) or '(a suggested edit without words)'}"
         for thread in threads
     ]
     return "\n".join(
@@ -57,7 +59,7 @@ def build_unanswered_message(threads: list[dict[str, str]]) -> str:
             *lines,
             "",
             "Start each answer with Done, Suggested, Question or Deferred, and leave the thread open. A thread is listed again each day until it is answered.",
-            "You get this because you own the doc, or because it has no live owner. If a thread is listed by mistake, tell prose_info_manager.",
+            f"You get this because you own the doc, or because it has no live owner. If the owner is {LEADER}, please pass the thread on to it. If a thread is listed by mistake, tell prose_info_manager.",
         ]
     )
 
@@ -84,25 +86,25 @@ def tell_owners_of_unanswered_threads(
     for thread in threads:
         if thread["id"] not in recent:
             owner = normalize_agent_name(thread["owner"])
-            recipient = owner if owner in agents else NO_OWNER_RECIPIENT
+            recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
 
     reported, errors = [], []
+    told_at = now.astimezone(UTC).isoformat()
     for recipient, found in sorted(by_recipient.items()):
         outcome = run_send_named_agent_message(SENDER, recipient, build_unanswered_message(found), run)
-        if outcome.reached:
-            reported += found
-        else:
-            errors.append(f"{recipient} wasn't told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
-    if reported:
-        time = now.astimezone(UTC).isoformat()
-        try:
+        if not outcome.reached:
+            errors.append(f"{recipient} may not have been told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
+            continue
+        reported += found
+        recent |= {thread["id"]: told_at for thread in found}
+        try:  # after each message: starting several parked owners can take longer than the job may run
             state_path.parent.mkdir(parents=True, exist_ok=True)
+            write_file_atomically(state_path, json.dumps(recent, indent=1) + "\n", 0o600)
             with state_path.with_suffix(".alerts.jsonl").open("a", encoding="utf-8") as log:
-                log.writelines(json.dumps({"told_at": time, **thread}, ensure_ascii=False) + "\n" for thread in reported)
-            write_file_atomically(state_path, json.dumps(recent | {thread["id"]: time for thread in reported}, indent=1) + "\n", 0o600)
+                log.writelines(json.dumps({"told_at": told_at, **thread}, ensure_ascii=False) + "\n" for thread in found)
         except OSError as error:
-            errors.append(f"Couldn't save {state_path} or its log: {error}. The next run may repeat the messages.")
+            errors.append(f"Couldn't save {state_path} or its log: {error}. The next run may repeat the message to {recipient}.")
     return reported, errors
 
 
