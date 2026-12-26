@@ -382,11 +382,13 @@ _LIST_LINE_RE = re.compile(r"^- (?=\S)")
 _HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
 
 
-def _fence_after(line: str, fence: str | None) -> str | None:
+def fence_after(line: str, fence: str | None) -> str | None:
     """The code fence that is open after ``line``, given the one open before it (None: not in a fence)."""
-    mark = line.lstrip()[:3]
+    stripped = line.lstrip()
+    mark = stripped[:3]
     if fence is None:
-        return mark if mark in ("```", "~~~") else None
+        # As in Markdown, a line that closes its own backticks, such as ```uv sync```, opens no fence.
+        return mark if mark == "~~~" or (mark == "```" and "`" not in stripped.lstrip("`")) else None
     return None if mark == fence else fence
 
 
@@ -400,7 +402,7 @@ def split_heading_marks(text: str, *, first_line: bool = True, last_line: bool =
     lines = text.split("\n")
     levels: dict[int, int] = {}
     for n, line in enumerate(lines):
-        was_open, fence = fence, _fence_after(line, fence)
+        was_open, fence = fence, fence_after(line, fence)
         match = _HEADING_LINE_RE.match(line) if was_open is None and fence is None else None
         if match and (n > 0 or first_line) and (n < len(lines) - 1 or last_line):
             lines[n] = match["title"]
@@ -419,13 +421,10 @@ def split_list_markers(text: str, *, headings: Collection[int] = ()) -> tuple[st
     list_lines: set[int] = set()
     fence: str | None = None
     for n, line in enumerate(lines):
-        stripped = line.lstrip()
-        if fence is None and stripped[:3] in ("```", "~~~"):
-            fence = stripped[:3]
-        elif fence is not None:
-            if stripped.startswith(fence):
-                fence = None
-        elif n not in headings and _LIST_LINE_RE.match(line):
+        if n in headings:
+            continue
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is None and fence is None and _LIST_LINE_RE.match(line):
             lines[n] = line[len(LIST_MARKER) :]
             list_lines.add(n)
     return "\n".join(lines), frozenset(list_lines)
@@ -465,6 +464,7 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     in_heading: bool = False
+    puts_line_above_heading: bool = False  # this starts a heading's text, so a line written here with its line break goes above that heading
     in_table: bool = False
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
@@ -486,13 +486,15 @@ def paragraph_at(
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 continue
             in_table = "table" in block
+            in_heading = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType")) in _HEADING_STYLES
             return ParagraphPlace(
                 at_start=start == index,
                 at_text_end=index == end - 1,
                 bulleted=isinstance(el["paragraph"].get("bullet"), dict),
-                in_heading=str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType")) in _HEADING_STYLES,
+                in_heading=in_heading,
+                puts_line_above_heading=in_heading and start == index < end - 1,
                 in_table=in_table,
-                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not _in_code_block(body, index),
+                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in _code_block_ranges(body)),
                 fence=_open_fence_at(body, index),
             )
     return ParagraphPlace()
@@ -507,20 +509,34 @@ def _paragraph_text(element: dict[str, Any]) -> str:
     return "".join(str((run.get("textRun") or {}).get("content") or "") for run in (element.get("paragraph") or {}).get("elements") or [])
 
 
-def _in_code_block(body: list[dict[str, Any]], index: int) -> bool:
-    """Whether ``index`` lies in one of Google's own code blocks, whose edge characters pair up in order."""
-    edges = [el for el in body for _ in range(_paragraph_text(el).count(CODE_BLOCK_EDGE))]
-    return any(first["startIndex"] <= index < last["endIndex"] for first, last in zip(edges[::2], edges[1::2], strict=False))
+def _code_block_ranges(body: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """The indices of each of Google's own code blocks' two edge characters, which pair up in order.
+
+    The closing one may start the paragraph that follows the block, so only its own index says where the block ends.
+    """
+    edges = [
+        int(run["startIndex"]) + utf16_len(content[:pos])
+        for el in body
+        for run in (el.get("paragraph") or {}).get("elements") or []
+        for content in [str((run.get("textRun") or {}).get("content") or "")]
+        for pos in _all_positions(content, CODE_BLOCK_EDGE)
+    ]
+    return list(zip(edges[::2], edges[1::2], strict=False))
 
 
 def _open_fence_at(body: list[dict[str, Any]], index: int) -> str | None:
-    """The typed code fence that is open at ``index``, if any; the text before ``index`` in its own paragraph counts."""
+    """The typed code fence that is open at ``index``, if any; the text before ``index`` in its own paragraph counts.
+
+    Fence marks inside Google's own code blocks are that block's text.
+    """
     fence: str | None = None
+    blocks = _code_block_ranges(body)
     for el in body:
-        if "paragraph" not in el or el.get("startIndex", 0) >= index:
+        start = el.get("startIndex", 0)
+        if "paragraph" not in el or start >= index or any(first <= start < last for first, last in blocks):
             continue
-        if el["endIndex"] <= index or index - el.get("startIndex", 0) >= len("```"):
-            fence = _fence_after(_paragraph_text(el), fence)
+        if el["endIndex"] <= index or index - start >= len("```"):
+            fence = fence_after(_paragraph_text(el).replace(CODE_BLOCK_EDGE, ""), fence)
     return fence
 
 

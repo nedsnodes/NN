@@ -55,7 +55,7 @@ OpKind = Literal["replace", "insert_after", "append", "replace_all", "comment", 
 
 CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
-_HEADING_RE = re.compile(r"^(#{1,4}) (.*)$")
+_HEADING_RE = re.compile(r"^(#{1,6}) (.*)$")
 _INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _TABLE_SEP_RE = re.compile(r"^\|(\s*:?-{3,}:?\s*\|)+$")
 _TOKEN_RE = re.compile(r"\S+|\s+")
