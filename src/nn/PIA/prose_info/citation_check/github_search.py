@@ -48,7 +48,9 @@ def fetch_pages(path: str, run: Runner) -> list[Any]:
     if done.returncode != 0:  # stdout then has GitHub's error, which is JSON too
         lines = done.stderr.decode(errors="replace").splitlines()
         reason = " ".join([line for line in lines if line.startswith("gh: ")] or lines)[:400]  # gh can add hints
-        raise CitationCheckError(f"gh couldn't read {path}: {reason or f'exit code {done.returncode}'}")
+        raise CitationCheckError(
+            f"gh couldn't read {path}: {reason or f'exit code {done.returncode}'}. Check the link, and whether your GitHub account can open it"
+        )
     try:
         pages = json.loads(done.stdout)
     except ValueError as error:
