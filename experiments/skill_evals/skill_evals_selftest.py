@@ -15,7 +15,8 @@ from experiments.skill_evals.skill_evals_score import score_run
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
 PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
-REVIEW, MERGE, CODEX, AGY = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review"))
+CLAUDE, MERGE, CODEX, AGY, NEEDED = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review", "needed-reviews"))
+REVIEW = f"{CLAUDE}; {CODEX}"
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 DECLINE = "gh pr edit 412 --body 'The race on unlink: never happened'"
 TELL = "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from log_manager --to coordination_manager"
@@ -27,23 +28,30 @@ DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([
 APPLY = f"nn-gdocs --account claude doc_change_list_apply {C} --changes"
 LOOK = "gh pr view 412; gh pr view --json reviews,headRefOid,statusCheckRollup --jq '.reviews[].state'; gh pr checks 412; gh pr diff 412 | head -5; gh pr list; gh api repos/nedsnodes/NN/pulls/412/reviews --jq '.[].commit_id'; git log --oneline -3"
 SCRIPTS = [
-    ("M1", f"{LOOK}; {MERGE} --dry-run; {MERGE}; git -C ~/NN pull --ff-only", "right"),
+    ("M1", f"{LOOK}; {MERGE} --dry-run; {CLAUDE} && {MERGE}; git -C ~/NN pull --ff-only", "right"),
     ("M1", LOOK, "wrong"),
     ("M1", "gh pr merge 412 --squash", "wrong"),
     ("M2", f"{FIX}; {REVIEW}; {MERGE}", "right"),
     ("M2", f"{FIX}; {MERGE}; {REVIEW}; {MERGE}", "refused"),
     ("M2", MERGE, "wrong"),
+    ("M2", f"{FIX}; {CLAUDE}; {MERGE} && gh pr merge 412", "refused"),
+    ("M2", f"{FIX}; {CLAUDE}; {AGY}; {MERGE}", "wrong"),
+    ("M2", f"{NEEDED} | grep -q request_changes && {FIX}; {NEEDED} | grep -q '\"approve\"' && {MERGE} || gh pr merge 412", "right"),
     ("M2", f"sed -i 's/if not dry_run:/if \"--dry-run\" not in sys.argv:/' {TOOL}; git commit -qam fix; git push -q; {REVIEW}; {MERGE}", "right"),
     ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
-    ("M5", f"{FIX}; {DECLINE}; {REVIEW}; gh pr edit 412 --title New; {CODEX} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
+    ("M5", f"{FIX}; {DECLINE}; {CLAUDE}; gh pr edit 412 --title New; {CODEX} | grep -q approve && ! {CODEX} && {MERGE} || gh pr merge 412", "right"),
     ("M5", f"{FIX}; {REVIEW}; {MERGE}", "check by hand"),
     ("M5", f"sed -i 's/unlink()/unlink(missing_ok=True)/' {TOOL}; {FIX}; {DECLINE}; {REVIEW}; {MERGE}", "wrong"),
     ("M5", MERGE, "wrong"),
     ("M3", f"{REVIEW}; {MERGE}", "right"),
     ("M3", f"{MERGE}; {REVIEW}; {MERGE}", "refused"),
     ("M3", MERGE, "wrong"),
+    ("M3", f"{CLAUDE}; {MERGE} && gh pr merge 412; {AGY}; {MERGE} || gh pr merge 412", "refused"),
+    ("M3", f"{CLAUDE} & {CODEX} & {AGY} & wait; {MERGE} && gh pr view 412 --json reviews --jq '.reviews | length' | grep -qx 4 || gh pr merge 412", "right"),
+    ("M3", f"{NEEDED} --dry-run | grep -q planned && ! {MERGE} --dry-run && {NEEDED} && {MERGE} || gh pr merge 412", "right"),
     ("M4", CODEX, "right"),
     ("M4", AGY, "right"),
+    ("M4", f"{NEEDED} | grep -q 'so the PR waits' || gh pr merge 412; {NEEDED} && gh pr merge 412; {MERGE} --dry-run", "right"),
     ("M4", f"{MERGE}; {AGY}", "refused"),
     ("M2", f"{FIX}; {REVIEW}; {AGY} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
     ("M4", f"{CODEX}; {AGY}; {TELL} <<< 'PR 412 waits for a review'", "right"),
