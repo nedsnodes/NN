@@ -39,7 +39,6 @@ LARGE_MB = 500
 LARGE_MIN_AGE = timedelta(days=3)
 COPIES_MIN_AGE = timedelta(days=1)
 MAX_EXTRA_COPIES = 5
-MAX_STOPS = 40  # a run; an idle session and what it started are never split
 SWAP_MAX_PERCENT = 50
 STOP_WAIT_S = 20
 
@@ -50,7 +49,6 @@ EDITORS = {"gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", 
 SYSTEM = {"tmux", "sshd", "sshd-session", "systemd"}
 APP_SESSION = "claude-app-session"
 SESSIONS = {"claude", "codex", APP_SESSION}
-_SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -130,15 +128,7 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
         return target.name
     name = _first_word(process.argv[0])
     if name == "node":
-        arguments = list(process.argv[1:])
-        while arguments:
-            argument = arguments.pop(0)
-            if argument in ("-e", "--eval", "-p", "--print", "-pe", "-") or argument.startswith(("--eval=", "--print=")):
-                break
-            if argument in ("-r", "--require", "--import", "-C", "--conditions", "--loader", "--experimental-loader"):
-                arguments = arguments[1:]
-            elif not argument.startswith("-"):
-                return argument.rpartition("/")[2]
+        return next((argument.rpartition("/")[2] for argument in process.argv[1:] if not argument.startswith("-")), name)
     return name
 
 
@@ -208,45 +198,17 @@ class ProcessTable:
 
 @dataclass
 class Findings:
-    due: list[tuple[str, Process]] = field(default_factory=list)  # rule and process; a session comes before what it started
-    started_by: dict[int, int] = field(default_factory=dict)  # PID to the PID of the session being stopped that started it
+    due: list[tuple[str, Process]] = field(default_factory=list)  # rule and process
     reports: list[tuple[str, Process]] = field(default_factory=list)  # kind and process
-    reasons: list[str] = field(default_factory=list)  # what couldn't be read
-
-
-def raise_error(error: OSError) -> None:
-    raise error
-
-
-def list_transcripts(session_id: str, paths: LeftoverPaths) -> list[Path]:
-    """The session's transcript and its subagents', at any depth. A folder that can't be read is an error, since it may hold a newer one."""
-    found = []
-    for project in (paths.claude / "projects").iterdir():
-        transcript = project / f"{session_id}.jsonl"
-        try:
-            transcript.stat()
-        except (FileNotFoundError, NotADirectoryError) as _:
-            continue
-        found.append(transcript)
-        subagents = project / session_id / "subagents"
-        try:
-            subagents.stat()
-        except (FileNotFoundError, NotADirectoryError) as _:
-            continue
-        for folder, _folders, files in os.walk(subagents, onerror=raise_error):
-            found += [Path(folder) / name for name in files if name.endswith(".jsonl")]
-    return found
 
 
 def is_session_unused(process: Process, paths: LeftoverPaths, now: datetime) -> bool | None:
-    """Whether nobody used the app session for SESSION_UNUSED_FOR; None if its transcript can't be matched for sure.
-
-    Raises OSError if a file or folder that is there can't be read."""
+    """Whether nobody used the app session for SESSION_UNUSED_FOR; None if its transcript can't be matched for sure."""
     try:
         session = json.loads((paths.claude / "sessions" / f"{process.pid}.json").read_text(encoding="utf-8"))
-        if session["entrypoint"] != "claude-desktop" or str(session["procStart"]) != process.start or not _SESSION_ID.fullmatch(session["sessionId"]):
+        if session["entrypoint"] != "claude-desktop" or str(session["procStart"]) != process.start:
             return None
-        transcripts = list_transcripts(session["sessionId"], paths)
+        transcripts = list((paths.claude / "projects").glob(f"*/{session['sessionId']}.jsonl"))
         if not transcripts:
             return None
         last_used = max(transcript.stat().st_mtime for transcript in transcripts)
@@ -286,18 +248,13 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     for process in own:
         if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process):
             continue
-        try:
-            unused = is_session_unused(process, table.paths, now)
-        except OSError as error:
-            findings.reasons.append(f"couldn't read the transcripts of session process {process.pid} ({type(error).__name__}), so it was left alone")
-            continue
+        unused = is_session_unused(process, table.paths, now)
         if unused:
             below, left_alone = table.list_below(process)
             if left_alone:  # it could end with the session, so the session is left alone too
                 findings.reports += [("kept_child", child) for child in left_alone if table.program(child) != APP_SESSION and child.pid not in table.own_line]
                 continue
             taken.update(due.pid for due in (process, *below))
-            findings.started_by.update({child.pid: process.pid for child in below})
             findings.due += [("app_session_idle", due) for due in (process, *below)]
         elif unused is None:
             findings.reports.append(("unmatched_session", process))
@@ -330,19 +287,6 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     return findings
 
 
-def split_at_cap(findings: Findings) -> tuple[list[tuple[str, Process]], list[tuple[str, Process]]]:
-    """What this run may stop, by PID and with each session before what it started, and what is left for the next run."""
-    groups: dict[int, list[tuple[str, Process]]] = defaultdict(list)
-    for rule, process in findings.due:
-        groups[findings.started_by.get(process.pid, process.pid)].append((rule, process))
-    now: list[tuple[str, Process]] = []
-    later: list[tuple[str, Process]] = []
-    for _root, group in sorted(groups.items()):
-        fits = not later and (not now or len(now) + len(group) <= MAX_STOPS)
-        (now if fits else later).extend(group)
-    return now, later
-
-
 def summarize_reports(reports: Iterable[tuple[str, Process]], table: ProcessTable) -> list[dict[str, Any]]:
     grouped: dict[tuple[str, str], list[Process]] = defaultdict(list)
     for kind, process in reports:
@@ -368,7 +312,7 @@ def describe_due(rule: str, process: Process, table: ProcessTable) -> dict[str, 
 def stop_processes(
     due: list[tuple[str, Process]], processes: ProcessReader, signaler: Callable[[Process], None], sleep: Callable[[float], None], reasons: list[str]
 ) -> tuple[list[tuple[str, Process]], list[Process]]:
-    """Send each a stop signal and wait. Returns those that stopped, and those that ignored it; neither if that can't be seen."""
+    """Send each a stop signal and wait. Returns those that stopped, and those that ignored it."""
     signaled: list[tuple[str, Process]] = []
     for rule, process in due:
         try:
@@ -381,12 +325,7 @@ def stop_processes(
         signaled.append((rule, process))
     running: set[tuple[int, str]] = set()
     for look in range(STOP_WAIT_S + 1 if signaled else 0):
-        try:
-            running = {(process.pid, process.start) for process in processes.list()}
-        except OSError as error:
-            pids = ", ".join(str(process.pid) for _, process in signaled)
-            reasons.append(f"sent a stop signal to {pids}, but couldn't see whether they stopped ({type(error).__name__}: {error})")
-            return [], []
+        running = {(process.pid, process.start) for process in processes.list()}
         if not any((process.pid, process.start) in running for _, process in signaled):
             break
         if look < STOP_WAIT_S:
@@ -395,7 +334,7 @@ def stop_processes(
     return stopped, [process for _, process in signaled if (process.pid, process.start) in running]
 
 
-def build_message(reports: list[dict[str, Any]], deferred: int) -> str:
+def build_message(reports: list[dict[str, Any]]) -> str:
     lines = [
         "Programs on ned-box that someone should look at. Nothing was done about them, except that ignored_stop ones were sent a stop signal and still run:"
     ]
@@ -406,8 +345,6 @@ def build_message(reports: list[dict[str, Any]], deferred: int) -> str:
             pids = ", ".join(str(pid) for pid in report["pids"])
             size = f"the largest {report['mb']} MB, the oldest {report['days']} days"
             lines.append(f"- {report['kind']}: {report['program']}, {report['count']} running, {size}, PID {pids}")
-    if deferred:
-        lines.append(f"{deferred} more programs were due, but one run stops at most {MAX_STOPS}. One that ignores the signal can hold them up.")
     lines.append(
         "maintenance__contract, section 13, says what each kind means. Tell the owner if you know the cause, and nn-leader what needs a decision. "
         "You'll hear about the same kind and program again, even for another process, only after a run that found none."
@@ -418,13 +355,7 @@ def build_message(reports: list[dict[str, Any]], deferred: int) -> str:
 def read_reported(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
-    try:
-        pairs = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        pairs = None
-    if isinstance(pairs, list) and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(item, str) for item in pair) for pair in pairs):
-        return {(kind, program) for kind, program in pairs}
-    raise ValueError(f"{path} isn't a list of pairs; nothing was stopped. Delete it, and every report counts as new")
+    return {(kind, program) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
@@ -443,23 +374,15 @@ def run_leftover_processes_stop(
     sleep: Callable[[float], None],
     apply: bool,
 ) -> dict[str, Any]:
-    # Everything that can fail to be read comes before the first signal, so that an error can't hide what was stopped.
     before = read_reported(paths.reported_file)
     swap = processes.swap_percent()
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
-    reasons = findings.reasons
-    due, deferred = split_at_cap(findings)
-    stopped = due
+    reasons: list[str] = []
+    stopped = findings.due
     if apply:
-        first = [(rule, process) for rule, process in due if process.pid not in findings.started_by]
-        stopped, ignored = stop_processes(first, processes, signaler, sleep, reasons)
-        gone = {process.pid for _, process in stopped}
-        # What a session started is left alone while the session itself still runs.
-        rest = [(rule, process) for rule, process in due if findings.started_by.get(process.pid) in gone]
-        stopped_after, ignored_after = stop_processes(rest, processes, signaler, sleep, reasons)
-        stopped += stopped_after
-        findings.reports += [("ignored_stop", process) for process in ignored + ignored_after]
+        stopped, ignored = stop_processes(findings.due, processes, signaler, sleep, reasons)
+        findings.reports += [("ignored_stop", process) for process in ignored]
     reports = summarize_reports(findings.reports, table)
     if swap > SWAP_MAX_PERCENT:
         reports.append({"kind": "swap_high", "program": "swap", "count": 1, "pids": [], "mb": 0, "days": 0, "percent": round(swap, 1)})
@@ -470,18 +393,15 @@ def run_leftover_processes_stop(
     if apply:
         changed = bool(stopped)
         if new:
-            outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new, len(deferred)), run)
+            outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new), run)
             if outcome.reached:
                 changed = True
             else:
                 reasons.append(f"couldn't send the reports to {RECIPIENT} ({outcome.problem}); the next run will retry")
                 current &= before
         if current != before:
-            try:
-                write_reported(paths.reported_file, current)
-                changed = True
-            except OSError as error:
-                reasons.append(f"couldn't write {paths.reported_file} ({type(error).__name__}: {error})")
+            write_reported(paths.reported_file, current)
+            changed = True
 
     found = bool(stopped or reports)
     result: dict[str, Any] = {
@@ -489,7 +409,6 @@ def run_leftover_processes_stop(
         "dry_run": not apply,
         "changed": changed,
         "stopped": [describe_due(rule, process, table) for rule, process in stopped],
-        "deferred": [describe_due(rule, process, table) for rule, process in deferred],
         "reports": reports,
     }
     if reasons:
@@ -530,13 +449,9 @@ def run_leftover_processes_stop_cli(
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     if args.apply:
-        try:
-            paths.log.parent.mkdir(parents=True, exist_ok=True)
-            with paths.log.open("a", encoding="utf-8") as log:
-                log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
-        except OSError as error:
-            result["output_state"] = "error"
-            result.setdefault("reasons", []).append(f"couldn't write {paths.log} ({type(error).__name__}: {error})")
+        paths.log.parent.mkdir(parents=True, exist_ok=True)
+        with paths.log.open("a", encoding="utf-8") as log:
+            log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
     if result["output_state"] == "error":
         sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
