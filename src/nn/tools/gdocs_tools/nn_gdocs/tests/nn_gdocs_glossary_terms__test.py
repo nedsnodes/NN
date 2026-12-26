@@ -523,6 +523,44 @@ def test_create_keeps_asterisks_as_marks_around_a_term(google, terms, create, li
     assert "".join(t["unit"] for t in doc.tokens if t["kind"] == "char" and {"bold", "italic"} & set(t["text_style"])) == emphasized
 
 
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        ("Press the ` key, then ask a tester.", "Press the ` key, then ask a tester."),
+        ("A tester has a ` key.", "A tester has a ` key."),
+        ("A tester\nhas a ` key.\nThe test plan row", "A tester\nhas a ` key.\nThe test plan row"),
+        ("Press ` now,\nthen ` and tester", "Press ` now,\nthen ` and tester"),
+        ("`uv sync`, a ` key and tester", "{uv sync}, a ` key and tester"),
+        ("Press the ` key of tools\\_\\_contract", f"Press the ` key of {LINKS['tools__contract']}"),
+        ("Press `uv sync`,\nthen `x` and tester", "Press {uv sync},\nthen {x} and {tester}"),
+    ],
+    ids=["before_the_term", "after_the_term", "on_another_line", "one_on_each_of_two_lines", "after_code", "a_name", "all_with_partners"],
+)
+def test_create_keeps_the_words_of_a_paragraph_with_a_backtick_without_a_partner(google, terms, create, lines, expected) -> None:
+    doc, _ = create(f"First tester.\n\n{lines}\n\nThen tester.\n")
+    assert shown(doc) == f"First {{tester}}.\n\n{expected}\n\nThen {{tester}}.\n"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected", "bold"),
+    [
+        ("__test plan__ is ready", "test plan is ready", "test plan"),
+        ("__test and tester", "{__test} and {tester}", ""),
+        ("__test and __test", "{__test} and {__test}", ""),
+        ("__a tester b__ and tester", "a tester b and {tester}", "a tester b"),
+        ("__One__ tester __two__", "One {tester} two", "Onetwo"),
+        ("A tester (__test plan__)", "A {tester} (test plan)", "test plan"),
+        ("**a tester** and __test plan__", "a {tester} and test plan", "a testertest plan"),
+    ],
+    ids=["at_the_start", "no_bold", "twice_no_bold", "inside_and_after", "between_two", "at_the_end", "beside_asterisks"],
+)
+def test_create_keeps_underscores_as_marks_of_bold(google, terms, create, line, expected, bold) -> None:
+    keep_terms([*TERMS, "__test"])
+    doc, _ = create(f"{line}\n\nThen tester.\n")
+    assert shown(doc) == f"{expected}\n\nThen {{tester}}.\n"
+    assert "".join(t["unit"] for t in doc.tokens if t["kind"] == "char" and "bold" in t["text_style"]) == bold
+
+
 def test_create_leaves_a_code_block_as_google_makes_it(google, terms, create) -> None:
     page = "Intro.\n```\ntester\nx read\\_it\n```\nThen {}.\n"
     plain, _ = create(page.format("nothing"))
@@ -1025,6 +1063,85 @@ def test_text_that_replaces_a_green_list(around, terms, replace, words, new, exp
     _, look = around(words, after=after)
     replace(words, new)
     assert look() == f"A {expected}{after}"
+
+
+# A green term or list of which only a part is bold: Google then gives it in several pieces.
+
+
+def make_bold(doc, words: str) -> None:
+    """Make the first use of these words in the doc bold."""
+    start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + len(words)]) == words)
+    for token in doc.tokens[start : start + len(words)]:
+        token["text_style"]["bold"] = True
+
+
+BOLD_IN_PART = pytest.mark.parametrize(
+    ("words", "bold"),
+    [("tester", "test"), ("tester", "ster"), ("tester", "est"), (LIST, "tester"), (LIST, "#edit"), (LIST, "r, #")],
+    ids=["its_start", "its_end", "its_middle", "first_of_a_list", "last_of_a_list", "across_a_list"],
+)
+
+
+@BOLD_IN_PART
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+def test_text_after_a_green_term_that_is_bold_in_part_is_ordinary(around, terms, insert, words, bold, after) -> None:
+    doc, look = around(words, after=after)
+    make_bold(doc, bold)
+    insert(words, " or test plan of tools__contract")
+    assert look() == f"A {{{words}}} or {{test plan}} of {LINKS['tools__contract']}{after}"
+
+
+@BOLD_IN_PART
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [("runner", "{runner}"), ("a runner of tools__contract", f"a runner of {LINKS['tools__contract']}")],
+    ids=["one_word", "words_and_a_name"],
+)
+def test_text_that_replaces_a_green_term_that_is_bold_in_part(around, terms, replace, words, bold, new, expected) -> None:
+    doc, look = around(words)
+    make_bold(doc, bold)
+    replace(words, new)
+    assert look() == f"A {expected} now"
+
+
+@BOLD_IN_PART
+def test_text_before_a_green_term_that_is_bold_in_part_is_ordinary(around, terms, insert, words, bold) -> None:
+    doc, look = around(words, before="")
+    make_bold(doc, bold)
+    insert("First.\n", "My tools__contract ")
+    assert look() == f"My {LINKS['tools__contract']} {{{words}}} now"
+
+
+@pytest.mark.parametrize(("find", "bold"), [("test", "test"), ("ster", "test"), ("test", "ster")], ids=["the_bold_part", "across", "the_other_part"])
+def test_text_that_replaces_a_part_of_such_a_term_counts_as_code(around, terms, replace, find, bold) -> None:
+    doc, look = around("tester")
+    make_bold(doc, bold)
+    replace(find, "a tools__contract ")
+    assert look() == f"A {{{'tester'.replace(find, 'a tools__contract ')}}} now"
+
+
+@pytest.mark.parametrize(("code", "bold"), [("uv run x", "uv run"), ("a tester", "tester"), ("tester, #new_word", "tester")])
+def test_text_after_real_code_that_is_bold_in_part_counts_as_code(around, terms, insert, code, bold) -> None:
+    doc, look = around(code)
+    make_bold(doc, bold)
+    insert(code, " tester tools__contract")
+    assert look() == f"A {{{code} tester tools__contract}} now"
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("way", ["over_it", "below_it"])
+@pytest.mark.parametrize(("new", "expected"), [("runner", "{runner}"), ("a tester", "a {tester}")], ids=["one_word", "words"])
+def test_a_cell_over_or_below_a_green_term_that_is_bold_in_part(google, terms, apply, header, way, new, expected) -> None:
+    doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", "tester"]), google.text("End.\n"))
+    start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 6]) == "tester")
+    doc.tokens[start : start + 6] = green(google, "tester")
+    make_bold(doc, "test")
+    if way == "over_it":
+        apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
+    else:
+        apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
+    rows = f"one\n{expected}\n" if way == "over_it" else f"one\n{{tester}}\ntwo\n{expected}\n"
+    assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\n{rows}End.\n"
 
 
 # An empty paragraph whose line break is green, as Google leaves it in an empty cell below a green one.
