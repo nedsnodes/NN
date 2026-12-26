@@ -102,8 +102,9 @@ class Checkouts:
 
     def file_refusal(self, path: Path) -> str | None:
         """Why this file must not be changed, or None."""
-        if path == self.worktrees:
-            return f"this would change {path} itself, which holds every agent's worktree. Name only your own folder in it, {self.worktrees / self.me}."
+        folder = self.worktree_folder(path)
+        if path == self.worktrees or (folder and folder[0] in "*?[{"):  # a wildcard there matches other agents' worktrees
+            return f"this would change {path}, and {self.worktrees} holds every agent's worktree. Name only your own folder in it, {self.worktrees / self.me}."
         if self.is_shared(path):
             return (
                 f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
