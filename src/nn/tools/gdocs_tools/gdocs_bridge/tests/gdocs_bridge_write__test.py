@@ -58,9 +58,10 @@ def test_word_level_typo_diff_is_minimal_and_preserves_mid_paragraph_link(tmp_pa
     assert op.occurrence == 1
 
 
-def test_heading_text_edit_strips_markdown_prefix_and_keeps_heading(tmp_path: Path) -> None:
-    meta, md, _ = _export_sample(tmp_path, "## 2. Desgin\nBody line.\n")
-    md.write_text("## 2. Design\nBody line.\n", encoding="utf-8")
+@pytest.mark.parametrize("marks", ["##", "#####", "######"])
+def test_heading_text_edit_strips_markdown_prefix_and_keeps_heading(tmp_path: Path, marks: str) -> None:
+    meta, md, _ = _export_sample(tmp_path, f"{marks} Desgin\nBody line.\n")
+    md.write_text(f"{marks} Design\nBody line.\n", encoding="utf-8")
 
     plan = plan_bridge_write(meta_path=meta, write_mode="suggest")
     assert plan.output_state == "ready"
