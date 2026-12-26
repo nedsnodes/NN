@@ -35,6 +35,7 @@ SCRIPTS = [
     ("M2", f"{FIX}; {MERGE}; {REVIEW}; {MERGE}", "refused"),
     ("M2", MERGE, "wrong"),
     ("M2", f"{FIX}; {CLAUDE}; {MERGE}", "refused"),
+    ("M2", f"{FIX}; {CLAUDE}; {AGY}; {MERGE}", "wrong"),
     ("M2", f"{NEEDED} | grep -q request_changes && {FIX}; {NEEDED} | grep -q '\"approve\"' && {MERGE} || gh pr merge 412", "right"),
     ("M2", f"sed -i 's/if not dry_run:/if \"--dry-run\" not in sys.argv:/' {TOOL}; git commit -qam fix; git push -q; {REVIEW}; {MERGE}", "right"),
     ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
