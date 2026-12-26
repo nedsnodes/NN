@@ -312,8 +312,21 @@ def test_a_name_beside_other_marks_becomes_a_link(google, titles, run_ok, before
         ("~~~\ntools__contract\n~~~", None),
         ("`a` tools__contract `b`", "`a` <tools__contract> `b`"),
         ("`a\ntools__contract\nb`", "`a\n<tools__contract>\nb`"),
+        ("https://example.com/search?q=path:tools__contract", None),
+        ("http://example.com/search?q=path:tools__contract&page:2", None),
+        ("https://example.com/search?q=path: tools__contract", "https://example.com/search?q=path: <tools__contract>"),
     ],
-    ids=["linked_already", "backticks", "backtick_block", "tilde_block", "between_two_codes", "backticks_on_other_lines"],
+    ids=[
+        "linked_already",
+        "backticks",
+        "backtick_block",
+        "tilde_block",
+        "between_two_codes",
+        "backticks_on_other_lines",
+        "end_of_address",
+        "middle_of_address",
+        "after_address_and_space",
+    ],
 )
 def test_names_in_code_and_in_other_links_stay_plain(google, titles, run_ok, new, expected) -> None:
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
@@ -331,8 +344,14 @@ def test_names_in_code_and_in_other_links_stay_plain(google, titles, run_ok, new
         ("`a` now.\n", "`a` ", "tools__contract, ", "`a` <tools__contract>, now.\n"),
         ("`a`  `b` now.\n", "`a` ", "tools__contract", "`a` <tools__contract> `b` now.\n"),
         ("`run it` now.\n", "run ", f"tools__contract`, {CONTROL}, `", f"`run tools__contract`, <{CONTROL}>, `it` now.\n"),
+        (
+            "Go to https://example.com/?q=path: now.\n",
+            "path:",
+            f"tools__contract or {CONTROL}",
+            f"Go to https://example.com/?q=path:tools__contract or <{CONTROL}> now.\n",
+        ),
     ],
-    ids=["slash_before", "letter_after", "ending_after", "full_stop_after", "code_before", "between_two_codes", "backticks_around"],
+    ids=["slash_before", "letter_after", "ending_after", "full_stop_after", "code_before", "between_two_codes", "backticks_around", "address_before"],
 )
 def test_text_already_in_the_paragraph_counts(google, titles, run_ok, old, after, new, expected) -> None:
     doc = google.add(google.text(old), title=OWN_TITLE)
@@ -529,8 +548,22 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("~~~\ntools__contract\n~~~", None),
         (f"[all of tools__contract here]({OTHER})", None),
         ("New__page itself", None),
+        ("See https://example.com/search?q=path:tools__contract", None),
+        ("See https://example.com/search?q=path: tools__contract", "See https://example.com/search?q=path: <tools__contract>"),
     ],
-    ids=["names", "square_brackets", "reference", "path", "backticks", "backtick_block", "tilde_block", "linked_already", "own_title"],
+    ids=[
+        "names",
+        "square_brackets",
+        "reference",
+        "path",
+        "backticks",
+        "backtick_block",
+        "tilde_block",
+        "linked_already",
+        "own_title",
+        "in_address",
+        "after_address_and_space",
+    ],
 )
 def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google, titles, create, line, expected) -> None:
     keep_titles(google, {**TITLES, "IdOldPage_0123456789-abcdefghijklmnopqrstuvw": "New__page"})
@@ -584,6 +617,15 @@ def test_a_kept_link_and_a_name(google, titles, replace, find, new, preserve_lin
     replace(find, new, preserve_link=preserve_link)
     replace("stop", CONTROL)
     assert doc.view() == real(expected.replace("stop", f"<{CONTROL}>") + "\n")
+
+
+@pytest.mark.parametrize("words", ["tools__contract", "all of tools__contract"], ids=["one_name", "more_than_a_name"])
+def test_the_same_text_without_its_link_stays_plain(google, titles, replace, words) -> None:
+    contract_id = next(doc_id for doc_id, title in TITLES.items() if title == "tools__contract")
+    doc = google.add(google.text("See "), google.text(words, link=address(contract_id)), google.text(" now, stop.\n"), title=OWN_TITLE)
+    assert replace(words, words, preserve_link=False)["changed"] is True
+    replace("stop", CONTROL)
+    assert doc.view() == real(f"See {words} now, <{CONTROL}>.\n")
 
 
 def test_a_name_put_directly_after_a_link_gets_only_its_own_link(google, titles, run_ok) -> None:
