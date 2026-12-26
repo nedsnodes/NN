@@ -90,25 +90,53 @@ class LeftoverPaths:
 def _first_word(argv0: str) -> str:
     """The program's file name. Some programs replace their command line with a title, such as "postgres: writer" or "-bash"."""
     path = argv0.partition(" --")[0]
-    return path.rpartition("/")[2] if path.startswith("/") else path.split()[0].strip("-:").rpartition("/")[2]
+    return path.rpartition("/")[2] if path.startswith("/") else "".join(path.split()[:1]).strip("-:").rpartition("/")[2]
+
+
+@dataclass(frozen=True)
+class PythonTarget:
+    """What a python command runs: a module or a script, by its name without folders, and the arguments that it gets."""
+
+    name: str
+    is_module: bool
+    arguments: tuple[str, ...]
+
+
+def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
+    """None if argv isn't python's, or if python runs code from -c or its input."""
+    if not is_python(_first_word(argv[0])):
+        return None
+    rest = list(argv[1:])
+    while rest:
+        argument = rest.pop(0)
+        if argument == "-":
+            return None
+        if argument == "--check-hash-based-pycs":
+            rest = rest[1:]
+        elif not argument.startswith("-"):
+            return PythonTarget(argument.rpartition("/")[2], False, tuple(rest))
+        elif not argument.startswith("--") and (option := re.search(r"[cmWX]", argument)):  # these four take a value, here or next
+            value = argument[option.end() :] or (rest.pop(0) if rest else "")
+            if option[0] == "c":
+                return None
+            if option[0] == "m":
+                return PythonTarget(value, True, tuple(rest))
+    return None
 
 
 def name_program(process: Process, paths: LeftoverPaths) -> str:
     """A short name: for python and node, the script or module they run."""
     if process.argv[0].startswith(paths.app_sessions_program):
         return APP_SESSION
+    if target := find_python_target(process.argv):
+        return target.name
     name = _first_word(process.argv[0])
-    if not (is_python(name) or name == "node"):
-        return name
-    arguments = list(process.argv[1:])
-    while arguments:
-        argument = arguments.pop(0)
-        if argument == "-m" and arguments and name != "node":
-            return arguments[0]
-        if argument in ("-c", "-e", "-"):
-            break
-        if not argument.startswith("-"):
-            return argument.rpartition("/")[2]
+    if name == "node":
+        for argument in process.argv[1:]:
+            if argument in ("-e", "-p", "-"):
+                break
+            if not argument.startswith("-"):
+                return argument.rpartition("/")[2]
     return name
 
 
@@ -145,14 +173,14 @@ class ProcessTable:
 
     def is_kept_and_reported(self, process: Process) -> bool:
         program = self.program(process)
-        named_agent = program == "claude" and any(argument == "--name" or argument.startswith("--name=") for argument in process.argv)
+        named_agent = program in ("claude", APP_SESSION) and any(argument == "--name" or argument.startswith("--name=") for argument in process.argv)
         return named_agent or program in CONTAINERS | DATABASES | EDITORS or program.startswith("containerd-shim")
 
     def is_orphaned(self, process: Process) -> bool:
-        while (parent := self.by_pid.get(process.parent)) is not None:
-            if parent.pid == 1 or (_first_word(parent.argv[0]) == "systemd" and "--user" in parent.argv):
-                return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-.*\.scope", process.unit) is not None
+        for parent in self.list_ancestors(process.pid):
             wrapper = _first_word(parent.argv[0])
+            if parent.pid == 1 or (wrapper == "systemd" and "--user" in parent.argv):
+                return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-.*\.scope", process.unit) is not None
             if not (wrapper in SHELLS or wrapper == "uv" or is_python(wrapper)):
                 return False
             process = parent
@@ -167,36 +195,71 @@ class Findings:
     due: list[tuple[str, Process]] = field(default_factory=list)  # rule and process; a session comes before what it started
     started_by: dict[int, int] = field(default_factory=dict)  # PID to the PID of the session being stopped that started it
     reports: list[tuple[str, Process]] = field(default_factory=list)  # kind and process
+    reasons: list[str] = field(default_factory=list)  # what couldn't be read
+
+
+def raise_error(error: OSError) -> None:
+    raise error
+
+
+def list_transcripts(session_id: str, paths: LeftoverPaths) -> list[Path]:
+    """The session's transcript and its subagents', at any depth. A folder that can't be read is an error, since it may hold a newer one."""
+    found = []
+    for project in (paths.claude / "projects").iterdir():
+        transcript = project / f"{session_id}.jsonl"
+        try:
+            transcript.stat()
+        except (FileNotFoundError, NotADirectoryError) as _:
+            continue
+        found.append(transcript)
+        subagents = project / session_id / "subagents"
+        try:
+            subagents.stat()
+        except (FileNotFoundError, NotADirectoryError) as _:
+            continue
+        for folder, _folders, files in os.walk(subagents, onerror=raise_error):
+            found += [Path(folder) / name for name in files if name.endswith(".jsonl")]
+    return found
 
 
 def is_session_unused(process: Process, paths: LeftoverPaths, now: datetime) -> bool | None:
-    """Whether nobody used the app session for SESSION_UNUSED_FOR; None if its transcript can't be matched for sure."""
+    """Whether nobody used the app session for SESSION_UNUSED_FOR; None if its transcript can't be matched for sure.
+
+    Raises OSError if a file or folder that is there can't be read."""
     try:
         session = json.loads((paths.claude / "sessions" / f"{process.pid}.json").read_text(encoding="utf-8"))
         if session["entrypoint"] != "claude-desktop" or str(session["procStart"]) != process.start or not _SESSION_ID.fullmatch(session["sessionId"]):
             return None
-        transcripts = list((paths.claude / "projects").glob(f"*/{session['sessionId']}.jsonl"))
+        transcripts = list_transcripts(session["sessionId"], paths)
         if not transcripts:
             return None
-        for transcript in list(transcripts):
-            transcripts += transcript.with_suffix("").glob("subagents/*.jsonl")
         last_used = max(transcript.stat().st_mtime for transcript in transcripts)
-    except (OSError, ValueError, KeyError, TypeError) as _:
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as _:
         return None
     return now - datetime.fromtimestamp(last_used, UTC) >= SESSION_UNUSED_FOR
 
 
+def is_gdocs_helper(target: PythonTarget) -> bool:
+    """Whether it is nn-gdocs-mcp, or nn-gdocs with a command that watches a doc."""
+    if target.name != "nn-gdocs":
+        return target.name == "nn-gdocs-mcp"
+    arguments = list(target.arguments)
+    while arguments and arguments[0].startswith("-"):
+        arguments = arguments[2 if arguments[0] == "--account" else 1 :]
+    return arguments[:1] in (["watch"], ["human-edits-watch"])
+
+
 def find_single_rule(process: Process, table: ProcessTable) -> str | None:
     """The rule, other than app_session_idle, by which this process should stop."""
-    program = table.program(process)
     if process.argv[0] == GVFSD_HTTP:
         return "gvfsd_http_large" if process.mb > GVFSD_HTTP_MAX_MB else None
-    if not is_python(_first_word(process.argv[0])):
+    target = find_python_target(process.argv)
+    if target is None:
         return None
-    watches = program == "nn-gdocs" and not {"watch", "human-edits-watch"}.isdisjoint(process.argv)
-    if program == "nn-gdocs-mcp" or watches:
+    if is_gdocs_helper(target):
         return "gdocs_helper_orphaned" if process.age >= GDOCS_HELPER_MIN_AGE and table.is_orphaned(process) else None
-    ours = program == "pytest" or (program.startswith("nn.") and not program.startswith("nn.agent_systems.named_agents"))
+    nn_module = target.is_module and target.name.startswith("nn.") and not target.name.startswith("nn.agent_systems.named_agents")
+    ours = target.name == "pytest" or nn_module
     return "nn_leftover" if ours and process.age >= NN_LEFTOVER_MIN_AGE and table.is_orphaned(process) else None
 
 
@@ -213,6 +276,10 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
                 if table.is_kept_and_reported(child):
                     findings.reports.append(("kept_child", child))
                 continue
+            if table.program(child) in SESSIONS:  # someone may be using it; an app session is judged by itself below
+                if table.program(child) != APP_SESSION:
+                    findings.reports.append(("kept_child", child))
+                continue
             taken.add(child.pid)
             findings.started_by[child.pid] = session.pid
             findings.due.append(("app_session_idle", child))
@@ -221,7 +288,11 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     for process in own:
         if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process) or process.pid in taken:
             continue
-        unused = is_session_unused(process, table.paths, now)
+        try:
+            unused = is_session_unused(process, table.paths, now)
+        except OSError as error:
+            findings.reasons.append(f"couldn't read the transcripts of session process {process.pid} ({type(error).__name__}), so it was left alone")
+            continue
         if unused:
             taken.add(process.pid)
             findings.due.append(("app_session_idle", process))
@@ -320,10 +391,13 @@ def read_reported(path: Path, warnings: list[str]) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
     try:
-        return {(str(kind), str(program)) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
-    except (ValueError, TypeError) as error:
-        warnings.append(f"{path} was unusable ({error}), so every report counts as new")
-        return set()
+        pairs = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        pairs = None
+    if isinstance(pairs, list) and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(item, str) for item in pair) for pair in pairs):
+        return {(kind, program) for kind, program in pairs}
+    warnings.append(f"{path} wasn't a list of pairs, so every report counts as new")
+    return set()
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
@@ -344,7 +418,7 @@ def run_leftover_processes_stop(
 ) -> dict[str, Any]:
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
-    reasons: list[str] = []
+    reasons = findings.reasons
     warnings: list[str] = []
     stopped = findings.due
     if apply:
