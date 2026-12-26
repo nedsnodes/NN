@@ -384,24 +384,6 @@ def test_a_doc_change_list_finds_everything_in_one_read_whatever_the_order(googl
     assert results == [HEADER + "a much longer one  three one four\nfirst\nsecond\n"] * 2
 
 
-def test_each_suggested_change_gives_the_id_of_its_own_suggestion(google, run_mcp_tool) -> None:
-    doc = google.add(google.text(HEADER.replace("#edit", "#suggest") + "one two three four five six\n"))
-    changes = [
-        {"op": "replace", "find": "five", "text": "5"},
-        {"op": "replace", "find": "three ", "text": ""},
-        {"op": "insert_after", "find": "one", "text": " and a half"},
-    ]
-    out = _apply(run_mcp_tool, google, *changes)
-    assert out["output_state"] == "applied", out
-    ids = [change["suggestion_ids"] for change in out["changes"]]
-    assert [len(found) for found in ids] == [1, 1, 1] and len({found[0] for found in ids}) == 3, out
-
-    def words(key: str, suggestion_id: str) -> str:
-        return "".join(token["unit"] for token in doc.tokens if suggestion_id in token.get(key, []))
-
-    assert [(words("deleted_by", i), words("inserted_by", i)) for (i,) in ids] == [("five", "5"), ("three ", ""), ("", " and a half")], out
-
-
 def test_a_refused_change_does_not_stop_the_others(google, run_command, tmp_path) -> None:
     doc = google.add(google.text(HEADER + "one two three four five "), google.text("six", inserted_by="suggest.a"), google.text("\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")

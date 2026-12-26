@@ -32,7 +32,6 @@ DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
-SUGGESTION_KEYS = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")  # where a token holds the IDs of suggestions
 PICTURE_ID = "kix.picture"
 Token = dict[str, Any]
 
@@ -508,30 +507,25 @@ class FakeDoc:
         }
 
     def _split_suggestion(self, suggestion: str) -> None:
-        """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one."""
-        for tab in self.tabs:
-            changed = {i for i, token in enumerate(tab.tokens) if any(suggestion in token.get(key, []) for key in SUGGESTION_KEYS)}
-            covered = set(changed)
-            for i in changed:
-                if suggestion in tab.tokens[i].get("paragraph_changes", []):  # it is kept on the line break, but changes the whole paragraph
-                    start = next(
-                        j for j in range(i, 0, -1) if tab.tokens[j - 1].get("unit") == "\n" or tab.tokens[j - 1]["kind"] not in ("char", "line", "chip")
-                    )
-                    covered.update(range(start, i))
-                around = tab.tokens[i : i + 3]  # a line or a chip inside deleted text can't hold the ID itself
-                if [t["kind"] in ("line", "chip") for t in around] == [False, True, False] and all(suggestion in t.get("deleted_by", []) for t in around[::2]):
-                    covered.add(i + 1)
-            new = ""
-            for i in sorted(covered):
-                if i - 1 not in covered:
-                    new = self.new_id("suggest")
-                    self.add_thread("suggestion", new, AGENT, "")
-                token = tab.tokens[i]
-                for key in SUGGESTION_KEYS:
-                    held = token.get(key, [])
-                    if suggestion in held:
-                        renamed = [new if held_id == suggestion else held_id for held_id in held]
-                        token[key] = dict(zip(renamed, held.values(), strict=True)) if isinstance(held, dict) else renamed
+        """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one.
+
+        A pending change of a paragraph's style or bullet has its own, apart from the text's.
+        """
+        for keys in (("inserted_by", "deleted_by", "style_changes"), ("paragraph_changes",)):
+            for tab in self.tabs:
+                new = None
+                for token in tab.tokens:
+                    held_in = [key for key in keys if suggestion in token.get(key, [])]
+                    if held_in and not new:
+                        new = self.new_id("suggest")
+                        self.add_thread("suggestion", new, AGENT, "")
+                    elif not held_in:
+                        new = None
+                    for key in held_in:
+                        if isinstance(token[key], dict):
+                            token[key] = {new if name == suggestion else name: value for name, value in token[key].items()}
+                        else:
+                            token[key] = [new if name == suggestion else name for name in token[key]]
 
     @property
     def revision_id(self) -> str:
