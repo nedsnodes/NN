@@ -232,6 +232,10 @@ KEPT = {
     "a createTime that is no time": comment("TIME_2", post(CLAUDE, "Done.", createTime="yesterday")),
     "a first post without createTime": suggestion("suggest.time_1", ACCEPT, head={"author": {"user": CLAUDE, "me": True}}),
     "an updateTime that is no time": comment("TIME_3", post(CLAUDE, "Done.", updateTime="yesterday")),
+    "the user's later words listed before Done": comment("ORDER_1", post(HUMAN, "No, wait.", 45), DONE, RESOLVE),
+    "text gone, the user's later post listed before Done": gone("ORDER_2", post(HUMAN, "No, wait.", 45), DONE),
+    "text gone, Deferred": gone("GONE_13", post(CLAUDE, "Deferred: later.")),
+    "text gone, Done?": gone("GONE_14", post(CLAUDE, "Done?")),
     "an updateTime that is a number": suggestion("suggest.time_2", {**ACCEPT, "updateTime": 5}),
 }
 ALIVE = {**NOT_MINE, **OPEN, **KEPT}
@@ -425,9 +429,10 @@ def test_a_copies_folder_that_cannot_be_made_stops_the_run(world: World) -> None
 # When the run goes on, and when it stops
 
 
-def test_a_refused_thread_is_listed_and_the_run_goes_on(world: World) -> None:
+@pytest.mark.parametrize("plan", [{"status": "refused"}, {"status": "not_found", "gone": True}], ids=str)
+def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(world: World, plan: dict[str, Any]) -> None:
     two_docs(world)
-    world.plans = {"A1": {"status": "refused"}}
+    world.plans = {"A1": plan}
     code, output = world.run("--apply")
     assert (code, output["stopped"], output["errors"]) == (0, False, [])
     assert (ids(output["not_deleted"]), ids(output["deleted"])) == (["A1"], ["suggest.a2", "B1"])
@@ -493,6 +498,21 @@ def test_a_thread_with_an_unclear_result_counts_as_deleted_if_it_is_gone(world: 
     code, output = world.run("--apply")
     assert_stopped_after_doc_1(world, code, output)
     assert (world.deletions(), output["changed"], ids(output["deleted"])) == (["A1"], True, ["A1"])
+
+
+def test_a_thread_that_is_still_there_is_not_listed_as_deleted_whatever_nn_gdocs_says(world: World) -> None:
+    two_docs(world)
+    world.plans = {"A1": {"status": "deleted", "gone": False}}
+    _, output = world.run("--apply")
+    assert "A1" not in ids(output["deleted"]) and "suggest.a2" in ids(output["deleted"])
+
+
+def test_the_run_stops_when_the_doc_cannot_be_read_after_the_deletions(world: World) -> None:
+    two_docs(world)
+    world.plans = {"suggest.a2": {"doc": {"fails": True}}}
+    code, output = world.run("--apply")
+    assert_stopped_after_doc_1(world, code, output)
+    assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
 
 
 def test_a_doc_that_cannot_be_read_is_an_error_and_the_next_doc_is_done(world: World) -> None:
@@ -562,8 +582,8 @@ def test_the_output_describes_every_thread_and_counts_each_list(world: World) ->
 @pytest.mark.parametrize(
     "arguments",
     [
-        *(("--max-delete", value) for value in ("0", "-1")),
-        *(("--min-age-hours", value) for value in ("-1", "-0.1", "nan", "inf")),
+        *(("--max-delete", value) for value in ("0", "-1", "1.5", "x", "")),
+        *(("--min-age-hours", value) for value in ("-1", "-0.1", "nan", "inf", "x", "")),
         ("--folder", "EMPTY"),
         ("--nn-gdocs-bin", "/nowhere/nn-gdocs"),
     ],
