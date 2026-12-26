@@ -88,22 +88,31 @@ def show_links_as_text(text: str) -> str:
     return _LINK_RE.sub(r"\1", text)
 
 
-def split_quote(quote: str) -> list[list[str]]:
-    """The quote's lines, each as its table cells, as a reader of the Google Doc sees them: without what the export to Markdown added."""
-    rows = [_CELL_BORDER_RE.split(line) for line in show_links_as_text(_EMPHASIS_RE.sub("", quote)).replace(DRIVE_ONLY_SUFFIX, "").splitlines()]
-    lines = [[_LINE_MARK_RE.sub("", cell.replace("\\", "").strip()).strip() for cell in row] for row in rows]
-    with_words = [[cell for cell in line if re.search(r"\w", cell)] for line in lines]
-    return [line for line in with_words if line]
+def split_quote(quote: str) -> list[list[tuple[str, bool]]]:
+    """The quote's lines as a reader of the Google Doc sees them, without what the export to Markdown added.
+
+    A line is a list of table cells, each with whether it is a whole cell: one that the quote starts or ends with may be cut off.
+    """
+    lines = []
+    for line in show_links_as_text(_EMPHASIS_RE.sub("", quote)).replace(DRIVE_ONLY_SUFFIX, "").splitlines():
+        cells = [_LINE_MARK_RE.sub("", cell.replace("\\", "").strip()).strip() for cell in _CELL_BORDER_RE.split(line)]
+        with_words = [(cell, 0 < index < len(cells) - 1) for index, cell in enumerate(cells) if re.search(r"\w", cell)]
+        if with_words:
+            lines.append(with_words)
+    return lines
 
 
-def find_in_live_text(piece: str, live_text: str) -> str | None:
-    """The live text's own spelling of piece, or None. A pending suggestion puts a mark inside the text, so changed words don't match."""
+def find_in_live_text(piece: str, live_text: str, *, whole_cell: bool = False) -> str | None:
+    """The live text's own spelling of piece, or None. A 5 isn't found in 15, or, as a whole cell, in "5 or 10"."""
 
     def pattern(word: str) -> str:
         return "".join("['‘’]" if c in "'‘’" else '["“”]' if c in '"“”' else re.escape(c) for c in word)
 
-    match = re.search(r"\s+".join(pattern(word) for word in piece.split()), live_text, re.IGNORECASE)
-    return match.group(0) if match else None
+    words = r"\s+".join(pattern(word) for word in piece.split())
+    start = r"\|\s*" if whole_cell else r"(?<!\w)" if re.match(r"\w", piece) else ""
+    end = r"\s*\|" if whole_cell else r"(?!\w)" if re.search(r"\w$", piece) else ""
+    match = re.search(f"{start}({words}){end}", live_text, re.IGNORECASE)
+    return match.group(1) if match else None
 
 
 def find_anchor(quote: str, live_text: str) -> str | None:
@@ -113,7 +122,7 @@ def find_anchor(quote: str, live_text: str) -> str | None:
     found: list[str] = []
     for cells in split_quote(quote):
         # All cells must be in one live line: a value that was corrected in this row may still stand in another.
-        places = ([find_in_live_text(cell, line) for cell in cells] for line in live_lines)
+        places = ([find_in_live_text(cell, line, whole_cell=whole) for cell, whole in cells] for line in live_lines)
         place = next((words for words in places if all(words)), None)
         if place is None:
             return None
