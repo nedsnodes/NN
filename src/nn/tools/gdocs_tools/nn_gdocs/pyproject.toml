@@ -19,6 +19,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.8.0",
 ]
 
@@ -31,7 +32,8 @@ packages = ["src/nn_gdocs"]
 exclude = ["*__test.py"]
 
 [tool.pytest.ini_options]
-addopts = ["--import-mode=importlib"]
+# 4 processes: more gain little, and other agents need ned-box's CPUs.
+addopts = ["--import-mode=importlib", "-n", "4"]
 # Delete a test's tmp_path once it passes, as NN's own pyproject.toml does.
 tmp_path_retention_policy = "failed"
 testpaths = ["src", "tests"]
