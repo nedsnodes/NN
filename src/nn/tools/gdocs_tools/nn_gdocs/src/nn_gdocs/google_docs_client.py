@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import json
@@ -11,8 +12,8 @@ import re
 import ssl
 import sys
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -25,10 +26,12 @@ from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
+from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, NameFinder, delete_kept_titles, find_no_names, load_doc_titles
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
     LIST_MARKER,
     ParagraphPlace,
+    TextAround,
     TextRange,
     body_end_index,
     body_ends_in_link,
@@ -42,6 +45,7 @@ from nn_gdocs.doc_text_index import (
     select_tab,
     split_heading_marks,
     split_list_markers,
+    text_around,
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
@@ -274,6 +278,7 @@ class WriteResult(BaseModel):
     last_edit: LastEditStamp | None = None
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
+    warnings: list[str] = []
 
 
 def _current_UTC_minute() -> str:
@@ -384,15 +389,6 @@ def _validate_not_protected_boundary(target: TextRange, *, operation: str) -> No
             f"table-cell terminator, or newline immediately before a table; endIndex={target.end_index}). "
             "Trim the trailing newline from your match text."
         )
-
-
-@dataclass(frozen=True)
-class InlineLinkSpan:
-    """UTF-16 range and target URL parsed from an inline ``[label](https://...)`` link."""
-
-    utf16_start: int
-    utf16_end: int
-    url: str
 
 
 def _normalize_docs_text(text: str) -> str:
@@ -667,15 +663,31 @@ def _build_inline_link_style_requests(
     uniform_link_url: str | None = None,
     ends_in_link: bool,
     preserve_link: bool,
+    name_links: list[InlineLinkSpan],
 ) -> list[dict[str, Any]]:
-    """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``."""
+    """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``.
+
+    ``inline_links`` were typed as links; ``name_links`` are names of NN docs. A typed link takes the place of the old text's
+    link, and names don't, unless one name is the whole text.
+    """
     if not plain_text:
         return []
     inserted_len = utf16_len(plain_text)
     effective_uniform_link = dict(uniform_link) if uniform_link else ({"url": uniform_link_url} if uniform_link_url else None)
     boundary_has_link = bool(ends_in_link or effective_uniform_link)
     reqs: list[dict[str, Any]] = []
-    if inline_links:
+    is_one_name = [(link.utf16_start, link.utf16_end) for link in name_links] == [(0, inserted_len)]
+    if effective_uniform_link and preserve_link and not inline_links and not is_one_name:
+        reqs.append(
+            {
+                "updateTextStyle": {
+                    "range": _api_range(base_index, base_index + inserted_len, tab_id),
+                    "textStyle": {"link": effective_uniform_link},
+                    "fields": "link",
+                }
+            }
+        )
+    else:
         if boundary_has_link:
             reqs.append(
                 {
@@ -686,7 +698,7 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
-        for span in inline_links:
+        for span in [*inline_links, *name_links]:
             reqs.append(
                 {
                     "updateTextStyle": {
@@ -700,27 +712,6 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
-    elif effective_uniform_link and preserve_link:
-        reqs.append(
-            {
-                "updateTextStyle": {
-                    "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                    "textStyle": {"link": effective_uniform_link},
-                    "fields": "link",
-                }
-            }
-        )
-    elif boundary_has_link:
-        # Either preserve_link=False or a mixed/trailing link boundary: clear inherited link.
-        reqs.append(
-            {
-                "updateTextStyle": {
-                    "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                    "textStyle": {},
-                    "fields": "link",
-                }
-            }
-        )
     return reqs
 
 
@@ -735,6 +726,7 @@ def build_replace_requests(
     at_paragraph_start: bool = False,
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
+    find_names: NameFinder = find_no_names,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -767,6 +759,7 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
+                name_links=find_names(plain_replacement, inline_links),
             )
         )
         requests.extend(
@@ -797,6 +790,7 @@ def build_insert_after_requests(
     at_paragraph_start: bool = False,
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
+    find_names: NameFinder = find_no_names,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload inserting ``text`` immediately after ``anchor``.
 
@@ -824,6 +818,7 @@ def build_insert_after_requests(
             uniform_link_url=None,
             ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
             preserve_link=False,
+            name_links=find_names(plain_text, inline_links),
         )
     )
     requests.extend(
@@ -857,6 +852,7 @@ def build_append_requests(
     at_paragraph_start: bool = False,
     ends_in_list_item: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
+    find_names: NameFinder = find_no_names,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload appending ``text`` (with optional inline ``[label](url)`` links).
 
@@ -875,9 +871,10 @@ def build_append_requests(
         write_control["requiredRevisionId"] = required_revision_id
 
     needs_paragraphs = bool(list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
-    if inline_links or needs_paragraphs or (ends_in_link and insert_index is not None):
+    name_links = find_names(plain_text, inline_links)
+    if inline_links or name_links or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
-            raise ValueError("insert_index is required when building append requests with inline links, list lines or headings.")
+            raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
         loc: dict[str, Any] = {"index": insert_index}
         if tab_id:
             loc["tabId"] = tab_id
@@ -891,6 +888,7 @@ def build_append_requests(
                 uniform_link_url=None,
                 ends_in_link=ends_in_link,
                 preserve_link=False,
+                name_links=name_links,
             )
         )
         requests.extend(
@@ -942,6 +940,7 @@ def build_replace_all_requests(
     body_start: int = 1,
     tab_id: str | None = None,
     required_revision_id: str | None = None,
+    find_names: NameFinder = find_no_names,
 ) -> dict[str, Any]:
     """Build a writeMode=EDIT batchUpdate payload replacing body content from ``body_start`` to ``body_end``.
 
@@ -964,7 +963,7 @@ def build_replace_all_requests(
     plain_lines: list[str] = []
     heading_ranges: list[tuple[int, int, str]] = []
     link_spans: list[InlineLinkSpan] = []
-    cursor = body_start
+    cursor = 0
 
     for line_no, content_line in enumerate(normalized.split("\n")):
         plain_line, line_links = parse_inline_links(content_line)
@@ -973,13 +972,14 @@ def build_replace_all_requests(
         for span in line_links:
             link_spans.append(InlineLinkSpan(cursor + span.utf16_start, cursor + span.utf16_end, span.url))
         if line_no in headings:
-            heading_ranges.append((cursor, cursor + line_u16 + 1, f"HEADING_{headings[line_no]}"))
+            heading_ranges.append((body_start + cursor, body_start + cursor + line_u16 + 1, f"HEADING_{headings[line_no]}"))
         cursor += line_u16 + 1
 
     full_plain = "\n".join(plain_lines)
     if not full_plain.strip():
         raise ValueError("Replacement text must not be empty after normalizing control characters.")
     full_u16 = utf16_len(full_plain)
+    link_spans += find_names(full_plain, link_spans)
 
     def _range(start: int, end: int) -> dict[str, Any]:
         rng: dict[str, Any] = {"startIndex": start, "endIndex": end}
@@ -1031,7 +1031,7 @@ def build_replace_all_requests(
         requests.append(
             {
                 "updateTextStyle": {
-                    "range": _range(span.utf16_start, span.utf16_end),
+                    "range": _range(body_start + span.utf16_start, body_start + span.utf16_end),
                     "textStyle": {"link": {"url": span.url}},
                     "fields": "link",
                 }
@@ -1697,6 +1697,29 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
+def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str) -> DocNameLinker:
+    """The linker for one command's writes to one doc. Without NN_GDOCS_DEFAULT_FOLDER it links nothing."""
+    folder = os.environ.get("NN_GDOCS_DEFAULT_FOLDER", "").strip()
+
+    def load_titles() -> dict[str, str]:
+        folder_id = extract_folder_id(folder)
+        return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
+
+    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title)
+
+
+@contextlib.contextmanager
+def _titles_change() -> Iterator[None]:
+    """Drop the kept list of titles after a write that changes a title, also when it is unclear whether the write landed."""
+    try:
+        yield
+    finally:
+        folder = os.environ.get("NN_GDOCS_DEFAULT_FOLDER", "").strip()
+        if folder:
+            with contextlib.suppress(ValueError):  # the write itself doesn't depend on this folder
+                delete_kept_titles(extract_folder_id(folder))
+
+
 def how_to_change(*, is_suggest: bool) -> str:
     """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
     tag = (
@@ -2239,39 +2262,11 @@ class GoogleDocsClient:
         if folder_id_or_url:
             metadata["parents"] = [extract_folder_id(folder_id_or_url)]
 
+        names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
-            boundary = f"nn_gdocs_{uuid.uuid4().hex}"
-            body = (
-                f"--{boundary}\r\n"
-                "Content-Type: application/json; charset=UTF-8\r\n\r\n"
-                f"{json.dumps(metadata)}\r\n"
-                f"--{boundary}\r\n"
-                "Content-Type: text/markdown; charset=UTF-8\r\n\r\n"
-                f"{markdown}\r\n"
-                f"--{boundary}--\r\n"
-            ).encode()
-            created = self._request(
-                "POST",
-                DRIVE_UPLOAD_API,
-                operation="drive.files.create",
-                if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
-                params={
-                    "uploadType": "multipart",
-                    "fields": "id,name,webViewLink",
-                    "supportsAllDrives": "true",
-                },
-                headers={"Content-Type": f"multipart/related; boundary={boundary}"},
-                content=body,
-            )
-        else:
-            created = self._request(
-                "POST",
-                DRIVE_API,
-                operation="drive.files.create",
-                if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
-                params={"fields": "id,name,webViewLink", "supportsAllDrives": "true"},
-                json=metadata,
-            )
+            markdown = names.link_names_in_markdown(markdown)
+        with _titles_change():
+            created = self._create_file(metadata, markdown)
 
         doc_id = created["id"]
         created_url = doc_url(doc_id)
@@ -2311,10 +2306,46 @@ class GoogleDocsClient:
             "title": created.get("name", title),
             "url": created_url,
             "pageless": pageless,
+            "warnings": names.warnings,
         }
         if table_warnings:
             result["table_warnings"] = table_warnings
         return result
+
+    def _create_file(self, metadata: dict[str, Any], markdown: str | None) -> dict[str, Any]:
+        """Create the Drive file, with ``markdown`` imported as its text if given."""
+        if markdown is not None:
+            boundary = f"nn_gdocs_{uuid.uuid4().hex}"
+            body = (
+                f"--{boundary}\r\n"
+                "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                f"{json.dumps(metadata)}\r\n"
+                f"--{boundary}\r\n"
+                "Content-Type: text/markdown; charset=UTF-8\r\n\r\n"
+                f"{markdown}\r\n"
+                f"--{boundary}--\r\n"
+            ).encode()
+            return self._request(
+                "POST",
+                DRIVE_UPLOAD_API,
+                operation="drive.files.create",
+                if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
+                params={
+                    "uploadType": "multipart",
+                    "fields": "id,name,webViewLink",
+                    "supportsAllDrives": "true",
+                },
+                headers={"Content-Type": f"multipart/related; boundary={boundary}"},
+                content=body,
+            )
+        return self._request(
+            "POST",
+            DRIVE_API,
+            operation="drive.files.create",
+            if_unconfirmed=LOOK_BEFORE_CREATING_AGAIN,
+            params={"fields": "id,name,webViewLink", "supportsAllDrives": "true"},
+            json=metadata,
+        )
 
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
         """Send a raw documents.batchUpdate payload and fail loudly on partial comment/suggestion errors."""
@@ -2395,6 +2426,7 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
             )
+        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_replace_requests(
             target,
             replace,
@@ -2404,6 +2436,10 @@ class GoogleDocsClient:
             at_paragraph_start=at_start,
             at_paragraph_end=place.at_text_end,
             place=place,
+            # The same text without its link is how a link is taken off, so it must not bring one back.
+            find_names=find_no_names
+            if replace == find
+            else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2432,9 +2468,10 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
+                warnings=names.warnings,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings})
 
     def insert_after(
         self,
@@ -2469,6 +2506,7 @@ class GoogleDocsClient:
             and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_insert_after_requests(
             anchor,
             text,
@@ -2477,6 +2515,7 @@ class GoogleDocsClient:
             at_paragraph_start=at_start,
             at_paragraph_end=place.at_text_end,
             place=place,
+            find_names=names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2505,9 +2544,10 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
+                warnings=names.warnings,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings})
 
     def _build_append_payload(
         self,
@@ -2518,13 +2558,16 @@ class GoogleDocsClient:
         effective_tab: str | None,
         tab_id_only: bool,
         dry_run: bool,
+        names: DocNameLinker | None,
     ) -> tuple[dict[str, Any], LastEditStamp | None]:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        base_pinned = bool(inline_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
+        find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if names else find_no_names
+        name_links = find_names(plain, inline_links)
+        base_pinned = bool(inline_links or name_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             payload = build_append_requests(
@@ -2537,6 +2580,7 @@ class GoogleDocsClient:
                 at_paragraph_start=at_start,
                 ends_in_list_item=ends_in_list_item,
                 place=place,
+                find_names=find_names,
             )
         else:
             _, resolved_tab = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
@@ -2569,15 +2613,22 @@ class GoogleDocsClient:
         write_mode: RequestedWriteMode = "EDIT",
         tab_id: str | None = None,
         dry_run: bool = False,
+        link_names: bool = True,
     ) -> WriteResult:
-        """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links)."""
+        """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links); ``link_names`` also links the names of NN docs."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         requested = write_mode
+        names: DocNameLinker | None = None  # kept for the retries, so that they load the titles once
 
         def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any], LastEditStamp | None]:
+            nonlocal names
             raw = self.get_raw_doc(doc_id, include_comments=False)
+            if link_names and names is None:
+                names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
             mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
-            payload, stamp = self._build_append_payload(raw, text=text, write_mode=mode, effective_tab=effective_tab, tab_id_only=tab_id_only, dry_run=dry_run)
+            payload, stamp = self._build_append_payload(
+                raw, text=text, write_mode=mode, effective_tab=effective_tab, tab_id_only=tab_id_only, dry_run=dry_run, names=names
+            )
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
             return raw, mode, reason, payload, stamp
@@ -2593,6 +2644,7 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
+                warnings=names.warnings if names else [],
             )
         # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, headings, a
         # last list item or heading, the #last_edit stamp). Appends from several agents must not block
@@ -2615,7 +2667,9 @@ class GoogleDocsClient:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:
                     raise
                 raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(
+            update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings if names else []}
+        )
 
     def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
@@ -2746,13 +2800,14 @@ class GoogleDocsClient:
                 f"Refusing rename of {doc_id} ({old!r}): Drive says the calling account cannot rename it. Ask its owner (or the user) to rename it or give this account edit access."
             )
         if not dry_run:
-            self._request(
-                "PATCH",
-                f"{DRIVE_API}/{doc_id}",
-                operation="drive.files.update(name)",
-                params={"supportsAllDrives": "true", "fields": "id,name"},
-                json={"name": title},
-            )
+            with _titles_change():
+                self._request(
+                    "PATCH",
+                    f"{DRIVE_API}/{doc_id}",
+                    operation="drive.files.update(name)",
+                    params={"supportsAllDrives": "true", "fields": "id,name"},
+                    json={"name": title},
+                )
         return result
 
     def trash_doc(
@@ -2843,13 +2898,14 @@ class GoogleDocsClient:
         }
 
     def _patch_trashed(self, doc_id: str) -> None:
-        self._request(
-            "PATCH",
-            f"{DRIVE_API}/{doc_id}",
-            operation="drive.files.update(trashed)",
-            params={"supportsAllDrives": "true", "fields": "id,trashed"},
-            json={"trashed": True},
-        )
+        with _titles_change():
+            self._request(
+                "PATCH",
+                f"{DRIVE_API}/{doc_id}",
+                operation="drive.files.update(trashed)",
+                params={"supportsAllDrives": "true", "fields": "id,trashed"},
+                json={"trashed": True},
+            )
 
     def _trash_approved_by_user(self, doc_id: str, meta: dict[str, Any], *, approved_by_user: str, dry_run: bool) -> dict[str, Any]:
         """Trash a doc the user approved trashing: owner rules only, logged before the write."""
@@ -2918,12 +2974,14 @@ class GoogleDocsClient:
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_replace_all_requests(
             text,
             body_end=end_idx,
             body_start=start_idx,
             tab_id=resolved_tab,
             required_revision_id=expected_rev,
+            find_names=names.at(TextAround()),
         )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
@@ -2948,9 +3006,10 @@ class GoogleDocsClient:
                 write_mode="EDIT",
                 revision_id=current_rev,
                 last_edit=stamp_info,
+                warnings=names.warnings,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw), "warnings": names.warnings})
 
     def accept_suggestions(
         self,

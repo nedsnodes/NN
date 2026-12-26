@@ -342,9 +342,9 @@ def test_cli_exit_codes_follow_the_output_state(monkeypatch: pytest.MonkeyPatch,
     assert json.loads(capsys.readouterr().out)["output_state"] == "conflict"
 
     changes.write_text("[not json", encoding="utf-8")
-    with pytest.raises(SystemExit) as exc:
-        cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)])
-    assert exc.value.code == 2 and "not valid JSON" in capsys.readouterr().err
+    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["output_state"] == "error" and "JSON" in "".join(out["reasons"])
 
 
 class _MultiDocClient(_FakeClient):

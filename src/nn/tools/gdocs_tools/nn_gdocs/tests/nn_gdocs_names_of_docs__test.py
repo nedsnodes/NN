@@ -1,0 +1,859 @@
+"""tools__contract, sections 2, 4 and 9: names of NN docs in new text become links, which names stay plain text, and the kept list of titles.
+
+In the expected text of these tests, <TITLE> stands for a link to the doc with that title.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+OWN_TITLE = "NN own page"  # the title of the doc being changed
+TWIN = "twin__page"
+TITLES = {
+    "IdContract_0123456789-abcdefghijklmnopqrstuv": "tools__contract",
+    "IdGlossary_0123456789-abcdefghijklmnopqrstuv": "NN Glossary",
+    "IdLonger_0123456789-abcdefghijklmnopqrstuvwx": "NN Glossary Words",
+    "IdMarks_0123456789-abcdefghijklmnopqrstuvwxy": "NN rules (v1.2)",
+    "IdSingle_0123456789-abcdefghijklmnopqrstuvwx": "Meeting notes",
+    "IdNoSpace_0123456789-abcdefghijklmnopqrstuvw": "NNotes",
+    "IdTwinOne_0123456789-abcdefghijklmnopqrstuvw": TWIN,
+    "IdTwinTwo_0123456789-abcdefghijklmnopqrstuvw": TWIN,
+}
+OTHER = "https://example.com/old"
+CONTROL = "NN Glossary"  # a name that must become a link beside one that must not
+
+
+def address(doc_id: str) -> str:
+    return f"https://docs.google.com/document/d/{doc_id}/edit"
+
+
+def real(expected: str) -> str:
+    """The expected text with each <TITLE> as doc.view() shows a link."""
+    by_title = {title: doc_id for doc_id, title in TITLES.items()}
+    return re.sub(r"<([^<>]+)>", lambda found: f"[{found[1]}]({address(by_title[found[1]])})", expected)
+
+
+def keep_titles(google, titles: dict[str, str], *, age: timedelta = timedelta(minutes=10)) -> Path:
+    """Write the kept list of titles, as section 9 describes it."""
+    kept = Path.home() / ".local/state/nn-gdocs/doc-titles" / f"{google.nn_folder_id}.json"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({"saved_at": (datetime.now(UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ"), "docs": titles}))
+    return kept
+
+
+@pytest.fixture
+def titles(google, monkeypatch) -> None:
+    """The NN folder is set, and its titles are in the kept list."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    keep_titles(google, {**TITLES, google.doc_id: OWN_TITLE})
+
+
+@pytest.fixture
+def run_ok(google, run_command):
+    """Run a command on the doc, and check that its state is ok."""
+
+    def run(name: str, *argv: str) -> dict:
+        result = run_command(name, google.doc_id, *argv)
+        assert result.state == "ok", result
+        return result.out
+
+    return run
+
+
+@pytest.fixture
+def apply(google, run_mcp_tool):
+    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+
+    def run(*changes: dict, **options) -> dict:
+        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
+        assert out.get("output_state") == "applied", out
+        return out
+
+    return run
+
+
+def style_words(doc, words: str, **style) -> None:
+    """Give the first such words in the doc this text style."""
+    units = [token.get("unit", "") for token in doc.tokens]
+    start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
+    for token in doc.tokens[start : start + len(words)]:
+        token["text_style"] = token["text_style"] | style
+
+
+# Every command that writes new text into a doc.
+
+NEW = "tools__contract, or NN Glossary."
+COMMANDS = {
+    "edit-replace": ({"find": "old", "replace": NEW}, "🎉 Start <tools__contract>, or <NN Glossary>. end.\n"),
+    "suggest-replace": ({"find": "old", "replace": NEW}, "🎉 Start <tools__contract>, or <NN Glossary>. end.\n"),
+    "edit-insert": ({"after": "old", "text": f" {NEW}"}, "🎉 Start old <tools__contract>, or <NN Glossary>. end.\n"),
+    "suggest-insert": ({"after": "old", "text": f" {NEW}"}, "🎉 Start old <tools__contract>, or <NN Glossary>. end.\n"),
+    "edit-append": ({"text": f" {NEW}"}, "🎉 Start old end. <tools__contract>, or <NN Glossary>.\n"),
+    "edit-replace-all": ({"text": NEW, "expected-revision-id": "rev-1"}, "<tools__contract>, or <NN Glossary>.\n"),
+}
+each_command = pytest.mark.parametrize("name", COMMANDS)
+
+
+def _argv(options: dict[str, str]) -> list[str]:
+    return [part for key, value in options.items() for part in (f"--{key}", value)]
+
+
+@pytest.fixture(params=["command", "mcp"])
+def write(request, google, run_command, run_mcp_tool):
+    """Run one of COMMANDS on the doc, as the command or as the MCP tool."""
+
+    def run(name: str) -> dict:
+        options, _ = COMMANDS[name]
+        if request.param == "command":
+            return run_command(name, google.doc_id, *_argv(options)).out
+        tool = "gdocs_overwrite_body_below_rule" if name == "edit-replace-all" else f"gdocs_{name.replace('-', '_')}"
+        return run_mcp_tool(tool, doc_id_or_url=google.doc_id, **{key.replace("-", "_"): value for key, value in options.items()})
+
+    return run
+
+
+@each_command
+def test_names_in_new_text_become_links(google, titles, write, name) -> None:
+    old = "🎉 Start old end.\n"
+    doc = google.add(google.text(old), title=OWN_TITLE)
+    out = write(name)
+    assert out.get("output_state") == "ok" and doc.view() == real(COMMANDS[name][1]), out
+    assert out["warnings"] == []
+    if name.startswith("suggest"):
+        assert out["write_mode"] == "SUGGEST" and doc.view(accepted=False) == old
+
+
+@pytest.mark.parametrize(
+    ("name", "argv", "expected"),
+    [
+        ("edit-replace", ["--find", "old", "--replace", NEW], "Start <tools__contract>, or <NN Glossary>. end.\n"),
+        ("edit-insert", ["--after", "old", "--text", f" {NEW}"], "Start old <tools__contract>, or <NN Glossary>. end.\n"),
+        ("edit-append", ["--text", f" {NEW}"], "Start old end. <tools__contract>, or <NN Glossary>.\n"),
+        ("edit-append", ["--text", f" {NEW}", "--suggest"], "Start old end. <tools__contract>, or <NN Glossary>.\n"),
+    ],
+    ids=["replace", "insert", "append", "append_suggest"],
+)
+def test_the_link_is_part_of_the_suggestion(google, titles, run_ok, name, argv, expected) -> None:
+    header, old = "Owner: x · #suggest\n", "Start old end.\n"
+    doc = google.add(google.text(header + old), title=OWN_TITLE)
+    out = run_ok(name, *argv)
+    assert out["write_mode"] == "SUGGEST"
+    assert doc.view() == header + real(expected) and doc.view(accepted=False) == header + old
+
+
+CHANGES = {
+    "replace": ({"op": "replace", "find": "old", "text": NEW}, "old", "<tools__contract>, or <NN Glossary>."),
+    "insert_after": ({"op": "insert_after", "find": "old", "text": f" {NEW}"}, "old", "old <tools__contract>, or <NN Glossary>."),
+    "append": ({"op": "append", "text": f" {NEW}"}, "End.", "End. <tools__contract>, or <NN Glossary>."),
+    "table_row_insert": ({"op": "table_row_insert", "find": "one", "cells": ["two", NEW]}, "first\n", "first\ntwo\n<tools__contract>, or <NN Glossary>.\n"),
+    "table_cell_set": ({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": NEW}, "first", "<tools__contract>, or <NN Glossary>."),
+}
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", "Owner: x · #suggest\n"], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("ops", [*([op] for op in CHANGES), list(CHANGES)], ids=[*CHANGES, "all"])
+def test_names_in_a_change_list_become_links(google, titles, apply, ops, header) -> None:
+    doc = google.add(google.text(header + "🎉 Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=OWN_TITLE)
+    before = expected = doc.view()
+    for op in ops if ops != list(CHANGES) else ["replace", "append", "table_row_insert", "table_cell_set"]:  # a second change of the same words overlaps
+        _, old, new = CHANGES[op]
+        expected = expected.replace(old, new)
+    out = apply(*(CHANGES[op][0] for op in ops if len(ops) == 1 or op != "insert_after"))
+    assert doc.view() == real(expected) and out["warnings"] == []
+    assert doc.view(accepted=False) == (before if "#suggest" in header else doc.view())
+
+
+def test_a_change_list_given_to_the_command_makes_links_too(google, titles, run_command, tmp_path) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "append", "text": f" {NEW}"}]))
+    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    assert result.state == "applied" and result.out["warnings"] == [] and doc.view() == real("Text. <tools__contract>, or <NN Glossary>.\n"), result
+
+
+@each_command
+def test_a_dry_run_has_warnings_and_writes_nothing(google, titles, run_ok, name) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    out = run_ok(name, *_argv(COMMANDS[name][0]), "--dry-run")
+    assert doc.snapshot() == before and out["changed"] is True and out["warnings"] == []
+
+
+def test_names_in_headings_bullets_and_several_lines_become_links(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", "\n# About tools__contract\n- 🙂 NN Glossary\nNN Glossary tools__contract tools__contract")
+    assert doc.view() == real("Text.\nAbout <tools__contract>\n🙂 <NN Glossary>\n<NN Glossary> <tools__contract> <tools__contract>\n")
+    kinds = [kind for kind, _ in doc.lines()]
+    assert kinds == ["text", "h1", "bullet", "text"]
+
+
+def test_a_name_in_a_later_tab_becomes_a_link_there(google, titles, run_ok) -> None:
+    doc = google.add(google.text("A first tab with some words.\n"), title=OWN_TITLE)
+    google.add_tab(doc, google.text("Text.\n"))
+    first = doc.view()
+    run_ok("edit-insert", "--after", "Text", "--text", " of tools__contract", "--tab", "Second")
+    assert dataclasses.replace(doc, tabs=[doc.tabs[1]]).view() == real("Text of <tools__contract>.\n") and doc.view() == first
+
+
+def test_an_append_that_tries_again_links_the_name_at_its_new_place(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+
+    def someone_else_writes_once() -> None:
+        google.before_write = None
+        doc.someone_inserts("Text", "Some more words. ")
+
+    google.before_write = someone_else_writes_once
+    run_ok("edit-append", "--text", " See tools__contract.")
+    assert doc.view() == real("Some more words. Text. See <tools__contract>.\n")
+
+
+# Which names count, and which stay plain text.
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("NN Glossary Words", "<NN Glossary Words>"),
+        ("NN Glossary, NN Glossary Words, NN Glossary", "<NN Glossary>, <NN Glossary Words>, <NN Glossary>"),
+        ("Tools__contract, TOOLS__CONTRACT, nn Glossary, NN glossary", "Tools__contract, TOOLS__CONTRACT, nn Glossary, NN glossary"),
+        ("Meeting notes, NNotes", "Meeting notes, NNotes"),
+        ("NN rules (v1.2), NN rules (v1x2)", "<NN rules (v1.2)>, NN rules (v1x2)"),
+    ],
+    ids=["longer", "longer_and_shorter", "letter_case", "titles_that_do_not_count", "marks_in_a_title"],
+)
+def test_only_exact_titles_that_count_become_links(google, titles, run_ok, new, expected) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", f" {new} and {CONTROL}.")
+    assert doc.view() == real(f"Text. {expected} and <{CONTROL}>.\n") and out["warnings"] == []
+
+
+@pytest.mark.parametrize("own_title", ["NN Glossary Words", OWN_TITLE], ids=["own_title", "title_of_two_docs"])
+def test_a_shorter_title_stays_plain_inside_a_longer_one_that_does(google, titles, run_ok, own_title) -> None:
+    twins = {} if own_title != OWN_TITLE else {"IdLongTwin_0123456789-abcdefghijklmnopqrstuv": "NN Glossary Words"}
+    keep_titles(google, {**TITLES, **twins, google.doc_id: own_title})
+    doc = google.add(google.text("Text.\n"), title=own_title)
+    run_ok("edit-append", "--text", f" NN Glossary Words and {CONTROL}.")
+    assert doc.view() == real(f"Text. NN Glossary Words and <{CONTROL}>.\n")
+
+
+def test_a_longer_title_that_may_not_stand_there_leaves_the_shorter_one_its_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", " NN Glossary Words.md")
+    assert doc.view() == real("Text. <NN Glossary> Words.md\n")
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "expected"),
+    [
+        ("NN now.\n", "NN", f" Glossary, {CONTROL},", f"NN Glossary, <{CONTROL}>, now.\n"),
+        ("Our Words now.\n", "Our", f" {CONTROL}, NN Glossary", f"Our <{CONTROL}>, NN Glossary Words now.\n"),
+    ],
+    ids=["a_name_that_starts_in_the_doc", "a_longer_name_that_ends_in_the_doc"],
+)
+def test_a_name_that_is_only_partly_in_the_new_text_stays_plain(google, titles, run_ok, old, after, new, expected) -> None:
+    doc = google.add(google.text(old), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", after, "--text", new)
+    assert doc.view() == real(expected)
+
+
+@pytest.mark.parametrize("before", ["a", "é", "7", "_", "/", "\\", ".", "-", "#", "$", "@", "=", "~"])
+def test_a_name_directly_after_such_a_character_stays_plain(google, titles, run_ok, before) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", f" See {before}tools__contract and {CONTROL}.")
+    assert doc.view() == real(f"Text. See {before}tools__contract and <{CONTROL}>.\n")
+
+
+@pytest.mark.parametrize("after", ["a", "é", "7", "_", "/", "\\", "-", "(", "=", ".md", ".7", "._", "](notes.md)"])
+def test_a_name_directly_before_such_a_character_stays_plain(google, titles, run_ok, after) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    before = "[" if after.startswith("]") else ""
+    run_ok("edit-append", "--text", f" See {before}tools__contract{after} and {CONTROL}.")
+    assert doc.view() == real(f"Text. See {before}tools__contract{after} and <{CONTROL}>.\n")
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("(", ")"),
+        ("[", "]"),
+        ('"', '"'),
+        ("“", "”"),
+        ("**", "**"),
+        ("🙂", "🙂"),
+        (":", ":"),
+        (",", ","),
+        ("", "."),
+        ("", "..."),
+        ("", ".)"),
+        ("", "?"),
+        ("", "'s"),
+    ],
+    ids=["round", "square", "quotes", "curly_quotes", "stars", "emoji", "colon", "comma", "full_stop", "dots", "stop_and_bracket", "question", "apostrophe"],
+)
+def test_a_name_beside_other_marks_becomes_a_link(google, titles, run_ok, before, after) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", f" See {before}tools__contract{after}")
+    assert doc.view() == real(f"Text. See {before}<tools__contract>{after}\n")
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        (f"[all of tools__contract here]({OTHER})", None),
+        ("`cat tools__contract`", None),
+        ("```\ntools__contract\n```", None),
+        ("~~~\ntools__contract\n~~~", None),
+        ("`a` tools__contract `b`", "`a` <tools__contract> `b`"),
+        ("`a\ntools__contract\nb`", "`a\n<tools__contract>\nb`"),
+        ("https://example.com/search?q=path:tools__contract", None),
+        ("http://example.com/search?q=path:tools__contract&page:2", None),
+        ("https://example.com/search?q=path: tools__contract", "https://example.com/search?q=path: <tools__contract>"),
+    ],
+    ids=[
+        "linked_already",
+        "backticks",
+        "backtick_block",
+        "tilde_block",
+        "between_two_codes",
+        "backticks_on_other_lines",
+        "end_of_address",
+        "middle_of_address",
+        "after_address_and_space",
+    ],
+)
+def test_names_in_code_and_in_other_links_stay_plain(google, titles, run_ok, new, expected) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", f"\n{new}\nThen {CONTROL}.")
+    assert doc.view() == real(f"Text.\n{expected or new}\nThen <{CONTROL}>.\n")
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "expected"),
+    [
+        ("Run src/ now.\n", "src/", f"tools__contract or {CONTROL}", f"Run src/tools__contract or <{CONTROL}> now.\n"),
+        ("Run src now.\n", "sr", f" {CONTROL} or tools__contract", f"Run sr <{CONTROL}> or tools__contractc now.\n"),
+        ("Run .md now.\n", "Run ", f"{CONTROL} or tools__contract", f"Run <{CONTROL}> or tools__contract.md now.\n"),
+        ("Run . Now.\n", "Run ", f"{CONTROL} or tools__contract", f"Run <{CONTROL}> or <tools__contract>. Now.\n"),
+        ("`a` now.\n", "`a` ", "tools__contract, ", "`a` <tools__contract>, now.\n"),
+        ("`a`  `b` now.\n", "`a` ", "tools__contract", "`a` <tools__contract> `b` now.\n"),
+        ("`run it` now.\n", "run ", f"tools__contract`, {CONTROL}, `", f"`run tools__contract`, <{CONTROL}>, `it` now.\n"),
+        (
+            "Go to https://example.com/?q=path: now.\n",
+            "path:",
+            f"tools__contract or {CONTROL}",
+            f"Go to https://example.com/?q=path:tools__contract or <{CONTROL}> now.\n",
+        ),
+    ],
+    ids=["slash_before", "letter_after", "ending_after", "full_stop_after", "code_before", "between_two_codes", "backticks_around", "address_before"],
+)
+def test_text_already_in_the_paragraph_counts(google, titles, run_ok, old, after, new, expected) -> None:
+    doc = google.add(google.text(old), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", after, "--text", new)
+    assert doc.view() == real(expected)
+
+
+@pytest.mark.parametrize("name", ["edit-replace", "suggest-replace"])
+@pytest.mark.parametrize(("find", "expected"), [("old", "In src/tools__contract now.\n"), ("src/old", "In <tools__contract> now.\n")], ids=["kept", "replaced"])
+def test_only_text_that_stays_beside_a_replacement_counts(google, titles, run_ok, name, find, expected) -> None:
+    doc = google.add(google.text("In src/old now.\n"), title=OWN_TITLE)
+    run_ok(name, "--find", find, "--replace", "tools__contract")
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view() == real(f"{expected[:-1]} <{CONTROL}>\n")
+
+
+def test_appends_in_one_list_count_as_one_text(google, titles, apply) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    apply({"op": "append", "text": " In src/"}, {"op": "append", "text": "tools__contract"}, {"op": "append", "text": f" or {CONTROL}"})
+    assert doc.view() == real(f"Text. In src/tools__contract or <{CONTROL}>\n")
+
+
+@pytest.mark.parametrize(
+    "old", ["```\nuv sync\n```\nEnd.\n", "~~~\nuv sync\n~~~\nEnd.\n", "\ue907uv sync\n\ue907\nEnd.\n"], ids=["backticks", "tildes", "googles_own"]
+)
+def test_a_name_put_into_a_code_block_of_the_doc_stays_plain(google, titles, run_ok, old) -> None:
+    doc = google.add(google.text(old), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "uv sync", "--text", "\ntools__contract")
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view() == real(old.replace("uv sync", "uv sync\ntools__contract").replace("End.", f"End. <{CONTROL}>"))
+
+
+@pytest.mark.parametrize("font", ["Courier New", "Roboto Mono", "Consolas", "Menlo"])
+def test_a_name_that_takes_a_monospaced_font_stays_plain(google, titles, run_ok, font) -> None:
+    doc = google.add(google.text("Use "), google.text("uv sync", font=font), google.text(" now.\n"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "uv sync", "--text", " tools__contract")
+    run_ok("edit-insert", "--after", "Use ", "--text", f"{CONTROL} and ")
+    assert doc.view() == real(f"Use <{CONTROL}> and uv sync tools__contract now.\n")
+
+
+def test_a_name_beside_text_in_another_font_becomes_a_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Use this now.\n", font="Georgia"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "this", "--text", " tools__contract")
+    assert doc.view() == real("Use this <tools__contract> now.\n")
+
+
+def test_a_name_at_the_start_of_a_paragraph_takes_the_font_of_the_text_after_it(google, titles, run_ok) -> None:
+    doc = google.add(google.text("One.\n"), google.text("uv sync", font="Courier New"), google.text("\nThree.\n"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "One.\n", "--text", "tools__contract ")
+    run_ok("edit-insert", "--after", "Three", "--text", f" {CONTROL}")
+    assert doc.view() == real(f"One.\ntools__contract uv sync\nThree <{CONTROL}>.\n")
+
+
+@pytest.mark.parametrize(("code", "expected"), [("wo", "Use <tools__contract> now.\n"), ("rd", "Use tools__contract now.\n")], ids=["first_half", "last_half"])
+def test_a_replacement_takes_the_font_of_the_old_texts_last_character(google, titles, replace, code, expected) -> None:
+    doc = google.add(google.text("Use word now.\nEnd.\n"), title=OWN_TITLE)
+    style_words(doc, code, weightedFontFamily={"fontFamily": "Courier New"})
+    replace("word", "tools__contract")
+    replace("End", CONTROL)
+    assert doc.view() == real(f"{expected}<{CONTROL}>.\n")
+
+
+def test_a_new_table_row_takes_its_fonts_from_the_row_above_cell_by_cell(google, titles, apply) -> None:
+    doc = google.add(google.table(["Name", "Meaning"], ["one", "first"], ["two", "second"]), google.text("End.\n"), title=OWN_TITLE)
+    style_words(doc, "first\n", weightedFontFamily={"fontFamily": "Courier New"})
+    style_words(doc, "two\n", weightedFontFamily={"fontFamily": "Courier New"})  # the row below, which doesn't count
+    apply({"op": "table_row_insert", "find": "one", "cells": ["tools__contract", "NN Glossary"]})
+    assert doc.view() == real("Name\nMeaning\none\nfirst\n<tools__contract>\nNN Glossary\ntwo\nsecond\nEnd.\n")
+
+
+def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok) -> None:
+    doc = google.add(google.text("uv sync old now\n", font="Courier New"), google.text("End.\n"), title=OWN_TITLE)
+    run_ok("edit-replace", "--find", "old", "--replace", "tools__contract")
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view() == real(f"uv sync tools__contract now\nEnd. <{CONTROL}>\n")
+
+
+def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", f" {OWN_TITLE} and {CONTROL}.")
+    assert doc.view() == real(f"Text. {OWN_TITLE} and <{CONTROL}>.\n") and out["warnings"] == []
+
+
+def test_a_title_that_two_docs_have_stays_plain_and_a_warning_says_so(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", f" {TWIN} and {CONTROL}.")
+    assert doc.view() == real(f"Text. {TWIN} and <{CONTROL}>.\n")
+    assert TWIN in "\n".join(out["warnings"]), out
+
+
+def test_each_doc_of_a_list_has_its_own_title_and_warnings(google, titles, run_mcp_tool) -> None:
+    contract_id = next(doc_id for doc_id, title in TITLES.items() if title == "tools__contract")
+    own, contract = google.add(google.text("Text.\n"), title=OWN_TITLE), google.add(google.text("Text.\n"), doc_id=contract_id, title="tools__contract")
+    changes = [{"op": "append", "text": f" tools__contract, {CONTROL}, {TWIN}"}, {"op": "append", "doc": contract_id, "text": f" tools__contract, {CONTROL}"}]
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert out.get("output_state") == "applied", out
+    assert own.view() == real(f"Text. <tools__contract>, <{CONTROL}>, {TWIN}\n") and contract.view() == real(f"Text. tools__contract, <{CONTROL}>\n")
+    warnings = {result["document_id"]: result["warnings"] for result in out["docs"]}
+    assert TWIN in "\n".join(warnings[google.doc_id]) and warnings[contract_id] == []
+
+
+# Docs and commands that are left out. The same titles make a link elsewhere, so the list of titles is in use.
+
+
+@pytest.mark.parametrize("ending", ["__prompt", "__instructions", "__handoff"])
+def test_no_names_are_linked_in_a_doc_with_such_a_title(google, titles, run_mcp_tool, ending) -> None:
+    left_out = google.add(google.text("Text.\n"), title=f"some{ending}")
+    other = google.add(google.text("Text.\n"), doc_id="Other_0123456789-abcdefghijklmnopqrstuvwxyz", title=f"some{ending}_notes")
+    changes = [{"op": "append", "text": f" {NEW}"}, {"op": "append", "doc": other.doc_id, "text": f" {NEW}"}]
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert out.get("output_state") == "applied" and left_out.view() == f"Text. {NEW}\n", out
+    assert other.view() == real("Text. <tools__contract>, or <NN Glossary>.\n")
+
+
+def test_edit_replace_all_makes_headings_but_no_name_links_in_a_prompt_doc(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Old.\n"), title="some__prompt")
+    run_ok("edit-replace-all", "--text", f"# Title\n{NEW}", "--expected-revision-id", "rev-1")
+    assert doc.view() == f"Title\n{NEW}\n" and doc.lines()[0] == ("h1", "Title")
+    doc.title = OWN_TITLE
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view() == real(f"Title\n{NEW} <{CONTROL}>\n")
+
+
+@pytest.mark.parametrize("way", ["command", "mcp", "change_list"])
+def test_comments_and_replies_link_no_names(google, titles, run_ok, run_mcp_tool, apply, way) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    doc.add_thread("comment", "comment.a", "The user")
+    if way == "command":
+        run_ok("comment", "--quote", "Text", "--text", NEW)
+        run_ok("reply", "--comment-id", "comment.a", "--text", NEW)
+    elif way == "mcp":
+        run_mcp_tool("gdocs_comment", doc_id_or_url=google.doc_id, quote="Text", text=NEW)
+        run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, comment_id="comment.a", text=NEW)
+    else:
+        apply({"op": "comment", "find": "Text", "text": NEW}, {"op": "reply", "comment_id": "comment.a", "text": NEW})
+    assert doc.comments[0]["replies"][0]["content"] == NEW and doc.comments[1]["headPost"]["content"] == NEW
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view().endswith(real(f"Text. <{CONTROL}>\n"))
+
+
+@pytest.mark.parametrize("way", ["command", "mcp"])
+def test_entries_link_no_names(google, titles, run_ok, run_mcp_tool, way) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    if way == "command":
+        run_ok("entry-post", "--to", "agy", NEW)
+    else:
+        run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text=NEW)
+    entry = doc.view().splitlines()[-1]
+    assert entry.endswith(f"→ agy] {NEW}"), entry
+    run_ok("edit-append", "--text", f"\n{CONTROL}")
+    assert doc.view().endswith(real(f"{entry}\n<{CONTROL}>\n"))
+
+
+def test_archived_entries_link_no_names(google, titles, run_ok) -> None:
+    entries = [f"[2026-01-0{day} 10:00 PST — claude → agy] {NEW}\n" for day in (1, 2)]
+    doc = google.add(google.text("Intro.\n" + "".join(entries)), title=OWN_TITLE)
+    run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
+    (archive,) = [other for other in google.docs.values() if other is not doc]
+    assert entries[0].strip() in archive.view() and doc.view() == "Intro.\n" + entries[1]
+    keep_titles(google, TITLES)  # archive-entries makes a doc, which may delete the kept list
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view().endswith(real(f" <{CONTROL}>\n"))
+
+
+# create --from-md.
+
+
+@pytest.fixture(params=["command", "mcp"])
+def create(request, google, run_command, run_mcp_tool, tmp_path):
+    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
+
+    def run(markdown: str, title: str = "Fresh page"):
+        if request.param == "mcp":
+            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
+        else:
+            page = tmp_path / "page.md"
+            page.write_text(markdown)
+            out = run_command("create", "--title", title, "--from-md", str(page)).out
+        assert out.get("output_state") == "ok", out
+        return google.docs[out["document_id"]], out
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("See tools__contract, or NN Glossary Words.", "See <tools__contract>, or <NN Glossary Words>."),
+        ("See [tools__contract] here", None),
+        ("See [tools__contract][1] here", None),
+        ("See src/tools__contract.md", None),
+        ("See `cat tools__contract`", None),
+        ("```\ntools__contract\n```", None),
+        ("~~~\ntools__contract\n~~~", None),
+        (f"[all of tools__contract here]({OTHER})", None),
+        ("New__page itself", None),
+        ("See https://example.com/search?q=path:tools__contract", None),
+        ("See https://example.com/search?q=path: tools__contract", "See https://example.com/search?q=path: <tools__contract>"),
+    ],
+    ids=[
+        "names",
+        "square_brackets",
+        "reference",
+        "path",
+        "backticks",
+        "backtick_block",
+        "tilde_block",
+        "linked_already",
+        "own_title",
+        "in_address",
+        "after_address_and_space",
+    ],
+)
+def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google, titles, create, line, expected) -> None:
+    keep_titles(google, {**TITLES, "IdOldPage_0123456789-abcdefghijklmnopqrstuvw": "New__page"})
+    doc, out = create(f"{line}\n\nThen {CONTROL}.\n", title="New__page")
+    assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
+
+
+def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> None:
+    doc, out = create(f"See {TWIN} and {CONTROL}.\n")
+    assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n") and TWIN in "\n".join(out["warnings"]), out
+
+
+@pytest.mark.parametrize("ending", ["__prompt", "__instructions", "__handoff"])
+def test_create_links_no_names_in_a_doc_with_such_a_title(google, titles, create, ending) -> None:
+    doc, _ = create(f"{NEW}\n", title=f"some{ending}")
+    keep_titles(google, TITLES)  # the first create deleted the kept list
+    other, _ = create(f"{NEW}\n", title=f"some{ending}_notes")
+    assert doc.view() == f"{NEW}\n" and other.view() == real("<tools__contract>, or <NN Glossary>.\n")
+
+
+# Section 4: the link of the replaced text, and a replacement with the same text.
+
+
+@pytest.fixture(params=["edit-replace", "suggest-replace", "change_list"])
+def replace(request, google, run_ok, apply):
+    """Replace text in the doc, by each of the three ways."""
+
+    def run(find: str, new: str, *, preserve_link: bool = True) -> dict:
+        if request.param == "change_list":
+            return apply({"op": "replace", "find": find, "text": new, "preserve_link": preserve_link})
+        return run_ok(request.param, "--find", find, "--replace", new, *([] if preserve_link else ["--no-preserve-link"]))
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("find", "new", "preserve_link", "expected"),
+    [
+        ("old words", "all of tools__contract", True, f"See [all of tools__contract]({OTHER}) now, stop."),
+        ("old words", "tools__contract", True, "See <tools__contract> now, stop."),
+        ("old words", TWIN, True, f"See [{TWIN}]({OTHER}) now, stop."),
+        ("old words", OWN_TITLE, True, f"See [{OWN_TITLE}]({OTHER}) now, stop."),
+        ("old words", f"[this]({OTHER}2) and tools__contract", True, f"See [this]({OTHER}2) and <tools__contract> now, stop."),
+        ("old words", "all of tools__contract", False, "See all of <tools__contract> now, stop."),
+        ("See old words", "See tools__contract", True, "See <tools__contract> now, stop."),
+    ],
+    ids=["more_than_a_name", "one_name", "one_name_of_two_docs", "own_title", "a_link_of_its_own", "link_dropped", "only_partly_a_link"],
+)
+def test_a_kept_link_and_a_name(google, titles, replace, find, new, preserve_link, expected) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now, stop.\n"), title=OWN_TITLE)
+    replace(find, new, preserve_link=preserve_link)
+    replace("stop", CONTROL)
+    assert doc.view() == real(expected.replace("stop", f"<{CONTROL}>") + "\n")
+
+
+@pytest.mark.parametrize("words", ["tools__contract", "all of tools__contract"], ids=["one_name", "more_than_a_name"])
+def test_the_same_text_without_its_link_stays_plain(google, titles, replace, words) -> None:
+    contract_id = next(doc_id for doc_id, title in TITLES.items() if title == "tools__contract")
+    doc = google.add(google.text("See "), google.text(words, link=address(contract_id)), google.text(" now, stop.\n"), title=OWN_TITLE)
+    assert replace(words, words, preserve_link=False)["changed"] is True
+    replace("stop", CONTROL)
+    assert doc.view() == real(f"See {words} now, <{CONTROL}>.\n")
+
+
+def test_a_name_put_directly_after_a_link_gets_only_its_own_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now.\n"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "old words", "--text", ", all of tools__contract here")
+    assert doc.view() == real(f"See [old words]({OTHER}), all of <tools__contract> here now.\n")
+
+
+def test_the_same_text_is_not_written_although_it_holds_a_name(google, titles, replace) -> None:
+    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nSee tools__contract now.\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    for text in ("tools__contract", "See tools__contract now"):
+        assert replace(text, text)["changed"] is False
+    assert google.writes_received == 0 and doc.snapshot() == before
+    replace("now", CONTROL)
+    assert doc.view().endswith(real(f"\nSee tools__contract <{CONTROL}>.\n"))
+
+
+def test_a_cell_set_to_the_same_text_is_not_written_if_it_has_its_links(google, titles, apply) -> None:
+    doc = google.add(google.table(["Name", "Meaning"], ["one", "old"]), google.text("End.\n"), title=OWN_TITLE)
+    change = {"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": "See tools__contract."}
+    assert apply(change)["changed"] is True and doc.view() == real("Name\nMeaning\none\nSee <tools__contract>.\nEnd.\n")
+    before = doc.snapshot()
+    assert apply(change)["changed"] is False
+    assert google.writes_received == 1 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("link", [None, OTHER], ids=["no_link", "another_link"])
+def test_a_cell_set_to_the_same_text_is_written_only_to_replace_another_link(google, titles, apply, link) -> None:
+    doc = google.add(google.table(["Name", "Meaning"], ["one", "See tools__contract."]), google.text("End.\n"), title=OWN_TITLE)
+    if link:
+        style_words(doc, "tools__contract", link={"url": link})
+    before = doc.snapshot()
+    out = apply({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": "See tools__contract."})
+    assert out["changed"] is bool(link) and google.writes_received == bool(link)
+    if link:
+        assert doc.view() == real("Name\nMeaning\none\nSee <tools__contract>.\nEnd.\n")
+    else:
+        assert doc.snapshot() == before
+
+
+# The list of titles: where it comes from, how long it is kept, and what happens when it can't be read.
+
+
+def _add_file(google, doc_id: str, title: str, parent: str, **drive) -> None:
+    google.add(google.text("x\n"), doc_id=doc_id, title=title).drive = {"parents": [parent], **drive}
+
+
+@pytest.fixture
+def folder(google, monkeypatch) -> None:
+    """The NN folder in Drive with a few files, and no kept list."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.folders |= {"folder__below": [google.nn_folder_id], "folder__elsewhere": ["root"]}
+    (contract_id, glossary_id, longer_id, marks_id, *more_ids) = TITLES
+    _add_file(google, contract_id, "tools__contract", google.nn_folder_id)
+    _add_file(google, glossary_id, "NN Glossary", "folder__below")
+    _add_file(google, longer_id, "NN Glossary Words", google.nn_folder_id, trashed=True)
+    _add_file(google, marks_id, "my__sheet", google.nn_folder_id, mimeType="application/vnd.google-apps.spreadsheet")
+    _add_file(google, more_ids[0], "other__page", "folder__elsewhere")
+    # Neither a file of another kind nor a trashed doc with the same title makes that title one of two docs.
+    _add_file(google, more_ids[1], "tools__contract", google.nn_folder_id, mimeType="application/vnd.google-apps.spreadsheet")
+    _add_file(google, more_ids[2], "tools__contract", google.nn_folder_id, trashed=True)
+
+
+def test_the_titles_are_those_of_the_google_docs_in_the_folder_and_below_it(google, folder, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", " tools__contract, NN Glossary, NN Glossary Words, my__sheet, other__page, folder__below")
+    assert doc.view() == real("Text. <tools__contract>, <NN Glossary>, <NN Glossary> Words, my__sheet, other__page, folder__below\n")
+    assert out["warnings"] == []
+
+
+def test_the_list_is_read_once_and_then_kept(google, folder, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", " tools__contract")
+    lists = google.lists_received
+    assert lists > 0
+    run_ok("edit-append", "--text", " NN Glossary")
+    assert google.lists_received == lists and doc.view() == real("Text. <tools__contract> <NN Glossary>\n")
+
+
+def test_the_list_is_read_only_for_text_that_could_hold_a_name(google, folder, run_ok) -> None:
+    google.add(google.text("Text_one, NN two.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", " Plain words, NNotes and NN.")
+    assert google.lists_received == 0 and out["warnings"] == []
+    run_ok("edit-append", "--text", " NN x")
+    assert google.lists_received > 0
+
+
+@pytest.mark.parametrize("title", ["some__prompt", "some__instructions", "some__handoff"])
+def test_the_list_is_not_read_for_a_doc_that_is_left_out(google, folder, run_ok, create, title) -> None:
+    google.add(google.text("Text.\n"), title=title)
+    run_ok("edit-append", "--text", f" {NEW}")
+    create(f"{NEW}\n", title=title)
+    assert google.lists_received == 0
+
+
+def test_the_list_is_not_read_for_commands_that_are_left_out(google, folder, run_ok) -> None:
+    entries = [f"[2026-01-0{day} 10:00 PST — claude → agy] {NEW}\n" for day in (1, 2)]
+    google.add(google.text("Intro.\n" + "".join(entries)), title=OWN_TITLE)
+    run_ok("comment", "--quote", "Intro", "--text", NEW)
+    run_ok("reply", "--comment-id", google.docs[google.doc_id].comments[0]["commentId"], "--text", NEW)
+    run_ok("entry-post", "--to", "agy", NEW)
+    assert google.lists_received == 0
+
+
+def test_the_list_is_not_read_for_a_replacement_with_the_same_text(google, folder, replace) -> None:
+    google.add(google.text("See tools__contract now.\n"), title=OWN_TITLE)
+    replace("tools__contract", "tools__contract")
+    assert google.lists_received == 0
+
+
+@pytest.mark.parametrize("old", ["```\nuv sync\n```\n", "~~~\nuv sync\n~~~\n", "\ue907uv sync\n\ue907\n", "Run `uv sync` now.\n", None])
+def test_the_list_is_not_read_for_text_that_lands_in_code(google, folder, run_ok, old) -> None:
+    google.add(google.text(old) if old else google.text("uv sync now\n", font="Courier New"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "uv sync", "--text", " tools__contract")
+    assert google.lists_received == 0
+
+
+@pytest.mark.parametrize("is_dry_run", [False, True], ids=["real_run", "dry_run"])
+def test_a_change_list_has_warnings_also_when_changes_are_refused(google, titles, run_mcp_tool, is_dry_run) -> None:
+    google.add(google.text("Text.\n"), title=OWN_TITLE)
+    lost, found = {"op": "replace", "find": "lost", "text": NEW}, {"op": "append", "text": f" {TWIN}"}
+    refused = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[lost], dry_run=is_dry_run)
+    assert (refused["output_state"], refused["warnings"]) == ("refused", []), refused
+    partly = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[lost, found], dry_run=is_dry_run)
+    assert partly["output_state"] == "partly_applied" and TWIN in "".join(partly["warnings"]), partly
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda google, titles: keep_titles(google, titles, age=timedelta(minutes=70)),
+        lambda google, titles: keep_titles(google, titles, age=-timedelta(days=1)),
+        lambda google, titles: keep_titles(google, titles).write_text("{"),
+        lambda google, titles: keep_titles(google, titles).write_text("[]"),
+        lambda google, titles: keep_titles(google, titles).write_text(json.dumps({"docs": titles})),
+        lambda google, titles: keep_titles(google, titles).write_text(json.dumps({"saved_at": "today", "docs": titles})),
+        lambda google, titles: keep_titles(google, list(titles.values())),
+        lambda google, titles: keep_titles(google, dict.fromkeys(titles, 7)),
+        lambda google, titles: keep_titles(google, titles).write_bytes(b"\xff\xfe\x00"),
+    ],
+    ids=["too_old", "in_the_future", "broken_json", "a_list", "no_time", "a_bad_time", "docs_is_a_list", "titles_are_numbers", "not_text"],
+)
+def test_a_kept_list_that_cannot_be_used_is_ignored_and_written_again(google, folder, run_ok, spoil) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    spoil(google, {"IdWrong_0123456789-abcdefghijklmnopqrstuvwxy": "tools__contract"})
+    run_ok("edit-append", "--text", " tools__contract")
+    lists = google.lists_received
+    assert lists > 0
+    run_ok("edit-append", "--text", " NN Glossary")
+    assert google.lists_received == lists and doc.view() == real("Text. <tools__contract> <NN Glossary>\n")
+
+
+def _make(google, run_command, tmp_path) -> str:
+    page = tmp_path / "page.md"
+    page.write_text("See tools__contract.\n")  # so that create itself uses the list, before the new doc is in it
+    return run_command("create", "--title", "new__page", "--from-md", str(page)).out["document_id"]
+
+
+def _rename(google, run_command, _tmp_path) -> str:
+    contract_id = next(iter(TITLES))
+    assert run_command("rename", contract_id, "--title", "new__page").state == "renamed"
+    return contract_id
+
+
+@pytest.mark.parametrize("change", [_make, _rename], ids=["create", "rename"])
+def test_a_new_title_becomes_a_link_at_once(google, folder, run_command, run_ok, tmp_path, change) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", " new__page")
+    doc_id = change(google, run_command, tmp_path)
+    run_ok("edit-append", "--text", ", new__page")
+    assert doc.view() == f"Text. new__page, [new__page]({address(doc_id)})\n"
+
+
+def test_a_trashed_docs_title_stays_plain_at_once(google, folder, run_command, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    run_ok("edit-append", "--text", " tools__contract")
+    trashed = run_command("trash", next(iter(TITLES)), "--approved-by-user", "Yes, trash it", "--expect-title", "tools__contract")
+    assert trashed.state == "trashed", trashed
+    run_ok("edit-append", "--text", f", tools__contract, {CONTROL}")
+    assert doc.view() == real(f"Text. <tools__contract>, tools__contract, <{CONTROL}>\n")
+
+
+NO_LIST = [403, 503, httpx.ReadTimeout, httpx.ConnectError]
+
+
+@pytest.mark.parametrize("failure", NO_LIST, ids=lambda failure: getattr(failure, "__name__", str(failure)))
+@pytest.mark.parametrize("is_kept", [False, True], ids=["no_kept_list", "kept_too_long"])
+def test_without_a_readable_list_the_text_goes_in_plain_with_a_warning(google, folder, run_ok, failure, is_kept) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    if is_kept:
+        keep_titles(google, TITLES, age=timedelta(hours=2))
+    google.list_failure = failure
+    out = run_ok("edit-append", "--text", f" {NEW}")
+    assert doc.view() == f"Text. {NEW}\n" and out["changed"] is True and len(out["warnings"]) >= 1, out
+    google.list_failure = None
+    assert run_ok("edit-append", "--text", f" {CONTROL}")["warnings"] == [] and doc.view() == real(f"Text. {NEW} <{CONTROL}>\n")
+
+
+@each_command
+def test_no_command_fails_without_a_readable_list(google, folder, write, name) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    google.list_failure = 503
+    out = write(name)
+    assert out.get("output_state") == "ok" and out["warnings"], out
+    assert doc.view() == re.sub(r"[<>]", "", COMMANDS[name][1])
+
+
+def test_a_change_list_and_create_do_not_fail_without_a_readable_list(google, folder, apply, create) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    google.list_failure = 503
+    assert apply({"op": "append", "text": f" {NEW}"})["warnings"] and doc.view() == f"🎉 Start old end. {NEW}\n"
+    new, out = create(f"{NEW}\n")
+    assert out["warnings"] and new.view() == f"{NEW}\n"
+
+
+def test_a_kept_link_stays_when_the_list_cannot_be_read(google, folder, run_ok) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now.\n"), title=OWN_TITLE)
+    google.list_failure = 503
+    assert run_ok("edit-replace", "--find", "old words", "--replace", "tools__contract")["warnings"]
+    assert doc.view() == f"See [tools__contract]({OTHER}) now.\n"
+
+
+@each_command
+def test_without_the_folder_variable_nothing_is_linked_or_listed(google, folder, write, name, monkeypatch) -> None:
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    keep_titles(google, TITLES)
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    out = write(name)
+    assert out.get("output_state") == "ok" and out["warnings"] == [] and google.lists_received == 0, out
+    assert doc.view() == re.sub(r"[<>]", "", COMMANDS[name][1])

@@ -512,6 +512,45 @@ def paragraph_at(
     return ParagraphPlace()
 
 
+@dataclass(frozen=True)
+class TextAround:
+    """What new text lands in, for deciding whether a name in it is a doc's name or part of a path or of code."""
+
+    before: str = ""  # the text on its left in the same paragraph
+    after: str = ""
+    fence: str | None = None  # the typed code fence that is open here
+    is_code: bool = False  # in one of Google's own code blocks, or takes a monospaced font
+
+
+def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
+    """What a replacement for the text from ``start`` to ``end`` lands in; for an insertion the two are the same.
+
+    The new text goes in at ``end``, before the old text is deleted, so it takes the font of the old text's last character.
+    """
+    paragraphs = [el for el in _iter_paragraph_elements(body) if isinstance(el.get("startIndex"), int)]
+    first = next((el for el in paragraphs if el["startIndex"] <= start < el["endIndex"]), None)
+    last = next((el for el in paragraphs if el["startIndex"] <= end < el["endIndex"]), None)
+    if first is None or last is None:
+        return TextAround()
+    text, _, ends, *_ = build_char_index_map([first])
+    before = "".join(ch for ch, char_end in zip(text, ends, strict=True) if char_end <= start)
+    text, starts, *_ = build_char_index_map([last])
+    after = "".join(ch for ch, char_start in zip(text, starts, strict=True) if char_start >= end).rstrip("\n")
+    font_index = end - 1 if end > last["startIndex"] else end
+    fonts = [
+        ((run.get("textRun") or {}).get("textStyle") or {}).get("weightedFontFamily") or {}
+        for run in last["paragraph"].get("elements") or []
+        if run.get("startIndex", 0) <= font_index < run.get("endIndex", 0)
+    ]
+    return TextAround(
+        before=before,
+        after=after,
+        fence=_open_fence_at(body, start),
+        is_code=any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
+        or any(_is_monospace_font(font.get("fontFamily")) for font in fonts),
+    )
+
+
 def _keeps_marks_as_typed(doc: dict[str, Any]) -> bool:
     """Whether the doc's title marks it as a possible plain-text master, whose text is a file's exact source."""
     return str(doc.get("title") or "").strip().endswith(("__prompt", "__instructions"))

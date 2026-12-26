@@ -17,6 +17,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from email import message_from_bytes
 from pathlib import Path
 from typing import Any
 
@@ -75,14 +76,33 @@ LIST_INDENT = {"indentStart": {"magnitude": 36, "unit": "PT"}, "indentFirstLine"
 
 
 def text(
-    content: str, *, link: str | None = None, inserted_by: str | None = None, deleted_by: str | None = None, bullet: bool = False, style: str | None = None
+    content: str,
+    *,
+    link: str | None = None,
+    font: str | None = None,
+    inserted_by: str | None = None,
+    deleted_by: str | None = None,
+    bullet: bool = False,
+    style: str | None = None,
 ) -> list[Token]:
     """Tokens for a piece of a doc. A paragraph ends with a line break, whose token holds the paragraph's bullet and style."""
-    tokens = [_char(u, text_style={"link": {"url": link}} if link else None, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
+    text_style: dict[str, Any] = {"link": {"url": link}} if link else {}
+    text_style |= {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
+    tokens = [_char(u, text_style=text_style, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
     for token in tokens:
         if token["unit"] == "\n":
             token["bullet"] = bullet
             token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | (LIST_INDENT if bullet else {})
+    return tokens
+
+
+def from_markdown(markdown: str) -> list[Token]:
+    """What Google makes of a Markdown file, as far as the tests need it: [words](address) is a link, a backslash before a mark goes, and the rest is typed."""
+    tokens = []
+    for part in re.split(r"(\[[^\[\]]*\]\(https?://[^()\s]+\))", markdown.rstrip("\n") + "\n"):
+        link = re.fullmatch(r"\[(.*)\]\((.*)\)", part) if part.endswith(")") else None
+        words, address = link.groups() if link else (part, None)
+        tokens += text(re.sub(r"\\([_\[\]()`*#.-])", r"\1", words), link=address)
     return tokens
 
 
@@ -656,6 +676,7 @@ class FakeGoogle:
         self.folders: dict[str, list[str]] = {"root": [], NN_FOLDER_ID: []}  # a folder's ID -> its parents' IDs
         self.requests_received = 0  # reads and writes
         self.writes_received = 0
+        self.lists_received = 0  # reads of what a Drive folder holds
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
@@ -666,6 +687,7 @@ class FakeGoogle:
         self.write_lands = False
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
+        self.list_failure: int | type[httpx.TransportError] | None = None
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -734,6 +756,9 @@ class FakeGoogle:
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/files":
+            self.lists_received += 1
+            if self.list_failure:
+                return self._fail(self.list_failure, request)
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
@@ -775,9 +800,11 @@ class FakeGoogle:
             return httpx.Response(200, json=doc.drive_file())
         if host == "www.googleapis.com" and request.method == "POST" and path in ("/drive/v3/files", "/upload/drive/v3/files"):
             new_id = f"NewDoc{len(self.docs)}_abcdefghijklmnopqrstuvwxyz"
-            # A new doc made from Markdown comes as multipart: its first part is the JSON.
+            # A new doc made from Markdown comes as multipart: its first part is the JSON, its second the Markdown.
             described = json.JSONDecoder().raw_decode(request.content.decode()[request.content.decode().index("{") :])[0]
-            doc = self.add(text("\n"), doc_id=new_id, title=described["name"])
+            parts = message_from_bytes(b"Content-Type: " + request.headers["Content-Type"].encode() + b"\r\n\r\n" + request.content).get_payload()
+            markdown = parts[1].get_payload(decode=True).decode() if path.startswith("/upload/") else ""
+            doc = self.add(from_markdown(markdown), doc_id=new_id, title=described["name"])
             doc.drive["parents"] = described.get("parents", ["root"])
             doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
             return httpx.Response(200, json=doc.drive_file())

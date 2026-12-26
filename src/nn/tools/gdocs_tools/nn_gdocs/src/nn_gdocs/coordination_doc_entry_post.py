@@ -43,6 +43,7 @@ class _AppendClient(Protocol):
         write_mode: Any = "EDIT",
         tab_id: str | None = None,
         dry_run: bool = False,
+        link_names: bool = True,
     ) -> WriteResult: ...
 
 
@@ -173,6 +174,7 @@ def post_entry(
         write_mode="EDIT",
         tab_id=tab_id,
         dry_run=dry_run,
+        link_names=False,
     )
     return {
         "output_state": "ok",
@@ -186,6 +188,7 @@ def post_entry(
         "document_id": res.document_id,
         "write_mode": res.write_mode,
         "revision_id": res.revision_id,
+        "last_edit": res.last_edit.model_dump() if res.last_edit else None,
         "url": res.url,
     }
 
