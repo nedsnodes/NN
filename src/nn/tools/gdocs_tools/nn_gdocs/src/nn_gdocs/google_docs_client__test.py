@@ -1346,10 +1346,10 @@ def test_build_replace_all_requests_handles_headings_fences_links_and_empty_body
     assert reqs[0] == {"deleteContentRange": {"range": {"startIndex": 1, "endIndex": 42, "tabId": "t.0"}}}
     inserted = reqs[1]["insertText"]["text"]
     assert inserted.startswith("1. Status\nSee NN Home 🚀.\n```\n# not a heading\n```\nDetails\nDone.")
-    # Third resets paragraph style to NORMAL_TEXT and spacing; fourth clears old bullets; fifth clears stale links with textStyle={}
-    assert reqs[2]["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
-    assert reqs[2]["updateParagraphStyle"]["fields"] == "namedStyleType,spaceBelow"
-    assert "deleteParagraphBullets" in reqs[3]
+    # Third clears old bullets; fourth resets paragraph style to NORMAL_TEXT, spacing and the list's indent; fifth clears stale links with textStyle={}
+    assert "deleteParagraphBullets" in reqs[2]
+    assert reqs[3]["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
+    assert set(reqs[3]["updateParagraphStyle"]["fields"].split(",")) == {"namedStyleType", "spaceBelow", "indentStart", "indentFirstLine"}
     assert reqs[4]["updateTextStyle"]["textStyle"] == {}
     assert reqs[4]["updateTextStyle"]["fields"] == "link"
 
@@ -3063,7 +3063,7 @@ def test_append_pins_an_index_for_list_lines_and_clears_bullets_inherited_from_a
 def test_replace_all_makes_bullets_and_clears_old_ones_first() -> None:
     reqs = build_replace_all_requests("# Head\n- a\n- b\nTail", body_end=30)["requests"]
     assert reqs[1]["insertText"]["text"] == "Head\na\nb\nTail"
-    assert _kinds(reqs)[2:4] == ["updateParagraphStyle", "deleteParagraphBullets"]
+    assert _kinds(reqs)[2:4] == ["deleteParagraphBullets", "updateParagraphStyle"]  # taking off a bullet leaves its indent, which the reset clears
     assert _bullet_ranges(reqs) == [(6, 7), (8, 9)]
 
 
