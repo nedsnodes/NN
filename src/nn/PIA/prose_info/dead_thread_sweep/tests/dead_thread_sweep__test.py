@@ -176,6 +176,7 @@ DEAD = {
     "accepted after an agent's words": suggestion("suggest.x", post(HUMAN, "Why?", 60), DONE, ACCEPT),
     "text gone and Done": gone("X", DONE),
     "text gone and Done by another agent": gone("X", post(HUMAN, "Is it done?", 60), post(AGY, "Done: moved.")),
+    "text gone, an earlier post listed after Done": gone("X", DONE, post(HUMAN, "Is it done?", 60)),
     "a post without updateTime": comment("X", {name: value for name, value in DONE.items() if name != "updateTime"}),
 }
 
@@ -487,7 +488,7 @@ def test_the_run_stops_at_a_deletion_that_failed_or_is_unclear(world: World, pla
     world.plans = {"A1": {**plan, "gone": False}}
     code, output = world.run("--apply")
     assert_stopped_after_doc_1(world, code, output)
-    assert (world.deletions(), output["changed"], output["deleted"]) == (["A1"], False, [])
+    assert (world.deletions(), output["changed"], output["deleted"], output["not_deleted"]) == (["A1"], False, [], [])
     assert "A1" in [entry.get("id") for entry in output["errors"]]
 
 
@@ -500,11 +501,13 @@ def test_a_thread_with_an_unclear_result_counts_as_deleted_if_it_is_gone(world: 
     assert (world.deletions(), output["changed"], ids(output["deleted"])) == (["A1"], True, ["A1"])
 
 
-def test_a_thread_that_is_still_there_is_not_listed_as_deleted_whatever_nn_gdocs_says(world: World) -> None:
+def test_the_run_stops_when_a_thread_is_still_there_although_nn_gdocs_said_deleted(world: World) -> None:
     two_docs(world)
     world.plans = {"A1": {"status": "deleted", "gone": False}}
-    _, output = world.run("--apply")
-    assert "A1" not in ids(output["deleted"]) and "suggest.a2" in ids(output["deleted"])
+    code, output = world.run("--apply")
+    assert_stopped_after_doc_1(world, code, output)
+    assert (output["changed"], ids(output["deleted"]), output["not_deleted"]) == (True, ["suggest.a2"], [])
+    assert "A1" in [entry.get("id") for entry in output["errors"]]
 
 
 def test_the_run_stops_when_the_doc_cannot_be_read_after_the_deletions(world: World) -> None:
@@ -577,6 +580,16 @@ def test_the_output_describes_every_thread_and_counts_each_list(world: World) ->
         assert entry["kind"] == ("suggestion" if entry["id"].startswith("suggest.") else "comment")
     assert (output["max_delete"], output["min_age_hours"]) == (2, 1.5)
     assert abs(datetime.fromisoformat(output["run_at_utc"]) - datetime.now(UTC)) < timedelta(minutes=5)
+
+
+def test_the_preview_is_the_start_of_the_first_post_or_of_the_suggestion(world: World) -> None:
+    long = "".join(f"word{number} " for number in range(100))
+    first = [comment("SHORT", DONE), comment("LONG", DONE, head=post(CLAUDE, long, 90))]
+    world.add("DOC", *first, suggestion("suggest.short", ACCEPT), {**suggestion("suggest.long", ACCEPT), "summaryText": long})
+    previews = {entry["id"]: entry["preview"] for entry in world.run()[1]["dead"]}
+    assert (previews["SHORT"], previews["suggest.short"]) == ("Question: keep this?", "Add: words")
+    for preview in (previews["LONG"], previews["suggest.long"]):
+        assert len(preview) <= 120 and preview.startswith("word0 word1 ")
 
 
 @pytest.mark.parametrize(
