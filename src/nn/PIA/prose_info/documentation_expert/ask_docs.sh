@@ -11,7 +11,8 @@ arguments=
 stdin_option=-n
 for argument in "$@"; do
     [ "$argument" = - ] && stdin_option=
-    arguments="$arguments $(printf '%s\n' "$argument" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/")"
+    quoted=$(printf '%s\n' "$argument" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/")
+    arguments="$arguments $quoted"
 done
 ssh $stdin_option -o BatchMode=yes -o ConnectTimeout=10 ned-box "~/.local/bin/ask_docs$arguments"
 exit_code=$?
