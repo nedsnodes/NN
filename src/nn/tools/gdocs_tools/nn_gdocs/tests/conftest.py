@@ -497,8 +497,8 @@ class FakeDoc:
         except (BadRequest, NotFound, Forbidden):
             self.tabs, self.comments, self.suggestions = before
             raise
-        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in SUGGESTION_KEYS):
-            self.add_thread("suggestion", suggestion, AGENT, "")
+        if suggestion:
+            self._split_suggestion(suggestion)
         self.revision += 1
         return {
             "documentId": self.doc_id,
@@ -506,6 +506,32 @@ class FakeDoc:
             "writeControl": {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
+
+    def _split_suggestion(self, suggestion: str) -> None:
+        """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one."""
+        for tab in self.tabs:
+            changed = {i for i, token in enumerate(tab.tokens) if any(suggestion in token.get(key, []) for key in SUGGESTION_KEYS)}
+            covered = set(changed)
+            for i in changed:
+                if suggestion in tab.tokens[i].get("paragraph_changes", []):  # it is kept on the line break, but changes the whole paragraph
+                    start = next(
+                        j for j in range(i, 0, -1) if tab.tokens[j - 1].get("unit") == "\n" or tab.tokens[j - 1]["kind"] not in ("char", "line", "chip")
+                    )
+                    covered.update(range(start, i))
+                around = tab.tokens[i : i + 3]  # a line or a chip inside deleted text can't hold the ID itself
+                if [t["kind"] in ("line", "chip") for t in around] == [False, True, False] and all(suggestion in t.get("deleted_by", []) for t in around[::2]):
+                    covered.add(i + 1)
+            new = ""
+            for i in sorted(covered):
+                if i - 1 not in covered:
+                    new = self.new_id("suggest")
+                    self.add_thread("suggestion", new, AGENT, "")
+                token = tab.tokens[i]
+                for key in SUGGESTION_KEYS:
+                    held = token.get(key, [])
+                    if suggestion in held:
+                        renamed = [new if held_id == suggestion else held_id for held_id in held]
+                        token[key] = dict(zip(renamed, held.values(), strict=True)) if isinstance(held, dict) else renamed
 
     @property
     def revision_id(self) -> str:
