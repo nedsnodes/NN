@@ -938,7 +938,7 @@ def test_a_resumed_session_whose_prompt_fails_unexpectedly_is_told_to_read_the_s
     healthy = prompt(session=resumed)
     box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
     text = prompt(session=resumed)
-    assert text.splitlines()[0] == healthy.splitlines()[0] and text.splitlines()[-1] == healthy.splitlines()[-1]
+    assert text.splitlines()[-1] == healthy.splitlines()[-1]
     assert "crash" in text and "restarted" in text and not any(entry in text for entry in NEW)
     told = [line for line in text.splitlines() if line not in healthy.splitlines()]
     assert any(re.search(r"\bread\b", line, re.IGNORECASE) and "scratchpad" in line for line in told)

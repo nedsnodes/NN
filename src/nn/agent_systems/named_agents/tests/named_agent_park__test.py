@@ -95,6 +95,7 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     code, output = park(*options)
     assert (code, output["output_state"], output["changed"]) == (0, output_state, True)
     assert f"tmux kill-session -t ={helper}" in output["next"] and "Status to active" in output["next"]  # how to cancel it
+    assert re.search(r"\bend (your|the|this) turn now\b", output["next"]) and "shorten" not in output["next"]
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
 
@@ -348,6 +349,8 @@ def test_a_handoff_doc_of_more_than_12000_bytes_gives_a_warning_and_stops_nothin
     assert_warns(output, 12_001)
     [line] = warned_in_the_log(ready)
     assert output["warnings"][0] in line and len(helpers(ready)) == 1
+    assert re.search(r"\bshorten\b.*?\bend (your|the|this) turn\b", output["next"], re.DOTALL)
+    assert not re.search(r"\bend (your|the|this) turn\b.*?\bshorten\b", output["next"], re.DOTALL)
 
 
 @pytest.mark.parametrize("letter", ["x", "→"])
