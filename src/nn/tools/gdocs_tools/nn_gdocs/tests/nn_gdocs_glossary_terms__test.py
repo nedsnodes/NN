@@ -61,6 +61,17 @@ def style_breaks(doc) -> None:
             token["text_style"] = {"weightedFontFamily": {"fontFamily": "Georgia", "weight": 400}}
 
 
+def style_last_break(doc) -> None:
+    """Give only the tab's last line break a font, which it must keep."""
+    doc.tokens[-1]["text_style"] = {"weightedFontFamily": {"fontFamily": "Georgia", "weight": 400}}
+
+
+def assert_only_normal_lines_are_green(doc) -> None:
+    """Each line with a green term is normal text, and each with a plain one is a heading, a title or a subtitle."""
+    for (kind, words), look in zip(doc.lines(), shown(doc).split("\n"), strict=False):
+        assert "tester" not in words or (kind == "text") is ("{" in look), (kind, look)
+
+
 def _without_link(style: dict) -> dict:
     return {name: value for name, value in style.items() if name != "link"}
 
@@ -554,6 +565,7 @@ def test_a_term_in_a_paragraph_beside_a_heading_becomes_green(google, terms, ins
     doc = google.add(google.text("Above.\n"), google.text("Top\n", style=style), google.text("End.\n"))
     insert(after, new)
     assert shown(doc) == expected
+    assert_only_normal_lines_are_green(doc)
 
 
 @pytest.mark.parametrize("style", HEADING_STYLES)
@@ -565,6 +577,7 @@ def test_a_term_in_a_paragraph_appended_below_a_heading_becomes_green(google, te
     else:
         run_ok("edit-append", "--text", " tester\nA tester", *(["--suggest"] if way == "suggest" else []))
     assert shown(doc) == "Top tester\nA {tester}\n"
+    assert_only_normal_lines_are_green(doc)
 
 
 @pytest.mark.parametrize(
@@ -576,6 +589,7 @@ def test_a_replacement_that_starts_in_a_heading(google, terms, replace, find, ne
     doc = google.add(google.text("Top\n", style="HEADING_2"), google.text("Text\nEnd.\n"))
     replace(find, new)
     assert shown(doc) == expected
+    assert_only_normal_lines_are_green(doc)
 
 
 @pytest.mark.parametrize("header", ["", SUGGEST], ids=["edit_doc", "suggest_doc"])
@@ -644,14 +658,15 @@ def make_whole(request, google, run_ok, run_command, tmp_path):
 
 @pytest.mark.parametrize(
     ("above", "is_header"),
-    [("My page\n\n", True), ("# My page\n", True), ("One\nTwo\n\nThree\nFour\n", True), ("One\nTwo\nThree\nFour\n\nFive\n", False)],
+    [("My tester\n\n", True), ("# My tester\n", True), ("One\nTwo\n\nThree\nFour\n", True), ("One\nTwo\nThree\nFour\n\nFive\n", False)],
     ids=["title", "heading", "fifth_line", "sixth_line"],
 )
 def test_header_lines_below_a_title_stay_plain(google, terms, make_whole, above, is_header) -> None:
     doc = make_whole(f"{above}Owner: tester · #suggest\n\nStatus: tester\nA tester\nRelated: tester\n")
     header = "Owner: tester · #suggest\n\nStatus: tester\n"
     expected = header if is_header else header.replace("tester", "{tester}")
-    assert shown(doc) == f"{above.removeprefix('# ')}{expected}A {{tester}}\nRelated: {{tester}}\n"
+    title = above.removeprefix("# ") if above.startswith("# ") else above.replace("tester", "{tester}")
+    assert shown(doc) == f"{title}{expected}A {{tester}}\nRelated: {{tester}}\n"
 
 
 # Docs and commands that are left out.
@@ -704,11 +719,12 @@ def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
 @pytest.mark.parametrize("tag", ["#edit", "#suggest"])
 def test_an_entry_after_a_green_term_is_ordinary(google, terms, run_ok, run_mcp_tool, way, tag) -> None:
     doc = google.add(google.text(f"Owner: x · {tag}\nText "), green(google, "tester"), google.text("\n"))
+    style_last_break(doc)
     if way == "command":
         run_ok("entry-post", "--to", "agy", "Ask a tester\nof tools__contract")
     else:
         run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="Ask a tester\nof tools__contract")
-    assert re.fullmatch(rf"Owner: x · {tag}\nText \{{tester\}}\n\[[^{{}}«»]*→ agy\] Ask a tester\nof tools__contract\n", shown(doc)), shown(doc)
+    assert re.fullmatch(rf"Owner: x · {tag}\nText \{{tester\}}\n\[[^{{}}«»]*→ agy\] Ask a tester\nof tools__contract«\n»", shown(doc)), shown(doc)
 
 
 def test_archived_entries_get_no_color(google, terms, run_ok) -> None:
@@ -781,6 +797,15 @@ def test_text_after_a_green_term_takes_no_font_from_the_words_around_it(google, 
     doc = google.add(google.text("A ", font="Georgia"), green(google, "tester"), google.text(" now\n", font="Georgia"))
     insert("tester", " or runner")
     assert shown(doc) == "«A »{tester} or runner« now\n»"
+
+
+@pytest.mark.parametrize("options", [[], ["--suggest"]], ids=["direct", "suggest"])
+@pytest.mark.parametrize("new", [" and more", "\nEnd", "\nA tester"], ids=["same_line", "new_line", "new_line_with_a_term"])
+def test_an_append_after_a_green_term_leaves_the_last_line_break_alone(google, terms, run_ok, new, options) -> None:
+    doc = google.add(google.text("A "), green(google, "tester"), google.text("\n"))
+    style_last_break(doc)
+    run_ok("edit-append", "--text", new, *options)
+    assert shown(doc) == f"A {{tester}}{new.replace('tester', '{tester}')}«\n»"
 
 
 def test_an_append_after_a_green_term_is_ordinary(google, terms, run_ok) -> None:
