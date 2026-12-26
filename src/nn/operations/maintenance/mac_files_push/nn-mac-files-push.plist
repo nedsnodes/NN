@@ -5,9 +5,10 @@ Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder and 
 (command -v uv), save it as ~/Library/LaunchAgents/com.nedsnodes.nn-mac-transcripts-push.plist, then run
   launchctl bootout gui/$(id -u)/com.nedsnodes.nn-mac-transcripts-push
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-mac-transcripts-push.plist
-It copies NN's session records, logs and instruction files to ned-box every 10 minutes. The label and the log keep the
-job's first name, because the status file, ned-box's copies and the docs use it.
-The frozen flag keeps uv from rewriting uv.lock in ~/NN, the read-only checkout that is only fast-forwarded.
+It copies NN's session records, logs and instruction files to ned-box every minute, and fast-forwards ~/NN to
+origin/main. The label and the log keep the job's first name, because the status file, ned-box's copies and the docs use it.
+The frozen flag keeps uv from rewriting uv.lock in ~/NN, which is only fast-forwarded. uv still brings ~/NN/.venv in line
+with uv.lock before each run, so new dependencies are installed a minute after the update that brings them.
 -->
 <plist version="1.0">
 <dict>
@@ -24,6 +25,7 @@ The frozen flag keeps uv from rewriting uv.lock in ~/NN, the read-only checkout 
     <string>-m</string>
     <string>nn.operations.maintenance.mac_files_push</string>
     <string>--apply</string>
+    <string>--quiet</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -31,7 +33,7 @@ The frozen flag keeps uv from rewriting uv.lock in ~/NN, the read-only checkout 
     <string>/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
   </dict>
   <key>StartInterval</key>
-  <integer>600</integer>
+  <integer>60</integer>
   <key>StandardOutPath</key>
   <string>__HOME__/.local/state/nn-agents/mac-transcripts-push.log</string>
   <key>StandardErrorPath</key>
