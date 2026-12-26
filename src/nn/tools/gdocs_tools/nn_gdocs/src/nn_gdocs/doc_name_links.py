@@ -328,7 +328,9 @@ class DocNameLinker:
 
     def _takes_green(self, around: TextAround) -> bool:
         """Whether text there would take the font of a green term, rather than of code, which has the same one."""
-        return around.green_run is not None and around.green_run in self._terms
+        if not around.green_run:  # an empty paragraph, such as a new cell below a green one, shows no term to tell
+            return around.green_run is not None and bool(self._terms)
+        return all(part in self._terms for part in re.split(r",\s*", around.green_run))
 
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
