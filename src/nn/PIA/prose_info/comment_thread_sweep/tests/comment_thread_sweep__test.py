@@ -1052,6 +1052,44 @@ def test_an_owner_with_both_kinds_of_threads_gets_one_message(command: Command) 
     assert thread_ids(output["told"]) == ["AAAA"] and "GONE" not in command.messages[0]
 
 
+A_MINUTE, AN_HOUR, A_DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
+TURNS = {  # for each run: the time since the run before, who has the last word, how many hours ago they wrote it, and whether the owner is told
+    "unanswered first": [
+        (timedelta(0), HUMAN, 3, True),
+        (5 * A_MINUTE, CLAUDE, 0.05, True),
+        (19 * AN_HOUR, HUMAN, 3, False),
+        (AN_HOUR, HUMAN, 4, True),  # 20 hours and 5 minutes after the first report
+        (A_DAY, CLAUDE, 0.1, False),
+        (28 * A_DAY + 4 * AN_HOUR - A_MINUTE, CLAUDE, 0.1, False),  # a minute before the 30 days are over
+        (2 * A_MINUTE, CLAUDE, 0.1, True),
+    ],
+    "question first": [
+        (timedelta(0), CLAUDE, 0.1, True),
+        (2 * AN_HOUR, HUMAN, 1.9, False),
+        (15 * A_MINUTE, HUMAN, 2.1, True),
+        (AN_HOUR, CLAUDE, 0.1, False),
+        (30 * A_DAY - 3 * AN_HOUR - 16 * A_MINUTE, CLAUDE, 0.1, False),  # a minute before the 30 days are over
+        (2 * A_MINUTE, CLAUDE, 0.1, True),
+    ],
+}
+
+
+@pytest.mark.parametrize("turns", TURNS.values(), ids=TURNS.keys())
+def test_reports_of_a_thread_as_unanswered_and_as_a_question_do_not_delay_each_other(command: Command, turns: list[tuple[timedelta, str, float, bool]]) -> None:
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    for number, (after, last, hours, told) in enumerate(turns):
+        now = command.now + after
+        words = "Question: keep it" if last == CLAUDE else "Keep it, please."
+        if last == CLAUDE:
+            add_waiting(command.drive, "DOC_1", "tools_manager", finished=(thread("GONE", last=words, hours=hours, now=now),))
+        else:
+            add_waiting(command.drive, "DOC_1", "tools_manager", waiting("GONE", hours, now=now, words=words, by=(HUMAN, CLAUDE, HUMAN)))
+            command.drive.docs["DOC_1"]["comments"][0]["text_gone"] = True
+        code, output = command.tell(after=after)
+        assert (code, thread_ids(output["told"]), output["changed"]) == (0, ["GONE"] if told else [], told), f"run {number}"
+        assert [words in message for message in command.messages] == ([True] if told else []), f"run {number}"
+
+
 @pytest.mark.parametrize("owner, to", [("", "pia_manager"), ("retired_manager", "pia_manager"), ("nn-leader", "agent_systems_manager")])
 def test_a_question_on_gone_text_goes_to_the_same_agent_as_an_unanswered_thread(command: Command, owner: str, to: str) -> None:
     add_waiting(command.drive, "DOC_1", owner, finished=(asked(command),))
