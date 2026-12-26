@@ -107,6 +107,25 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reply", "--comment-id", "comment.agent", "--text", "Done", "--resolve"],
+        ["reject-suggestion", "--suggestion-id", "suggest.agent"],
+        ["accept-suggestion", "--suggestion-id", "suggest.agent"],
+    ],
+    ids=lambda argv: argv[0],
+)
+@pytest.mark.parametrize("calling", [True, False], ids=["calling_account", "another_account"])
+def test_of_the_accounts_that_the_list_does_not_name_only_the_calling_one_is_an_agent(google, run_command, doc, argv, calling) -> None:
+    _watch_file().write_text('{"ignore_display_names": ["Another agent"]}')
+    for thread_id in ("comment.agent", "suggest.agent"):
+        _thread(doc, thread_id)["headPost"]["author"]["me"] = calling
+    before = doc.snapshot()
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert result.state == ("ok" if calling else "refused") and (doc.snapshot() != before) is calling, result
+
+
 # Section 5: the sweep.
 
 SWEEP_TEXT = "Auto-resolved by comment-thread-sweep: settled."
