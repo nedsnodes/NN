@@ -2,7 +2,7 @@
 Description=Daily, stop programs left running for nothing
 
 [Timer]
-OnCalendar=*-*-* 06:40:00
+OnCalendar=*-*-* 03:00:00
 RandomizedDelaySec=300
 Persistent=true
 
