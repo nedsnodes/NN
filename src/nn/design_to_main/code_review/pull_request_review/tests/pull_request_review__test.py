@@ -117,28 +117,23 @@ def test_what_a_reviewer_said_is_not_corrected(setting, family, severity):
     assert setting.outcome(family, answer("request_changes")).output_state == "request_changes"
 
 
-def test_codex_runs_again_with_its_findings_and_only_the_second_answer_counts(setting):
+def test_a_reviewer_runs_again_with_its_findings_and_only_the_second_answer_counts(setting, family):
     first = answer("request_changes", finding(line=11, summary="Suspect one."), finding(file="docs/a.md", line=None, summary="Suspect two."))
     second = answer("approve", finding(line=11, summary="Only a nit."), summary="Checked.")
-    reviewers = FakeReviewers(gpt=[first, second])
-    (codex,) = setting.run("gpt", reviewers).reviewers
-    assert (codex.output_state, codex.summary, codex.findings, codex.candidates) == ("approve", "Checked.", second["findings"], 2)
-    assert codex.usage == {"input_tokens": 400, "output_tokens": 28}
+    reviewers = FakeReviewers(**{family: [first, second]})
+    (outcome,) = setting.run(family, reviewers).reviewers
+    assert (outcome.output_state, outcome.summary, outcome.findings, outcome.candidates) == ("approve", "Checked.", second["findings"], 2)
+    assert outcome.usage == {"gpt": {"input_tokens": 400, "output_tokens": 28}, "gemini": {"total_tokens": 18}}[family]
+    assert len(reviewers.calls) == 2
     request = reviewers.calls[1].request
     assert "Suspect one." in request and "Suspect two." in request and "11" in request and "docs/a.md" in request
     assert RULES.strip() in request
 
 
-def test_codex_runs_once_when_it_finds_nothing(setting):
-    reviewers = FakeReviewers(gpt=[answer("request_changes", summary="Not needed.")])
-    (codex,) = setting.run("gpt", reviewers).reviewers
-    assert (codex.output_state, codex.summary, codex.candidates, len(reviewers.calls)) == ("request_changes", "Not needed.", None, 1)
-
-
-def test_agy_runs_once_even_when_it_finds_something(setting):
-    reviewers = FakeReviewers(gemini=[answer("request_changes", finding())])
-    (agy,) = setting.run("gemini", reviewers).reviewers
-    assert (agy.output_state, agy.candidates, len(reviewers.calls)) == ("request_changes", None, 1)
+def test_a_reviewer_runs_once_when_it_finds_nothing(setting, family):
+    reviewers = FakeReviewers(**{family: [answer("request_changes", summary="Not needed.")]})
+    (outcome,) = setting.run(family, reviewers).reviewers
+    assert (outcome.output_state, outcome.summary, outcome.candidates, len(reviewers.calls)) == ("request_changes", "Not needed.", None, 1)
 
 
 # What it reads
@@ -157,7 +152,7 @@ def test_the_reviewer_gets_the_prs_text_its_files_and_the_rules(setting, family)
     diff = SMALL_DIFF + b" ````\n+{y} %s\n"
     reviewers = FakeReviewers(**{family: answer("request_changes", finding())})
     setting.run(family, reviewers, FakeGitHub(title=title, body=f"\n {body}\n\n", diff=diff))
-    call = reviewers.calls[-1]  # codex's second run, which gets the rules
+    call = reviewers.calls[-1]  # the second run, which gets the rules
     assert title in call.request and RULES.strip() in call.request
     assert_stands_in_a_block(call.request, body)
     assert_stands_in_a_block(call.request, diff.decode().strip())
@@ -269,7 +264,7 @@ def test_a_copy_that_is_not_a_plain_file_with_a_json_object_is_never_saved_back(
 def test_no_reviewer_gets_a_github_token(setting, family):
     reviewers = FakeReviewers(**{family: answer("approve", finding())})
     setting.run(family, reviewers)
-    assert len(reviewers.calls) == (2 if family == "gpt" else 1)
+    assert len(reviewers.calls) == 2
     for call in reviewers.calls:
         assert not set(GITHUB_TOKEN_NAMES) & set(call.env) and "a-github-token" not in [*call.env.values(), *call.argv]
 
@@ -330,31 +325,33 @@ def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_fol
     program.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
     setting.environ |= {"HOME": str(home), "PATH": f"{program.parent}:/usr/bin:/bin", "MADE_UP_KEY": "a-made-up-key"}
-    reviewers = FakeReviewers()
+    reviewers = FakeReviewers(gemini=answer("approve", finding()))
     setting.run("gemini", reviewers)
-    call = reviewers.calls[0]
-    _, start = find_reviewer(call.argv)
-    bwrap = call.argv[:start]
-    assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
-    assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home)} <= set(values_after(bwrap, "--tmpfs"))
-    shown = [Path(source) for source, _ in values_after(bwrap, "--ro-bind", 2)]
-    assert "--bind" not in bwrap and {call.cwd, call.cwd.parent} & set(shown)
-    assert {path for path in shown if path.is_relative_to(home)} == {program, *sign_in}
-    assert call.argv[start] == str(program)
-    assert set(call.env) == {"PATH"}
-    assert not any("a-made-up-key" in arg or setting.environ["CODEX_HOME"] in arg for arg in call.argv)
+    assert len(reviewers.calls) == 2
+    for call in reviewers.calls:
+        _, start = find_reviewer(call.argv)
+        bwrap = call.argv[:start]
+        assert Path(bwrap[0]).name == "bwrap" and {"--clearenv", "--unshare-pid", "--die-with-parent"} <= set(bwrap)
+        assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home)} <= set(values_after(bwrap, "--tmpfs"))
+        shown = [Path(source) for source, _ in values_after(bwrap, "--ro-bind", 2)]
+        assert "--bind" not in bwrap and {call.cwd, call.cwd.parent} & set(shown)
+        assert {path for path in shown if path.is_relative_to(home)} == {program, *sign_in}
+        assert call.argv[start] == str(program)
+        assert set(call.env) == {"PATH"}
+        assert not any("a-made-up-key" in arg or setting.environ["CODEX_HOME"] in arg for arg in call.argv)
 
 
 def test_agy_can_only_read_and_starts_above_the_prs_files(setting):
-    reviewers = FakeReviewers()
+    reviewers = FakeReviewers(gemini=answer("approve", finding()))
     setting.run("gemini", reviewers, FakeGitHub(tree={"x.py": "x = 1\n", ".agents/hooks.json": "{}"}))
-    call = reviewers.calls[0]
-    assert {"-p", "--sandbox", "--json-schema"} <= set(call.argv) and values_after(call.argv, "--output-format") == ["json"]
-    assert values_after(call.argv, "--model") and "--dangerously-skip-permissions" not in call.argv
-    permissions = json.loads(values_after(call.argv, "--settings")[0])["permissions"]
-    assert sorted(permissions["allow"]) == [f"{tool}({call.cwd})" for tool in ("grep_search", "list_dir", "read_file")]
-    assert set(permissions["deny"]) == {"mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"}
-    assert "x.py" not in call.files and any(name.endswith("/x.py") for name in call.files) and ".agents/hooks.json" not in call.files
+    assert len(reviewers.calls) == 2
+    for call in reviewers.calls:
+        assert {"-p", "--sandbox", "--json-schema"} <= set(call.argv) and values_after(call.argv, "--output-format") == ["json"]
+        assert values_after(call.argv, "--model") and "--dangerously-skip-permissions" not in call.argv
+        permissions = json.loads(values_after(call.argv, "--settings")[0])["permissions"]
+        assert sorted(permissions["allow"]) == [f"{tool}({call.cwd})" for tool in ("grep_search", "list_dir", "read_file")]
+        assert set(permissions["deny"]) == {"mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)"}
+        assert "x.py" not in call.files and any(name.endswith("/x.py") for name in call.files) and ".agents/hooks.json" not in call.files
 
 
 # Time limits
@@ -366,14 +363,14 @@ def test_the_reviewer_gets_the_time_limit(setting, family):
     assert len(reviewers.calls) == 1 and 59 <= reviewers.calls[0].timeout_s <= 60
 
 
-def test_codexs_second_run_gets_the_time_the_first_left(setting):
+def test_the_second_run_gets_the_time_the_first_left(setting, family):
     now = [0.0]
 
     def spend(call):
         now[0] += 400
 
-    reviewers = FakeReviewers(gpt=answer("approve", finding()), during=spend)
-    result = setting.run("gpt", reviewers, timeout_s=1000, clock=lambda: now[0])
+    reviewers = FakeReviewers(during=spend, **{family: answer("approve", finding())})
+    result = setting.run(family, reviewers, timeout_s=1000, clock=lambda: now[0])
     assert [call.timeout_s for call in reviewers.calls] == [1000, 600] and result.reviewers[0].wall_s == 800
 
 
