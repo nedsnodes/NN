@@ -1401,7 +1401,7 @@ def test_a_start_that_fails_in_tmux_adds_no_line_to_the_session_list(box, start)
 
 
 STAMPED, NAMED = {"type": "user", "timestamp": "2026-12-26T15:59:30.000Z"}, {"type": "agent-name", "agentName": "some_agent"}
-LINK_NAME = f"2026-12-26_0759__some_agent__{OLD_ID[:8]}.jsonl"
+LINK_NAME = f"2026-12-26_0759__some_agent__{OLD_ID}.jsonl"
 
 
 def write_nn_transcript(box, *records, session_id=OLD_ID, folder="projects/-home-someone-NN-worktrees-some-agent"):
@@ -1449,7 +1449,7 @@ LINK_NAMES = {
 def test_a_transcript_link_is_named_by_its_time_agent_and_session(box, start_again, records, name):
     write_nn_transcript(box, *records)
     names, output = start_again()
-    assert names == [f"{name}__{OLD_ID[:8]}.jsonl"] and output["warnings"] == []
+    assert names == [f"{name}__{OLD_ID}.jsonl"] and output["warnings"] == []
 
 
 def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_again):
@@ -1460,12 +1460,43 @@ def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_aga
     assert start_again()[0] == [LINK_NAME]
 
 
-def test_only_transcripts_of_nn_folders_get_a_link(box, start_again):
-    for number, folder in enumerate(
-        ["projects/-home-someone-NN", "state/mac-transcripts/-Users-someone-NN-worktrees-x", "projects/-home-someone-other", "projects/NN"]
-    ):
-        write_nn_transcript(box, STAMPED, NAMED, session_id=f"{number}{OLD_ID[1:]}", folder=folder)
-    assert start_again()[0] == [f"2026-12-26_0759__some_agent__{number}{OLD_ID[1:8]}.jsonl" for number in (0, 1)]
+NN_FOLDERS = ["-home-someone-NN", "-home-someone-NN-worktrees", "-home-someone-NN-worktrees-x", "-Users-someone-NN", "-Users-someone-NN-worktrees-x"]
+OTHER_FOLDERS = [  # these could hold the user's private conversations
+    "-Users-someone-private-NN",
+    "-home-someone-private-NN-worktrees-x",
+    "-Users-someone-NNother",
+    "-home-someone-NN-src",
+    "-home-someone-NN-worktreesother",
+    "-Users-someone-other",
+    "-srv-home-someone-NN",
+    "-srv-someone-NN",
+    "NN",
+]
+
+
+@pytest.mark.parametrize("parent", ["projects", "state/mac-transcripts"])
+def test_only_transcripts_of_nn_folders_get_a_link(box, start_again, parent):
+    ids = [f"{number:02}{OLD_ID[2:]}" for number in range(len(NN_FOLDERS + OTHER_FOLDERS))]
+    for session_id, folder in zip(ids, NN_FOLDERS + OTHER_FOLDERS, strict=True):
+        write_nn_transcript(box, STAMPED, NAMED, session_id=session_id, folder=f"{parent}/{folder}")
+    assert start_again()[0] == [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids[: len(NN_FOLDERS)]]
+
+
+def test_two_sessions_whose_ids_begin_alike_both_keep_their_links(box, start_again):
+    ids = sorted([OLD_ID, OLD_ID[:-1] + "0"])
+    files = [write_nn_transcript(box, STAMPED, NAMED, session_id=session_id) for session_id in ids]
+    names = [LINK_NAME.replace(OLD_ID, session_id) for session_id in ids]
+    for _ in range(2):
+        assert start_again()[0] == names
+        assert all((box.start_paths.transcript_links_folder / name).samefile(file) for name, file in zip(names, files, strict=True))
+
+
+def test_a_resumed_session_gets_its_link_too(box, start):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    box.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": None}))
+    code, output, _ = start()
+    assert (code, output["resumed"], output["warnings"]) == (0, True, [])
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
 
 
 def test_a_transcript_link_follows_its_transcript_and_outlives_it(box, start_again):
@@ -1501,10 +1532,10 @@ def test_a_transcript_with_a_hard_link_elsewhere_still_gets_its_own(box, start_a
 @pytest.mark.parametrize("newer", [0, 1], ids=["first folder newer", "second folder newer"])
 def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_again, newer):
     agents = ["some_agent", "forked"]
-    files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-{agent}") for agent in agents]
+    files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-worktrees-{agent}") for agent in agents]
 
     def check_link(expected):
-        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID[:8]}.jsonl"
+        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID}.jsonl"
         assert start_again()[0] == [name]
         assert (box.start_paths.transcript_links_folder / name).samefile(files[expected])
 
