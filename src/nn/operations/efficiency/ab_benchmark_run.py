@@ -421,22 +421,7 @@ class _SubprocessExecutor:
             started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             t0 = time.monotonic()
             try:
-                proc = subprocess.run(
-                    cmd,
-                    input=stdin_text,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=variant.timeout_s,
-                    cwd=str(cwd),
-                )
-            except subprocess.TimeoutExpired:
-                return ExecutionOutcome(
-                    status="timed_out",
-                    started_at=started_at,
-                    wall_s=round(time.monotonic() - t0, 3),
-                    error=f"claude timed out after {variant.timeout_s}s",
-                )
+                proc, timed_out = _run_claude(cmd, stdin_text, variant.timeout_s, cwd)
             except OSError as exc:
                 return ExecutionOutcome(
                     status="error",
@@ -453,13 +438,16 @@ class _SubprocessExecutor:
                     pass
 
         payload, error = _read_claude_answer(proc)
+        status = "error" if error else "ok"
+        if timed_out:
+            status, error = "timed_out", _timeout_error("claude timed out", variant.timeout_s, payload, error)
         if payload is None:
-            return ExecutionOutcome(status="error", started_at=started_at, wall_s=wall_s, error=error)
+            return ExecutionOutcome(status=status, started_at=started_at, wall_s=wall_s, error=error)
 
         sid = payload.get("session_id")
         if parent_sid is not None and sid == parent_sid:
             return ExecutionOutcome(
-                status="error",
+                status="timed_out" if timed_out else "error",
                 started_at=started_at,
                 wall_s=wall_s,
                 error="claude --fork-session did not create a distinct child session ID",
@@ -478,7 +466,7 @@ class _SubprocessExecutor:
             elif cost >= base_cost:
                 cost -= base_cost
         return ExecutionOutcome(
-            status="error" if error else "ok",
+            status=status,
             error=error,
             started_at=started_at,
             wall_s=wall_s,
@@ -494,7 +482,7 @@ class _SubprocessExecutor:
         started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         t0 = time.monotonic()
         try:
-            proc = subprocess.run(
+            proc, timed_out = _run_claude(
                 [
                     "claude",
                     "-p",
@@ -507,14 +495,11 @@ class _SubprocessExecutor:
                     "--strict-mcp-config",
                     "--exclude-dynamic-system-prompt-sections",
                 ],
-                input=prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=variant.timeout_s,
-                cwd=str(cwd),
+                prefix + "\nAcknowledge prerequisites loaded. Reply with: BASE_READY",
+                variant.timeout_s,
+                cwd,
             )
-        except (subprocess.TimeoutExpired, OSError) as exc:
+        except OSError as exc:
             return ExecutionOutcome(
                 status="error",
                 started_at=started_at,
@@ -523,6 +508,8 @@ class _SubprocessExecutor:
             )
         wall_s = round(time.monotonic() - t0, 3)
         payload, error = _read_claude_answer(proc)
+        if timed_out:
+            error = _timeout_error("claude base prime failed: timed out", variant.timeout_s, payload, error)
         sid = payload.get("session_id") if payload else None
         if error or not isinstance(sid, str) or not sid:
             return ExecutionOutcome(
@@ -695,6 +682,25 @@ def _claude_cost(payload: dict) -> float | None:
     return float(cost) if is_number_from_0(cost) else None
 
 
+def _run_claude(cmd: list[str], stdin_text: str, timeout_s: float, cwd: Path) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """Run claude and say whether it was stopped at the time limit. What it printed before that is kept: it can hold the run's cost and session ID."""
+    timed_out = False
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd)) as proc:
+        try:
+            stdout, stderr = proc.communicate(stdin_text.encode(), timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            proc.kill()
+            try:  # not the first exception's output, which is None if claude closed its output before it hung
+                stdout, stderr = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired as exc:  # a program that claude started still holds its output open
+                stdout, stderr = exc.stdout or b"", exc.stderr or b""
+        except BaseException:
+            proc.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")), timed_out
+
+
 def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | None, str | None]:
     """Return claude's JSON answer and its error; a failed run can have both, and then the answer still holds its cost."""
     exit_error = (proc.stderr or proc.stdout or f"claude exit {proc.returncode}")[:400]
@@ -708,6 +714,12 @@ def _read_claude_answer(proc: subprocess.CompletedProcess[str]) -> tuple[dict | 
         reason = payload.get("result") or "; ".join(map(str, payload.get("errors") or [])) or proc.stderr.strip() or payload.get("subtype") or "no reason given"
         return payload, f"claude reported an error: {reason}"[:400]
     return payload, exit_error if proc.returncode != 0 else None
+
+
+def _timeout_error(what: str, timeout_s: float, payload: dict | None, answer_error: str | None) -> str:
+    """The error of a run stopped at its time limit, with claude's own error if it reported one first."""
+    message = f"{what} after {timeout_s}s"
+    return f"{message}; {answer_error}" if payload and payload.get("is_error") else message
 
 
 def _combined_prefix(variant: ABVariant, base_dir: Path | None) -> str:
