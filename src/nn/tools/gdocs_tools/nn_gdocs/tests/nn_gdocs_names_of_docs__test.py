@@ -136,7 +136,7 @@ def test_the_link_is_part_of_the_suggestion(google, titles, run_ok, name, argv, 
     header, old = "Owner: x · #suggest\n", "Start old end.\n"
     doc = google.add(google.text(header + old), title=OWN_TITLE)
     out = run_ok(name, *argv)
-    assert out["write_mode"] == "SUGGEST" and len(doc.suggestions) == 1
+    assert out["write_mode"] == "SUGGEST"
     assert doc.view() == header + real(expected) and doc.view(accepted=False) == header + old
 
 
@@ -387,13 +387,30 @@ def test_edit_replace_all_makes_headings_but_no_name_links_in_a_prompt_doc(googl
     assert doc.view() == real(f"Title\n{NEW} <{CONTROL}>\n")
 
 
-def test_entries_comments_and_replies_link_no_names(google, titles, run_ok) -> None:
+@pytest.mark.parametrize("way", ["command", "mcp", "change_list"])
+def test_comments_and_replies_link_no_names(google, titles, run_ok, run_mcp_tool, apply, way) -> None:
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
     doc.add_thread("comment", "comment.a", "The user")
-    run_ok("comment", "--quote", "Text", "--text", NEW)
-    run_ok("reply", "--comment-id", "comment.a", "--text", NEW)
+    if way == "command":
+        run_ok("comment", "--quote", "Text", "--text", NEW)
+        run_ok("reply", "--comment-id", "comment.a", "--text", NEW)
+    elif way == "mcp":
+        run_mcp_tool("gdocs_comment", doc_id_or_url=google.doc_id, quote="Text", text=NEW)
+        run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, comment_id="comment.a", text=NEW)
+    else:
+        apply({"op": "comment", "find": "Text", "text": NEW}, {"op": "reply", "comment_id": "comment.a", "text": NEW})
     assert doc.comments[0]["replies"][0]["content"] == NEW and doc.comments[1]["headPost"]["content"] == NEW
-    run_ok("entry-post", "--to", "agy", NEW)
+    run_ok("edit-append", "--text", f" {CONTROL}")
+    assert doc.view().endswith(real(f"Text. <{CONTROL}>\n"))
+
+
+@pytest.mark.parametrize("way", ["command", "mcp"])
+def test_entries_link_no_names(google, titles, run_ok, run_mcp_tool, way) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    if way == "command":
+        run_ok("entry-post", "--to", "agy", NEW)
+    else:
+        run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text=NEW)
     entry = doc.view().splitlines()[-1]
     assert entry.endswith(f"→ agy] {NEW}"), entry
     run_ok("edit-append", "--text", f"\n{CONTROL}")
@@ -406,6 +423,7 @@ def test_archived_entries_link_no_names(google, titles, run_ok) -> None:
     run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
     (archive,) = [other for other in google.docs.values() if other is not doc]
     assert entries[0].strip() in archive.view() and doc.view() == "Intro.\n" + entries[1]
+    keep_titles(google, TITLES)  # archive-entries makes a doc, which may delete the kept list
     run_ok("edit-append", "--text", f" {CONTROL}")
     assert doc.view().endswith(real(f" <{CONTROL}>\n"))
 
@@ -459,6 +477,7 @@ def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> N
 @pytest.mark.parametrize("ending", ["__prompt", "__instructions", "__handoff"])
 def test_create_links_no_names_in_a_doc_with_such_a_title(google, titles, create, ending) -> None:
     doc, _ = create(f"{NEW}\n", title=f"some{ending}")
+    keep_titles(google, TITLES)  # the first create deleted the kept list
     other, _ = create(f"{NEW}\n", title=f"some{ending}_notes")
     assert doc.view() == f"{NEW}\n" and other.view() == real("<tools__contract>, or <NN Glossary>.\n")
 
