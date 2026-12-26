@@ -66,12 +66,12 @@ def test_an_alert_skips_the_agent_it_is_about_and_managers_the_config_does_not_l
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"agents": []}', None])
-def test_with_an_unusable_config_the_alert_is_not_sent(tmp_path, capsys, content) -> None:
+def test_an_unusable_config_is_an_error_that_names_the_file(tmp_path, capsys, content) -> None:
     config = make_config(tmp_path)
     config.unlink() if content is None else config.write_text(content, encoding="utf-8")
     run = FakeRun(MANAGERS)
     code, output = send(run, config, capsys)
-    assert (code, output["output_state"], run.tried) == (1, "not_sent", [])
+    assert (code, output["output_state"], run.tried) == (2, "error", [])
     assert any(str(config) in reason for reason in output["reasons"])
 
 
@@ -120,3 +120,13 @@ def test_a_dry_run_lists_who_would_be_tried_and_sends_and_writes_nothing(tmp_pat
     assert code == 0 and output["dry_run"] is True and run.tried == [] and not log_file.exists()
     [action] = output["planned_actions"]
     assert "coordination_manager" in action and "agent_systems_manager" not in action
+
+
+def test_a_dry_run_with_no_manager_to_try_gives_what_the_real_run_gives(tmp_path, capsys) -> None:
+    config = make_config(tmp_path, ("trial",))
+    arguments = build_alert_command("daemon", "tmux broke", config, about="")[3:]
+    for options in (["--dry-run"], []):
+        run = FakeRun(MANAGERS)
+        assert main([*options, *arguments], run=run) == 1 and run.tried == []
+        output = json.loads(capsys.readouterr().out)
+        assert output["output_state"] == "not_sent" and output["reasons"] == [f"{config} lists no manager to send it to"]

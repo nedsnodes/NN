@@ -1107,11 +1107,19 @@ def test_help_exits_0(daemon):
     assert exit_info.value.code == 0
 
 
-@pytest.mark.parametrize("content", ["{", "[]", "", '{"scratchpad_id": "ANOTHER"}', '{"scratchpad_id": "SCRATCHPAD", "seen_header_counts": []}'])
+@pytest.mark.parametrize("content", ["{", "[]", "", '{"scratchpad_id": "SCRATCHPAD", "seen_header_counts": []}'])
 def test_a_damaged_state_file_is_an_error_and_is_kept(daemon, cli, content):
     daemon.state_file.write_text(content)
     assert_error(cli("--once"))
     assert daemon.state_file.read_text() == content
+
+
+def test_a_state_file_of_another_scratchpad_is_an_error_that_names_it_and_is_kept(daemon, cli):
+    content = '{"scratchpad_id": "ANOTHER", "seen_header_counts": {}, "pending_wakes": {}}'
+    daemon.state_file.write_text(content)
+    result = cli("--once")
+    assert_error(result)
+    assert "ANOTHER" in result[2] and daemon.state_file.read_text() == content
 
 
 def test_a_state_file_that_cannot_be_written_is_an_error(daemon, cli):
