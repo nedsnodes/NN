@@ -607,6 +607,8 @@ def assert_dropped(world: World, reason: str, number: int = 0) -> None:
     "wrong",
     [
         {"quote": "Every tool uses a code above 2"},
+        {"quote": "No tool uses a cod"},
+        {"other_quote": "tool may use code 3 for a warn"},
         {"other_quote": "A tool may use code 4 for a warning."},
         {"doc": "pages/guide.md"},
         {"doc": "pages/missing.md"},
@@ -683,6 +685,11 @@ def test_a_finding_that_was_dropped_as_a_repeat_makes_no_later_one_a_repeat(worl
     world.change()
     world.check()
     assert "A longer quote." not in world.asked[-1]["prompt"]
+
+
+def test_a_quote_that_is_only_part_of_a_word_in_an_earlier_one_is_a_repeat(world: World) -> None:
+    world.answer = [finding("exit codes"), finding("code", problem="Another problem.")]
+    assert_dropped(world, "repeat", 1)
 
 
 def make_waiting(world: World) -> None:
