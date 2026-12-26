@@ -526,7 +526,7 @@ def test_all_the_reasons_come_at_once(google, junk, stops, add_linker) -> None:
 # What can't be checked.
 
 
-@pytest.mark.parametrize("content", ["{", "[]"])
+@pytest.mark.parametrize("content", ["{", "[]", "{}", '{"ignore_display_names": null}', '{"ignore_display_names": [], "ignore_emails": []}'])
 def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, content) -> None:
     _watch_file().write_text(content)
     stops("error")
@@ -537,6 +537,11 @@ def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, conte
 def test_when_a_list_of_agent_accounts_is_not_a_list_of_strings_it_is_an_error(stops, name, value) -> None:
     _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT]} | {name: value}))
     stops("error")
+
+
+def test_null_counts_as_no_list_of_agent_accounts(passes) -> None:
+    _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT], "ignore_emails": None}))
+    passes()
 
 
 @pytest.fixture

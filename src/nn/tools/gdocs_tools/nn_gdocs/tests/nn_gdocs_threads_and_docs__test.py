@@ -92,8 +92,14 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
 
 @pytest.mark.parametrize(
     "content",
-    ["not JSON", "[]", '{"ignore_display_names": "Agent"}', '{"ignore_display_names": ["Agent"], "ignore_emails": ["agent@example.com", 5]}'],
-    ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list"],
+    [
+        "not JSON",
+        "[]",
+        '{"ignore_display_names": "Agent"}',
+        '{"ignore_display_names": ["Agent"], "ignore_emails": ["agent@example.com", 5]}',
+        '{"ignore_display_names": []}',
+    ],
+    ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list", "names_no_account"],
 )
 def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
     _watch_file().write_text(content)
