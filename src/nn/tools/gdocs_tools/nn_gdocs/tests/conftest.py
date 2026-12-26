@@ -541,6 +541,7 @@ class FakeDoc:
         action = post.get("commentAction")
         reply = {"author": author, "content": post.get("content", ""), "createTime": "2026-01-02T00:00:00Z", "postId": self.new_id("post")}
         thread["replies"].append(reply | ({"commentAction": action} if action else {}))
+        thread["headPost"]["updateTime"] = reply["createTime"]  # Google does this for every reply, whoever wrote the first post
         if action in ("RESOLVE", "REOPEN"):
             thread["status"] = "RESOLVED" if action == "RESOLVE" else "OPEN"
 
@@ -589,6 +590,12 @@ class FakeDoc:
         if not self._thread("suggestion", arguments["suggestionId"])["headPost"]["author"]["me"]:
             raise Forbidden("Only the author of a suggestion can delete it.")
         self._settle(arguments["suggestionId"], accept=False)
+
+    def _do_deleteComment(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        thread = self._thread("comment", arguments["commentId"])
+        if not thread["headPost"]["author"]["me"]:
+            raise BadRequest("Only the author of a comment can delete it.")
+        self.comments.remove(thread)
 
     # What Google answers to a read.
 
