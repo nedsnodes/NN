@@ -22,6 +22,12 @@ def _replace_beta(run_command, google, *more: str):
     return run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW", *more)
 
 
+def _assert_read_says(run_command, google, kind: str, *options: str) -> None:
+    """Section 8: how_to_change, in what the read command gives, starts with the kind of doc."""
+    result = run_command("read", google.doc_id, *options)
+    assert result.state == "ok" and result.out["how_to_change"].startswith(f"{kind} doc"), result
+
+
 def _assert_only_suggested(doc, before: str) -> None:
     """The user can still reject the change and get the old text back."""
     assert doc.view(accepted=False) == before and doc.view() != before
@@ -91,10 +97,11 @@ def _tokens(google, parts):
 
 
 @pytest.mark.parametrize(("parts", "is_suggest_doc"), HEADERS.values(), ids=HEADERS)
-def test_the_header_tag_decides_whether_an_edit_is_direct(google, run_command, parts, is_suggest_doc) -> None:
+def test_the_header_tag_decides_whether_an_edit_is_direct_and_read_says_so(google, run_command, parts, is_suggest_doc) -> None:
     doc = google.add(_tokens(google, parts), google.text(BODY))
     if any(kind in ("inserted", "deleted", "inserted_line", "inserted_table") for kind, _ in parts):
         doc.add_thread("suggestion", "suggest.a", "The user")
+    _assert_read_says(run_command, google, "#suggest" if is_suggest_doc else "#edit")
     before = doc.view(accepted=False)
     result = _replace_beta(run_command, google)
     assert result.state == "ok" and result.out["write_mode"] == ("SUGGEST" if is_suggest_doc else "EDIT"), result
@@ -107,6 +114,7 @@ def test_the_header_tag_decides_whether_an_edit_is_direct(google, run_command, p
 def test_a_suggest_tag_in_the_first_tab_covers_the_other_tabs(google, run_command, second_header) -> None:
     doc = google.add(google.text(SUGGEST_HEADER), google.text("First tab.\n"))
     google.add_tab(doc, google.text(second_header + BODY))
+    _assert_read_says(run_command, google, "#suggest", "--tab", "Second")
     result = _replace_beta(run_command, google, "--tab", "Second")
     assert result.out["write_mode"] == "SUGGEST", result
     assert doc.text(1, accepted=False) == second_header + BODY
@@ -116,9 +124,73 @@ def test_a_suggest_tag_in_the_first_tab_covers_the_other_tabs(google, run_comman
 def test_a_suggest_tag_in_a_later_tab_covers_that_tab_only(google, run_command) -> None:
     doc = google.add(google.text(EDIT_HEADER), google.text(BODY))
     google.add_tab(doc, google.text(SUGGEST_HEADER + BODY))
+    _assert_read_says(run_command, google, "#suggest", "--tab", "t.second")
+    _assert_read_says(run_command, google, "#edit")
     assert _replace_beta(run_command, google, "--tab", "t.second").out["write_mode"] == "SUGGEST"
     assert doc.text(1, accepted=False) == SUGGEST_HEADER + BODY
     assert _replace_beta(run_command, google).out["write_mode"] == "EDIT"
+
+
+READ_OPTIONS = [
+    "--section Part",
+    "--outline-only",
+    "--tail-chars 4",
+    "--include-comments",
+    "--include-suggestions",
+    "--include-links",
+    "--include-closed",
+]
+
+
+@pytest.mark.parametrize("options", READ_OPTIONS)
+@pytest.mark.parametrize(("header", "kind"), [(EDIT_HEADER, "#edit"), (SUGGEST_HEADER, "#suggest")], ids=["edit_doc", "suggest_doc"])
+def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, run_command, header, kind, options) -> None:
+    google.add(google.text(header), google.text("Part\n", style="HEADING_1"), google.text(BODY))
+    _assert_read_says(run_command, google, kind, *options.split())
+
+
+# The key words of each rule that how_to_change gives. They stand in one sentence.
+RULES_FOR_EVERY_DOC = [
+    ("only the user", "#edit", "#suggest", "tag"),
+    ("change-list-apply", "one"),
+    ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred"),
+    ("never resolve", "user"),
+    ("gdocs_tools__runbook", "read"),
+]
+RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
+RULES_FOR_AN_EDIT_DOC = [("edit-replace-all", "no one else", "edits", "comments")]
+
+
+def _has_rule(words: str, rule: tuple[str, ...]) -> bool:
+    sentences = re.split(r"\.\s", " ".join(words.split()).lower())
+    return any(all(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sentence) for word in rule) for sentence in sentences)
+
+
+@pytest.mark.parametrize(
+    ("header", "rules", "rules_for_the_other_kind"),
+    [(EDIT_HEADER, RULES_FOR_AN_EDIT_DOC, RULES_FOR_A_SUGGEST_DOC), (SUGGEST_HEADER, RULES_FOR_A_SUGGEST_DOC, RULES_FOR_AN_EDIT_DOC)],
+    ids=["edit_doc", "suggest_doc"],
+)
+def test_read_gives_the_rules_for_changing_this_kind_of_doc(google, run_command, header, rules, rules_for_the_other_kind) -> None:
+    google.add(google.text(header + BODY))
+    words = run_command("read", google.doc_id).out["how_to_change"]
+    assert [rule for rule in RULES_FOR_EVERY_DOC + rules if not _has_rule(words, rule)] == [], words
+    assert [rule for rule in rules_for_the_other_kind if _has_rule(words, rule)] == [], words
+
+
+def test_the_help_says_to_check_the_account_before_the_first_change(run_command, capsys) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_command("--help")
+    words = capsys.readouterr().out
+    assert stopped.value.code == 0 and _has_rule(words, ("auth whoami", "account", "first change")), words
+
+
+@pytest.mark.parametrize("header", [EDIT_HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("options", [{}, {"section": "Part"}, {"include_comments": True}], ids=["plain", "section", "include_comments"])
+def test_the_mcp_tools_read_does_not_say_how_to_change_the_doc(google, run_mcp_tool, header, options) -> None:
+    google.add(google.text(header), google.text("Part\n", style="HEADING_1"), google.text(BODY))
+    out = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **options)
+    assert "beta" in out["text"] and "how_to_change" not in out, out
 
 
 TEXT_COMMANDS = {
