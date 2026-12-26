@@ -262,7 +262,7 @@ class Repeat:
     count: int
     agents: list[str]
     cause: str
-    fix_kind: str
+    fix_place: str
     fix: str
     owner: str
     first_seen: str = ""
@@ -297,7 +297,7 @@ def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[R
             continue
         claimed.update(signatures)
         times = sorted(f.time for f in failures)
-        fix_kind = item.get("fix_kind") if item.get("fix_kind") in ("tool", "instructions") else "unsure"
+        fix_place = item.get("fix_place") if item.get("fix_place") in ("tool", "instructions") else "unsure"
         repeats.append(
             Repeat(
                 name=str(item.get("name") or signatures[0])[:120],
@@ -305,7 +305,7 @@ def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[R
                 count=len(failures),
                 agents=agents,
                 cause=str(item.get("cause") or "")[:300],
-                fix_kind=fix_kind,
+                fix_place=fix_place,
                 fix=str(item.get("fix") or "")[:400],
                 owner=str(item.get("owner") or "unsure"),
                 first_seen=times[0],
@@ -344,7 +344,7 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
         + f"{len(new)} new repeats (the same mistake 2+ times or by 2+ agents):"
     ]
     for r in new[:MAX_REPEATS_POSTED]:
-        fix = f" Fix ({r.fix_kind}, owner {r.owner}): {r.fix}" if r.fix else ""
+        fix = f" Fix ({r.fix_place}, owner {r.owner}): {r.fix}" if r.fix else ""
         cause = f" Cause: {r.cause}" if r.cause else ""
         seen = f"{_short_time(r.first_seen)} to {_short_time(r.last_seen)}"
         lines.append(f"- {r.name}: {r.count} calls by {', '.join(r.agents)}, {seen}.{cause}{fix} [{'; '.join(r.signatures)[:200]}]")
