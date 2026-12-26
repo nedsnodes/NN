@@ -95,7 +95,7 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
 # store-agy-token isn't here: only the user runs it.
-_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|validate-app-keys|validate-agy-sign-in)\b"
+_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|needed-reviews|validate-app-keys|validate-agy-sign-in)\b"
 # --help as the launcher's only argument: after it, at most stderr or /dev/null redirects and a closing quote or bracket.
 _LAUNCHER_HELP = r"--help([ \t]+[12]?>(&[12]|[ \t]*/dev/null))*[\"'`)]?[ \t]*(?=[|;&)\n]|$)"
 _LAUNCHER_ARGUMENTS = rf"({_LAUNCHER_VERB}|{_LAUNCHER_HELP})"
