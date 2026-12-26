@@ -47,9 +47,6 @@ HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
-# An escaped character, or inline code; its delimiters are longer when the code holds backquotes. An export writes a code block as
-# inline code too, line by line, and escapes typed backquotes, so it never has a fenced block.
-_ESCAPE_OR_CODE_RE = re.compile(r"\\(?P<escaped>.)|(?<!`)(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)")
 
 
 def parse_record(record: str) -> tuple[str, datetime]:
@@ -99,25 +96,18 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
     return records
 
 
-def keep_only_real_links(markdown: str) -> str:
-    """Without the brackets that are code, or that the export escaped: such text reads like a Markdown link, but can't be clicked."""
-
-    def drop_brackets(match: re.Match[str]) -> str:
-        if match["escaped"]:
-            return "" if match["escaped"] in "[]" else match[0]
-        return re.sub(r"[\[\]]", "", match[0])
-
-    return GOOGLE_REDIRECT_RE.sub(lambda redirect: unwrap_google_redirect(redirect[0]), _ESCAPE_OR_CODE_RE.sub(drop_brackets, markdown))
+def unwrap_links(markdown: str) -> str:
+    return GOOGLE_REDIRECT_RE.sub(lambda redirect: unwrap_google_redirect(redirect[0]), markdown)
 
 
 def find_linked_doc_ids(markdown: str) -> set[str]:
-    addresses = (link[2] for link in INLINE_LINK_RE.finditer(keep_only_real_links(markdown)))
+    addresses = (link[2] for link in INLINE_LINK_RE.finditer(unwrap_links(markdown)))
     return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
 
 
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    header = parse_doc_header(keep_only_real_links(export_tab(doc.doc_id)["markdown"]))
+    header = parse_doc_header(unwrap_links(export_tab(doc.doc_id)["markdown"]))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
