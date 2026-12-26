@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from nn_gdocs.comment_text_gone import comments_with_text_gone
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, WriteUnconfirmedError
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
 _CLOSED = {"comment": ("RESOLVED",), "suggestion": ("ACCEPTED", "REJECTED")}
 
@@ -86,7 +86,7 @@ def delete_dead_threads(
     ``not_newer_than`` refuses a thread in which anything was written or edited later, such as after the caller saved its copy.
     """
     wanted = [("comment", i) for i in dict.fromkeys(comment_ids)] + [("suggestion", i) for i in dict.fromkeys(suggestion_ids)]
-    found = _threads_by_id(client.get_raw_doc(doc, include_comments=True)) if dry_run else {}
+    raw = client.get_raw_doc(doc, include_comments=True) if dry_run else {}
     threads: list[dict[str, Any]] = []
     stopped = False
     for kind, thread_id in wanted:
@@ -97,8 +97,8 @@ def delete_dead_threads(
             continue
         try:
             if not dry_run:
-                found = _threads_by_id(client.get_raw_doc(doc, include_comments=True))
-            thread = found.get((kind, thread_id))
+                raw = client.get_raw_doc(doc, include_comments=True)
+            thread = _threads_by_id(raw).get((kind, thread_id))
             if thread is None:
                 result.update(status="not_found", reason=f"the doc has no {kind} thread with this ID; it may have been deleted before")
             elif refusal := _refusal(thread, kind, is_agent, not_newer_than):
@@ -106,13 +106,17 @@ def delete_dead_threads(
             elif dry_run:
                 result["status"] = "would_delete"
             else:
-                client.batch_update(doc, {"requests": [{f"delete{kind.capitalize()}": {f"{kind}Id": thread_id}}]})
+                # A reply changes the doc's version too, so a delete pinned to this read can't take a reply that came after it.
+                request = {f"delete{kind.capitalize()}": {f"{kind}Id": thread_id}}
+                client.batch_update(doc, {"requests": [request], "writeControl": {"requiredRevisionId": raw["revisionId"]}})
                 result["status"] = "deleted"
+        except RevisionConflictError:
+            result.update(status="refused", reason="the doc changed after this thread was checked; run the command again for it")
         except WriteUnconfirmedError as exc:
             stopped = True
             result.update(status="unknown", reason=f"{exc.what}. Run the command again for this thread: not_found then means that it is gone.")
         except Exception as exc:
-            if isinstance(exc, ApiNotFoundError) and len(threads) == 1:
+            if isinstance(exc, ApiNotFoundError) and not raw:
                 raise  # the doc itself isn't there
             stopped = True
             result.update(status="failed", reason=f"it was not deleted: {' '.join(str(exc).split()) or type(exc).__name__}")
@@ -124,7 +128,7 @@ def delete_dead_threads(
     elif statuses & {"unknown", "failed", "not_tried"}:
         state = "error"
     else:
-        state = "partly_applied" if "deleted" in statuses else "refused"
+        state = "partly_applied" if done in statuses else "refused"
     changed = done in statuses or (None if "unknown" in statuses else False)
     reasons = [f"{t['kind']} {t['id']}: {t['status']}: {t['reason']}" for t in threads if "reason" in t]
     return {"output_state": state, "changed": changed, "dry_run": dry_run, "threads": threads, "reasons": reasons}
