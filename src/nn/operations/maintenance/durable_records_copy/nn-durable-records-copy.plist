@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Install on the Mac (nn-leader): make a folder for the records on the external drive, outside Time Machine's volume. Then
+replace __DRIVE_FOLDER__ with its path, __HOME__ with the Mac's home folder and __UV__ with the absolute path of uv
+(command -v uv), save this as ~/Library/LaunchAgents/com.nedsnodes.nn-durable-records-copy.plist, and run
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-durable-records-copy.plist
+It runs every night at 02:30 and whenever a drive is connected. Without the drive, or within 20 hours of a complete copy,
+it does nothing.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nedsnodes.nn-durable-records-copy</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__UV__</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>--project</string>
+    <string>__HOME__/NN</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nn.operations.maintenance.durable_records_copy</string>
+    <string>__DRIVE_FOLDER__</string>
+    <string>--apply</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
+  </dict>
+  <key>StartOnMount</key>
+  <true/>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>2</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/.local/state/nn-agents/durable-records-copy.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.local/state/nn-agents/durable-records-copy.log</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+</dict>
+</plist>
