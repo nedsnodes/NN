@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
@@ -27,6 +27,7 @@ OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 OUTSIDE_DEPENDENCY_TOKEN_EXPIRY_WARN_DAYS = 14
 OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS = 8  # end_to_end_test suites run at least weekly (end_to_end_test_timer_run)
 OUTSIDE_DEPENDENCY_GH_TIMEOUT_S = 60
+OUTSIDE_DEPENDENCY_PASS_MAX_AGE = timedelta(days=7)  # for a paid check that runs only when it is due
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -37,6 +38,23 @@ class OutsideDependencyFailed(Exception):
 
 class OutsideDependencyNoAnswer(Exception):
     """The check couldn't reach a verdict: something outside NN was unavailable."""
+
+
+def why_paid_run_not_due(program: str, version: str, last_pass_file: Path, now: datetime) -> str | None:
+    """Why no paid run is due, or None if one is: another version than the last that passed, a pass 7 or more days old, or no pass yet."""
+    try:
+        last_pass = json.loads(last_pass_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    passed_at = datetime.fromisoformat(last_pass["passed_at"])
+    if last_pass["version"] != version or now - passed_at >= OUTSIDE_DEPENDENCY_PASS_MAX_AGE:
+        return None
+    return f"not due: {program} {version} passed at {passed_at.isoformat(timespec='seconds')}, less than {OUTSIDE_DEPENDENCY_PASS_MAX_AGE.days} days ago"
+
+
+def record_paid_run_pass(version: str, last_pass_file: Path, now: datetime) -> None:
+    last_pass_file.parent.mkdir(parents=True, exist_ok=True)
+    last_pass_file.write_text(json.dumps({"version": version, "passed_at": now.isoformat()}) + "\n", encoding="utf-8")
 
 
 def outside_dependency_github_accounts(agents_config: Path) -> list[str]:

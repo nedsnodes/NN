@@ -14,6 +14,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
     OutsideDependencyNoAnswer,
+    record_paid_run_pass,
     validate_claude_flags_accepted,
     validate_claude_version,
     validate_end_to_end_test_stamp_age,
@@ -24,6 +25,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     validate_mini_agent_sandbox,
     validate_nn_gdocs_accounts,
     validate_nn_gdocs_doc_round_trip,
+    why_paid_run_not_due,
 )
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
@@ -676,3 +678,23 @@ def test_a_later_nn_gdocs_command_that_is_too_slow_is_no_answer(tmp_path, comman
 
     with pytest.raises(OutsideDependencyNoAnswer):
         validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", run)
+
+
+@pytest.mark.parametrize(
+    ("version", "age", "is_due"),
+    [
+        ("1.6.4", timedelta(0), False),
+        ("1.6.4", timedelta(days=7) - timedelta(seconds=1), False),
+        ("1.6.4", timedelta(days=7), True),
+        ("1.6.5", timedelta(hours=1), True),
+    ],
+)
+def test_paid_run_is_due_for_a_new_version_or_an_old_pass(tmp_path: Path, version: str, age: timedelta, is_due: bool) -> None:
+    last_pass_file = tmp_path / "state" / "last_pass.json"
+    record_paid_run_pass("1.6.4", last_pass_file, NOW - age)
+    reason = why_paid_run_not_due("agy", version, last_pass_file, NOW)
+    assert reason is None if is_due else reason.startswith("not due: agy 1.6.4 passed at ")
+
+
+def test_paid_run_is_due_when_there_is_no_pass_yet(tmp_path: Path) -> None:
+    assert why_paid_run_not_due("agy", "1.6.4", tmp_path / "last_pass.json", NOW) is None
