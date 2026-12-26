@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -24,6 +25,8 @@ LAST_EDIT = ("--apply", "--field", "last_edit")
 BOTH = (*LAST_EDIT, "--field", "owner")
 NEW_DOCS = ("--apply", "--field", "owner", "--check_new_docs")
 SETTLED = timedelta(minutes=30)
+DAY = timedelta(days=1)
+NO_PROBLEMS: dict[str, Any] = {"checked": 0, "waiting": 0, "problems": []}
 
 
 def tag(time: datetime) -> str:
@@ -134,14 +137,19 @@ class Sweep:
 
     def __init__(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.capsys, self.drive = capsys, Drive()
-        self.paths = {name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "settled_owners", "state", "new_docs_state")}
-        self.paths["agents_config"].write_text('{"folder_id": "F", "agents_roster_id": "id-agents_roster", "scratchpad_id": "id-pad"}')
+        self.paths = {
+            name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "settled_owners", "state", "new_docs_state", "created_docs")
+        }
+        agents = {name: {} for name in ("pia_manager", "second_manager", "writer_manager")}
+        config = {"folder_id": "F", "agents_roster_id": "id-agents_roster", "scratchpad_id": "id-pad", "agents": agents}
+        self.paths["agents_config"].write_text(json.dumps(config))
         export = {"account": "claude", "doc_export_map": {"id-README": "README.md", "id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
         self.paths["export_config"].write_text(json.dumps(export))
         self.paths["settled_owners"].write_text("{}")
         self.waits: list[float] = []
         self.messages: list[str] = []
         self.message_exit = 0
+        self.message_failures: dict[str, int | Exception] = {}  # by the agent it goes to
         self.now = START
 
     @property
@@ -151,7 +159,7 @@ class Sweep:
     def run(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         self.drive.calls.clear()
         self.waits.clear()
-        needs = {"state": "--apply", "new_docs_state": "--check_new_docs"}
+        needs = {"state": "--apply", "new_docs_state": "--check_new_docs", "created_docs": "--check_new_docs"}
         used = [name for name in self.paths if name not in needs or needs[name] in arguments]
         options = [part for name in used for part in (f"--{name}", str(self.paths[name]))]
         code = run_doc_header_sweep_cli([*arguments, *options], self.drive, self.waits.append, self._send, now=lambda: self.now)
@@ -163,7 +171,16 @@ class Sweep:
 
     def _send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         self.messages.append(" ".join([*map(str, command), str(options.get("input", ""))]))
-        return subprocess.CompletedProcess(command, self.message_exit, stdout="{}", stderr="")
+        failure = self.message_failures.get(recipient(self.messages[-1]), self.message_exit)
+        if isinstance(failure, Exception):
+            raise failure
+        return subprocess.CompletedProcess(command, failure, stdout="{}", stderr="")
+
+
+def recipient(message: str) -> str:
+    match = re.search(r"--to[ =](\S+)", message)
+    assert match and "send_named_agent_message" in message
+    return match[1]
 
 
 @pytest.fixture
@@ -1172,7 +1189,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert (problem["doc"], problem["doc_id"], problem["owner"], problem["expected_parent"]) == ("b__HLD", "id-b__HLD", "tools_manager", "tools__AA")
     assert "doesn't link to it" in problem["missing"]
     (message,) = sweep.messages
-    assert "send_named_agent_message" in message and "pia_manager" in message and "b__prompt" not in message
+    assert recipient(message) == "pia_manager" and "b__prompt" not in message
     assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
     assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"]))
     for _ in range(2):
@@ -1301,7 +1318,7 @@ def test_a_run_that_writes_a_header_reports_new_docs_as_usual(sweep: Sweep) -> N
     assert titles(output["written"]) == ["a__HLD"] and set(output["new_docs"]) == {"checked", "waiting", "problems"}
     (problem,) = output["new_docs"]["problems"]
     assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (2, 0)
-    assert set(problem) == {"doc", "doc_id", "owner", "missing", "expected_parent"}
+    assert set(problem) == {"doc", "doc_id", "owner", "missing", "expected_parent", "author", "to"}
 
 
 def test_a_new_doc_is_checked_by_the_next_run_if_a_tab_of_its_parent_page_cannot_be_read(sweep: Sweep) -> None:
@@ -1523,6 +1540,219 @@ def test_a_dry_run_lists_the_problems_and_the_real_run_still_sends_them(sweep: S
     assert len(sweep.messages) == len(alerts(sweep)) == 1
 
 
+# --check_new_docs: who is told (3.5)
+
+
+def created(title: str, agent: str | None) -> bytes:
+    """A line of --created_docs."""
+    return json.dumps({"doc_id": f"id-{title}", "title": title, "agent": agent}).encode()
+
+
+def set_authors(sweep: Sweep, **agents: str) -> None:
+    sweep.paths["created_docs"].write_bytes(b"".join(created(title, agent) + b"\n" for title, agent in agents.items()))
+
+
+def remove_agents_field(sweep: Sweep) -> None:
+    config = json.loads(sweep.paths["agents_config"].read_text())
+    del config["agents"]
+    sweep.paths["agents_config"].write_text(json.dumps(config))
+
+
+def told(sweep: Sweep) -> dict[str, str]:
+    """The run's messages by recipient, of which each has one."""
+    messages = {recipient(message): message for message in sweep.messages}
+    assert len(messages) == len(sweep.messages)
+    return messages
+
+
+def routes(output: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    return {problem["doc"]: (problem["author"], problem["to"]) for problem in output["new_docs"]["problems"]}
+
+
+def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent("nn-leader")})
+    set_authors(sweep, b__HLD="writer_manager")
+    code, output = check(sweep, after=timedelta(hours=3))
+    assert (code, output["output_state"], output["changed"], routes(output)) == (0, "done", True, {"b__HLD": ("writer_manager", "writer_manager")})
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (1, 0)
+    (message,) = sweep.messages
+    assert recipient(message) == "writer_manager"
+    assert all(words in message for words in ("[b__HLD](https://docs.google.com/document/d/id-b__HLD", "nn-leader", "no Parent", "tools__AA", "pia_manager"))
+    code, output = check(sweep, after=DAY - timedelta(seconds=1))
+    assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 1, "problems": []}, [])
+    code, output = check(sweep, after=timedelta(seconds=1))
+    assert (code, output["changed"], routes(output)) == (0, True, {"b__HLD": ("writer_manager", "pia_manager")})
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (1, 0)
+    (message,) = sweep.messages
+    assert recipient(message) == "pia_manager" and "writer_manager" in message
+    for _ in range(2):
+        assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
+    assert len(alerts(sweep)) == 2 and all(alert["time"] for alert in alerts(sweep))
+
+
+def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:
+    """fixed__HLD is right by then, other__HLD has another problem, deleted__HLD is gone, and right__prompt never had a problem."""
+    docs = {title: no_parent() for title in ("fixed__HLD", "other__HLD", "deleted__HLD")}
+    new_docs(sweep, {**docs, "right__prompt": page()})
+    set_authors(sweep, **dict.fromkeys((*docs, "right__prompt"), "writer_manager"))
+    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == sorted(docs)
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", text=link_to("fixed__HLD")))
+    for title in ("fixed__HLD", "other__HLD"):
+        sweep.drive.edit(title, page())
+    for kept in (sweep.drive.texts, sweep.drive.folders, sweep.drive.modified):
+        del kept["deleted__HLD"]
+    code, output = check(sweep, after=DAY)
+    assert (code, output["new_docs"]["checked"], routes(output)) == (0, 2, {"other__HLD": ("writer_manager", "pia_manager")})
+    assert "doesn't link to it" in output["new_docs"]["problems"][0]["missing"]
+    assert list(told(sweep)) == ["pia_manager"]
+    assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
+
+
+@pytest.mark.parametrize(
+    "lines, author",
+    [
+        (None, ""),
+        ([], ""),
+        ([created("b__HLD2", "writer_manager")], ""),
+        ([created("b__HLD", None)], ""),
+        ([created("b__HLD", "writer_manager"), created("b__HLD", None)], ""),
+        ([created("b__HLD", "pia_manager")], "pia_manager"),
+        ([created("b__HLD", "gone_manager")], "gone_manager"),
+    ],
+)
+def test_pia_manager_is_told_at_once_and_only_once_if_the_author_cannot_be(sweep: Sweep, lines: list[bytes] | None, author: str) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    if lines is not None:
+        sweep.paths["created_docs"].write_bytes(b"\n".join(lines))
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["reasons"], routes(output), list(told(sweep))) == (0, [], {"b__HLD": (author, "pia_manager")}, ["pia_manager"])
+    assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
+
+
+def test_without_the_agents_field_every_problem_goes_to_pia_manager(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    remove_agents_field(sweep)
+    code, output = check(sweep, after=SETTLED)
+    assert (code, routes(output), list(told(sweep))) == (0, {"b__HLD": ("writer_manager", "pia_manager")}, ["pia_manager"])
+
+
+@pytest.mark.parametrize("bad", [b"", b"{", b"[]", b'"x"', b"5", b"null", b"{}", b'{"agent": "caf\xe9"}'])
+def test_the_last_line_with_the_doc_counts_and_a_bad_line_is_skipped(sweep: Sweep, bad: bytes) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    lines = [bad, created("b__HLD", "second_manager"), bad, created("b__HLD", "writer_manager"), created("c__HLD", "second_manager"), bad]
+    sweep.paths["created_docs"].write_bytes(b"\n".join(lines))
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["reasons"], routes(output)) == (0, [], {"b__HLD": ("writer_manager", "writer_manager")})
+
+
+def test_if_the_file_of_authors_cannot_be_read_pia_manager_is_told_and_a_reason_names_the_file(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    sweep.paths["created_docs"].mkdir()
+    code, output = check(sweep, after=SETTLED)
+    assert (code, routes(output), list(told(sweep))) == (2, {"b__HLD": ("", "pia_manager")}, ["pia_manager"])
+    reason_with(output, str(sweep.paths["created_docs"]))
+
+
+def test_each_agent_gets_one_message_about_its_own_docs(sweep: Sweep) -> None:
+    docs = ("one__HLD", "two__HLD", "three__HLD", "four__HLD")
+    new_docs(sweep, {title: no_parent() for title in docs})
+    set_authors(sweep, one__HLD="writer_manager", two__HLD="second_manager", three__HLD="writer_manager")
+
+    def docs_told() -> dict[str, set[str]]:
+        return {agent: set(re.findall(r"\[(\w+__HLD)\]", message)) for agent, message in told(sweep).items()}
+
+    check(sweep, after=SETTLED)
+    assert docs_told() == {"writer_manager": {"one__HLD", "three__HLD"}, "second_manager": {"two__HLD"}, "pia_manager": {"four__HLD"}}
+    sweep.drive.add("five__HLD", no_parent())
+    check(sweep, after=timedelta(hours=1))
+    check(sweep, after=DAY)
+    assert docs_told() == {"pia_manager": {"one__HLD", "two__HLD", "three__HLD", "five__HLD"}}
+    assert all(author in sweep.messages[0] for author in ("writer_manager", "second_manager"))
+    assert len(alerts(sweep)) == 8
+
+
+@pytest.mark.parametrize("failure", [1, subprocess.TimeoutExpired("send", 60)])
+@pytest.mark.parametrize("agent, doc", [("pia_manager", "one__HLD"), ("second_manager", "two__HLD"), ("writer_manager", "three__HLD")])
+def test_a_failed_message_to_one_agent_leaves_the_others_told(sweep: Sweep, failure: int | Exception, agent: str, doc: str) -> None:
+    new_docs(sweep, {title: no_parent() for title in ("one__HLD", "two__HLD", "three__HLD")})
+    set_authors(sweep, two__HLD="second_manager", three__HLD="writer_manager")
+    sweep.message_failures[agent] = failure
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["changed"], set(told(sweep)), len(alerts(sweep))) == (2, True, {"pia_manager", "second_manager", "writer_manager"}, 2)
+    assert agent in reason_with(output, "may not have arrived")
+    sweep.message_failures.clear()
+    code, output = check(sweep)
+    assert (code, output["new_docs"]["checked"], list(told(sweep)), len(alerts(sweep))) == (0, 1, [agent], 3)
+    assert {title: to for title, (_, to) in routes(output).items()} == {doc: agent}
+
+
+def test_the_day_starts_with_the_message_that_reached_the_author(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    sweep.message_exit = 1
+    check(sweep, after=SETTLED)
+    sweep.message_exit = 0
+    assert routes(check(sweep, after=2 * DAY)[1]) == {"b__HLD": ("writer_manager", "writer_manager")}
+    assert check(sweep, after=DAY - timedelta(seconds=1))[1]["new_docs"] == {"checked": 0, "waiting": 1, "problems": []}
+    assert routes(check(sweep, after=timedelta(seconds=1))[1]) == {"b__HLD": ("writer_manager", "pia_manager")}
+
+
+@pytest.mark.parametrize("unreadable, checked", [(True, 0), (False, 1)])
+def test_a_second_check_that_failed_is_made_again_by_the_next_run(sweep: Sweep, unreadable: bool, checked: int) -> None:
+    """Either the doc can't be read, or the message to pia_manager fails."""
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    check(sweep, after=SETTLED)
+    sweep.drive.edit("b__HLD", no_parent())
+    if unreadable:
+        sweep.drive.failures["get", "b__HLD"] = ["no access"] * 18
+    sweep.message_exit = 1
+    code, output = check(sweep, after=DAY)
+    assert (code, output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (2, checked, 0)
+    reason_with(output, "Not checked: b__HLD" if unreadable else "may not have arrived")
+    sweep.drive.failures.clear()
+    sweep.message_exit = 0
+    code, output = check(sweep)
+    assert (code, routes(output)) == (0, {"b__HLD": ("writer_manager", "pia_manager")})
+    assert "writer_manager" in told(sweep)["pia_manager"]
+    assert check(sweep, after=DAY)[1]["new_docs"] == NO_PROBLEMS
+
+
+def test_pia_manager_learns_which_author_was_told_though_the_files_have_changed(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    check(sweep, after=SETTLED)
+    sweep.paths["created_docs"].unlink()
+    remove_agents_field(sweep)
+    check(sweep, after=DAY)
+    assert "writer_manager" in told(sweep)["pia_manager"]
+
+
+def test_a_dry_run_before_either_check_changes_nothing(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    for wait, to, sent in ((SETTLED, "writer_manager", 0), (DAY, "pia_manager", 1)):
+        records = sweep.paths["new_docs_state"].read_bytes()
+        planned = check(sweep, "--dry_run", after=wait)[1]
+        assert (planned["changed"], routes(planned), sweep.messages) == (True, {"b__HLD": ("writer_manager", to)}, [])
+        assert (sweep.paths["new_docs_state"].read_bytes(), len(alerts(sweep))) == (records, sent)
+        assert check(sweep)[1]["new_docs"] == planned["new_docs"]
+        assert list(told(sweep)) == [to]
+
+
+def test_records_from_before_authors_were_told_still_work(sweep: Sweep) -> None:
+    for title in ("b__HLD", "checked__HLD"):
+        sweep.drive.add(title, no_parent())
+    set_authors(sweep, b__HLD="writer_manager", checked__HLD="writer_manager")
+    records = dict.fromkeys((f"id-{title}" for title in sweep.drive.texts), "done")
+    sweep.paths["new_docs_state"].write_text(json.dumps({**records, "id-b__HLD": "2026-12-20T20:00:00+00:00"}))
+    assert check(sweep, after=SETTLED - timedelta(seconds=1))[1]["new_docs"] == {"checked": 0, "waiting": 1, "problems": []}
+    assert routes(check(sweep, after=timedelta(seconds=1))[1]) == {"b__HLD": ("writer_manager", "writer_manager")}
+    assert routes(check(sweep, after=DAY)[1]) == {"b__HLD": ("writer_manager", "pia_manager")}
+    assert check(sweep, after=DAY)[1]["new_docs"] == NO_PROBLEMS
+
+
 # The command as a real process, with the default paths
 
 FAKE_NN_GDOCS = """#!{python}
@@ -1548,23 +1778,40 @@ def test_a_refused_write_has_the_reason_that_nn_gdocs_gave(sweep: Sweep, tmp_pat
     sweep.paths["export_config"].write_text(sweep.paths["export_config"].read_text().replace('"claude"', '"codex"'))
     sweep.drive.add("a__HLD", page("tools-manager"))
     write_fake_program(tmp_path / "nn-gdocs", sweep.drive)
-    options = [part for name, path in sweep.paths.items() if name != "new_docs_state" for part in (f"--{name}", str(path))]
+    options = [part for name, path in sweep.paths.items() if name not in ("new_docs_state", "created_docs") for part in (f"--{name}", str(path))]
     code = run_doc_header_sweep_cli(["--apply", "--field", "owner", "--nn-gdocs-bin", str(tmp_path / "nn-gdocs"), *options])
     output = json.loads(sweep.capsys.readouterr().out)
     assert (code, titles(output["refused"])) == (1, ["a__HLD"])
     assert "overlaps_pending_suggestion" in output["refused"][0]["why"]
 
 
-def test_the_command_as_a_real_process_uses_the_promised_default_paths(sweep: Sweep, tmp_path: Path) -> None:
-    home = tmp_path / "home"
+def run_as_process(sweep: Sweep, home: Path, *arguments: str) -> tuple[int, dict[str, Any]]:
+    """Runs the command with every path left at its default, below home."""
     for name, place in (("agents_config", ".config/nn-agents/nn-agents.json"), ("export_config", ".config/nedsnodes/docs-export.json")):
         (home / place).parent.mkdir(parents=True)
         (home / place).write_text(sweep.paths[name].read_text().replace('"claude"', '"codex"'))
     write_fake_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", sweep.drive)
     environment = {name: value for name, value in os.environ.items() if name != "NN_GDOCS_BIN"}
     repo = Path(__file__).resolve().parents[6]
-    command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", *LAST_EDIT, "--check_new_docs"]
+    command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", *arguments]
     done = subprocess.run(command, check=False, cwd=repo, env={**environment, "HOME": str(home)}, capture_output=True, text=True, timeout=60)
-    assert (done.returncode, json.loads(done.stdout)["docs_first_seen"]) == (0, 4)
+    return done.returncode, json.loads(done.stdout)
+
+
+def test_the_command_as_a_real_process_uses_the_promised_default_paths(sweep: Sweep, tmp_path: Path) -> None:
+    code, output = run_as_process(sweep, tmp_path, *LAST_EDIT, "--check_new_docs")
+    assert (code, output["docs_first_seen"]) == (0, 4)
     for name in ("header_records.json", "new_doc_records.json"):
-        assert (home / ".local/state/nn-agents/doc_header_sweep" / name).exists()
+        assert (tmp_path / ".local/state/nn-agents/doc_header_sweep" / name).exists()
+
+
+def test_the_default_file_of_authors_is_the_one_that_nn_gdocs_writes(sweep: Sweep, tmp_path: Path) -> None:
+    """A dry run, so that the real program sends no message."""
+    new_docs(sweep, {"b__HLD": no_parent()})
+    set_authors(sweep, b__HLD="writer_manager")
+    for name, place in (("new_docs_state", "nn-agents/doc_header_sweep/new_doc_records.json"), ("created_docs", "nn-gdocs/created_docs.jsonl")):
+        path = tmp_path / ".local/state" / place
+        path.parent.mkdir(parents=True)
+        path.write_bytes(sweep.paths[name].read_bytes())
+    code, output = run_as_process(sweep, tmp_path, *NEW_DOCS, "--dry_run")
+    assert (code, routes(output)) == (0, {"b__HLD": ("writer_manager", "writer_manager")})
