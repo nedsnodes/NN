@@ -442,7 +442,7 @@ def exec_named_agent_claude(
         )
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
-        first_prompt = build_session_handoff_note_fallback_prompt(plan, opening, provenance)
+        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, opening, provenance)
     command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
     execvpe(command[0], command, child_environment)
 
