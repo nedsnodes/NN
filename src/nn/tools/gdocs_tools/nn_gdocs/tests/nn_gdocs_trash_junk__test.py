@@ -191,20 +191,22 @@ def test_a_junk_doc_is_trashed_and_logged_first(google, junk, passes, run_comman
 
     google.before_write = look
     text = run_command("export", google.doc_id).out["markdown"]
-    start = datetime.now(UTC) - timedelta(seconds=1)
+    start = datetime.now(UTC) - timedelta(seconds=1)  # the times are in whole seconds
     out = passes()
     (line,) = lines_at_the_write
     assert _log_lines() == [line] and start <= datetime.fromisoformat(line.pop("time")) <= datetime.now(UTC), line
     expected = {"account": "claude", "agent": agent, "owner": "agent@example.com", "document_id": google.doc_id, "name": TITLE, "junk": REASON}
-    path = str(Path.home() / f".local/state/NN_logs/tools/gdocs_tools/trashed_docs/Old_plan__{google.doc_id}.md")
-    assert line == expected | {"copy": path} and out["copy"] == path
-    assert "is old." in text and copies_at_the_write == _copies() == {path: text}
+    assert line == expected | {"copy": out["copy"]}
+    assert "is old." in text and copies_at_the_write == _copies() == {out["copy"]: text}
+    title_and_id, _, time = Path(out["copy"]).name.rpartition("__")
+    assert title_and_id == f"Old_plan__{google.doc_id}" and re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z\.md", time), out
+    assert start <= datetime.strptime(time, "%Y-%m-%dT%H%M%SZ.md").replace(tzinfo=UTC) <= datetime.now(UTC), out
 
 
 def test_the_copys_name_has_one_underscore_for_each_run_of_other_characters(google, junk, run_junk) -> None:
     junk.title = "Plan: A/B — v1.2-x_y"
     out = run_junk(title=junk.title)
-    assert Path(out["copy"]).name == f"Plan_A_B_v1.2-x_y__{google.doc_id}.md" and list(_copies()) == [out["copy"]], out
+    assert Path(out["copy"]).name.startswith(f"Plan_A_B_v1.2-x_y__{google.doc_id}__") and list(_copies()) == [out["copy"]], out
 
 
 @pytest.mark.parametrize("title", ["NN Test — old", "trial_old", "[EXP COPY] old"])
