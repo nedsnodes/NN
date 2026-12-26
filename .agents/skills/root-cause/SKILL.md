@@ -5,7 +5,7 @@ description: Find why a problem could happen, in code or prose, and fix that ins
 
 # Root-Cause a Problem
 
-A problem is anything that really went wrong: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted.
+A problem is anything that really went wrong, or that you can predict will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. Leave a problem that you can only imagine alone.
 
 **Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, check it (step 5), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
 
