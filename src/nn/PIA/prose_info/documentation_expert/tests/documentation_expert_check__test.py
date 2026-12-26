@@ -51,9 +51,10 @@ def finding(quote: str = QUOTE, doc: str = "pages/rules.md", **more: Any) -> dic
 
 
 def live(markdown: str) -> str:
-    """The text that nn-gdocs reads from the Google Doc of a page: without Markdown marks, but with links as [text](address)."""
-    text = re.sub(r"^(#+ |\| --- .*\n)", "", markdown.replace("**", ""), flags=re.MULTILINE)
-    return re.sub(r"^\| (.*) \|$", lambda row: row[1].replace(" | ", "\t"), text, flags=re.MULTILINE)
+    """The text that nn-gdocs reads from the Google Doc of a page: without Markdown marks or list numbers, but with | cells | and links as [text](address)."""
+    text = re.sub(r"^(#+ |- |\d+\. |\| --- .*\n)", "", markdown.replace("**", ""), flags=re.MULTILINE)
+    text = re.sub(r"(?<![\w*\\])\*([^*\n]+)\*(?![\w*])", r"\1", text)
+    return re.sub(r"\\([|_*])", r"\1", text)
 
 
 def visible(text: str) -> str:
@@ -80,7 +81,7 @@ class World:
         self.claude_fails: str | None = None  # "exit" or "compacted"
         self.during_claude: Callable[[], None] | None = None
         self.comment_exit, self.lands = 0, True  # what nn-gdocs says about a comment, and whether it is in the doc after it
-        self.message_exit = 0
+        self.message_exit, self.message_error = 0, "it is out of paper"
         self.unreadable: Callable[[str], bool] = lambda doc_id: False
         self.dies: str | None = None  # "before" or "after" a comment is added
         self.docs = {DOC_IDS[path]: self.doc(path, HEADER.format(owner="tools_manager") + FILES[path]) for path in DOC_IDS}
@@ -153,7 +154,7 @@ class World:
         else:
             assert words[0] == str(self.folder / "nn-gdocs"), words
             code, out = self.nn_gdocs(words[1:])
-        error = "" if code == 0 else "it is out of paper"
+        error = "" if code == 0 else self.message_error
         return subprocess.CompletedProcess(command, code, out if text else out.encode(), error if text else error.encode())
 
     def claude(self, command: list[str], prompt: str, options: dict[str, Any]) -> tuple[int, str]:
@@ -623,12 +624,56 @@ def test_a_suggestion_elsewhere_in_the_doc_does_not_matter(world: World) -> None
 def test_each_cell_of_a_quoted_table_row_must_be_in_the_live_doc(world: World, kept: bool) -> None:
     row = "| Some tool | The longest cell of all is here |"
     world.change({"pages/guide.md": GUIDE.replace("| A | The longest cell of all is here |", row)})
-    text = f"{OTHER_QUOTE}\n\nTool\tLimit\n{'Some tool' if kept else 'No'}\tThe longest cell of all is here\n"
+    text = f"{OTHER_QUOTE}\n\n| Tool | Limit |\n| {'Some tool' if kept else 'No'} | The longest cell of all is here |\n"
     world.docs["DOC_GUIDE"] = world.doc("pages/guide.md", text)
     world.answer = [finding(row, "pages/guide.md")]
     _, output = world.check("--apply")
     assert statuses(output) == (["posted"] if kept else ["dropped"])
     assert [quote for _, quote, _ in world.posted] == (["The longest cell of all is here"] if kept else [])
+
+
+SHOWN_OTHERWISE = {  # what the file has and the expert quotes, what the Google Doc shows instead, and the words that get the comment
+    "a list number": ("3. List what you changed.", None, "List what you changed."),
+    "a list mark": ("- Ask the owner first.", None, "Ask the owner first."),
+    "italic marks": ("You *always* ask the owner.", None, "You always ask the owner."),
+    "a list number and italic marks": ("12. *Always* ask the owner.", None, "Always ask the owner."),
+    "two list items": ("1. Open the door.\n2. Walk through it slowly.", None, "Walk through it slowly."),
+    "Drive only": ("See Big plan (Drive only) first.", "See [Big plan](https://docs.google.com/document/d/BIG/edit) first.", "See Big plan first."),
+    "Drive only, in a table": ("| Big plan (Drive only) | 5 |", "| [Big plan](https://docs.google.com/document/d/BIG/edit) | 5 |", "Big plan"),
+    "an escaped bar": ("| 5 | start\\|open the door |", None, "start|open the door"),
+    "two table rows": ("| Doors | 5 |\n| Windows | 6 |", None, "Windows"),
+}
+
+
+@pytest.mark.parametrize("case", SHOWN_OTHERWISE)
+def test_a_quote_is_found_although_the_live_doc_shows_it_without_what_the_export_adds(world: World, case: str) -> None:
+    quote, shown, commented = SHOWN_OTHERWISE[case]
+    world.change({"pages/rules.md": f"{RULES}\n{quote}\n\nThe end.\n"})
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", f"{RULES}\n{shown or quote}\n\nThe end.\n")
+    world.answer = [finding(quote)]
+    code, output = world.check("--apply")
+    assert (code, statuses(output)) == (0, ["posted"]), output["findings"]
+    assert ([words for _, words, _ in world.posted], len(world.comments())) == ([commented], 1)
+
+
+CORRECTED = {  # the quoted lines, and what the Google Doc has now
+    "the old value is in another row": ("| Doors | 5 |", "| Doors | 6 |\n| Windows | 5 |"),
+    "the old value is in the text": ("| Doors | 5 |", "| Doors | 6 |\n\nThere were 5 before."),
+    "two rows have changed places in part": ("| Doors | 5 |\n| Windows | 6 |", "| Doors | 6 |\n| Windows | 5 |"),
+    "a cell with an escaped bar": ("| Doors | start\\|open |", "| Doors | start\\|close |"),
+    "the second list item": ("1. Open the door.\n2. Walk through it.", "1. Open the door.\n2. Run through it."),
+    "a list item": ("3. List what you changed.", "3. List whom you told."),
+}
+
+
+@pytest.mark.parametrize("case", CORRECTED)
+def test_a_row_or_item_that_was_corrected_in_the_live_doc_is_dropped(world: World, case: str) -> None:
+    quote, now = CORRECTED[case]
+    world.change({"pages/rules.md": f"{RULES}\n{quote}\n\nThe end.\n"})
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", f"{RULES}\n{now}\n\nThe end.\n")
+    world.answer = [finding(quote)]
+    assert_dropped(world, "changed_in_live_doc")
+    assert world.posted == []
 
 
 def test_the_first_reason_that_holds_is_the_one_given(world: World) -> None:
@@ -846,6 +891,18 @@ def test_a_run_that_dies_while_posting_never_leads_to_a_second_comment(world: Wo
     assert [saved["status"] for saved in world.recorded()] == ["posted", "posted"]
 
 
+def test_a_new_owner_does_not_lead_to_a_second_comment_after_a_run_that_died(world: World) -> None:
+    world.answer, world.dies = [finding()], "after"
+    with pytest.raises(DiedError):
+        world.check("--apply")
+    world.capsys.readouterr()
+    world.dies = None
+    for name in ("text", "header_before_first_hr"):
+        world.docs["DOC_RULES"][name] = world.docs["DOC_RULES"][name].replace("tools_manager", "code_manager")
+    code, output = world.check("--apply")
+    assert (code, statuses(output), output["findings"][0]["comment_id"], len(world.comments())) == (0, ["posted"], "comment-1", 1)
+
+
 @pytest.mark.parametrize("me, status", [(False, "OPEN"), (True, "RESOLVED")])
 def test_a_comment_by_another_or_a_closed_one_with_the_same_text_is_not_its_own(world: World, me: bool, status: str) -> None:
     world.answer, world.lands = [finding()], False
@@ -856,8 +913,9 @@ def test_a_comment_by_another_or_a_closed_one_with_the_same_text_is_not_its_own(
     assert (statuses(output), output["findings"][0]["comment_id"], len(world.posted)) == (["posted"], "comment-2", 2)
 
 
-def test_a_message_that_surely_did_not_arrive_is_sent_again_and_an_unclear_one_is_not(world: World) -> None:
-    world.answer, world.message_exit = [finding(broken_now=True)], 1
+@pytest.mark.parametrize("error", ["it is out of paper", "claude exit 1: no answer, then claude exit 2: no answer"])
+def test_a_message_that_surely_did_not_arrive_is_sent_again_and_an_unclear_one_is_not(world: World, error: str) -> None:
+    world.answer, world.message_exit, world.message_error = [finding(broken_now=True)], 1, error
     for tries, status in ((1, "waiting"), (2, "waiting"), (3, "failed")):
         code, output = world.check("--apply")
         assert (code, statuses(output), output["findings"][0]["tries"], len(world.messages)) == (2, [status], tries, tries)
