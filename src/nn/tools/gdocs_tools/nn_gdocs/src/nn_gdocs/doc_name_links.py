@@ -98,7 +98,10 @@ def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
             before = around.before if n == 0 else ""
             after = around.after if n == len(lines) - 1 else ""
             shift = offset - len(before)
-            spans += [(m.start() + shift, m.end() + shift) for m in _BACKTICK_SPAN_RE.finditer(before + line + after)]
+            for match in _BACKTICK_SPAN_RE.finditer(before + line + after):
+                start, end = max(0, match.start() + shift), min(len(text), match.end() + shift)
+                if start < end:
+                    spans.append((start, end))
         offset += len(line) + 1
     return spans
 
