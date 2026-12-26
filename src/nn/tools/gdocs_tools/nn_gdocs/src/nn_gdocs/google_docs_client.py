@@ -1060,8 +1060,11 @@ def build_replace_all_requests(
             }
         }
     )
-    # The old body's font and color go too, before the links are set, because clearing a color would also take a link's blue.
-    requests.extend(_font_requests(body_start, full_plain, NamesFound(green=names.green, clears_font=True), tab_id))
+    # The old body's font and color go too, also from the last line break, which Google includes in a range that reaches it.
+    # This comes before the links are set, because clearing a color would also take a link's blue.
+    clear_range = _range(body_start, body_start + full_u16)
+    requests.append({"updateTextStyle": {"range": clear_range, "textStyle": {}, "fields": "foregroundColor,weightedFontFamily"}})
+    requests.extend(_font_requests(body_start, full_plain, NamesFound(green=names.green), tab_id))
     for h_start, h_end, style in heading_ranges:
         requests.append(
             {
