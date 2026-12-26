@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import subprocess
+from datetime import datetime
 
 import pytest
 
@@ -869,3 +870,158 @@ def test_a_notification_that_cannot_be_shown_does_not_stop_the_alert(ready):
     ready.answers.append(fail(is_program("osascript"), error=FileNotFoundError("osascript")))
     assert report_named_agent_park_helper_failure(NAME, "x", ready.park_paths, ready.run, lambda line: None, platform="darwin") == 2
     assert len(ready.alerts) == 1
+
+
+# --- the session list
+
+
+def assert_end_line(line, reason, session_id=OLD_ID):
+    assert datetime.fromisoformat(line["at"]).tzinfo is not None
+    assert {**line, "at": None} == {"event": "end", "at": None, "session_id": session_id, "reason": reason}
+
+
+@pytest.mark.parametrize(("hand_off", "reason"), [(False, "parked"), (True, "handed off")])
+@pytest.mark.parametrize("has_notes", [False, True])
+def test_the_end_of_a_session_is_listed_just_before_it_ends(ready, helper, hand_off, reason, has_notes):
+    """The session record names an older session, and the line must name the one that runs."""
+    if has_notes:
+        ready.use_session_notes()
+    ready.record.write_text(json.dumps({"session_id": "00000000-0000-4000-8000-000000000000", "resumed_at": None}))
+    busy(ready, 0, 5)
+    seen = []
+    ready.answers.append(lambda command: seen.append(ready.session_list()) if command == ["tmux", "kill-session", "-t", f"={NAME}"] else None)
+    assert helper(hand_off=hand_off)[0] == 0
+    [line] = seen[0]
+    assert_end_line(line, reason)
+    after = ready.session_list()
+    assert [entry["event"] for entry in after] == ["end", "start"][: 1 + hand_off]
+    if hand_off:
+        assert after[1]["previous_session_id"] == OLD_ID
+
+
+def test_a_session_that_ended_by_itself_is_listed_too(ready, helper):
+    ready.at(5, ready.end_session)
+    assert helper()[0] == 0
+    [line] = ready.session_list()
+    assert_end_line(line, "parked")
+
+
+def test_without_a_transcript_the_end_line_names_no_session(ready, helper):
+    ready.transcript.unlink()
+    busy(ready, 0, 5)
+    assert helper()[0] == 0
+    [line] = ready.session_list()
+    assert_end_line(line, "parked", session_id=None)
+
+
+@pytest.mark.parametrize("case", ["cancelled", "the turn never ends", "the rename fails"])
+def test_a_session_that_goes_on_gets_no_end_line(ready, helper, case):
+    if case != "the turn never ends":
+        busy(ready, 0, 5)
+    if case == "cancelled":
+        busy(ready, 30, 40)
+    if case == "the rename fails":
+        ready.answers.append(fail(lambda command: command[:2] == ["tmux", "rename-session"]))
+    helper(quiet_wait_s=60)
+    assert NAME in ready.tmux and ready.session_list() == []
+
+
+# --- an agent with session notes
+
+
+@pytest.fixture
+def noted(ready):
+    """trial has session notes. Its handoff doc isn't ready for any park, and an entry waits on the scratchpad."""
+    ready.use_session_notes()
+    ready.docs[HANDOFF_ID] = "Nothing here fits a park.\n" + "x" * 12_001
+    ready.docs[SCRATCHPAD_ID] += f"{LATE} b\n"
+    docs = dict(ready.docs)
+    yield ready
+    assert ready.docs == docs
+    assert not [command for command in ready.commands if {HANDOFF_ID, SCRATCHPAD_ID} & set(command)]
+
+
+DOCS_THAT_DO_NOT_MATTER = {
+    "a doc that isn't ready": lambda box: None,
+    "no handoff doc": lambda box: box.files.pop(0),
+    "two handoff docs": lambda box: box.files.append({"id": "SECOND", "name": f"{NAME}__handoff"}),
+    "nn-gdocs fails": lambda box: box.answers.append(fail(is_program("nn-gdocs"))),
+    "no nn-gdocs": lambda box: box.answers.append(fail(is_program("nn-gdocs"), error=FileNotFoundError("nn-gdocs"))),
+}
+
+
+@pytest.mark.parametrize(("options", "output_state", "helper_name"), [([], "parking", QUIET), (["--hand-off"], "handing_off", PARK)])
+@pytest.mark.parametrize("change", DOCS_THAT_DO_NOT_MATTER.values(), ids=DOCS_THAT_DO_NOT_MATTER)
+def test_an_agent_with_notes_parks_whatever_its_docs_say_and_is_asked_for_its_note(noted, park, options, output_state, helper_name, change):
+    change(noted)
+    code, output = park(*options)
+    assert (code, output["output_state"], output["changed"], output["warnings"]) == (0, output_state, True, [])
+    assert helpers(noted) == [helper_name] and f"tmux kill-session -t ={helper_name}" in output["next"]
+    assert re.search(r"\bsession note\b", output["next"], re.IGNORECASE) and re.search(r"\bend (your|the|this) turn\b", output["next"], re.IGNORECASE)
+    assert "Status" not in output["next"] and "shorten" not in output["next"]
+
+
+OTHER_CHECKS = ("NAME isn't running", "a helper is closing NAME", "no instructions", "no token", "an untracked file", "an unpushed commit on NAME's branch")
+
+
+@pytest.mark.parametrize("change", [NOT_READY[case] for case in OTHER_CHECKS], ids=OTHER_CHECKS)
+def test_an_agent_with_notes_still_needs_every_other_check(noted, park, change):
+    change(noted)
+    code, output = park()
+    assert (code, output["output_state"], len(output["reasons"])) == (1, "not_ready_to_park", 1) and noted.started() == []
+
+
+@pytest.mark.parametrize("key", ["folder_id", "scratchpad_id"])
+def test_an_agent_with_notes_still_needs_a_usable_config(noted, park, key):
+    noted.use_session_notes(**{key: None})
+    code, output = park()
+    assert (code, output["output_state"]) == (2, "error") and noted.started() == []
+
+
+def test_a_dry_run_of_an_agent_with_notes_changes_nothing(noted, park):
+    before = state(noted)
+    code, output = park("--dry-run")
+    assert (code, output["output_state"], output["warnings"]) == (0, "parking", []) and state(noted) == before and noted.started() == []
+
+
+def test_the_helper_of_an_agent_with_notes_gets_no_cursor(noted, park, monkeypatch):
+    assert park()[0] == 0
+    [command] = noted.started()
+    calls = []
+    monkeypatch.setattr(named_agent_park, "run_named_agent_park_helper", lambda *arguments, **given: calls.append(given) or 0)
+    assert main(command[command.index("-m") + 2 :], paths=noted.park_paths, run=noted.run) == 0
+    assert calls[0]["cursor"] == "" and calls[0]["quiet_wait_s"] == 600
+
+
+@pytest.fixture
+def helper_with_notes(noted):
+    def run_helper():
+        noted.tmux.add(QUIET)
+        return run_named_agent_park_helper(
+            NAME, ACCOUNT, hand_off=False, cursor="", docs_account="claude", paths=noted.park_paths, quiet_wait_s=60, run=noted.run, sleep=noted.sleep,
+            log=lambda line: None,
+        )  # fmt: skip
+
+    return run_helper
+
+
+def test_a_waiting_entry_does_not_start_an_agent_with_notes_again(noted, helper_with_notes):
+    busy(noted, 0, 5)
+    assert (helper_with_notes(), noted.alerts, noted.started()) == (0, [], []) and NAME not in noted.tmux and not noted.record.exists()
+
+
+def test_a_cancelled_park_of_an_agent_with_notes_changes_no_doc(noted, helper_with_notes):
+    busy(noted, 0, 5)
+    busy(noted, 30, 40)
+    assert (helper_with_notes(), noted.alerts) == (0, []) and NAME in noted.tmux and noted.record.exists()
+    assert not [command for command in noted.commands if is_edit(command)]
+
+
+@pytest.mark.parametrize("value", [False, "true", 1, None], ids=repr)
+def test_any_other_value_of_session_note_leaves_the_checks_of_the_docs(ready, park, value):
+    ready.use_session_notes(value)
+    set_status(ready, "active")
+    assert park()[0] == 1
+    ready.docs[HANDOFF_ID] = ready.docs[HANDOFF_ID].replace("Status: active", "Status: parked")
+    code, output = park()
+    assert code == 0 and "Status to active" in output["next"]

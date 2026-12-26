@@ -210,11 +210,7 @@ PRICE = ("NN_savings", "NN_cost")
         *((["NN_savings"], {"savings": savings}) for savings in ("lots", "1,000", "-1", "$5", "about $5")),
         *((["NN_cost"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1", "$5", "about $5")),
         *((PRICE, {"savings": "", "cost": "", "state": state}) for state in PRICED_STATES),
-        *(
-            (PRICE, {blank: "", "state": state})
-            for blank in ("savings", "cost")
-            for state in ("$agent_task_proposed", "$agent_task_priced", *CLOSED_STATES)
-        ),
+        *((PRICE, {blank: "", "state": state}) for blank in ("savings", "cost") for state in ("$agent_task_proposed", "$agent_task_priced", *CLOSED_STATES)),
     ],
     ids=str,
 )
@@ -263,7 +259,14 @@ def test_a_closed_task_may_have_no_price_and_no_warning_names_it(find, state):
 
 @pytest.mark.parametrize(
     ("blocked_by", "waits_on"),
-    [("user", "user"), ("closed-7, user", "user"), ("event", "event"), ("closed-7, event", "event"), ("closed-7,open-9", "open-9"), ("open-9, closed-7", "open-9")],
+    [
+        ("user", "user"),
+        ("closed-7, user", "user"),
+        ("event", "event"),
+        ("closed-7, event", "event"),
+        ("closed-7,open-9", "open-9"),
+        ("open-9, closed-7", "open-9"),
+    ],
 )
 def test_one_open_blocker_or_the_user_or_an_event_is_enough_and_the_reason_names_only_those(find, blocked_by, waits_on):
     text = header() + row("closed-7", state="$agent_task_done") + row("open-9") + row("waiting-5", blocked_by=blocked_by, owner="codex")

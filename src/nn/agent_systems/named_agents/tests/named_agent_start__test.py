@@ -1492,6 +1492,50 @@ def test_a_first_session_is_told_that_no_earlier_one_is_recorded(noted, start_an
     assert PULL in text and "OWN FREE TITLE" in text and "launch command" in text.splitlines()[-1]
 
 
+def test_after_an_end_line_without_an_id_no_earlier_session_is_recorded(parked, start_and_read_prompt):
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text(file.read_text() + json.dumps({"event": "end", "at": "2026-12-08T16:00:00-08:00", "session_id": None, "reason": "parked"}) + "\n")
+    _, text = start_and_read_prompt()
+    assert re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE) and NOTE not in text
+    assert PULL in text and parked.session_list()[-1]["previous_session_id"] is None
+
+
+NOT_A_NOTE = {
+    "a tool call": says([{"type": "tool_use", "name": "Bash", "input": {"command": "A TOOL CALL"}}]),
+    "a message to another agent": says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy", "message": "NOT THE NOTE"}}]),
+    "a subagent's text": says([{"type": "text", "text": "NOT THE NOTE"}], isSidechain=True),
+    "Claude Code's API error": {
+        "type": "assistant",
+        "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "NOT THE NOTE"}]},
+    },
+    "a message from the user": {"type": "user", "message": {"role": "user", "content": "NOT THE NOTE"}, "origin": {"kind": "human"}},
+}
+
+
+@pytest.mark.parametrize("after", NOT_A_NOTE.values(), ids=NOT_A_NOTE)
+def test_what_comes_after_the_last_text_of_the_agent_itself_is_not_the_note(parked, start_and_read_prompt, after):
+    write_noted_transcript(parked, parked.session_id, after=[after])
+    _, text = start_and_read_prompt()
+    assert_holds_the_last_session(parked, text)
+    assert "NOT THE NOTE" not in text
+
+
+@pytest.mark.parametrize("match", [is_gh, is_gdocs], ids=["gh", "nn-gdocs"])
+def test_an_agent_with_notes_starts_after_an_unexpected_failure_and_is_sent_to_its_transcript(parked, start_and_read_prompt, match):
+    _, healthy = start_and_read_prompt()
+    parked.tmux.clear()
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text("".join(json.dumps(line) + "\n" for line in parked.session_list()[:-1]))  # as the park left it
+    parked.record.unlink()
+    inside_only = lambda command: match(command) and parked.tmux == {NAME}  # the start itself uses gh and nn-gdocs too
+    build_fails(parked, inside_only)
+    _, text = start_and_read_prompt()
+    lines = text.splitlines()
+    assert lines[0].startswith("Start up as trial.") and lines[-1] == healthy.splitlines()[-1]
+    assert re.search(r"\bpreloaded\b", text) and str(parked.transcript) in text
+    assert "Status: active" not in text and f"{NAME}__handoff" not in text and not re.search(r"last scratchpad entry", text, re.IGNORECASE)
+
+
 def test_a_crashed_session_with_notes_is_resumed_without_the_scratchpad(noted, start, start_and_read_prompt):
     old = start()[1]["session_id"]
     write_noted_transcript(noted, old)
@@ -1542,7 +1586,7 @@ def test_a_part_that_cannot_be_read_is_replaced_by_a_note_and_the_rest_is_there(
     assert missing in healthy and missing not in text
     assert all(part in text for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE") if part != missing)
     told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines())
-    assert re.search(r"\b(could not|couldn't|cannot|can't|not be read|failed|unreadable)\b", told, re.IGNORECASE), told
+    assert re.search(r"\b(could not|couldn't|cannot|can't|not (be )?read|failed|unreadable)\b", told, re.IGNORECASE), told
 
 
 def make_note_long(box):
@@ -1563,7 +1607,12 @@ def make_rows_long(box):
     box.docs["TASKS"] = TASKS_HEADER + "".join(rows)
 
 
-LONG = {"note": ("é", make_note_long), "git status": ("q", make_git_status_long), "pull requests": ("ø", make_pull_requests_long), "rows": ("å", make_rows_long)}
+LONG = {
+    "note": ("é", make_note_long),
+    "git status": ("q", make_git_status_long),
+    "pull requests": ("ø", make_pull_requests_long),
+    "rows": ("å", make_rows_long),
+}
 
 
 @pytest.mark.parametrize("parts", [["note"], ["git status"], ["pull requests"], ["rows"], list(LONG)], ids=[*LONG, "all four"])
