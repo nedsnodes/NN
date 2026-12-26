@@ -299,6 +299,7 @@ def test_a_review_that_is_still_going_is_not_run_again_or_replaced(run, reviewer
     code, result, launcher = run(posted("claude", YES, OLD), posted("codex", YES, OLD), **{reviewer: STILL_GOING})
     assert (code, result["output_state"], result["still_running"]) == (1, "incomplete", [reviewer])
     assert sorted(launcher.ran) == ["claude", "codex"] and not result["couldnt_review"]
+    assert_says(result, "wait", reviewer, "push nothing", "run this command again")
 
 
 # The verdict
@@ -349,8 +350,9 @@ def test_one_approval_of_codex_and_agy_is_enough_if_the_other_failed_but_not_if_
 
 
 def test_an_approval_of_the_other_does_not_close_claudes_request(run):
-    code, result, _ = run(posted("claude", NO, OLD), posted("codex", NO, OLD), claude=NO, codex=NO)
-    assert (code, result["output_state"]) == (1, NO)
+    repeated = [posted("claude", NO, OLD), posted("codex", NO, OLD), posted("claude", NO), posted("codex", NO)]
+    code, result, launcher = run(*repeated, agy=YES)
+    assert (code, result["output_state"], launcher.ran) == (1, NO, ["agy"])
 
 
 def test_an_approval_that_is_not_on_github_does_not_count(run):
@@ -380,6 +382,8 @@ def test_a_pr_that_changes_during_the_reviews_is_not_approved(run, change, state
 
     code, result, _ = run(github=github, during=change_pr)
     assert (code, result["output_state"]) == (1, state) and result["reasons"]
+    if state == "incomplete":
+        assert_says(result, "push nothing", "run this command again")
 
 
 def test_a_closed_pr_gets_no_review(run):
@@ -390,6 +394,7 @@ def test_a_closed_pr_gets_no_review(run):
 def test_a_diff_that_is_too_large_for_the_reviewers_is_too_large(run):
     code, result, _ = run(claude="too_large", codex="too_large", agy="too_large")
     assert (code, result["output_state"], result["changed"]) == (1, "too_large", False)
+    assert_says(result, "split")
 
 
 def test_when_github_cannot_be_read_the_result_is_an_error(run):
