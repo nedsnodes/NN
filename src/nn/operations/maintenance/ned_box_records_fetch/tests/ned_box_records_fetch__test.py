@@ -317,10 +317,16 @@ def test_file_that_grows_while_it_is_read_is_no_error(records: Records) -> None:
 
 def test_file_that_vanishes_before_tar_reads_it_is_no_error(records: Records) -> None:
     vanishing = records.write(f"{SESSIONS}/deep/b vanishing.jsonl", "gone")
-    # Reading all of its input first lets find finish, so that the file is gone only after find has listed it.
-    names = records.programs / "names"
-    records.replace_tar(f"cat >'{names}'; rm -f '{vanishing}'; exec TAR \"$@\" <'{names}'")
+    listed = records.programs / "listed"
+    # Only in the pack of its own folder, and after find: the list of names that tar is given is kept as proof.
+    records.replace_tar(f"""if [ "$PWD" = '{records.box / SESSIONS}' ]; then
+    for part; do [ "$before" = -T ] && cat "$part" >'{listed}'; before=$part; done
+    rm '{vanishing}'
+fi
+exec TAR "$@"
+""")
     records.fetch()
+    assert vanishing.name in listed.read_text()
     assert not vanishing.exists()
     assert records.unpack(SESSIONS, _pack_name(records.clock)) == records.on_box(SESSIONS)
 
