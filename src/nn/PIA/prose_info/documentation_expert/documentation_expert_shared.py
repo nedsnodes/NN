@@ -1,4 +1,4 @@
-"""What documentation_expert_ask and documentation_expert_refresh share: each system expert's config, home folder, state,
+"""What documentation_expert_ask, documentation_expert_refresh and documentation_expert_check share: each system expert's config, home folder, state,
 corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
 
 Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
@@ -59,6 +59,7 @@ CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_ex
 DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
+DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert__check__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -180,6 +181,18 @@ class DocumentationExpertPaths:
         return self.home / "conflicts.jsonl"
 
     @property
+    def findings_file(self) -> Path:
+        return self.home / "findings.json"
+
+    @property
+    def checks_file(self) -> Path:
+        return self.home / "checks.json"
+
+    @property
+    def check_lock_file(self) -> Path:
+        return self.home / "check.lock"
+
+    @property
     def asks_log(self) -> Path:
         return self.home / "asks.jsonl"
 
@@ -284,8 +297,15 @@ def append_json_line(path: Path, record: dict) -> None:
 @contextmanager
 def hold_refresh_lock(paths: DocumentationExpertPaths) -> Iterator[bool]:
     """Yield True while this process holds the refresh lock, False if another refresh holds it (never waits)."""
-    paths.home.mkdir(parents=True, exist_ok=True)
-    with paths.lock_file.open("w") as lock:
+    with hold_lock(paths.lock_file) as held:
+        yield held
+
+
+@contextmanager
+def hold_lock(lock_file: Path) -> Iterator[bool]:
+    """Yield True while this process holds the lock, False if another process holds it (never waits)."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file.open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
