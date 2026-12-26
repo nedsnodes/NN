@@ -6,8 +6,8 @@ Agents: never run this yourself; reply on the thread and leave it open.
 
 The sweep decides which threads are ready. This module reads the thread again and refuses unless it is open, its last reply
 is still the one the sweep judged, an agent wrote that reply, it starts with Done or Suggested, and it is at least 48 hours old.
-If the text the comment is attached to is gone from the doc, it is enough that an agent's last post has no question mark and, in a
-thread the user started, starts with Done, Suggested or Deferred.
+If the text the comment is attached to is gone from the doc, it is enough that the last post is an agent's and asks nothing: it has no
+question mark and doesn't start with Question (the user, 2026-12-26, asked for such comments to be cleaned up in near real time).
 
     python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment_id ID --last_reply_post_id ID --text AUDIT_REPLY
 
@@ -31,7 +31,7 @@ MIN_AGE = timedelta(hours=48)
 _TOOL_NAME = "comment_thread_sweep_resolve"
 AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"
 _READY_REPLY_RE = re.compile(r"(?:Done|Suggested)\b")
-_READY_ON_GONE_TEXT_RE = re.compile(r"(?:Done|Suggested|Deferred)\b")
+_ASKS_RE = re.compile(r"Question\b|.*\?", re.DOTALL)
 
 
 def sweep_resolve_refusal(
@@ -54,19 +54,18 @@ def sweep_resolve_refusal(
         return "a reply has no readable time"
     if (replies[-1].get("postId") if replies else None) != last_reply_post_id:
         return "the last reply isn't the one the sweep judged"
-    head = thread.get("headPost") or {}
-    last = replies[-1] if replies else head
+    last = replies[-1] if replies else thread.get("headPost") or {}
     if last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
         return "the last reply is deleted, or resolved or reopened the thread"
     if not is_agent(last.get("author") or {}):
         return "the last reply isn't by an agent account"
     text = str(last.get("content") or "").strip()
-    if thread["text_gone"] and "?" not in text and (is_agent(head.get("author") or {}) or _READY_ON_GONE_TEXT_RE.match(text)):
+    if thread["text_gone"] and not _ASKS_RE.match(text):
         return None
     if not _READY_REPLY_RE.match(text):
         return "the last reply doesn't start with Done or Suggested"
     if not old_enough:
-        return "the last reply is less than 48 hours old, and the commented text isn't gone from the doc or the reply has a question mark"
+        return "the last reply is less than 48 hours old, and the commented text isn't gone from the doc or the reply asks something"
     return None
 
 

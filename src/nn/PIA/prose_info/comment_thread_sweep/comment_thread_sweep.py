@@ -5,10 +5,9 @@ deterministic order, always skipping the read-only manifesto by configured doc I
 (and title). Dry-run is the default; pass ``--apply`` to resolve threads.
 doc_change_watcher runs it on each doc soon after an edit, and a daily timer on all docs.
 
-A thread whose text is gone from the doc (nn-gdocs's text_gone) is resolved as soon as its last post is an agent's and has no question mark.
-In a thread that the user started, that post must also start with Done, Suggested or Deferred. Resolving can be undone, so it is safe
-minutes after an edit; dead_thread_sweep deletes agents' resolved threads a day later. If the last post does ask something, the thread stays
-open and is listed in questions_on_gone_text; --tell_owners tells the doc's owner.
+A thread whose text is gone from the doc (nn-gdocs's text_gone) is resolved as soon as its last post is an agent's and asks nothing: it has
+no question mark and doesn't start with Question. The user or an agent may have started it. Resolving can be undone, so it is safe minutes
+after an edit; dead_thread_sweep deletes agents' resolved threads a day later. If the last post does ask something, the thread stays open and is listed in questions_on_gone_text; --tell_owners tells the doc's owner.
 
 Otherwise it touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
   1. The final reply is an agent reply (not a REOPEN/system action, not deleted) whose
@@ -63,11 +62,11 @@ _TOOL_NAME = "comment_thread_sweep"
 # nn-gdocs refuses to resolve the user's threads; the user approved this sweep doing it (2026-12-08), through this module alone.
 _RESOLVE_COMMAND = "comment_thread_sweep_resolve"
 AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"  # the resolve module refuses any other
-QUESTION_ON_GONE_TEXT = "last_post_has_a_question_mark"
+ASKS_ON_GONE_TEXT = "last_post_asks_something"
 _RESOLVE_MODULE = "nn_gdocs.comment_thread_sweep_resolve"
 
 _STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
-_GONE_TEXT_PREFIX_RE = re.compile(r"(?:Done|Suggested|Deferred)\b")
+_ASKS_RE = re.compile(r"\s*Question\b|.*\?", re.DOTALL)
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
 _PROSE_SUGGESTION_RE = re.compile(r"\bsuggest(?:ed|ion|ions)\b", re.IGNORECASE)
 
@@ -238,12 +237,7 @@ def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str 
         _author_user_id(post) not in config.agent_user_ids and post.get("updateTime") and datetime.fromisoformat(post["updateTime"]) > written for post in posts
     ):
         return "edited_after_the_last_post"
-    text = str(last.get("content") or "").strip()
-    if "?" in text:
-        return QUESTION_ON_GONE_TEXT
-    if _author_user_id(posts[0]) not in config.agent_user_ids and not _GONE_TEXT_PREFIX_RE.match(text):
-        return "last_post_not_done_suggested_or_deferred"
-    return None
+    return ASKS_ON_GONE_TEXT if _ASKS_RE.match(str(last.get("content") or "")) else None
 
 
 def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str, Any], config: SweepConfig, now: datetime) -> tuple[str, dict[str, Any]]:
@@ -571,7 +565,7 @@ def sweep_comment_threads(
             human_open_threads += _author_user_id(comment.get("headPost") or {}) in config.human_user_ids
             if kind == "skipped":
                 skipped.append(record)
-                if comment.get("text_gone") is True and _why_open_on_gone_text(comment, config) == QUESTION_ON_GONE_TEXT:
+                if comment.get("text_gone") is True and _why_open_on_gone_text(comment, config) == ASKS_ON_GONE_TEXT:
                     questions_on_gone_text.append(build_question_on_gone_text(doc, doc_id, effective_title, comment, _sorted_posts(comment)[-1]))
                 continue
             if len(candidates) < max_close:
