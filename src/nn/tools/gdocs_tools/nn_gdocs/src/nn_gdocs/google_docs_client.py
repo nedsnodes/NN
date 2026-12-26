@@ -489,12 +489,14 @@ def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: b
     headings: dict[int, int] = {}
     if place.takes_headings:
         text, headings = split_heading_marks(_normalize_docs_text(text), first_line=at_start, last_line=place.at_text_end, fence=place.fence)
-    plain, links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table, headings=headings)
+    plain, links, list_lines = parse_write_text(
+        text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table, headings=headings, fence=place.fence
+    )
     return plain, links, list_lines, headings
 
 
 def parse_write_text(
-    text: str, *, first_line_starts_paragraph: bool, lists: bool = True, headings: Collection[int] = ()
+    text: str, *, first_line_starts_paragraph: bool, lists: bool = True, headings: Collection[int] = (), fence: str | None = None
 ) -> tuple[str, list[InlineLinkSpan], frozenset[int]]:
     """Turn agent-written text into what a write inserts: plain text, link spans, and list lines.
 
@@ -502,9 +504,10 @@ def parse_write_text(
     its 0-based line number returned, so the write can make that line a real bullet.
     The first line's marker stays literal text when the write lands mid-paragraph,
     since it would not start a line in the doc. ``headings`` are lines that are headings, so never list lines.
+    ``fence`` is the code fence that is open where the text lands.
     """
     normalized = _normalize_docs_text(text)
-    stripped, list_lines = split_list_markers(normalized, headings=headings) if lists else (normalized, frozenset())
+    stripped, list_lines = split_list_markers(normalized, headings=headings, fence=fence) if lists else (normalized, frozenset())
     if 0 in list_lines and not first_line_starts_paragraph:
         stripped, list_lines = LIST_MARKER + stripped, list_lines - {0}
     plain, links = parse_inline_links(stripped)
