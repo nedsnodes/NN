@@ -249,10 +249,18 @@ def test_a_longer_title_that_may_not_stand_there_leaves_the_shorter_one_its_link
     assert doc.view() == real("Text. <NN Glossary> Words.md\n")
 
 
-def test_words_in_the_doc_never_complete_a_name(google, titles, run_ok) -> None:
-    doc = google.add(google.text("NN now.\n"), title=OWN_TITLE)
-    run_ok("edit-insert", "--after", "NN", "--text", f" Glossary, {CONTROL},")
-    assert doc.view() == real(f"NN Glossary, <{CONTROL}>, now.\n")
+@pytest.mark.parametrize(
+    ("old", "after", "new", "expected"),
+    [
+        ("NN now.\n", "NN", f" Glossary, {CONTROL},", f"NN Glossary, <{CONTROL}>, now.\n"),
+        ("Our Words now.\n", "Our", " NN Glossary", "Our <NN Glossary> Words now.\n"),
+    ],
+    ids=["start_in_the_doc", "end_in_the_doc"],
+)
+def test_words_in_the_doc_never_complete_a_name(google, titles, run_ok, old, after, new, expected) -> None:
+    doc = google.add(google.text(old), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", after, "--text", new)
+    assert doc.view() == real(expected)
 
 
 @pytest.mark.parametrize("before", ["a", "é", "7", "_", "/", "\\", ".", "-", "#", "$", "@", "=", "~"])
@@ -671,7 +679,7 @@ def test_the_list_is_not_read_for_a_replacement_with_the_same_text(google, folde
     assert google.lists_received == 0
 
 
-@pytest.mark.parametrize("old", ["\ue907uv sync\n\ue907\n", None], ids=["googles_own", "monospaced"])
+@pytest.mark.parametrize("old", ["```\nuv sync\n```\n", "~~~\nuv sync\n~~~\n", "\ue907uv sync\n\ue907\n", "Run `uv sync` now.\n", None])
 def test_the_list_is_not_read_for_text_that_lands_in_code(google, folder, run_ok, old) -> None:
     google.add(google.text(old) if old else google.text("uv sync now\n", font="Courier New"), title=OWN_TITLE)
     run_ok("edit-insert", "--after", "uv sync", "--text", " tools__contract")
