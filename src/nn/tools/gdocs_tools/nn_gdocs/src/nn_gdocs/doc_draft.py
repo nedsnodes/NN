@@ -13,6 +13,7 @@ import json
 import re
 import shlex
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -255,7 +256,7 @@ def merge_texts(
             whole: list[str] = []
             at = start
             for b1, b2, s1, s2, _ in mine:
-                back = [item for item in items[s1:s2] if side and b1 == b2 and item in gone]
+                back = [item for item in items[s1:s2] if side and item in gone]
                 clashes += [([item], [], [item]) for item in back]
                 whole += [*base[at:b1], *(item for item in items[s1:s2] if item not in back)]
                 at = b2
@@ -576,6 +577,10 @@ def _changed_texts(stretch: list[tuple[int, int, int, int]], old: Sequence[str],
     return {_MARK_RE.sub("", line, count=1) for a1, a2, b1, b2 in stretch for line in [*old[a1:a2], *new[b1:b2]] if line.strip()}
 
 
+def _loses_words(old: str, new: str) -> bool:
+    return bool(Counter(re.findall(r"\w+", old)) - Counter(re.findall(r"\w+", new)))
+
+
 def find_draft_changes(
     raw: dict[str, Any],
     lines: list[DraftLine],
@@ -599,30 +604,32 @@ def find_draft_changes(
     while True:
         finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab_id, tab_id_only=tab_id_only)
         finder.removed = set().union(*removed) - kept
-        failures: list[list[tuple[int, int, int, int]]] = []
-        made: list[tuple[int, list[tuple[int, int, int, int]]]] = []  # each stretch, with the number of changes up to its end
+        failures: list[tuple[list[tuple[int, int, int, int]], bool]] = []  # each stretch where a part failed, and whether new lines did
+        made: list[tuple[int, list[tuple[int, int, int, int]], bool]] = []  # each part's stretch, with the number of changes up to its end
         for parts in stretches:
-            reported = len(finder.found.not_made)
             for a1, a2, b1, b2 in parts:
+                reported = len(finder.found.not_made)
                 if a1 == a2:
                     finder.add_lines(a1, new[b1:b2])
-                elif b1 < b2:
+                elif b1 < b2 and a1 not in kept:
                     finder.change_line(a1, new[b1])
-            made.append((len(finder.found.changes), parts))
-            if len(finder.found.not_made) > reported:
-                failures.append(parts)
-        if finder.removed and finder.found.changes:  # what the plan will refuse isn't made either
+                made.append((len(finder.found.changes), parts, a1 == a2))
+                if len(finder.found.not_made) > reported:
+                    failures.append((parts, a1 == a2))
+        if finder.found.changes:  # what the plan will refuse isn't made either
             plan = plan_doc_changes(raw, finder.found.changes, mode="edit" if is_edit else "suggest", tab_id=tab_id, tab_id_only=tab_id_only)
             for result in plan.results:
                 if result["status"] != "would_apply":
-                    failures.append(next(parts for end, parts in made if result["index"] < end))
+                    failures.append(next((parts, is_new) for end, parts, is_new in made if result["index"] < end))
         failed: set[int] = set()
-        for parts in failures:
+        for parts, new_lines_failed in failures:
             texts = _changed_texts(parts, old, new)
             texts = texts.union(*(group for group in together if group & texts))
             failed |= {n for n in set().union(*removed) if _MARK_RE.sub("", old[n], count=1) in texts} | {
                 a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2
             }
+            if new_lines_failed:  # words taken out of a line beside them may have gone into them
+                failed |= {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 < b2 and lines[a1].newline_at is not None and _loses_words(old[a1], new[b1])}
         if failed <= kept:
             break
         kept |= failed

@@ -877,7 +877,7 @@ def build_paragraph_kind_requests(
             base_index=target.start_index,
             plain_text=plain_text,
             list_lines=list_lines,
-            last_line_ends_paragraph=True,
+            last_line_ends_paragraph=place.at_text_end,
             headings=headings,
             place=place,
             tab_id=target.tab_id,

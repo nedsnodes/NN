@@ -820,9 +820,8 @@ def _header_changed(before: dict[str, Any], now: dict[str, Any], changes: list[d
     planned = plan_doc_changes(before, changes, mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True).located
     last = bisect.bisect_left(starts, max((o.end for o in planned if o.indices), default=0))
     line_end = text.find("\n", max(last - 1, 0))
-    # Line breaks don't count: a line suggested right below the header takes the last one over.
-    was, is_now = ([c for c in chars if c[0] != "\n"] for chars in (old[: line_end if line_end >= 0 else len(old)], accepted(now)[2]))
-    return is_now[: len(was)] != was
+    was = old[: line_end + 1] if line_end >= 0 else old
+    return accepted(now)[2][: len(was)] != was
 
 
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:

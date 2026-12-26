@@ -819,3 +819,36 @@ def test_a_new_mark_on_a_line_that_ends_in_a_space_keeps_its_link_and_comment(go
     _edit(file, ("See page ", "## See page "))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert "{See: Why?}See [page](mailto:a@example.com)" in doc.view() and any(kind == "h2" for kind, _ in doc.lines()), (doc.view(), doc.lines())
+
+
+def test_words_that_went_into_a_refused_table_stay_in_their_line(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nCosts: 12\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Costs: 12\n", "Costs:\n| what | price |\n| --- | --- |\n| all | 12 |\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["not_made"] and "Costs: 12\n" in doc.text(), (result, doc.text())
+
+
+def test_a_header_line_that_someone_extends_between_the_two_writes_is_left(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: x · #suggest · Related: Bob\nOne two three.\n"))
+    file = draft()
+    _edit(file, ("Bob", "Jane"), ("two", "2"))
+    google.after_write = lambda: doc.someone_inserts("\nOne", "by") if google.writes_received == 1 else None
+    run_command("doc_draft_apply", str(file))
+    assert "Janeby" not in doc.text() and "Bobby" in doc.text(), doc.text()
+
+
+def test_a_new_mark_leaves_the_next_paragraph_alone(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text("one\ntwo\n", bullet=True), google.text("End.\n"))
+    change = {"op": "replace", "find": "one\n", "text": "## one\n"}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    assert doc.lines()[1:3] == [("h2", "one"), ("bullet", "two")], doc.lines()
+
+
+def test_a_line_that_someone_removed_does_not_come_back_in_place_of_another(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Alpha\nBravo\nCharlie\nDelta\nEnd.\n"))
+    file = draft()
+    _edit(file, ("Alpha\nBravo\nCharlie\nDelta\n", "Bravo\nCharlie\nAlpha\n"))
+    doc.someone_deletes("Alpha\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["conflicts"] and "Alpha" not in doc.text(), (result, doc.text())
