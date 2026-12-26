@@ -9,6 +9,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in
@@ -31,7 +32,8 @@ Each run:
      --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
      login review a commit at a given effort; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
      codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
-     sign-in, which agy finds and checks itself), github_account_token_store (which reads nn-agy's new token from the launcher's
+     sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
+     starts each by calling this launcher, so each has a run, lock and login of its own), github_account_token_store (which reads nn-agy's new token from the launcher's
      stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
 validate-agy-sign-in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
@@ -71,6 +73,7 @@ MERGE_GATE_TIMEOUT_S = {
     "merge": 2700,
     "codex-review": 3600,
     "agy-review": 3600,
+    "needed-reviews": 7500,  # it may run a review twice, each for up to its own limit above
     "validate-app-keys": 300,
     "validate-agy-sign-in": 60,
     "store-agy-token": 300,
@@ -126,7 +129,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         prog=MERGE_GATE_COMMAND,
         allow_abbrev=False,
         description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
-        "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
+        "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; needed-reviews: 0 all approve or, with --dry-run, planned, 1 changes requested, incomplete, not open or too large; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
         "validate-agy-sign-in: 0 signed in, 1 not signed in; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
@@ -135,6 +138,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         ("merge", "merge a PR as nn-merge"),
         ("codex-review", "review a PR with codex as nn-codex"),
         ("agy-review", "review a PR with agy as nn-agy"),
+        ("needed-reviews", "run every review that a PR needs now, at the same time"),
     ):
         p = sub.add_parser(name, help=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
@@ -189,6 +193,8 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         ]
     if args.subcommand == "merge":
         return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
+    if args.subcommand == "needed-reviews":
+        return [*python, "nn.design_to_main.code_review.pull_request_needed_reviews", str(args.number), "--repo", args.repo, *dry_run]
     if args.subcommand == "store-agy-token":
         return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
