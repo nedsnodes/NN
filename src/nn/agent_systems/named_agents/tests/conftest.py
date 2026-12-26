@@ -20,19 +20,11 @@ ACCOUNT = "test-account"
 TOKEN = "github_pat_test_secret"
 GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 FOLDER_ID = "FOLDER"
-SCRATCHPAD_ID = "SCRATCHPAD"
-HANDOFF_ID = "HANDOFF"
 INSTRUCTIONS_ID = "INSTRUCTIONS"
 TASKS_ID = "TASKS"
-CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 MODULES = "nn.agent_systems.named_agents."
-
-
-HANDOFF_TEXT = f"""Parent: agents_roster · Owner: {NAME}
-
-Last updated: 2026-12-08 16:00 PST · Status: parked · Last scratchpad entry handled: {CURSOR}
-## 0. First Actions on Waking
-Do the thing.
+NO_TASKS = """| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 """
 
 
@@ -54,7 +46,7 @@ class Machine:
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
         self.start_paths = NamedAgentStartPaths(**shared, transcript_links_folder=folder / "transcript-links")
-        self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder, nn_gdocs=folder / "gdocs-bin" / "nn-gdocs")
+        self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder)
         for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects"):
             (folder / path).mkdir()
         self.worktree = folder / "worktrees" / name
@@ -67,12 +59,8 @@ class Machine:
         self.write_config()
 
         self.tmux: set[str] = set()
-        self.docs = {SCRATCHPAD_ID: f"{CURSOR} old message\n", HANDOFF_ID: HANDOFF_TEXT, INSTRUCTIONS_ID: "You are trial, as the doc says now."}
-        self.files = [
-            {"id": HANDOFF_ID, "name": f"{name}__handoff"},
-            {"id": "OTHER", "name": "other__handoff"},
-            {"id": INSTRUCTIONS_ID, "name": f"{name}__instructions"},
-        ]
+        self.docs = {INSTRUCTIONS_ID: "You are trial, as the doc says now.", TASKS_ID: NO_TASKS}
+        self.files = [{"id": "OTHER", "name": "other__instructions"}, {"id": INSTRUCTIONS_ID, "name": f"{name}__instructions"}]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
@@ -91,11 +79,13 @@ class Machine:
 
     def write_config(self, **changes) -> None:
         agents = {self.name: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
-        config = {"folder_id": FOLDER_ID, "scratchpad_id": SCRATCHPAD_ID, "agents": agents, **changes}
+        config = {"folder_id": FOLDER_ID, "agent_tasks_id": TASKS_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
 
-    def use_session_notes(self, value=True, **changes) -> None:
-        self.write_config(agents={self.name: {"github_account": ACCOUNT, "session_note": value}}, **{"agent_tasks_id": TASKS_ID, **changes})
+    def write_ignored_keys(self, session_note) -> None:
+        """Keys that no tool uses any more, with values of the wrong type."""
+        agents = {self.name: {"github_account": ACCOUNT, "session_note": session_note}}
+        self.write_config(agents=agents, scratchpad_id=5, handoffs_folder_id=[], mac_agents="agy")
 
     def session_list(self) -> list[dict]:
         file = self.folder / "state" / f"{self.name}_sessions.jsonl"
@@ -202,6 +192,13 @@ class Machine:
             result = answer(command)
             if result is not None:
                 return result
+        try:
+            return self._answer(command, options)
+        except AssertionError:
+            self.unlisted.append(command)
+            raise
+
+    def _answer(self, command, options):
         program = Path(command[0]).name
         if program == "git":
             return subprocess.run(command, check=False, **options)
@@ -218,8 +215,8 @@ class Machine:
         if command[:2] == ["gh", "api"] and command[2].startswith("repos/{owner}/{repo}/commits/") and command[2].endswith("/pulls"):
             assert len(command) == 3 and Path(options["cwd"]) == self.worktree, (command, options.get("cwd"))
             return done(command, 0, json.dumps(self.pull_requests.get(command[2].split("/")[4], [])))
-        if program == "nn-gdocs" and command[1] == "--account":
-            return done(command, *self._nn_gdocs(command[2], command[3:]))
+        if program == "nn-gdocs" and command[1:3] == ["--account", "claude"]:
+            return done(command, *self._nn_gdocs(command[3:]))
         if command[1:3] == ["-m", MODULES + "send_named_agent_alert"]:
             self.alerts.append((command[command.index("--from") + 1], command[command.index("--") + 1]))
             return done(command, 0)
@@ -228,7 +225,6 @@ class Machine:
         if command[:4] == ["gh", "pr", "list", "--repo"]:
             assert command[5:10] == ["--limit", "200", "--json", "url,title,headRefName", "--jq"] and len(command) == 11, command
             return done(command, 0, self.open_pull_requests.get(command[4], ""))
-        self.unlisted.append(command)
         raise AssertionError(f"the contract lists no such command: {command}")
 
     def _tmux(self, arguments):
@@ -258,27 +254,24 @@ class Machine:
             return 0, ""
         raise AssertionError(f"the contract lists no such tmux command: {arguments}")
 
-    def _nn_gdocs(self, account, arguments):
+    def _nn_gdocs(self, arguments):
         verb = arguments[0]
         if arguments == ["auth", "status"]:
-            return 0, json.dumps({"accounts": [{"account": account, "status": "ok"}]})
+            return 0, json.dumps({"accounts": [{"account": "claude", "status": "ok"}]})
         if verb == "list-folder" and arguments[1] == FOLDER_ID:
             return 0, json.dumps({"files": self.files})
-        if verb == "read":
-            return 0, json.dumps({"text": self.docs[arguments[1]]})
+        if arguments == ["read", TASKS_ID, "--link_addresses"]:
+            return 0, json.dumps({"text": self.docs[TASKS_ID]})
         if verb == "export":
             assert arguments[2] == "-o" and len(arguments) == 4, arguments
             Path(arguments[3]).write_text(self.docs[arguments[1]])
             return 0, "{}"
-        if verb == "edit-replace":
-            document, old, new = arguments[1], arguments[arguments.index("--find") + 1], arguments[arguments.index("--replace") + 1]
-            if old not in self.docs[document]:
-                return 1, "", "not found"
-            self.docs[document] = self.docs[document].replace(old, new, 1)
-            return 0, "{}"
         raise AssertionError(f"the contract lists no such nn-gdocs command: {arguments}")
 
     # --- looking back
+
+    def gdocs_commands(self) -> list[list[str]]:
+        return [command for command in self.commands if Path(command[0]).name == "nn-gdocs"]
 
     def started(self) -> list[list[str]]:
         return [command for command in self.commands if command[:2] == ["tmux", "new-session"]]

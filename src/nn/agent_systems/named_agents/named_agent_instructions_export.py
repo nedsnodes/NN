@@ -7,6 +7,7 @@ instructions_export_drift_check compares its own exports, cleaned by the same st
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -19,12 +20,11 @@ from pathlib import Path
 from nn.agent_systems.named_agents.named_agent_start_context import (
     NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT,
     NamedAgentStartContextError,
-    read_named_agent_start_context_config,
     run_named_agent_start_context_nn_gdocs,
 )
 
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
-# Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
+# Marks a trial's instructions doc as throwaway.
 TRIAL_DOC_TITLE_PREFIX = "trial_"
 # For the folder listing and the export together. nn_leader_open_job gives a whole start 75 s, and a slow git fetch and author check may use 60 of them.
 INSTRUCTIONS_EXPORT_TIMEOUT_S = 10
@@ -96,13 +96,16 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
 
     title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     try:
-        folder_id = read_named_agent_start_context_config(target.parent)["folder_id"]
+        config_path = target.parent / "nn-agents.json"
+        folder_id = json.loads(config_path.read_text(encoding="utf-8")).get("folder_id")
+        if not isinstance(folder_id, str) or not folder_id:
+            raise InstructionsExportError(f"{config_path} has no usable folder_id")
         files = run_nn_gdocs(["list-folder", folder_id]).get("files", [])
         ids = find_instructions_doc_ids(files, name)
         if len(ids) != 1:
             raise InstructionsExportError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
         return export_instructions(ids[0], target, run_nn_gdocs)
-    except (NamedAgentStartContextError, OSError, UnicodeDecodeError, KeyError, TypeError) as error:
+    except (NamedAgentStartContextError, OSError, ValueError, AttributeError, KeyError, TypeError) as error:
         raise InstructionsExportError(f"{type(error).__name__}: {error} (docs account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT})") from error
 
 

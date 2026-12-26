@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start import mini_agent_start
-from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_start, named_agent_start_context
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_session_handoff_note, named_agent_start
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
@@ -17,12 +17,15 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 REAL_PROMPT_FILES = {
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
-    named_agent_start.NAMED_AGENT_FIRST_PROMPT_WITHOUT_PRELOAD_FILE: {"name": "trial-manager", "account": "mac-claude"},
-    named_agent_start_context.NAMED_AGENT_START_CONTEXT_PRELOADED_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
-    named_agent_start_context.NAMED_AGENT_START_CONTEXT_SKIP_HELLO_FILE: {},
-    named_agent_start_context.NAMED_AGENT_START_CONTEXT_ENTRIES_FILE: {},
-    named_agent_start_context.NAMED_AGENT_START_CONTEXT_RESUMED_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
-    named_agent_start_context.NAMED_AGENT_START_CONTEXT_CRASHED_AGAIN_FILE: {"transcript": "/t/old.jsonl"},
+    named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
+    named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
+    named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE: {
+        "dialog": "/x/trial-manager_previous_dialog.md",
+        "characters": "12,345",
+        "transcript": "/t/old.jsonl",
+    },
+    named_agent_session_handoff_note.RESUMED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
+    named_agent_session_handoff_note.CRASHED_AGAIN_PROMPT_FILE: {"transcript": "/t/old.jsonl"},
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
