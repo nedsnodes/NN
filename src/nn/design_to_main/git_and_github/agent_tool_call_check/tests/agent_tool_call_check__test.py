@@ -510,10 +510,11 @@ def reminds(answer: dict | None, program: str) -> bool:
     if answer is None:
         return False
     if program == "agy":
-        assert answer["decision"] == "deny" and PAGE in answer["reason"]
+        assert answer["decision"] == "deny"
+        assert all(step in answer["reason"] for step in (f"first read {PAGE}", "nothing was run", "run it again")), answer
     else:
         output = answer["hookSpecificOutput"]
-        assert output["hookEventName"] == "PreToolUse" and PAGE in output["additionalContext"]
+        assert output["hookEventName"] == "PreToolUse" and f"first read {PAGE}" in output["additionalContext"]
         assert "permissionDecision" not in output
     return True
 
@@ -538,8 +539,9 @@ def test_a_refused_script_change_gets_the_refusal_only_and_the_next_one_the_remi
     assert reminds(run_command(script_call(home, program)), program)
 
 
-def test_a_subagent_of_claude_code_gets_its_own_reminder(home, page):
-    call = script_call(home)
+@pytest.mark.parametrize("program", ["Claude Code", "codex"])
+def test_a_subagent_gets_its_own_reminder(home, page, program):
+    call = script_call(home, program)
     assert reminder_or_none(call, home)
     assert reminder_or_none(call | {"agent_id": "a1"}, home)
     assert reminder_or_none(call | {"agent_id": "a1"}, home) is None
@@ -552,6 +554,7 @@ def test_only_a_transcript_that_holds_the_page_itself_stops_the_reminder(run_com
     assert not reminds(run_command(script_call(home, program, transcript=transcript)), program)
     transcript.write_text(json.dumps({"text": f"Read {PAGE} before you change a tool"}) + "\n")
     assert reminds(run_command(script_call(home, program, session="s2", transcript=transcript)), program)
+    assert reminds(run_command(script_call(home, program, session="s3", transcript=home / "gone.jsonl")), program)
 
 
 def test_the_parents_transcript_does_not_count_for_a_subagent(home, page):
