@@ -90,7 +90,7 @@ class Machine:
     # --- setting things up
 
     def write_config(self, **changes) -> None:
-        agents = {self.name: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
+        agents = {self.name: {"github_account": ACCOUNT, "session_note": False}, "other": {"github_account": ACCOUNT}}
         config = {"folder_id": FOLDER_ID, "scratchpad_id": SCRATCHPAD_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
 

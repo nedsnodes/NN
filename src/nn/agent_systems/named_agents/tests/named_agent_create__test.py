@@ -507,6 +507,16 @@ def test_missing_or_bad_config_is_an_error_before_any_write(paths, capsys, confi
     assert world.writes() == []
 
 
+@pytest.mark.parametrize("verb", ["list-folder", "create", "export"])
+def test_nn_gdocs_that_hangs_is_an_error_that_names_its_command(paths, capsys, verb):
+    def hang(command):
+        if verb in command:
+            raise subprocess.TimeoutExpired(command, 60)
+
+    code, output = run_main(capsys, paths, PatchedWorld(paths, hang))
+    assert (code, output["output_state"]) == (2, "error") and f"nn-gdocs {verb}" in output["reasons"][0]
+
+
 @pytest.mark.parametrize("verb", ["list-folder", "export"])
 def test_nn_gdocs_failure_is_reported_with_its_cause(paths, capsys, verb):
     world = PatchedWorld(paths, lambda c: answer(c, 2, "", "Drive API 503") if verb in c else None)
@@ -557,8 +567,8 @@ def test_an_existing_doc_is_used_and_the_folder_key_is_not_checked(paths, capsys
 
 @pytest.mark.parametrize("extra", [[], ["--dry-run"], ["--trial"]], ids=["plain", "dry run", "trial"])
 @pytest.mark.parametrize("value", ["missing", "", " ", 7, None])
-def test_a_bad_folder_key_is_an_error_before_anything_is_created(paths, capsys, value, extra):
-    key = "instructions_folder_id"
+@pytest.mark.parametrize("key", ["folder_id", "instructions_folder_id"])
+def test_a_bad_folder_key_is_an_error_before_anything_is_created(paths, capsys, key, value, extra):
     config = CONFIG | {key: value}
     if value == "missing":
         del config[key]
