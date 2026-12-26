@@ -20,6 +20,7 @@ itself with
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
+It also resumes the session that a coder parked with room left in its context, and then moves the worktree as for a new session.
 
 After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to read
 that file before it starts work (named_agent_session_dialog.py). An agent with session notes gets that after a park too, with its
@@ -334,7 +335,7 @@ def start_named_agent(
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
         except InstructionsExportError as error:
             warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
-        if not session.is_resume:  # a resumed session remembers its files as they were
+        if not session.is_resume or session.was_parked:  # a session that crashed is in the middle of something, so its files stay as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
         started = run(tmux_command, capture_output=True, text=True)
         if started.returncode != 0:
@@ -522,6 +523,7 @@ def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--session-id")
     which.add_argument("--resume")
+    parser.add_argument("--was_parked", action="store_true")
     parser.add_argument("--crashed-transcript", type=Path)
     parser.add_argument("--previous_transcript", type=Path)
     return parser
@@ -561,6 +563,7 @@ def main(
             is_resume=inside.resume is not None,
             crashed_transcript=inside.crashed_transcript,
             previous_transcript=inside.previous_transcript,
+            was_parked=inside.was_parked,
         )
         exec_named_agent_claude(inside.name, inside.account, paths, session=session)
         return 0
@@ -637,10 +640,18 @@ def main(
                 )
                 + [f"export {args.name}'s instructions doc to {paths.instructions(args.name)}"]
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
-                + ([] if result.session.is_resume else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"])
+                + (
+                    []
+                    if result.session.is_resume and not result.session.was_parked
+                    else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"]
+                )
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
-                    + (f", resuming crashed session {result.session.session_id}" if result.session.is_resume else "")
+                    + (
+                        f", resuming {'parked' if result.session.was_parked else 'crashed'} session {result.session.session_id}"
+                        if result.session.is_resume
+                        else ""
+                    )
                 ]
             )
         return print_named_agent_start_output(output)

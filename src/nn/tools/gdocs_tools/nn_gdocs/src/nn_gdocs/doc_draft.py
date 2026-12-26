@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_changes, plan_doc_changes
+from nn_gdocs.doc_name_links import DocNameLinker
 from nn_gdocs.doc_text_index import (
     CODE_BLOCK_EDGE,
     LIST_MARKER,
@@ -590,10 +591,12 @@ def find_draft_changes(
     tab_id: str | None = None,
     tab_id_only: bool = False,
     together: Sequence[set[str]] = (),
+    names: DocNameLinker | None = None,
 ) -> DraftChanges:
     """The changes that turn the doc's lines into the new ones, and those that can't be made this way, with the reason.
 
-    together has the lines that the draft itself changed in one place, which lines of others may have split up since.
+    together has the lines that the draft itself changed in one place, which lines of others may have split up since. With names, a
+    [[TITLE]] that no doc has counts as a change that can't be made.
     """
     old = [line.text for line in lines]
     new = _without_added_blank_lines(old, new)
@@ -617,7 +620,7 @@ def find_draft_changes(
                 if len(finder.found.not_made) > reported:
                     failures.append((parts, a1 == a2))
         if finder.found.changes:  # what the plan will refuse isn't made either
-            plan = plan_doc_changes(raw, finder.found.changes, mode="edit" if is_edit else "suggest", tab_id=tab_id, tab_id_only=tab_id_only)
+            plan = plan_doc_changes(raw, finder.found.changes, mode="edit" if is_edit else "suggest", tab_id=tab_id, tab_id_only=tab_id_only, names=names)
             for result in plan.results:
                 if result["status"] != "would_apply":
                     failures.append(next((parts, is_new) for end, parts, is_new in made if result["index"] < end))
@@ -726,7 +729,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
         merged, clashes = merge_texts(before, [line.text for line in lines], after)
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
-        found = find_draft_changes(raw, lines, merged, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only, together=together)
+        found = find_draft_changes(raw, lines, merged, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only, together=together, names=names)
         changes = [*found.changes, *comments]
         if not changes:
             result: dict[str, Any] = {"output_state": "applied", "changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id)}

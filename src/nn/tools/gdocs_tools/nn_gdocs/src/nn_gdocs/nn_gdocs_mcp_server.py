@@ -577,7 +577,8 @@ def gdocs_trash(
     Refused unless the calling account owns it, every Drive revision is its own, and it is
     in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
     "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
-    (its exact title) and are logged first. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
+    (its exact title), are logged first, and save the text of the doc's first tab in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless the title
+    starts with one of those three. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
     published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
     suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
     approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.

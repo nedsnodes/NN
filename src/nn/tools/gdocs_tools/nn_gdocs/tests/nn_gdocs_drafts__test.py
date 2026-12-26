@@ -852,3 +852,13 @@ def test_a_line_that_someone_removed_does_not_come_back_in_place_of_another(goog
     doc.someone_deletes("Alpha\n")
     result = run_command("doc_draft_apply", str(file))
     assert result.out["conflicts"] and "Alpha" not in doc.text(), (result, doc.text())
+
+
+def test_a_line_stays_when_a_name_that_no_doc_has_is_in_what_replaces_it(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    doc = google.add(google.text(HEADER + "Above.\nBudget approved.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Budget approved.\n", "Quite other words\nand see [[no_such_doc__AA]] for them\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state != "applied" and "Budget approved." in doc.text(), (result, doc.text())

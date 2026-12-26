@@ -117,13 +117,18 @@ def test_a_reply_refused_beside_its_suggestion_can_be_sent_again_with_the_id_fro
 def test_a_doc_change_list_gives_the_id_of_each_suggestion_it_makes(google, run_mcp_tool) -> None:
     doc = google.add(google.text(SUGGEST_HEADER + "One two three.\nFour five six.\nSeven eight.\n"))
     changes = [
-        {"op": "replace", "find": "two", "text": "2"},
-        {"op": "replace", "find": " five", "text": ""},
         {"op": "insert_after", "find": "Seven", "text": " and"},
+        {"op": "replace", "find": " five", "text": ""},
+        {"op": "replace", "find": "two", "text": "2"},
     ]
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     ids = [c["suggestion_ids"] for c in out["changes"]]
-    assert all(ids) and {i for found in ids for i in found} == {s["suggestionId"] for s in doc.suggestions}, out
+    assert [len(found) for found in ids] == [1, 1, 1] and {i for (i,) in ids} == {s["suggestionId"] for s in doc.suggestions}, out
+
+    def words(key: str, suggestion_id: str) -> str:
+        return "".join(token["unit"] for token in doc.tokens if suggestion_id in token.get(key, []))
+
+    assert [(words("deleted_by", i), words("inserted_by", i)) for (i,) in ids] == [("", " and"), (" five", ""), ("two", "2")], out
 
 
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:

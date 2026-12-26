@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: #aspirational · #suggest · #last\_edit: 2026-12-25T23:40Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: 2026-12-24T18:46Z · #last\_user\_approval: 2026-12-24T07:09Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: `#aspirational` · `#suggest` · `#last_edit`: 2026-12-25T23:40Z · `#last_fast_review`: 2026-12-25T05:31Z · `#last_full_review`: 2026-12-24T18:46Z · `#last_user_approval`: 2026-12-24T07:09Z
 
 Prose Information Architecture (`PIA`): what it is, what it’s for and why
 

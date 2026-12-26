@@ -1,4 +1,4 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:20Z · #last\_fast\_review: 2026-12-26T16:20Z · #last\_full\_review: 2026-12-26T04:39Z
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T18:12Z · #last\_fast\_review: 2026-12-26T16:40Z · #last\_full\_review: 2026-12-26T04:39Z
 
 Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
@@ -6,11 +6,11 @@ Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/gl
 
 Why: a focused agent has a smaller context, which makes it faster, cheaper and better at judgment. So move work from prompts into stronger tools and simpler prompts, or no prompts at all.
 
-Scope: what a meta-tool is, when it pays, what the one generic runner must do, which meta-tools to build, the state machine language, Claude Code's own features, and change-list-apply (§7). Out of scope: how to write a tool ([tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md)) and how experiments run ([benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)). How an agent comes to use a meta-tool at the moment of need (plans and triggers) is in the child doc [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md).
+Scope: what a meta-tool is, when it pays, what the one generic runner must do, which meta-tools to build, the state machine language, Claude Code's own features, and doc\_change\_list\_apply (§7). Out of scope: how to write a tool ([tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md)) and how experiments run ([benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)). How an agent comes to use a meta-tool at the moment of need (plans and triggers) is in the child doc [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md).
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. There are two kinds. A meta\_tool needs no AI step: its steps are plain code and other tools. A smart\_meta\_tool also has at least one step that asks a model for a judgment: a CPC step or a mini-agent. In this doc, "meta-tool" means either kind. The definitions are in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) (meta\_tool, smart\_meta\_tool, meta\_tool\_node). A CPC (code-prompt-code) is a different thing, with its own subtype, \_\_CPC: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. There are two kinds. A `meta_tool` needs no AI step: its steps are plain code and other tools. A `smart_meta_tool` also has at least one step that asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means either kind. The definitions are in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
 
 The design: one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -24,7 +24,7 @@ The design: one generic meta-tool framework, plus project-specific meta-tools.
 
 Why a meta-tool saves money: every agent turn re-reads the agent's whole context. An NN Opus tool turn re-reads about 189K tokens and costs $0.09. Removing it saves that much, or $0.07 if the agent has to write the same commands or text anyway, in its call to the meta-tool (ned-box, 2026-12-26; measure the Mac too when its share of the work grows). On top of either figure, what the turn leaves in the context costs about $0.02, because later turns re-read it. A meta-tool removes the calling agent's turns between steps. A `CPC` step on a small model with a small context costs about $0.0005; handing a whole job to a mini-agent costs far more (§2.1).
 
-CPC and CPC steps. A CPC is a prompt or skill turned into code plus focused prompts, and it is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a CPC step: deterministic code around one focused prompt, so natural-language rules scale like code. Code does the mechanical work: git, file I/O, counting, branching, grep and glob matches, schema checks, and calls to other tools. The model does only the judgment and returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, `CPC` steps are written in Python, tested, documented and available to every agent.
+`CPC` and `CPC` steps. A `CPC` is a prompt or skill turned into code plus focused prompts, and it is tested against the instructions it replaces, on the same cases. A smart meta-tool can use the same pattern for one step, called a `CPC` step: deterministic code around one focused prompt, so natural-language rules scale like code. Code does the mechanical work: git, file I/O, counting, branching, grep and glob matches, schema checks, and calls to other tools. The model does only the judgment and returns a schema-checked $state. If a judgment takes several linear steps, put them in one prompt, not one node per step; that keeps the context small. Like Claude Code's Code Mode, `CPC` mixes code and model work. Unlike Code Mode, `CPC` steps are written in Python, tested, documented and available to every agent.
 
 ## 2. When a Meta-Tool Pays
 
@@ -61,28 +61,28 @@ Meta-tools built on the runner live on disk as data, not as separate MCP tools. 
 
 ## 4. Ranked Candidates
 
-The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost in 2026-12 (about $350 a day).
+The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost, measured over two periods. Ranks 1 to 4 and 6 come from a sample of jobs from 2026-12-09 to 12-25, when the cost was about $141 a day. Ranks 5, 7 and 8 come from all sessions from 2026-12-21 to 12-26, at about $350 a day. To turn a share into dollars, use its own period's cost.
 
-The best candidates are long jobs with many mechanical steps, built as a smart\_meta\_tool: code does the mechanical steps, and a mini-agent does only the judgment. A mini-agent that does every step saves much less.
+The best candidates are long jobs with many mechanical steps, built as a `smart_meta_tool`: code does the mechanical steps, and a mini-agent does only the judgment. A mini-agent that does every step saves much less.
 
 In the table, Opus or Sonnet is the model that the mini-agent runs on. Each saving is a ceiling, and the real one will be lower. It assumes that every run succeeds, that Sonnet needs no more turns than Opus, and that a mechanical step costs as much as a judgment one. The ratio is worked out as in §2. Ranks 1 and 2 get a ratio only from a trial of a cheap prototype, because nobody knows yet how much of the ceiling a real tool would save.
 
 | **Rank** | **Candidate** | **Kind, and what it would extend** | **Most it could save, as a share of NN's cost** | **Verdict** |
 | --- | --- | --- | --- | --- |
-| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | smart\_meta\_tool; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Try it first, on old review rounds, with the pass mark set before the first run. Nearly all of these jobs use something that the agent handing over the job already knows, so the brief decides whether it works. |
-| 2 | build\_code\_change: write or change a program with its tests | smart\_meta\_tool, or a mini\_agent with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Try it second. It has the largest ceiling and the largest risk: weaker code brings more review rounds. |
-| 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | smart\_meta\_tool; extends cold\_read\_change\_list\_write | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
-| 4 | rename\_or\_move\_everywhere | smart\_meta\_tool | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Later. Much of its cost was one move of NN's files into new folders, which may not come again. |
-| 5 | Clean up after a merge: update \~/NN, and delete the branches that the pull request has finished with | meta\_tool; a new command in task\_to\_pull\_request | 0.6 to 1.4% | Below the bar as a new command: ratio about 1.2 to 2.7 (300 lines with tests). Its owner, git\_and\_github\_manager, may find a cheaper way. |
-| 6 | update\_doc\_to\_match: find the passages a decision makes wrong, and draft new text | smart\_meta\_tool; could start from documentation-expert | 0.8% on Opus, 1.1% on Sonnet (the job is 5%) | Not now. Most of these jobs take 2 turns, too few to gain. |
-| 7 | Google Docs read-then-edit, beyond what change-list-apply covers | meta\_tool; extends change-list-apply | 1.0% | Not now. |
-| 8 | Review round: start the reviews, wait for them and for CI, and return every finding at once | meta\_tool | 0.6% | Not alone. Rank 1 would include it. |
+| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Try it first, on old review rounds, with the pass mark set before the first run. Nearly all of these jobs use something that the agent handing over the job already knows, so the brief decides whether it works. |
+| 2 | build\_code\_change: write or change a program with its tests | `smart_meta_tool`, or a `mini_agent` with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Try it second. It has the largest ceiling and the largest risk: weaker code brings more review rounds. |
+| 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | `smart_meta_tool`; extends run\_cold\_read | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
+| 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Later. Much of its cost was one move of NN's files into new folders, which may not come again. |
+| 5 | Clean up after a merge: update \~/NN, and delete the branches that the pull request has finished with | `meta_tool`; a new command in task\_to\_pull\_request | 0.6 to 1.4% | Below the bar as a new command: ratio about 1.2 to 2.7 (300 lines with tests). Its owner, git\_and\_github\_manager, may find a cheaper way. |
+| 6 | update\_doc\_to\_match: find the passages a decision makes wrong, and draft new text | `smart_meta_tool`; could start from documentation-expert | 0.8% on Opus, 1.1% on Sonnet (the job is 5%) | Not now. Most of these jobs take 2 turns, too few to gain. |
+| 7 | Google Docs read-then-edit, beyond what doc\_change\_list\_apply covers | `meta_tool`; extends doc\_change\_list\_apply | 1.0% | Not now. |
+| 8 | Review round: start the reviews, wait for them and for CI, and return every finding at once | `meta_tool` | 0.6% | Not alone. Rank 1 would include it. |
 
 Don't build these, because each would save too little:
 
 - Setting the Status line when an agent starts or parks: agents nearly always do it in the same turn as something else.
 - One command for lint, tests, commit and push: agents already join these in one shell command.
-- A hook that names change-list-apply at the second single Docs edit: its ratio is about 1. Look again if single Docs edits become much more common.
+- A hook that names doc\_change\_list\_apply at the second single Docs edit: its ratio is about 1. Look again if single Docs edits become much more common.
 - locate-then-show, branch-read and pr-context: most of their chains have only two steps.
 - research\_question: Claude Code's Explore subagent already does its read-only part.
 - Starting from a handoff doc: most of its cost is loading the agent's context in the first turn, which a meta-tool can't remove. Shorter instructions can.
@@ -98,7 +98,7 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 
 ## 5. State Machine Language
 
-Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and CPC. The design: the machine is in its \_\_state\_machine JSON file and, once the runner is needed (§3), a small loop runs it. Parts fit together because every step reports one of the same standard states (NN\_state in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
+Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and `CPC`. The design: the machine is in its `__state_machine` JSON file and, once the runner is needed (§3), a small loop runs it. Parts fit together because every step reports one of the same standard states (`NN_state` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
 
 ## 6. Claude Code's Own Features
 
@@ -109,7 +109,7 @@ What the Claude Code docs say about [Code Mode](https://code.claude.com/docs/en/
 - Code Mode lets the agent write JavaScript that makes several tool calls in one step, and returns only what the agent needs. It needs v2.1.323 or later. It is experimental and off by default.
 - Code Mode runs only in an interactive terminal session. It does not run under claude -p or in background jobs, and a session with it on can't use Remote Control. NN's named agents all use Remote Control, so they can't use Code Mode.
 - The agent writes Code Mode code anew for each task. It is not a saved, tested chain.
-- In Code Mode, a PreToolUse hook that times out blocks the call, but one that fails in another way lets it go on, unless the hook sets onFailure. Before any use, check that NN's hooks that must block a call set it.
+- In Code Mode, a PreToolUse hook that times out blocks the call, but one that fails in another way lets it go on, unless the hook sets onFailure. Before any use, check that NN's hooks that must block a call set it so that any failure blocks the call.
 - A dynamic workflow script cannot run shell commands or touch files. Every step is a paid agent. It suits chains that are mostly judgment, not mechanical chains.
 
 | **Option** | **Fits** | **Cost to NN** |
@@ -119,10 +119,10 @@ What the Claude Code docs say about [Code Mode](https://code.claude.com/docs/en/
 | Skills | Instructions plus scripts | The agent still steps through turn by turn |
 | Own runner plus meta-tools | Repeated, mostly mechanical chains with small judgment | The lines of the runner and its meta-tools to maintain |
 
-## 7. The gdocs Meta-Tool: change-list-apply
+## 7. The gdocs Meta-Tool: doc\_change\_list\_apply
 
-change-list-apply applies a list of changes to Google Docs in one call. It is the change-list-apply command of nn-gdocs and the gdocs\_change\_list\_apply MCP tool. It is plain Python, with no runner and no step that asks a model.
+doc\_change\_list\_apply applies a list of changes to Google Docs in one call. It is the doc\_change\_list\_apply command of nn-gdocs and the gdocs\_doc\_change\_list\_apply MCP tool. It is plain Python, with no runner and no step that asks a model.
 
 What it accepts, refuses and returns is in tools\_\_contract (Drive only), sections 3 and 4.
 
-Refusals happen before anything is written, so a refused change costs the calling agent one more turn, not a manual redo.
+Each change is refused or applied on its own: a refused change is never written, and it doesn't stop the others. So fix the refused changes and resend only those; resending the whole list would repeat the ones already applied. If a change is reported as unverified, or the call ends without a result, read the doc before you resend anything, because it may have been written.
