@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -38,6 +39,7 @@ AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
 AFFECTED_TESTS_EXIT_CODES = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1}
 AFFECTED_TESTS_MAX_PROCESSES = 6  # more gain little on ned-box, and agents need the other CPUs (fast_test_runs__HLD)
 AFFECTED_TESTS_LIMIT_S = 1200
+AFFECTED_TESTS_SLOW_S = 120  # all of NN's and nn_gdocs' tests take about 60 to 80 seconds
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
@@ -196,6 +198,8 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     }
     results = {name: "not_run" for name, (needed, _, _) in commands.items() if needed}
     output["results"] = results
+    output["warnings"] = []
+    started = time.monotonic()
     for name in results:
         _, command, directory = commands[name]
         try:
@@ -203,6 +207,13 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         except AffectedTestsError as error:
             results[name] = "error"
             return output | {"output_state": "error", "reasons": [str(error), *everything]}
+    seconds = time.monotonic() - started
+    if seconds > AFFECTED_TESTS_SLOW_S:
+        output["warnings"].append(
+            f"the tests took {seconds:.0f} seconds, and even all of them normally take under {AFFECTED_TESTS_SLOW_S}, so too many test runs at once may be "
+            "slowing each other down. If this held up your work, tell test_systems_manager when it happened and how long the tests took. "
+            "If not, do nothing."
+        )
     return output | {"output_state": "failed" if "failed" in results.values() else "passed"}
 
 
