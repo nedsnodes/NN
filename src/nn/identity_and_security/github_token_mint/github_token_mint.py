@@ -396,10 +396,21 @@ def parse_permissions(text: str) -> dict[str, str]:
                 f"--permissions takes NAME=LEVEL pairs, comma-separated, LEVEL one of {', '.join(PERMISSION_LEVELS)}, "
                 f"such as contents=read,pull_requests=write (got {item!r})"
             )
+        if name in permissions:
+            raise argparse.ArgumentTypeError(f"--permissions names {name} twice (got {text!r}); give it one level")
         permissions[name] = level
     if not permissions:
         raise argparse.ArgumentTypeError("--permissions needs at least one NAME=LEVEL pair, such as contents=read")
     return permissions
+
+
+class StoreOnce(argparse.Action):
+    """Refuse an option given twice: argparse would silently keep only the last one, and the token would have another reach than one of them asked for."""
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"{option_string} is given twice; give it once, with everything in it")
+        setattr(namespace, self.dest, values)
 
 
 def build_github_token_mint_parser() -> argparse.ArgumentParser:
@@ -415,13 +426,20 @@ def build_github_token_mint_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("role", metavar="ROLE", help="the App's slug: nn-tools, nn-review1, nn-merge, or a named agent's App such as nn-tools-manager")
     parser.add_argument(
-        "--repos", type=parse_repositories, help="narrow the token to these repositories of the nedsnodes organization, comma-separated (NN,nn-gdocs)"
+        "--repos",
+        action=StoreOnce,
+        type=parse_repositories,
+        help="narrow the token to these repositories of the nedsnodes organization, comma-separated (NN,nn-gdocs)",
     )
     parser.add_argument(
-        "--permissions", type=parse_permissions, help="narrow the token to these permissions, NAME=LEVEL comma-separated (contents=read,pull_requests=write)"
+        "--permissions",
+        action=StoreOnce,
+        type=parse_permissions,
+        help="narrow the token to these permissions, NAME=LEVEL comma-separated (contents=read,pull_requests=write)",
     )
     parser.add_argument(
         "--cache-file",
+        action=StoreOnce,
         type=Path,
         help="reuse the token cached in this file (mode 600) while it fits the request and has 10 minutes left; otherwise mint one and cache it",
     )
