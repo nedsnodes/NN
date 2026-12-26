@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -570,6 +571,27 @@ class Command:
         self.config = folder / "command.json"
         self.config.write_text(json.dumps(CONFIG))
         self.install(self.folder)
+        self.unanswered_state, self.agents_config = folder / "told.json", folder / "agents.json"
+        self.agents_config.write_text(json.dumps({"agents": {name: {} for name in ("pia_manager", "tools_manager", "efficiency_manager")}}))
+        self.messages: list[str] = []
+        self.unreachable: set[str] = set()  # agents that no message reaches
+        self.now = datetime.now(UTC)
+
+    def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        assert any("send_named_agent_message" in str(part) for part in command)
+        self.messages.append(" ".join([*map(str, command), str(options.get("input", ""))]))
+        return subprocess.CompletedProcess(command, int(option(command, "--to") in self.unreachable), stdout="{}", stderr="")
+
+    def tell(self, *arguments: str, after: timedelta = timedelta(0)) -> tuple[int, dict[str, Any]]:
+        """A run that tells the owners, some time after the one before."""
+        self.now += after
+        self.messages.clear()
+        files = ("--unanswered-state", str(self.unanswered_state), "--agents-config", str(self.agents_config))
+        return self.run("--apply", "--tell-owners", *files, *arguments)
+
+    def alerts(self) -> list[dict[str, Any]]:
+        path = self.unanswered_state.with_suffix(".alerts.jsonl")
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def install(self, folder: Path) -> None:
         folder.mkdir(parents=True)
@@ -583,7 +605,8 @@ class Command:
         answers = {folder: json.dumps(listing), **{doc_id: json.dumps(without_closed(doc)) for doc_id, doc in self.drive.docs.items()}}
         answers |= {f"{doc_id} --include-closed": json.dumps(doc) for doc_id, doc in self.drive.docs.items()}
         (self.folder / "answers.json").write_text(json.dumps(answers))
-        code = run_comment_thread_sweep_cli([*arguments, "--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])])
+        options = ["--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])]
+        code = run_comment_thread_sweep_cli([*arguments, *options], run_message=self.send, now=lambda: self.now)
         captured = self.capsys.readouterr()
         if code == 2:
             assert captured.err.strip() and "Traceback" not in captured.err
@@ -721,9 +744,155 @@ def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.M
     assert all(zone in option(call, "--text") for call in command.calls("python")) and len(command.calls("python")) == 2
 
 
-@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
+@pytest.mark.parametrize(
+    "arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--tell-owners"], 2), (["--dry-run", "--tell-owners"], 2)]
+)
 def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
         command.run(*arguments)
     assert stopped.value.code == code and "output_state" not in command.capsys.readouterr().out
     assert (command.calls("nn-gdocs"), command.calls("python")) == ([], [])
+
+
+# Threads nobody has answered (4.4)
+
+
+def waiting(thread_id: str, hours: float | None = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?") -> dict[str, Any]:
+    time = "" if hours is None else ago(hours, now)
+    return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": time}
+
+
+def add_waiting(drive: Drive, doc_id: str, owner: str, *threads: dict[str, Any], finished: tuple[dict[str, Any], ...] = ()) -> None:
+    """A doc with this owner in its header, and with these threads that wait for an answer."""
+    drive.add(*finished, doc_id=doc_id, title=f"Page {doc_id}")
+    header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}Status: #raw\n\n"
+    drive.docs[doc_id] |= {"text": f"{header}---\n\nOwner: quoted_manager\n", "header_before_first_hr": header, "threads_awaiting_agent": list(threads)}
+
+
+def thread_ids(entries: list[dict[str, Any]]) -> list[str]:
+    return sorted(entry["id"] for entry in entries)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_every_mode_lists_the_threads_that_wait_for_an_answer(drive: Drive, dry_run: bool) -> None:
+    comment, suggested = waiting("AAAA"), waiting("suggest.b", kind="suggestion")
+    add_waiting(drive, "DOC_1", "tools_manager", comment, suggested)
+    add_waiting(drive, "DOC_2", "", waiting("CCCC"))
+    output = drive.sweep(dry_run=dry_run)
+    assert (output["output_state"], output["changed"], output["counts"]["unanswered"], drive.resolved) == ("swept", False, 3, [])
+    found = {entry["id"]: entry for entry in output["unanswered"]}
+    for expected in (comment, suggested):
+        fields = {name: expected[name] for name in ("kind", "id", "on", "last_message")}
+        entry = found[expected["id"]]
+        assert {**fields, "doc_id": "DOC_1", "doc_title": "Page DOC_1", "owner": "tools_manager"}.items() <= entry.items()
+        assert datetime.fromisoformat(entry["time"]) == datetime.fromisoformat(expected["time"])
+    assert found["CCCC"]["owner"] == ""
+
+
+@pytest.mark.parametrize("hours, listed", [(1.9, False), (2, False), (2.01, True), (900, True), (None, True)])
+def test_a_thread_is_listed_after_more_than_2_hours_or_without_a_time(drive: Drive, hours: float | None, listed: bool) -> None:
+    add_waiting(drive, "DOC", "tools_manager", waiting("AAAA", hours))
+    assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
+
+
+def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
+    for doc_id in ("MANIFESTO", "BROKEN", "DOC"):
+        add_waiting(drive, doc_id, "tools_manager", waiting(f"in_{doc_id}"))
+    drive.fails = {"BROKEN"}
+    output = drive.sweep()
+    assert (output["output_state"], thread_ids(output["unanswered"])) == ("error", ["in_DOC"])
+
+
+def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -> None:
+    threads = [waiting(name, now=command.now, words=f"Words in {name}.") for name in ("AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF")]
+    owners = ["tools_manager", "tools-manager", "efficiency_manager", "", "retired_manager"]
+    add_waiting(command.drive, "DOC_1", owners[0], *threads[:2])
+    for number, owner in enumerate(owners[1:], start=2):
+        add_waiting(command.drive, f"DOC_{number}", owner, threads[number])
+    code, output = command.tell()
+    assert (code, output["output_state"], output["closed"]) == (0, "swept", [])
+    expected = {"AAAA": "tools_manager", "BBBB": "tools_manager", "CCCC": "tools_manager"}
+    expected |= {"DDDD": "efficiency_manager", "EEEE": "pia_manager", "FFFF": "pia_manager"}
+    assert {entry["id"]: entry["to"] for entry in output["told"]} == expected
+    assert len(command.messages) == 3
+    docs = {"AAAA": "DOC_1", "BBBB": "DOC_1", "CCCC": "DOC_2", "DDDD": "DOC_3", "EEEE": "DOC_4", "FFFF": "DOC_5"}
+    for thread_id, agent in expected.items():
+        (message,) = [message for message in command.messages if f"--to {agent}" in message]
+        link = f"[Page {docs[thread_id]}](https://docs.google.com/document/d/{docs[thread_id]}"
+        assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
+        assert all((other in message) == (expected[other] == agent) for other in expected)
+    assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
+    assert all(entry["told_at"] for entry in command.alerts())
+
+
+def test_without_the_option_nobody_is_told(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    for arguments in ((), ("--apply",), ("--apply", "--unanswered-state", str(command.unanswered_state))):
+        code, output = command.run(*arguments)
+        assert (code, thread_ids(output["unanswered"]), command.messages) == (0, ["AAAA"], [])
+    assert not command.unanswered_state.exists()
+    assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
+
+
+def test_a_thread_is_reported_again_after_20_hours_until_it_is_answered(command: Command) -> None:
+    first, second = waiting("AAAA", now=command.now), waiting("BBBB", now=command.now)
+    add_waiting(command.drive, "DOC_1", "tools_manager", first)
+    assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
+    add_waiting(command.drive, "DOC_1", "tools_manager", {**first, "last_message": "Hello?"}, second)
+    code, output = command.tell(after=timedelta(hours=19, minutes=59))
+    assert (code, thread_ids(output["unanswered"]), thread_ids(output["told"])) == (0, ["AAAA", "BBBB"], ["BBBB"])
+    assert len(command.messages) == 1 and "AAAA" not in command.messages[0]
+    assert thread_ids(command.tell(after=timedelta(minutes=2))[1]["told"]) == ["AAAA"]
+    add_waiting(command.drive, "DOC_1", "tools_manager", second)
+    assert thread_ids(command.tell(after=timedelta(hours=21))[1]["told"]) == ["BBBB"]
+    assert len(command.alerts()) == 4
+
+
+def test_a_run_on_one_doc_does_not_forget_what_was_reported_in_the_others(command: Command) -> None:
+    for number, name in ((1, "AAAA"), (2, "BBBB")):
+        add_waiting(command.drive, f"DOC_{number}", "tools_manager", waiting(name, now=command.now))
+    assert len(command.tell()[1]["told"]) == 2
+    assert command.tell("--doc", "DOC_1", after=timedelta(hours=1))[0] == 0
+    code, output = command.tell(after=timedelta(hours=1))
+    assert (code, len(output["unanswered"]), command.messages) == (0, 2, [])
+
+
+def test_a_failed_message_is_tried_again_and_the_others_arrive(command: Command) -> None:
+    finished = thread("OLD", hours=60, now=command.now, text_gone=False)
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
+    add_waiting(command.drive, "DOC_2", "efficiency_manager", waiting("BBBB", now=command.now))
+    command.unreachable = {"tools_manager"}
+    code, output = command.tell()
+    assert (code, output["output_state"], thread_ids(output["told"]), ids(output["closed"])) == (2, "error", ["BBBB"], ["OLD"])
+    assert "tools_manager" in json.dumps(output["errors"]) and "efficiency_manager" not in json.dumps(output["errors"])
+    assert thread_ids(command.alerts()) == ["BBBB"]
+    command.unreachable = set()
+    code, output = command.tell(after=timedelta(minutes=5))
+    assert (code, thread_ids(output["told"]), len(command.messages)) == (0, ["AAAA"], 1)
+
+
+@pytest.mark.parametrize("damage", [b"", b"{", b"[]", b'"x"', b'{"caf\xe9": 1}'])
+def test_with_a_damaged_state_file_nobody_is_told_and_it_is_kept(command: Command, damage: bytes) -> None:
+    finished = thread("OLD", hours=60, now=command.now, text_gone=False)
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
+    command.unanswered_state.write_bytes(damage)
+    code, output = command.tell()
+    assert (code, command.messages, command.unanswered_state.read_bytes(), command.alerts()) == (2, [], damage, [])
+    assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
+    assert str(command.unanswered_state) in json.dumps(output["errors"])
+
+
+def test_telling_owners_uses_the_promised_default_paths(command: Command) -> None:
+    home = Path.home()
+    assert "nn-tests-" in str(home), "conftest.py gives the tests an empty home folder"
+    config, state = home / ".config/nn-agents/nn-agents.json", home / ".local/state/nn-agents/comment_thread_sweep"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    try:
+        config.write_text(command.agents_config.read_text())
+        code, output = command.run("--apply", "--tell-owners")
+        assert (code, [entry["to"] for entry in output["told"]]) == (0, ["tools_manager"])
+        assert (state / "unanswered_told.json").exists() and (state / "unanswered_told.alerts.jsonl").exists()
+    finally:
+        config.unlink()
+        shutil.rmtree(state, ignore_errors=True)
