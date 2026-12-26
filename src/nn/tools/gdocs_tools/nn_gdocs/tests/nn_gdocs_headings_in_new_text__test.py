@@ -335,6 +335,25 @@ def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google,
     assert doc.lines() == [*lines, ("h2", heading), ("text", "End.")]
 
 
+@pytest.mark.parametrize("above", ["h2", "text"])
+@pytest.mark.parametrize(
+    ("new", "added"),
+    [
+        ("Plain\n", [("text", "Plain")]),
+        ("Plain\nMore\n", [("text", "Plain"), ("text", "More")]),
+        ("Intro:\n- new\n", [("text", "Intro:"), ("bullet", "new")]),
+        ("- new\nPlain\n", [("bullet", "new"), ("text", "Plain")]),
+        ("# New\n", [("h1", "New")]),
+    ],
+    ids=["one_line", "two_lines", "text_and_bullet", "bullet_and_text", "heading"],
+)
+def test_whole_lines_inserted_right_above_a_list_are_items_only_if_marked(google, write, above, new, added) -> None:
+    doc = google.add(paragraph(google, above, "Top"), google.text("item\nmore\n", bullet=True), google.text("End.\n"))
+    write("insert", "Top\n", new)
+    lines = [(above, "Top"), *added, ("bullet", "item"), ("bullet", "more"), ("text", "End.")]
+    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
+
+
 @pytest.mark.parametrize("level", [1, 3], ids=["same_level", "another_level"])
 def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style(google, write, level) -> None:
     doc = google.add(google.text("Old\n", style=f"HEADING_{level}"), google.text("Top\n", style="HEADING_1"), google.text("End.\n"))
@@ -389,11 +408,13 @@ def test_a_plain_line_after_a_heading_that_is_also_a_list_item_is_normal_text(go
     ("op", "find", "new", "words"),
     [
         ("insert", "two", "\nNew\nMore", ["one", "two", "New", "More", "three"]),
+        ("insert", "one\n", "New\n", ["one", "New", "two", "three"]),
+        ("insert", "one\n", "New\nMore\n", ["one", "New", "More", "two", "three"]),
         ("replace", "two", "New\nMore", ["one", "New", "More", "three"]),
         ("replace", "two\n", "New\nMore\n", ["one", "New", "More", "three"]),
         ("replace", "one\ntwo", "New\nMid\nMore", ["New", "Mid", "More", "three"]),
     ],
-    ids=["insert", "replace", "replace_whole_line", "replace_two_items"],
+    ids=["insert", "insert_whole_line", "insert_two_whole_lines", "replace", "replace_whole_line", "replace_two_items"],
 )
 def test_unmarked_lines_in_a_list_continue_it(google, write, op, find, new, words) -> None:
     doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
