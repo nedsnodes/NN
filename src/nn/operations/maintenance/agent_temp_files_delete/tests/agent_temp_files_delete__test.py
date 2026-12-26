@@ -228,18 +228,19 @@ def test_last_reading_is_not_a_change(box: NedBox) -> None:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any folder")
 @pytest.mark.parametrize("mode", [0o000, 0o300, 0o600], ids=["closed", "unlistable", "unsearchable"])
-def test_recent_change_in_a_folder_that_cannot_be_read_is_not_missed(box: NedBox, mode: int) -> None:
+@pytest.mark.parametrize("unread", ["one", "one/work"])
+def test_folder_that_cannot_be_read_is_left_alone(box: NedBox, unread: str, mode: int) -> None:
     box.due("one", "two")
-    inner = box.claude_tmp / "one/work"
-    os.utime(inner / "file", (box.at(99).timestamp(),) * 2)  # after the snapshot, too
-    inner.chmod(mode)
+    os.utime(box.claude_tmp / "one/work/file", (box.at(99).timestamp(),) * 2)  # nobody can see that it changed after the snapshot
+    (box.claude_tmp / unread).chmod(mode)
     try:
-        _, output = box.check(100)
-        assert "two" in output["deleted"]
+        code, output = box.check(100)
     finally:
-        for folder in box.claude_tmp.glob("*one/work"):
-            folder.chmod(0o700)
-    assert (inner / "file").exists()
+        if (box.claude_tmp / unread).exists():
+            (box.claude_tmp / unread).chmod(0o700)
+    box.assert_error(code, output, "one")
+    assert (output["deleted"], box.left()) == (["two"], ["one"])
+    assert (box.claude_tmp / "one/work/file").exists()
 
 
 def test_empty_folder_is_never_due(box: NedBox) -> None:
@@ -522,6 +523,20 @@ def test_link_or_file_directly_in_claude_tmp_is_left_alone(box: NedBox, name: st
     assert box.left() == [name, f"{name}-file"]
     assert (box.claude_tmp / name).is_symlink()
     assert _fingerprint(box.outside) == before
+
+
+@pytest.mark.parametrize("target", ["folder", "nothing"])
+def test_folder_is_kept_if_the_name_for_its_deletion_is_a_link(box: NedBox, target: str) -> None:
+    outside = _make_outside(box)
+    box.due("one", "two")
+    link = box.claude_tmp / ".deleting-one"
+    link.symlink_to(box.outside if target == "folder" else box.outside / "missing")
+    before = _fingerprint(box.claude_tmp / "one")
+    code, output = box.check(100)
+    box.assert_error(code, output, "one")
+    assert (output["deleted"], box.left()) == (["two"], [".deleting-one", "one"])
+    assert link.is_symlink() and _fingerprint(box.claude_tmp / "one") == before
+    assert _fingerprint(box.outside) == outside
 
 
 @pytest.mark.parametrize("arguments", [[], ["--dry-run"]])
