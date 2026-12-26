@@ -450,9 +450,13 @@ def run_leftover_processes_stop_cli(
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     if args.apply:
-        paths.log.parent.mkdir(parents=True, exist_ok=True)
-        with paths.log.open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
+        try:
+            paths.log.parent.mkdir(parents=True, exist_ok=True)
+            with paths.log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"time": time_now.isoformat(), **result}, ensure_ascii=False) + "\n")
+        except OSError as error:
+            result["output_state"] = "error"
+            result.setdefault("reasons", []).append(f"couldn't write {paths.log} ({type(error).__name__}: {error})")
     if result["output_state"] == "error":
         sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))

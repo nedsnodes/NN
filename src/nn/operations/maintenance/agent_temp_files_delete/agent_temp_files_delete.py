@@ -143,11 +143,10 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             try:
                 shutil.rmtree(paths.claude_tmp / name)
             except OSError as error:
-                reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); the next run will retry")
+                reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); a later run will retry")
                 continue
             deleted.append(name)
             del closed[name]  # else the agent's next session would count as closed since then
-        changed = bool(deleted) or closed != before
         if closed != before:
             write_closed(paths.closed_file, closed)
 
