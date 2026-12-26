@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-25T20:01Z · #last\_fast\_review: 2026-12-25T06:14Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T10:36Z · #last\_fast\_review: 2026-12-26T10:36Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -22,7 +22,8 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `cold_read, __cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. A `__cold_read` file holds the reader's report, and isn't cold-read itself. |
 | `cold_read_tier` | How thorough a cold read is. `one_of`: fast (one quick pass), full (at least two companies' models), none (this kind of file isn't cold-read). Default: fast. |
 | `cosmetic_change, #cosmetic_change` | A change to formatting or layout, never to meaning. `any_of` `PAC`. |
-| `CPC` | Code-prompt-code: a step that alternates code and focused prompts. Code does the mechanical work, and the model only makes judgments. |
+| `CPC, __CPC` | Code-prompt-code: a prompt or skill turned into code plus focused prompts. Code does the mechanical work, and the model only makes judgments. It replaces instructions an agent would follow; a `meta_tool` replaces tool calls. A `__CPC` file is its main Python file. |
+| `CPC_step` | A step of a `CPC` or a `smart_meta_tool` in which code runs one focused prompt and checks the answer. |
 | `doc_readiness` | How far along a doc or item is, most ready first. `one_of`: `#live`, `#aspirational`, `#raw`, `#placeholder`. Default: `#raw`. |
 | `#edit` | Agents may edit this doc directly. `one_of` `edit_permission`. |
 | `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
@@ -34,7 +35,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_deferred, #deferred, __deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. Cold read for `__deferred` files: fast. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. |
 | `NN_scratchpad` | The shared Google Doc where agents leave each other dated, addressed messages. |
-| `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
+| `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, $blocked, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#last_edit`: 2026-12-24T15:36Z. |
@@ -42,18 +43,19 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
 | `one_of` | Exactly one of these applies. Marks a group of terms and lists its members, with the default if there is one. In a member's own row, `one_of` GROUP names the group it belongs to. |
-| `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`. The tag marks a change as one of these. |
+| `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
 | `#raw` | Written, but the user hasn't approved it. Don't rely on it. `one_of` `doc_readiness`. |
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
-| `#suggest` | Agents may only suggest changes or comment, except in the header, which they edit directly. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
+| `#suggest` | Agents may only suggest changes or comment, even for `PAC`, except for the header and any `user_approved_change`, which they edit directly. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
+| `trash_junk, #trash_junk` | Moving a doc that nobody needs any more to the Drive trash, once anything still useful in it is where it belongs. Drive can restore it for 30 days. `any_of` `PAC`. |
 | `trivial_change, #trivial_change` | A change to a single line. `any_of` `PAC`. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
 | `user_task` | Something that needs the user: a question, a decision, a review, a concern, or a job only they can do. Not one of Claude Code's own tasks. |
-| `user_tasks__list` | The user\_tasks, most important first. Each says very briefly what it is, then links to the doc where it is discussed, or holds the task itself if no doc fits. |
+| `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is explained so that someone who knows nothing about it understands what it is, why it needs the user, and what to do or decide. Shorter is better, but only if it is still clear. It links to the doc where it is discussed, or holds the whole task if no doc fits. See [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md). |
 
 ## agent\_systems
 
@@ -154,6 +156,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
+| `fix_place` | Where the fix for a repeated mistake belongs. `one_of`: tool (a tool should change), instructions (the agents should change), unsure. Default: unsure. Not the same as `fix_kind`. |
 | `log_store` | The directory where logs are kept, outside Git. |
 | `maintenance_job` | A scheduled job that cleans up, or catches what earlier checks missed. |
 
@@ -178,6 +181,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
+| `$blocked` | A rule or a condition stopped the step before it changed anything. If a person has to decide, use `$needs_human`. |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
 | `__common` | A Python file of code that several files use, either in one subsystem or, in src/nn/common/, in several top-level subsystems. |
@@ -187,7 +191,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `guarded_file` | A file protected by `IBIR`. |
 | `hard_block` | A block nobody can override. `one_of` `pre_tool_block`. |
 | `IBIR`, `__IBIR` | Intercept, Block, Instruct, Retry: stop an agent's action before it happens, give it the rule, and let it try again. It can miss cases. Cold read for `__IBIR` files: full. |
-| `meta_tool` | One tool that does a whole job by combining code for the mechanical steps with mini-agents for the judgment. |
+| `meta_tool, __meta_tool` | One command that replaces several tool calls an agent would otherwise make itself. It returns one short result, or a clear problem. An AI step is optional. A `__meta_tool` file is its main Python file. |
 | `meta_tool_node` | A step in a state machine that runs a `meta_tool`. |
 | `$needs_human` | A person has to decide. |
 | `NN_node` | One step in a state machine. It does one job and reports a state. |
@@ -199,6 +203,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `pre_tool_block` | Ways to stop an agent's action before it happens. `one_of`: `hard_block`, `only_user_can_unblock`, `soft_block`, `reminder_block`. No default. |
 | `reminder_block` | A block that only reminds: it stops the first try and shows a reminder, then lets the agent try again and stays quiet for a while. `one_of` `pre_tool_block`. |
 | `__schema` | A JSON file that defines what valid data looks like. |
+| `smart_meta_tool, __smart_meta_tool` | A `meta_tool` in which at least one step asks an AI model for a judgment. A `mini_agent` alone isn't one, but is often a step in one. A `__smart_meta_tool` file is its main Python file. |
 | `soft_block` | A block the agent can clear itself. `one_of` `pre_tool_block`. |
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
 | `$timed_out` | The step ran out of time. |
