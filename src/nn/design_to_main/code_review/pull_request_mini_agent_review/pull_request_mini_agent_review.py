@@ -293,42 +293,15 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
     return "\n".join(lines)
 
 
-def find_modules_loaded_outside(allowed: Path, folder: Path) -> list[str]:
-    """Modules imported from folder (the caller's working folder, first on sys.path) rather than from allowed or a venv."""
-    # The interpreter's own standard library and site-packages are never shadowing, wherever they live (uv keeps
-    # Pythons under ~/.local/share/uv, inside a working folder of $HOME).
-    interpreter = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
-    found = []
-    for module in list(sys.modules.values()):
-        path = getattr(module, "__file__", None)
-        if not path:
-            continue
-        resolved = Path(path).resolve()
-        if any(resolved.is_relative_to(prefix) for prefix in interpreter) or ".venv" in resolved.parts:
-            continue
-        if resolved.is_relative_to(folder) and not resolved.is_relative_to(allowed):
-            found.append(str(resolved))
-    return sorted(found)
-
-
 def check_pull_request_mini_agent_review_source_is_main(
     runner: Runner,
     nn_dir: Path,
     ref: str,
-    working_folder: Path | None = None,
     command: str = f"{PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT",
 ) -> None:
-    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref, and no module
-    was imported from the working folder instead. command is what the error tells the caller to run."""
+    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref. command is what
+    the error tells the caller to run."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
-    # This tool's own src folder is where its NN code must come from; anything else under the working folder shadows it.
-    shadowing = find_modules_loaded_outside((Path(__file__).resolve().parents[4]), (working_folder or Path.cwd()).resolve())
-    if shadowing:
-        raise PullRequestMiniAgentReviewError(
-            f"Python loaded {', '.join(shadowing[:3])} from the working folder instead of NN's main code, and this tool's verdict gates "
-            f"merging; nothing was run or posted. Run {command} instead, keeping "
-            "your other options: -P keeps the working folder off the import path"
-        )
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:

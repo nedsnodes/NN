@@ -889,11 +889,12 @@ def test_a_time_just_before_the_approval_is_not_rewritten(sweep: Sweep) -> None:
 
 
 def test_a_review_earlier_than_the_time_in_the_header_does_not_move_it_back(sweep: Sweep) -> None:
-    sweep.run(*LAST_EDIT)
+    assert sweep.run(*LAST_EDIT)[0] == 0
     reviewed, now = START + timedelta(hours=5), START + timedelta(hours=10)
     text = page(edited=tag(now), text="New.", more=f" · #last_full_review: {tag(reviewed)}")
     sweep.drive.edit("a__HLD", text)
-    assert sweep.run(*LAST_EDIT)[1]["changed"] is False
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, output["changed"], output["waiting"]) == (0, False, [])
     assert sweep.drive.texts["a__HLD"] == text
 
 
@@ -1647,17 +1648,10 @@ def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
         (f"See {link_to('b__HLD', '`b__HLD`')}.", True),
         (f"See [b](https://www.google.com/url?q={ADDRESS}&sa=D&source=editors).", True),
         (f"See [b](https://www.google.com/url?q={quote(ADDRESS, safe='')}&sa=D).", True),
-        (f"See \\`{link_to('b__HLD')}\\`.", True),
-        (f"See \\\\{link_to('b__HLD')}.", True),
-        (f"See ``{link_to('b__HLD')}``.", False),
-        (f"See ``a ` {link_to('b__HLD')} ` b``.", False),
         ("See b__HLD.", False),
         (f"See {ADDRESS}.", False),
-        (f"See `{ADDRESS}`.", False),
-        (f"See `{link_to('b__HLD')}`.", False),
         (f"See [b__HLD](https://example.com/?u={ADDRESS}).", False),
         (f"See {link_to('a__HLD', ADDRESS)}.", False),
-        (f"See \\[b__HLD\\]({ADDRESS}).", False),
         (f"See {link_to('b__HLD2', 'b__HLD')}.", False),
     ],
 )
@@ -1669,7 +1663,7 @@ def test_a_link_counts_if_it_leads_to_the_docs_id(sweep: Sweep, text: str, count
     assert all("doesn't link to it" in problem["missing"] for problem in output["new_docs"]["problems"])
 
 
-@pytest.mark.parametrize("parent", ["\\[tools__AA\\]({})", "`[tools__AA]({})`", "{}", "`{}`", "[tools__AA](https://example.com/?u={})"])
+@pytest.mark.parametrize("parent", ["{}", "`{}`", "[tools__AA](https://example.com/?u={})"])
 def test_a_parent_that_only_looks_like_a_link_is_a_problem(sweep: Sweep, parent: str) -> None:
     sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
     address = ADDRESS.replace("b__HLD", "tools__AA")

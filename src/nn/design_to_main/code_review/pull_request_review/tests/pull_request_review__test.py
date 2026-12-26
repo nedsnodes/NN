@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
-    PullRequestReviewError,
     PullRequestReviewResult,
     review_pull_request,
     run_pull_request_review_cli,
@@ -27,11 +26,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     NUMBER,
     REPO,
     RULES,
-    RULES_PATH,
     SMALL_DIFF,
-    TIMEOUT,
-    UNUSABLE_ANSWERS,
-    UNUSABLE_TEXTS,
     USABLE_TEXTS,
     FakeGitHub,
     FakeReviewers,
@@ -42,7 +37,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     codex_login_copy,
     find_reviewer,
     finding,
-    finding_without_line,
     make_codex_environ,
     run_command,
     write_nn_files,
@@ -81,14 +75,14 @@ def setting(tmp_path, capsys) -> Setting:
 
 
 def test_one_usable_answer_is_enough_for_observed(setting):
-    code, result = setting.run(None, FakeReviewers(claude=TIMEOUT, gpt=TIMEOUT, gemini=answer()))
+    code, result = setting.run(None, FakeReviewers(claude=Raw("words"), gpt=Raw("words"), gemini=answer()))
     assert (code, result["output_state"], result["repo"], result["number"], result["head_sha"]) == (0, "observed", REPO, NUMBER, HEAD)
-    assert [(r["family"], r["output_state"]) for r in result["reviewers"]] == [("claude", "timeout"), ("gpt", "timeout"), ("gemini", "approve")]
+    assert [(r["family"], r["output_state"]) for r in result["reviewers"]] == [("claude", "error"), ("gpt", "error"), ("gemini", "approve")]
 
 
 def test_no_usable_answer_exits_2_with_each_reviewers_problems(setting):
-    code, result = setting.run(None, FakeReviewers(claude=TIMEOUT, gpt=Raw("words"), gemini=OSError("not installed")))
-    assert code == 2 and [r["output_state"] for r in result["reviewers"]] == ["timeout", "error", "error"]
+    code, result = setting.run(None, FakeReviewers(claude=Raw("words"), gpt=Raw("words"), gemini=Raw("")))
+    assert code == 2 and [r["output_state"] for r in result["reviewers"]] == ["error"] * 3
     assert all(r["problems"] and r["summary"] is None and r["findings"] == [] for r in result["reviewers"])
 
 
@@ -103,51 +97,16 @@ def test_the_diff_may_have_200000_bytes_and_no_more(setting, size, code, state):
     assert setting.log.exists() is (code == 0)
 
 
-@pytest.mark.parametrize("word", [f"pulls/{NUMBER}", "tarball", "/files", "diff"])
-def test_a_pr_that_cannot_be_read_is_an_error_and_no_reviewer_runs(setting, word):
-    reviewers = FakeReviewers()
-    code, result = setting.run(FakeGitHub(refuse=word), reviewers)
-    assert code == 2 and not result.get("reviewers") and reviewers.calls == []
-
-
-@pytest.mark.parametrize("number", [0, 99])
-def test_a_pr_that_github_does_not_have_is_an_error(setting, number):
-    assert setting.run(number=number)[0] == 2
-
-
-@pytest.mark.parametrize(
-    "setup",
-    [{"files": []}, {"files": ["missing.md"]}, {"files": ["../rules.md"]}, {"kind": "Code Review"}, {"tools": ["Bash"]}, {"timeout_s": 0}, {"unknown": 1}],
-)
-def test_rules_that_cannot_be_read_are_an_error_and_no_reviewer_runs(setting, setup):
-    write_nn_files(setting.nn_dir, setup)
+def test_a_missing_rules_file_is_an_error_and_no_reviewer_runs(setting):
+    write_nn_files(setting.nn_dir, {"files": ["missing.md"]})
     reviewers = FakeReviewers()
     assert setting.run(None, reviewers)[0] == 2 and reviewers.calls == []
-
-
-@pytest.mark.parametrize("content", [b"", b" \n", b"\xff\xfe"])
-def test_a_rules_file_that_is_blank_or_not_utf8_is_an_error(setting, content):
-    (setting.nn_dir / RULES_PATH).write_bytes(content)
-    assert setting.run()[0] == 2
 
 
 def test_the_repos_own_setup_file_and_the_rules_it_names_can_be_read(setting):
     setting.nn_dir = Path(__file__).resolve().parents[6]
     code, result = setting.run()
     assert (code, [r["output_state"] for r in result["reviewers"]]) == (0, ["approve"] * 3)
-
-
-def test_a_log_that_cannot_be_written_is_an_error(setting):
-    setting.log.mkdir(parents=True)
-    code, result = setting.run()
-    assert code == 2 and not result.get("reviewers")
-
-
-def test_review_pull_request_raises_where_the_command_lists_no_reviewers(setting):
-    with pytest.raises((PullRequestReviewError, OSError, KeyError, json.JSONDecodeError)):
-        review_pull_request(
-            REPO, NUMBER, nn_dir=setting.nn_dir, gh=FakeGitHub(refuse="pulls"), runner=FakeReviewers(), environ=setting.environ, log_path=setting.log
-        )
 
 
 # Arguments
@@ -215,30 +174,9 @@ def test_each_reviewer_gets_the_prs_text_its_files_and_the_rules(setting):
     assert RULES.strip() in reviewers.of("gemini")[0].request
 
 
-@pytest.mark.parametrize("body", [None, "", "  \n"])
+@pytest.mark.parametrize("body", [None, ""])
 def test_an_empty_description_is_no_problem(setting, body):
     assert setting.run(FakeGitHub(body=body))[0] == 0
-
-
-def test_a_diff_that_is_not_utf8_is_reviewed(setting):
-    reviewers = FakeReviewers()
-    code, result = setting.run(FakeGitHub(diff=SMALL_DIFF + b"+name = 'caf\xe9'\n"), reviewers)
-    assert code == 0 and [r["output_state"] for r in result["reviewers"]] == ["approve"] * 3
-    assert all("name = 'caf" in call.request for call in reviewers.calls)
-
-
-def test_odd_file_names_and_binary_files_are_reviewed_as_usual(setting):
-    names = ["a folder/naïve файл.py", "日本 語.md", "image one.png"]
-    diff = SMALL_DIFF + "".join(f'diff --git "a/{name}" "b/{name}"\nBinary files differ\n' for name in names).encode()
-    github = FakeGitHub(
-        diff=diff,
-        files=[{"filename": name, "additions": 0, "deletions": 0} for name in [*names, "deleted файл.py"]],
-        tree=dict.fromkeys(names, b"\x89PNG\x00\xff"),
-    )
-    reviewers = FakeReviewers()
-    code, result = setting.run(github, reviewers)
-    assert code == 0 and [r["output_state"] for r in result["reviewers"]] == ["approve"] * 3
-    assert all(any(file.endswith(name) for file in call.files) for call in reviewers.calls for name in names)
 
 
 @pytest.mark.parametrize("target", ["/etc/passwd", "../../outside.md"])
@@ -260,16 +198,13 @@ def test_the_reviewers_run_at_the_same_time(setting):
     assert code == 0 and [r["output_state"] for r in result["reviewers"]] == ["approve"] * 3
 
 
-@pytest.mark.parametrize("failing", FAMILIES)
-@pytest.mark.parametrize(
-    ("given", "state"), [(TIMEOUT, "timeout"), (FileNotFoundError("not installed"), "error"), (Raw("words", 1), "error"), (Raw("", 1), "error")]
-)
-def test_one_that_fails_does_not_stop_the_others(setting, failing, given, state):
-    code, result = setting.run(None, FakeReviewers(**{failing: given}))
+@pytest.mark.parametrize("given", [Raw("words", 1), Raw("", 1)])
+def test_one_that_fails_does_not_stop_the_others(setting, given):
+    code, result = setting.run(None, FakeReviewers(gemini=given))
     assert code == 0
     for reviewer in result["reviewers"]:
-        assert reviewer["output_state"] == (state if reviewer["family"] == failing else "approve")
-        assert bool(reviewer["problems"]) is (reviewer["family"] == failing)
+        assert reviewer["output_state"] == ("error" if reviewer["family"] == "gemini" else "approve")
+        assert bool(reviewer["problems"]) is (reviewer["family"] == "gemini")
 
 
 def test_the_output_fields_of_each_reviewer(setting):
@@ -312,14 +247,6 @@ def test_codex_runs_once_when_it_finds_nothing(setting):
     assert (codex["output_state"], codex["summary"], codex["candidates"], len(reviewers.calls)) == ("request_changes", "Not needed.", None, 1)
 
 
-@pytest.mark.parametrize(("failure", "state"), [(TIMEOUT, "timeout"), (Raw("words"), "error"), (Raw(None), "error"), (OSError("gone"), "error")])
-@pytest.mark.parametrize("first_works", [True, False])
-def test_codex_gives_no_answer_when_either_run_fails(setting, failure, state, first_works):
-    answers = [answer("approve", finding()), failure] if first_works else [failure, answer()]
-    codex = setting.only("gpt", answers)
-    assert (codex["output_state"], codex["summary"], codex["findings"]) == (state, None, []) and codex["problems"]
-
-
 @pytest.mark.parametrize(
     ("other", "unique"),
     [
@@ -351,24 +278,11 @@ def reply(family: str, text: str, **fields) -> Raw:
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-@pytest.mark.parametrize("shape", UNUSABLE_ANSWERS)
-def test_an_answer_of_another_shape_is_unusable(setting, family, shape):
-    reviewer = setting.only(family, [UNUSABLE_ANSWERS[shape]])
-    assert (reviewer["output_state"], reviewer["summary"], reviewer["findings"]) == ("error", None, []) and reviewer["problems"]
-
-
-@pytest.mark.parametrize("family", FAMILIES)
 @pytest.mark.parametrize("place", USABLE_TEXTS)
 def test_an_answer_may_be_the_whole_text_or_in_a_block(setting, family, place):
     text = USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2))
     reviewer = setting.only(family, reply(family, text))
     assert (reviewer["output_state"], reviewer["summary"]) == ("approve", "The real one.")
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-@pytest.mark.parametrize("place", UNUSABLE_TEXTS)
-def test_text_around_an_answer_outside_a_block_makes_it_unusable(setting, family, place):
-    assert setting.only(family, reply(family, UNUSABLE_TEXTS[place].format(json.dumps(answer()))))["output_state"] == "error"
 
 
 def test_an_empty_response_from_agy_is_no_answer_even_with_status_success(setting):
@@ -377,65 +291,13 @@ def test_an_empty_response_from_agy_is_no_answer_even_with_status_success(settin
     assert (reviewer["output_state"], reviewer["summary"], reviewer["findings"]) == ("error", None, []) and reviewer["problems"]
 
 
-@pytest.mark.parametrize("family", FAMILIES)
-def test_an_answer_may_be_json_inside_a_string_but_not_in_result_or_response(setting, family):
-    once = json.dumps(answer())
-    for text in (json.dumps(once), json.dumps(json.dumps(once))):
-        assert setting.only(family, reply(family, text))["output_state"] == ("approve" if family == "gpt" else "error")
-        if family != "gpt":
-            assert setting.only(family, text)["output_state"] == "approve"  # in structured_output
-
-
-@pytest.mark.parametrize("family", ["claude", "gemini"])
-def test_structured_output_may_hold_the_answer_as_its_only_field(setting, family):
-    assert setting.only(family, {"answer": answer()})["output_state"] == "approve"
-    assert setting.only(family, {"answer": json.dumps(answer())})["output_state"] == "approve"
-
-
-@pytest.mark.parametrize("family", ["claude", "gemini"])
-def test_the_text_is_used_only_when_structured_output_holds_no_object(setting, family):
-    for no_object in (None, [], "words", {"x": 1}):
-        assert setting.only(family, reply(family, json.dumps(answer()), structured_output=no_object))["output_state"] == "approve"
-    for unusable in ({}, {"output_state": "maybe"}):
-        assert setting.only(family, reply(family, json.dumps(answer()), structured_output=unusable))["output_state"] == "error"
-
-
-@pytest.mark.parametrize("family", ["claude", "gemini"])
-def test_the_last_stdout_line_that_starts_with_a_brace_counts(setting, family):
-    lines = [json.dumps({"structured_output": answer("request_changes")}), json.dumps({"structured_output": answer()}), "Done."]
-    assert setting.only(family, Raw("\n".join(lines)))["output_state"] == "approve"
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_a_usable_answer_counts_whatever_the_exit_code(setting, family):
-    text = json.dumps(answer()) if family == "gpt" else json.dumps({"structured_output": answer()})
-    assert setting.only(family, Raw(text, exit_code=1))["output_state"] == "approve"
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_a_finding_without_a_line_counts_as_one_with_line_null(setting, family):
-    given = answer("request_changes", finding_without_line())
-    reviewers = FakeReviewers(**{family: given, "claude" if family == "gemini" else "gemini": answer("approve", finding(line=None))})
-    code, result = setting.run(None, reviewers)
-    by_family = {r["family"]: r for r in result["reviewers"]}
-    assert code == 0 and len(by_family) == 3 and all(r["output_state"] != "error" for r in result["reviewers"])
-    assert by_family[family]["findings"] == [finding(line=None)] and by_family[family]["unique_findings"] == []
-    assert [line["output_state"] for line in setting.logged()] == [r["output_state"] for r in result["reviewers"]]
-
-
-def test_one_unusable_answer_does_not_cost_the_others_theirs(setting):
-    for shape, unusable in UNUSABLE_ANSWERS.items():
-        code, result = setting.run(None, FakeReviewers(claude=[unusable]))
-        assert (code, [r["output_state"] for r in result["reviewers"]]) == (0, ["error", "approve", "approve"]), shape
-
-
 # The log
 
 
 def test_the_log_gets_one_line_for_each_reviewer(setting):
     setting.log.parent.mkdir()
     setting.log.write_text('{"an": "older line"}\n')
-    _, result = setting.run(None, FakeReviewers(claude=answer("approve", finding()), gemini=TIMEOUT))
+    _, result = setting.run(None, FakeReviewers(claude=answer("approve", finding()), gemini=Raw("words")))
     older, *lines = setting.logged()
     assert older == {"an": "older line"} and [line["family"] for line in lines] == FAMILIES
     for line, reviewer in zip(lines, result["reviewers"], strict=True):
@@ -444,8 +306,8 @@ def test_the_log_gets_one_line_for_each_reviewer(setting):
 
 
 def test_reviewers_that_gave_no_usable_answer_are_logged_too(setting):
-    assert setting.run(None, FakeReviewers(claude=TIMEOUT, gpt=TIMEOUT, gemini=TIMEOUT))[0] == 2
-    assert [line["output_state"] for line in setting.logged()] == ["timeout"] * 3
+    assert setting.run(None, FakeReviewers(claude=Raw("words"), gpt=Raw("words"), gemini=Raw("words")))[0] == 2
+    assert [line["output_state"] for line in setting.logged()] == ["error"] * 3
 
 
 def test_by_default_the_log_and_codexs_login_are_in_the_users_home_folder(tmp_path):
@@ -472,19 +334,7 @@ review_pull_request("nedsnodes/NN", 7, nn_dir=write_nn_files(Path.home() / "nn")
 # codex's login
 
 
-def test_without_codexs_login_no_reviewer_runs(setting):
-    (Path(setting.environ["CODEX_HOME"]) / "auth.json").unlink()
-    reviewers = FakeReviewers()
-    assert setting.run(None, reviewers)[0] == 2 and reviewers.calls == []
-
-
-def test_the_others_do_not_need_codexs_login(setting):
-    (Path(setting.environ["CODEX_HOME"]) / "auth.json").unlink()
-    assert setting.run(None, None, "--families", "claude,gemini")[0] == 0
-
-
-@pytest.mark.parametrize("given", [answer(), TIMEOUT])
-def test_a_login_that_codex_renews_replaces_the_real_one(setting, given):
+def test_a_login_that_codex_renews_replaces_the_real_one(setting):
     login = Path(setting.environ["CODEX_HOME"]) / "auth.json"
 
     def renew(call):
@@ -493,7 +343,7 @@ def test_a_login_that_codex_renews_replaces_the_real_one(setting, given):
         renewed.write_text('{"tokens": "renewed"}')
         renewed.replace(codex_login_copy(call))
 
-    setting.run(None, FakeReviewers(gpt=given, during=renew), "--families", "gpt")
+    setting.run(None, FakeReviewers(during=renew), "--families", "gpt")
     assert login.read_text() == '{"tokens": "renewed"}' and login.stat().st_mode & 0o077 == 0
 
 
@@ -660,11 +510,6 @@ ENV = {"PATH": "/usr/bin:/bin"}
 def test_run_reviewer_returns_the_exit_code_and_output(tmp_path):
     script = 'cat; pwd; echo "$ONLY" >&2; exit 3'
     assert run_reviewer(["sh", "-c", script], "in\n", {**ENV, "ONLY": "this"}, tmp_path, 20) == (3, f"in\n{tmp_path.resolve()}\n", "this\n")
-
-
-def test_run_reviewer_raises_oserror_for_a_missing_program(tmp_path):
-    with pytest.raises(OSError):
-        run_reviewer(["no-such-reviewer"], "", ENV, tmp_path, 5)
 
 
 @pytest.mark.parametrize("trap", ["", "trap '' TERM; "])

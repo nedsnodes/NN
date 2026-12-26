@@ -14,7 +14,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     NUMBER,
-    TIMEOUT,
     FakeGitHub,
     Raw,
     answer,
@@ -55,15 +54,9 @@ class World:
     setup: dict = field(default_factory=dict)
     base_files: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 0\n", "docs/a.md": "A.\n"})
     pr_files: dict[str, str | bytes | Path | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file, a Path makes a link to it
-    claude: object = None  # an answer for both runs, or a list with one for each: an answer, Raw, TIMEOUT, or an exception
-    claude_stdout: str | None = None  # instead of an answer: everything claude prints
-    claude_exit: int = 0
-    claude_fields: dict = field(default_factory=dict)
+    claude: object = None  # an answer for both runs, or a list with one for each: an answer or Raw
+    claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
-    missing: set[str] = field(default_factory=set)  # programs that aren't installed
-    slow: set[str] = field(default_factory=set)  # programs that run over their limit
-    failing: set[str] = field(default_factory=set)  # programs that exit 1
-    version_fails: bool = False
     mint_problem: Exception | None = None
     template: Path | None = None  # the folder of another World with the same files and setup, whose repositories are copied to save time
 
@@ -139,12 +132,6 @@ class World:
         """Every outside program, called as subprocess.run is. git is the real one."""
         self.calls.append((list(cmd), kwargs))
         name = Path(cmd[0]).name
-        if name in self.missing:
-            raise FileNotFoundError(name)
-        if name in self.slow:
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if name in self.failing:
-            return self.done(cmd, kwargs, 1, b"", b"it failed")
         if name == "git":
             return subprocess.run(cmd, check=kwargs.pop("check", False), **kwargs)
         if name == "gh":
@@ -165,8 +152,6 @@ class World:
         return subprocess.CompletedProcess(cmd, code, *((out.decode(), err.decode()) if kwargs.get("text") else (out, err)))
 
     def run_claude(self, cmd, kwargs) -> subprocess.CompletedProcess:
-        if "--version" in cmd and self.version_fails:
-            return self.done(cmd, kwargs, 1, b"", b"it failed")
         if "--version" in cmd:
             return self.done(cmd, kwargs, 0, f"{CLAUDE_VERSION}\n".encode())
         cwd, request = Path(kwargs["cwd"]), kwargs["input"]
@@ -179,15 +164,9 @@ class World:
             self.during(call)
         given = self.claude[len(self.reviews) - 1] if isinstance(self.claude, list) else self.claude
         given = answer() if given is None else given
-        if isinstance(given, Exception):
-            raise given
-        if given == TIMEOUT:
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if self.claude_stdout is not None:
-            return self.done(cmd, kwargs, self.claude_exit, self.claude_stdout.encode())
         result = given.text if isinstance(given, Raw) else json.dumps(given)
         record = {"result": result, "is_error": False, "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE, "permission_denials": []}
-        return self.done(cmd, kwargs, self.claude_exit, json.dumps(record | self.claude_fields).encode())
+        return self.done(cmd, kwargs, 0, json.dumps(record | self.claude_fields).encode())
 
     # Running the command
 

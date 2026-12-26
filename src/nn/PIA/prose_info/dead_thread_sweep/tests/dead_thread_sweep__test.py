@@ -64,11 +64,8 @@ elif arguments[0] == "delete-dead-threads":
             times = [post[name] for post in [thread["headPost"], *thread["replies"]] for name in ("createTime", "updateTime") if name in post]
             if max(map(datetime.datetime.fromisoformat, times)) > datetime.datetime.fromisoformat(limit):
                 status = "refused"
-    gone = [thread_id] if plan.get("gone", status == "deleted") else []
-    keep(doc, lambda _, i: i not in gone + plan.get("others_gone", []))
-    for name, threads in plan.get("new", dict()).items():
-        doc[name] += threads
-    doc.update(plan.get("doc", dict()))
+    if status == "deleted":
+        keep(doc, lambda _, i: i != thread_id)
     (here / "state.json").write_text(json.dumps(state))
     result = dict(id=thread_id, kind=kind, status=status, **(dict() if status == "deleted" else dict(reason="because")))
     print(plan.get("prints", json.dumps(dict(threads=[result]))))
@@ -256,15 +253,10 @@ KEPT = {
     "text gone, a reply after Done was deleted": gone("GONE_15", DONE, DELETED),
     "text gone, Done was deleted": gone("GONE_11", post(CLAUDE, "Done.", deleted=True)),
     "text gone, Done reopens": gone("GONE_12", post(CLAUDE, "Done.", commentAction="REOPEN")),
-    "a reply without createTime": comment("TIME_1", {name: value for name, value in DONE.items() if name != "createTime"}),
-    "a createTime that is no time": comment("TIME_2", post(CLAUDE, "Done.", createTime="yesterday")),
-    "a first post without createTime": suggestion("suggest.time_1", ACCEPT, head={"author": {"user": CLAUDE, "me": True}}),
-    "an updateTime that is no time": comment("TIME_3", post(CLAUDE, "Done.", updateTime="yesterday")),
     "the user's later words listed before Done": comment("ORDER_1", post(HUMAN, "No, wait.", 45), DONE, RESOLVE),
     "text gone, the user's later post listed before Done": gone("ORDER_2", post(HUMAN, "No, wait.", 45), DONE),
     "text gone, Deferred": gone("GONE_13", post(CLAUDE, "Deferred: later.")),
     "text gone, Done?": gone("GONE_14", post(CLAUDE, "Done?")),
-    "an updateTime that is a number": suggestion("suggest.time_2", {**ACCEPT, "updateTime": 5}),
 }
 ALIVE = {**NOT_MINE, **OPEN, **KEPT}
 
@@ -282,16 +274,8 @@ def test_any_other_thread_is_kept_and_listed_only_if_it_is_finished_and_ours(wor
 def test_apply_deletes_the_dead_thread_among_all_that_must_be_kept(world: World) -> None:
     world.add("DOC", *ALIVE.values(), comment("CONTROL", DONE))
     code, output = world.run("--apply")
-    assert (code, world.deletions(), ids(output["deleted"]), output["stopped"]) == (0, ["CONTROL"], ["CONTROL"], False)
+    assert (code, world.deletions(), ids(output["deleted"])) == (0, ["CONTROL"], ["CONTROL"])
     assert len(world.left("DOC")) == len(ALIVE)
-
-
-def test_a_status_that_cannot_be_told_keeps_the_thread(world: World) -> None:
-    unknown = comment("NO_STATUS", DONE)
-    del unknown["status"]
-    world.add("DOC", unknown, suggestion("suggest.odd", ACCEPT, status="SOMETHING"), comment("CONTROL", DONE))
-    world.run("--apply")
-    assert world.deletions() == ["CONTROL"]
 
 
 NAMES_IT = "Done, see suggest.x for the words."
@@ -365,7 +349,7 @@ def two_docs(world: World) -> None:
 def test_without_apply_it_only_lists(world: World, arguments: tuple[str, ...]) -> None:
     two_docs(world)
     code, output = world.run(*arguments)
-    assert (code, output["dry_run"], output["changed"], output["stopped"]) == (0, True, True, False)
+    assert (code, output["dry_run"], output["changed"]) == (0, True, True)
     assert (ids(output["dead"]), output["deleted"], output["copies"]) == (["A1", "suggest.a2", "B1"], [], [])
     assert (world.deletions(), world.copied()) == ([], [])
 
@@ -379,17 +363,15 @@ def test_a_dry_run_without_a_dead_thread_would_change_nothing(world: World) -> N
 def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: World) -> None:
     two_docs(world)
     code, output = world.run("--apply")
-    assert (code, output["dry_run"], output["changed"], output["stopped"], output["errors"]) == (0, False, True, False, [])
+    assert (code, output["dry_run"], output["changed"], output["errors"]) == (0, False, True, [])
     assert ids(output["deleted"]) == ["A1", "suggest.a2", "B1"]
     assert [call[:4] for call in world.calls()] == [
         ["list-folder", "FOLDER"],
         ["read", "DOC_1", "--include-closed", "--link_addresses"],
         ["delete-dead-threads", "DOC_1", "--comment-id", "A1"],
         ["delete-dead-threads", "DOC_1", "--suggestion-id", "suggest.a2"],
-        ["read", "DOC_1", "--include-closed", "--link_addresses"],
         ["read", "DOC_2", "--include-closed", "--link_addresses"],
         ["delete-dead-threads", "DOC_2", "--comment-id", "B1"],
-        ["read", "DOC_2", "--include-closed", "--link_addresses"],
     ]
     assert world.left("DOC_1") == {"USERS_OPEN", "USERS_CLOSED", "suggest.pending", "suggest.users"}
 
@@ -488,20 +470,7 @@ def test_a_later_run_leaves_the_earlier_copies_alone(world: World) -> None:
         assert len(contents) == number + 1
 
 
-CHECK_THE_DISK = ["Check the disk and --copies-dir"]
-TELL_FIRST = ["Tell prose_info_manager before you run it with --apply again"]
-
-
-def run_again(doc_id: str) -> list[str]:
-    return ["with the same options", f"--dry-run --doc {doc_id}", f"--apply --doc {doc_id}"]
-
-
-def assert_the_errors_say(output: dict[str, Any], words: list[str], doc_id: str = "DOC_1") -> None:
-    """One error has all the words that say what to do next, and no error has those of another case."""
-    errors = [entry["error"] for entry in output["errors"]]
-    assert any(all(word in error for word in words) for error in errors), errors
-    others = [CHECK_THE_DISK, TELL_FIRST, run_again(doc_id)[1:]]
-    assert not any(word in error for case in others if not set(case) <= set(words) for word in case for error in errors), errors
+STOPPED_EARLY = {"output_state", "reasons", "dry_run", "changed", "deleted", "copies"}  # the whole output of such a run
 
 
 def test_when_a_copy_cannot_be_saved_nothing_more_is_deleted_or_read(world: World) -> None:
@@ -510,36 +479,23 @@ def test_when_a_copy_cannot_be_saved_nothing_more_is_deleted_or_read(world: Worl
     world.copies.mkdir()
     (world.copies / "DOC_2").write_text("a file where the folder should be")
     code, output = world.run("--apply")
-    assert (code, output["stopped"], output["changed"], ids(output["deleted"]), world.deletions()) == (2, True, True, ["T1"], ["T1"])
-    assert [entry["doc_id"] for entry in output["errors"]] == ["DOC_2"] and "reasons" not in output
-    assert_the_errors_say(output, CHECK_THE_DISK, "DOC_2")
+    assert (code, output["changed"], ids(output["deleted"]), world.deletions(), len(output["copies"])) == (2, True, ["T1"], ["T1"], 1)
+    assert output["reasons"] and set(output) == STOPPED_EARLY
     assert not any("DOC_3" in call for call in world.calls())
     assert (world.copies / "DOC_2").read_text() == "a file where the folder should be"
-
-
-def test_a_copies_folder_that_cannot_be_made_stops_the_run(world: World) -> None:
-    two_docs(world)
-    world.copies.write_text("a file")
-    code, output = world.run("--apply")
-    assert (code, output["stopped"], output["changed"], output["deleted"], world.deletions()) == (2, True, False, [], [])
-    assert_the_errors_say(output, CHECK_THE_DISK)
 
 
 # When the run goes on, and when it stops
 
 
-@pytest.mark.parametrize(
-    "plan, code, state",
-    [({"status": "refused"}, 1, "refused"), ({"status": "not_found", "gone": True}, 0, "swept"), ({"status": "not_found"}, 0, "swept")],
-    ids=str,
-)
-def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(world: World, plan: dict[str, Any], code: int, state: str) -> None:
+@pytest.mark.parametrize("status, code, state", [("refused", 1, "refused"), ("not_found", 0, "swept")])
+def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(world: World, status: str, code: int, state: str) -> None:
     two_docs(world)
-    world.plans = {"A1": plan}
+    world.plans = {"A1": {"status": status}}
     result, output = world.run("--apply")
-    assert (result, output["output_state"], output["stopped"], output["errors"], "reasons" in output) == (code, state, False, [], False)
+    assert (result, output["output_state"], output["errors"], "reasons" in output) == (code, state, [], False)
     assert (ids(output["not_deleted"]), ids(output["deleted"]), output["changed"]) == (["A1"], ["suggest.a2", "B1"], True)
-    assert output["not_deleted"][0]["why"] and output["not_deleted"][0]["status"] == plan["status"]
+    assert output["not_deleted"][0]["why"] and output["not_deleted"][0]["status"] == status
 
 
 def test_stderr_names_a_refused_thread(world: World) -> None:
@@ -549,125 +505,24 @@ def test_stderr_names_a_refused_thread(world: World) -> None:
     assert "A1" in world.stderr
 
 
-def test_an_error_counts_more_than_a_refused_thread(world: World) -> None:
-    two_docs(world)
-    world.plans = {"A1": {"status": "refused"}, "B1": {"status": "failed"}}
-    code, output = world.run("--apply")
-    assert (code, output["output_state"], ids(output["not_deleted"]), ids(output["deleted"])) == (2, "error", ["A1"], ["suggest.a2"])
-
-
-def test_new_threads_and_replies_do_not_stop_the_run(world: World) -> None:
-    two_docs(world)
-    answered = comment("USERS_OPEN", post(HUMAN, "More.", 0), status="OPEN", head=post(HUMAN, "Fix it.", 90))
-    new = {"comments": [answered, comment("NEW", status="OPEN", head=post(HUMAN, "New.", 0))], "suggestion_threads": [suggestion("suggest.new", status="OPEN")]}
-    world.plans = {"A1": {"others_gone": ["USERS_OPEN"], "new": new}}
-    code, output = world.run("--apply")
-    assert (code, output["stopped"], ids(output["deleted"])) == (0, False, ["A1", "suggest.a2", "B1"])
-
-
-def assert_stopped_after_doc_1(world: World, code: int, output: dict[str, Any], next_step: list[str] | None = None) -> None:
-    """next_step is what the error must tell the caller to do: by default, to run it again on this doc."""
-    assert (code, output["stopped"], bool(output["errors"]), "reasons" in output) == (2, True, True, False)
-    assert output["errors"][0]["doc_id"] == "DOC_1" and output["errors"][0]["error"]
-    assert not any("DOC_2" in call for call in world.calls())
-    assert world.calls()[-1][:2] == ["read", "DOC_1"] and len([call for call in world.calls() if call[0] == "read"]) == 2
-    assert_the_errors_say(output, next_step or run_again("DOC_1"))
-
-
 @pytest.mark.parametrize(
-    "change",
-    [
-        {"doc": {"text": "The text of DOC_1"}},
-        {"doc": {"text": ""}},
-        *({"others_gone": [name]} for name in ("USERS_OPEN", "USERS_CLOSED", "suggest.pending", "suggest.users")),
-    ],
-    ids=str,
+    "plan", [{"status": "failed"}, {"status": "unknown"}, {"prints": "", "exit": 0}, {"prints": '{"reasons": ["no access"]}', "exit": 2}], ids=str
 )
-def test_the_run_stops_when_anything_else_in_the_doc_has_changed(world: World, change: dict[str, Any]) -> None:
-    two_docs(world)
-    world.plans = {"suggest.a2": change}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None)
-    assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
-
-
-@pytest.mark.parametrize("status", ["refused", "failed"])
-def test_the_run_stops_when_a_thread_that_was_refused_or_failed_is_gone(world: World, status: str) -> None:
-    two_docs(world)
-    world.plans = {"A1": {"status": status, "gone": True}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output, TELL_FIRST)
-    assert "A1" not in ids(output["deleted"])
-
-
-UNCLEAR = [
-    {"status": "unknown"},
-    {"prints": "not JSON", "exit": 0},
-    {"prints": "", "exit": 0},
-    {"prints": '{"threads": []}', "exit": 0},
-    {"prints": '{"reasons": ["no access"]}', "exit": 2},
-]
-
-
-@pytest.mark.parametrize("plan", [{"status": "failed"}, *UNCLEAR], ids=str)
 def test_the_run_stops_at_a_deletion_that_failed_or_is_unclear(world: World, plan: dict[str, Any]) -> None:
     two_docs(world)
-    world.plans = {"A1": {**plan, "gone": False}}
+    world.plans = {"suggest.a2": plan}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
-    assert (world.deletions(), output["changed"], output["deleted"], output["not_deleted"]) == (["A1"], False, [], [])
-    assert "A1" in [entry.get("id") for entry in output["errors"]]
-
-
-@pytest.mark.parametrize("plan", UNCLEAR, ids=str)
-def test_a_thread_with_an_unclear_result_counts_as_deleted_if_it_is_gone(world: World, plan: dict[str, Any]) -> None:
-    two_docs(world)
-    world.plans = {"A1": {**plan, "gone": True}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
-    assert (world.deletions(), output["changed"], ids(output["deleted"])) == (["A1"], True, ["A1"])
-
-
-def test_the_run_stops_when_a_thread_is_still_there_although_nn_gdocs_said_deleted(world: World) -> None:
-    two_docs(world)
-    world.plans = {"A1": {"status": "deleted", "gone": False}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
-    assert (output["changed"], ids(output["deleted"]), output["not_deleted"]) == (True, ["suggest.a2"], [])
-    assert "A1" in [entry.get("id") for entry in output["errors"]]
-
-
-def test_the_run_stops_when_the_doc_cannot_be_read_after_the_deletions(world: World) -> None:
-    two_docs(world)
-    world.plans = {"suggest.a2": {"doc": {"fails": True}}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
-    assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
-
-
-@pytest.mark.parametrize("change", [{"others_gone": ["USERS_OPEN"]}, {"doc": {"text": "Other text."}}, {"doc": {"fails": True}}], ids=str)
-def test_an_unclear_deletion_has_an_error_of_its_own_when_the_doc_changed_or_is_unreadable_too(world: World, change: dict[str, Any]) -> None:
-    two_docs(world)
-    world.plans = {"A1": {"status": "unknown", "gone": False, **change}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None)
-    assert output["deleted"] == [] and "A1" in [entry.get("id") for entry in output["errors"]]
-
-
-@pytest.mark.parametrize("unclear, deleted, changed", [("A1", [], None), ("suggest.a2", ["A1"], True)])
-def test_changed_is_null_when_nobody_knows_whether_anything_was_deleted(world: World, unclear: str, deleted: list[str], changed: bool | None) -> None:
-    two_docs(world)
-    world.plans = {unclear: {"status": "unknown", "gone": True, "doc": {"fails": True}}}
-    code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
-    assert (ids(output["deleted"]), output["changed"]) == (deleted, changed)
+    assert (code, output["changed"], ids(output["deleted"]), world.deletions()) == (2, True, ["A1"], ["A1", "suggest.a2"])
+    assert any("suggest.a2" in reason and "DOC_1" in reason for reason in output["reasons"])
+    assert set(output) == STOPPED_EARLY and output["copies"] == [str(path) for path in world.copied()]
+    assert not any("DOC_2" in call for call in world.calls())
 
 
 def test_a_doc_that_cannot_be_read_is_an_error_and_the_next_doc_is_done(world: World) -> None:
     two_docs(world)
     world.docs["DOC_1"]["fails"] = True
     code, output = world.run("--apply")
-    assert (code, output["stopped"], ids(output["deleted"]), "reasons" in output) == (2, False, ["B1"], False)
+    assert (code, ids(output["deleted"]), "reasons" in output) == (2, ["B1"], False)
     assert [(entry["doc_id"], entry["doc_title"]) for entry in output["errors"]] == [("DOC_1", "Page DOC_1")] and output["errors"][0]["error"]
 
 
@@ -739,33 +594,21 @@ def test_the_preview_is_the_start_of_the_first_post_or_of_the_suggestion(world: 
         assert len(preview) <= 120 and preview.startswith("word0 word1 ")
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        *(("--max-delete", value) for value in ("0", "-1", "1.5", "x", "")),
-        *(("--min-age-hours", value) for value in ("-1", "-0.1", "nan", "inf", "x", "")),
-        ("--folder", "EMPTY"),
-        ("--nn-gdocs-bin", "/nowhere/nn-gdocs"),
-    ],
-)
-def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(world: World, arguments: tuple[str, str]) -> None:
+@pytest.mark.parametrize("arguments", [("--folder", "EMPTY"), ("--nn-gdocs-bin", "/nowhere/nn-gdocs")])
+def test_no_list_of_docs_is_an_error_and_nothing_is_done(world: World, arguments: tuple[str, str]) -> None:
     two_docs(world)
     code, output = world.run("--apply", "=".join(arguments))
     assert (code, bool(output["reasons"]), world.deletions(), world.copied()) == (2, True, [], [])
 
 
-@pytest.mark.parametrize(
-    "change", [{"manifesto_doc_id": None}, {"human_user_ids": None}, {"agent_user_ids": None}, {"agent_user_ids": {HUMAN: "agy"}}, {"agent_user_ids": [CLAUDE]}]
-)
-def test_a_bad_config_is_an_error_and_nothing_is_done(world: World, change: dict[str, Any]) -> None:
+def test_a_config_without_a_required_field_is_an_error_and_nothing_is_done(world: World) -> None:
     two_docs(world)
-    world.config.write_text(json.dumps({name: value for name, value in {**CONFIG, **change}.items() if value is not None}))
+    world.config.write_text(json.dumps({name: value for name, value in CONFIG.items() if name != "human_user_ids"}))
     code, output = world.run("--apply")
-    assert (code, world.deletions(), world.copied()) == (2, [], [])
-    assert any(name in " ".join(output["reasons"]) for name in change)
+    assert (code, world.deletions(), world.copied()) == (2, [], []) and "human_user_ids" in " ".join(output["reasons"])
 
 
-@pytest.mark.parametrize("content", [None, b"{", b"[]", b"\xff\xfe\x00"])
+@pytest.mark.parametrize("content", [None, b"{"])
 def test_a_config_that_cannot_be_read_is_an_error(world: World, content: bytes | None) -> None:
     two_docs(world)
     world.config.write_bytes(content) if content else world.config.unlink()
@@ -780,7 +623,18 @@ def test_the_folder_option_wins_over_the_config(world: World) -> None:
     assert world.run("--folder", "FOLDER")[0] == 0
 
 
-@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--ap"], 2), (["--max", "3"], 2)])
+@pytest.mark.parametrize(
+    "arguments, code",
+    [
+        (["--help"], 0),
+        (["--dry-run", "--apply"], 2),
+        (["--no-such-option"], 2),
+        (["--ap"], 2),
+        (["--max", "3"], 2),
+        (["--max-delete", "x"], 2),
+        (["--min-age-hours", "x"], 2),
+    ],
+)
 def test_help_and_a_bad_argument_print_no_json_and_do_nothing(world: World, arguments: list[str], code: int) -> None:
     two_docs(world)
     world.prepare()

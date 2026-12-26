@@ -378,6 +378,9 @@ def parse_doc_snapshot(
                 current_item_title = None
                 if stripped:
                     non_answer_lines.append(stripped)
+                    if style == "HEADING_3":  # user_tasks__runbook gives each item one as its title
+                        current_item_title = stripped
+                        current_item_lines = [stripped]
                 continue
 
             if not stripped:
