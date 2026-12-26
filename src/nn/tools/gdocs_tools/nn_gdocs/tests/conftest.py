@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import html
 import importlib
 import json
 import os
@@ -367,6 +368,7 @@ class FakeDoc:
     new_ids: int = 0
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
+    revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
 
     @property
     def tokens(self) -> list[Token]:
@@ -756,6 +758,85 @@ class FakeDoc:
         file = base | {"capabilities": capabilities, "modifiedTime": "2026-01-01T00:00:00Z", "version": str(self.revision)} | self.drive
         return {key: value for key, value in file.items() if value is not None}  # Drive leaves out what the account may not see
 
+    def drive_revisions(self) -> list[dict[str, Any]]:
+        if self.revisions is not None:
+            return self.revisions
+        people = [{"emailAddress": e, "displayName": e, "me": e == "agent@example.com"} for e in self.editors]
+        return [{"id": str(i), "modifiedTime": "2026-01-01T00:00:00Z", "lastModifyingUser": person} for i, person in enumerate(people)]
+
+    def drive_comments(self) -> list[dict[str, Any]]:
+        """The same comment threads as in a read of the doc, in the form of Drive's API."""
+
+        def post(found: dict[str, Any], **more: Any) -> dict[str, Any]:
+            names = {"createTime": "createdTime", "author": "author", "content": "content", "commentAction": "action"}
+            shown = {name: copy.deepcopy(found[key]) for key, name in names.items() if key in found}
+            return shown | ({"action": shown["action"].lower()} if "action" in shown else {}) | more
+
+        return [
+            post(
+                thread["headPost"],
+                id=thread["commentId"],
+                resolved=thread["status"] == "RESOLVED",
+                replies=[post(reply, id=reply["postId"]) for reply in thread["replies"]],
+            )
+            for thread in self.comments
+        ]
+
+    def as_html(self) -> str:
+        """Drive's HTML export: the words of all tabs and then of the open comments, but nothing that is only suggested.
+
+        A link's address is in an href, in Google's wrapping. An address in a comment is only words.
+        """
+        parts: list[str] = []
+
+        def show(node: Any) -> None:
+            if isinstance(node, list):
+                for part in node:
+                    show(part)
+            elif isinstance(node, dict) and "textRun" in node:
+                words, link = html.escape(node["textRun"]["content"]), node["textRun"]["textStyle"].get("link", {}).get("url")
+                parts.append(_html_link(link, words) if link else f"<span>{words}</span>")
+            elif isinstance(node, dict) and "richLink" in node:
+                chip_properties = node["richLink"]["richLinkProperties"]
+                parts.append(_html_link(chip_properties["uri"], html.escape(chip_properties["title"])))
+            elif isinstance(node, dict):
+                for part in node.values():
+                    show(part)
+
+        show(self.as_json(httpx.QueryParams({"includeTabsContent": "true", "suggestionsViewMode": "PREVIEW_WITHOUT_SUGGESTIONS"}))["tabs"])
+        posts = [post for thread in self.comments if thread["status"] == "OPEN" for post in (thread["headPost"], *thread["replies"])]
+        parts += [f'<div><p><a href="#cmnt_ref{i}">[{i}]</a><span>{html.escape(post["content"])}</span></p></div>' for i, post in enumerate(posts, 1)]
+        return f"<html><body>{''.join(parts)}</body></html>"
+
+
+def _html_link(url: str, words: str) -> str:
+    return f'<a href="https://www.google.com/url?q={html.escape(url)}&amp;sa=D&amp;source=editors&amp;ust=1&amp;usg=x">{words}</a>'
+
+
+def _field_mask(fields: str) -> dict[str, Any]:
+    """Drive's fields parameter, such as "nextPageToken,files(id,owners/emailAddress)", as nested dicts. An empty dict means the whole value."""
+    mask: dict[str, Any] = {}
+    level, path, outer_levels = mask, mask, []
+    for name, mark in re.findall(r"([^,()/\s]+)|([,()/])", fields):
+        if name:
+            path = path.setdefault(name, {})
+        elif mark == "(":
+            outer_levels.append(level)
+            level = path
+        elif mark == ")":
+            level = path = outer_levels.pop()
+        elif mark == ",":
+            path = level
+    return mask
+
+
+def _masked(value: Any, mask: dict[str, Any]) -> Any:
+    if isinstance(value, list):
+        return [_masked(item, mask) for item in value]
+    if not mask or "*" in mask or not isinstance(value, dict):
+        return value
+    return {name: _masked(part, mask[name]) for name, part in value.items() if name in mask}
+
 
 def _error(status: int, message: str, name: str) -> httpx.Response:
     return httpx.Response(status, json={"error": {"code": status, "message": message, "status": name}})
@@ -790,6 +871,10 @@ class FakeGoogle:
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
         self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
+        # A doc's ID and what is asked of Drive about it (file, export, revisions or comments) -> how that alone fails.
+        self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
+        self.folder_names: dict[str, str] = {}  # a folder's ID -> its name, when that isn't its ID
+        self.page_limit = 1000  # Drive may put fewer items on a page than were asked for
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -838,12 +923,25 @@ class FakeGoogle:
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if isinstance(failure, int):
-            names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
+            names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
         raise failure("the fake Google gave no answer", request=request)
 
     def _folder(self, folder_id: str) -> dict[str, Any]:
-        return {"id": folder_id, "name": folder_id, "mimeType": "application/vnd.google-apps.folder", "parents": self.folders[folder_id]}
+        return {
+            "id": folder_id,
+            "name": self.folder_names.get(folder_id, folder_id),
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": self.folders[folder_id],
+        }
+
+    def _drive_list(self, request: httpx.Request, name: str, items: list[dict[str, Any]], default_fields: str, default_size: int) -> httpx.Response:
+        """A page of a Drive list, with only the fields that were asked for."""
+        asked = request.url.params
+        start = int(asked.get("pageToken") or 0)
+        end = start + min(int(asked.get("pageSize", default_size)), self.page_limit)
+        page = {name: copy.deepcopy(items[start:end])} | ({"nextPageToken": str(end)} if end < len(items) else {})
+        return httpx.Response(200, json=_masked(page, _field_mask(asked.get("fields", default_fields))))
 
     def _unexpected(self, request: httpx.Request) -> httpx.Response:
         self.unexpected.append(f"{request.method} {request.url}")
@@ -857,6 +955,8 @@ class FakeGoogle:
             if last in self.doc_failures:
                 return self._fail(self.doc_failures[last], request)
             doc = self.docs.get(last)
+            if doc and doc.drive.get("mimeType", DOC_MIME_TYPE) != DOC_MIME_TYPE:
+                return _error(400, "This operation is not supported for this document", "FAILED_PRECONDITION")
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
@@ -867,7 +967,8 @@ class FakeGoogle:
             query = request.url.params.get("q", "")
             folders = [self._folder(folder_id) | {"trashed": False} for folder_id in self.folders]
             files = [f for f in (*(d.drive_file() for d in self.docs.values()), *folders) if any(f"'{p}' in parents" in query for p in f["parents"])]
-            return httpx.Response(200, json={"files": [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]})
+            files = [f for f in files if not (f["trashed"] and re.search(r"trashed\s*=\s*false", query))]
+            return self._drive_list(request, "files", files, "nextPageToken,files(id,name,mimeType)", 100)
         if host == "www.googleapis.com" and path.startswith("/drive/v3/files/"):
             parts = path.removeprefix("/drive/v3/files/").split("/")
             if parts[0] in self.folders and len(parts) == 1:
@@ -875,10 +976,19 @@ class FakeGoogle:
             doc = self.docs.get(parts[0])
             if not doc:
                 return _error(404, "File not found.", "NOT_FOUND")
+            asked = parts[1] if len(parts) > 1 else "file"
+            if (parts[0], asked) in self.drive_failures:
+                return self._fail(self.drive_failures[parts[0], asked], request)
+            if parts[1:] == ["export"]:
+                if doc.drive.get("mimeType", DOC_MIME_TYPE) != DOC_MIME_TYPE or request.url.params.get("mimeType") != "text/html":
+                    return _error(403, "Export only supports Docs Editors files.", "PERMISSION_DENIED")
+                return httpx.Response(200, text=doc.as_html(), headers={"Content-Type": "text/html"})
             if parts[1:] == ["revisions"]:
-                people = [{"emailAddress": e, "displayName": e, "me": e == "agent@example.com"} for e in doc.editors]
-                revisions = [{"id": str(i), "modifiedTime": "2026-01-01T00:00:00Z", "lastModifyingUser": p} for i, p in enumerate(people)]
-                return httpx.Response(200, json={"revisions": revisions})
+                return self._drive_list(request, "revisions", doc.drive_revisions(), "nextPageToken,revisions(id,mimeType,modifiedTime)", 200)
+            if parts[1:] == ["comments"]:
+                if "fields" not in request.url.params:
+                    return _error(400, "The 'fields' parameter is required for this method.", "INVALID_ARGUMENT")
+                return self._drive_list(request, "comments", doc.drive_comments(), "", 20)
             if len(parts) == 1:
                 return httpx.Response(200, json=doc.drive_file())
         return self._unexpected(request)

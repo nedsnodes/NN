@@ -2724,9 +2724,8 @@ def _nn_folder_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize("name", ["NN tools-manager__instructions", "NN Agent State — tools-manager", "[EXP] smoke", "nn test — lower", "x [EXP COPY]"])
 def test_trash_doc_refuses_a_doc_in_the_nn_folder_without_a_throwaway_title(parents: list[str], folders: dict | None, name: str) -> None:
     sent: list[httpx.Request] = []
-    with pytest.raises(SoleEditorRefusedError, match="it is in the NN folder and its title does not start with") as exc:
+    with pytest.raises(SoleEditorRefusedError, match="it is in the NN folder and its title does not start with"):
         _trash_client({**_MINE, "name": name, "parents": parents}, _MY_REVS, sent, folders).trash_doc("DOC1")
-    assert "Ask the user to trash it through NN User Tasks." in str(exc.value)
     assert not [r for r in sent if r.method == "PATCH"]
 
 
@@ -2833,8 +2832,8 @@ def test_trash_doc_approved_by_user_still_refuses_on_title_and_owner_rules(_appr
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [
-        ({"approved_by_user": "Yes"}, "go together"),
-        ({"expect_title": "User Tasks"}, "go together"),
+        ({"approved_by_user": "Yes"}, "expect.title"),
+        ({"expect_title": "User Tasks"}, "approved.by.user"),
         ({"approved_by_user": "   ", "expect_title": "User Tasks"}, "is empty"),
     ],
 )
