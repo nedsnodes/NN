@@ -912,3 +912,59 @@ def test_an_answer_under_a_heading_3_has_that_heading_as_its_title() -> None:
     steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": doc("Yes")}, {"at": 300.0}]
     _rc, events, _ = _run_timeline(steps, init_doc=doc(""))
     assert [(e["kind"], e["item_title"], e["answer"]) for e in events] == [("answer", "Buy a disk", "Yes")]
+
+
+def _suggestion_with_replies(*replies: tuple[str, str, str]) -> dict[str, Any]:
+    """The doc with one pending suggestion of an agent, whose thread has these (reply ID, author, text)."""
+    return _user_tasks_doc(
+        extra_elements=[_para("first", ins_id="suggest.agent1")],
+        suggestion_threads=[
+            {
+                "suggestionId": "suggest.agent1",
+                "headPost": {"postId": "p0", "author": {"displayName": "Agent Beta"}},
+                "summaryText": "Add: \u201cfirst\u201d",
+                "replies": [
+                    {"postId": post_id, "author": {"displayName": author}, "content": text, "updateTime": "2026-12-26T17:57:33.700Z"}
+                    for post_id, author, text in replies
+                ],
+            }
+        ],
+    )
+
+
+@pytest.mark.parametrize("last_editor", [_human_user(), _agent_user()], ids=["person", "agent"])
+def test_a_persons_reply_on_a_suggestion_is_reported_at_once_and_an_agents_is_not(last_editor: dict[str, Any]) -> None:
+    old = ("p1", "Human Reviewer", "Said before the watcher started")
+    replies = (old, ("p2", "Human Reviewer", "Why this word?"), ("p3", "Agent Beta", "Done"))
+    steps = [{"at": 10.0, "version": "2", "user": last_editor, "doc": _suggestion_with_replies(*replies)}, {"at": 20.0}, {"at": 200.0}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_suggestion_with_replies(old))
+    (event,) = events
+    assert (event["kind"], event["suggestion_id"], event["reply_id"], event["updated"]) == ("reply", "suggest.agent1", "p2", False)
+    assert (event["author"], event["text"], event["quote"]) == ("Human Reviewer", "Why this word?", "Add: \u201cfirst\u201d")
+
+
+def test_a_rewritten_reply_on_a_suggestion_is_reported_as_updated() -> None:
+    steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _suggestion_with_replies(("p1", "Human Reviewer", "Yes, but shorter"))}]
+    _rc, events, _ = _run_timeline(steps, init_doc=_suggestion_with_replies(("p1", "Human Reviewer", "Yes")))
+    assert [(e["kind"], e["text"], e["updated"]) for e in events] == [("reply", "Yes, but shorter", True)]
+
+
+def test_a_reply_on_a_suggestion_while_the_watcher_was_down_is_reported_once_after_the_restart(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    _run_timeline([{"at": 10.0}], init_doc=_suggestion_with_replies(), state_file=state_file)
+    replied = _suggestion_with_replies(("p1", "Human Reviewer", "Why this word?"))
+    rc, events, _ = _run_timeline([], init_doc=replied, state_file=state_file, once=True)
+    assert rc == 0 and [(e["kind"], e["text"]) for e in events] == [("reply", "Why this word?")]
+    _rc, events, _ = _run_timeline([{"at": 100.0}], init_doc=replied, state_file=state_file)
+    assert events == []
+
+
+def test_a_state_file_from_before_suggestion_replies_does_not_send_the_old_ones(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    replied = _suggestion_with_replies(("p1", "Human Reviewer", "Long ago"))
+    _run_timeline([{"at": 10.0}], init_doc=replied, state_file=state_file)
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    del state["suggestion_replies"]
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    _rc, events, _ = _run_timeline([{"at": 100.0}], init_doc=replied, state_file=state_file)
+    assert events == []

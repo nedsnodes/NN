@@ -7,7 +7,9 @@ Claude Code's ``Monitor`` spend zero model tokens and print nothing when quiet.
 On every Drive version change the watcher reads ``SUGGESTIONS_INLINE`` so each
 ``Answer:`` line gets its own change timestamp. When Drive merges a person's edit into an
 agent's version, answers, comments and suggestions are still reported, but the person's
-other text is not, since nothing tells it from the agent's. Comments and replies emit immediately (settled at once);
+other text is not, since nothing tells it from the agent's. Drive's comments leave out the
+replies on a suggestion, but such a reply raises the version within about a minute, so they
+come from the same read of the doc. Comments and replies emit immediately (settled at once);
 ``Answer:`` edits follow the user's settled rule: an answer settles once a later
 ``Answer:`` line below it changes strictly after this answer stopped changing, or the
 doc has been quiet for ``settle_seconds``. Non-answer prose and suggestions flush after
@@ -17,6 +19,7 @@ doc has been quiet for ``settle_seconds``. Non-answer prose and suggestions flus
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -114,6 +117,16 @@ class SuggestionSnapshot:
 
 
 @dataclass(frozen=True)
+class SuggestionReply:
+    suggestion_id: str
+    reply_id: str
+    quote: str
+    content: str
+    author: dict[str, Any]
+    modified_time: str
+
+
+@dataclass(frozen=True)
 class DocSnapshot:
     document_id: str
     revision_id: str | None
@@ -126,6 +139,7 @@ class DocSnapshot:
     item_blocks: list[tuple[str, str]]
     full_accepted_text: str
     suggestions_by_id: dict[str, SuggestionSnapshot]
+    suggestion_replies: list[SuggestionReply]
 
 
 @dataclass
@@ -330,6 +344,23 @@ def compute_comments_sha(comments: list[dict[str, Any]]) -> str:
     return _sha256_canonical(canonical)
 
 
+def _list_suggestion_replies(raw_doc: dict[str, Any]) -> list[SuggestionReply]:
+    """Every reply with text on the doc's suggestions, closed ones included: a person may reply and then accept."""
+    return [
+        SuggestionReply(
+            suggestion_id=thread["suggestionId"],
+            reply_id=post["postId"],
+            quote=html.unescape(thread.get("summaryText") or ""),
+            content=post["content"],
+            author=post.get("author") or {},
+            modified_time=post.get("updateTime") or post.get("createTime") or "",
+        )
+        for thread in raw_doc.get("suggestions") or []
+        for post in thread.get("replies") or []
+        if post.get("content")
+    ]
+
+
 def parse_doc_snapshot(
     raw_doc: dict[str, Any],
     *,
@@ -487,6 +518,7 @@ def parse_doc_snapshot(
         item_blocks=item_blocks,
         full_accepted_text="\n".join(all_accepted_lines),
         suggestions_by_id=suggestions_by_id,
+        suggestion_replies=_list_suggestion_replies(raw_doc),
     )
 
 
@@ -661,6 +693,8 @@ def _load_watch_state(state_file: Path, doc_id: str) -> dict[str, Any] | None:
         raise ValueError(f"Watch state file {state_file} belongs to document {raw.get('document_id')!r}, not {doc_id!r}.")
     if not isinstance(raw.get("emitted_answers", {}), dict) or not isinstance(raw.get("tracked_comments", {}), dict):
         raise TypeError(f"Corrupt watch state file {state_file}: emitted_answers and tracked_comments must be JSON objects.")
+    if not isinstance(raw.get("suggestion_replies", {}), dict):
+        raise TypeError(f"Corrupt watch state file {state_file}: suggestion_replies must be a JSON object.")
     if not isinstance(raw.get("answer_body_shas", {}), dict):
         raise TypeError(f"Corrupt watch state file {state_file}: answer_body_shas must be a JSON object.")
     for cid, tc in (raw.get("tracked_comments") or {}).items():
@@ -692,6 +726,7 @@ def _save_watch_state(
     tracked_comments: dict[str, _TrackedComment],
     comment_watermark: str,
     emitted_baseline: DocSnapshot,
+    known_suggestion_replies: dict[str, str],
 ) -> None:
     if state_file is None:
         return
@@ -711,6 +746,7 @@ def _save_watch_state(
             }
             for cid, tc in tracked_comments.items()
         },
+        "suggestion_replies": known_suggestion_replies,
         "non_answer_lines": list(emitted_baseline.non_answer_lines),
         "suggestions_by_id": {sid: {"deleted_text": s.deleted_text, "inserted_text": s.inserted_text} for sid, s in emitted_baseline.suggestions_by_id.items()},
     }
@@ -948,6 +984,33 @@ def watch_human_edits(
                             emitted_any = True
         return emitted_any
 
+    def _process_suggestion_replies(snapshot: DocSnapshot) -> bool:
+        emitted_any = False
+        for reply in snapshot.suggestion_replies:
+            known = known_suggestion_replies.get(reply.reply_id)
+            if known == reply.content:
+                continue
+            known_suggestion_replies[reply.reply_id] = reply.content
+            if ignored_accounts.matches(reply.author):
+                continue
+            _emit(
+                {
+                    "kind": "reply",
+                    "document_id": doc_id,
+                    "settled": True,
+                    "updated": known is not None,
+                    "suggestion_id": reply.suggestion_id,
+                    "reply_id": reply.reply_id,
+                    "author": _author_label(reply.author),
+                    "quote": reply.quote,
+                    "text": reply.content,
+                    "modified_time": reply.modified_time,
+                    "timestamp_utc": _utc_now_iso(),
+                }
+            )
+            emitted_any = True
+        return emitted_any
+
     try:
         saved = _load_watch_state(state_file, doc_id) if state_file is not None else None
     except (ValueError, TypeError) as exc:
@@ -955,6 +1018,12 @@ def watch_human_edits(
         _log_err(f"human-edits-watch {msg}")
         _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
         return 2
+    # A state file from before 2026-12-26 has no suggestion_replies: like a first run, it counts the replies there now as known.
+    known_suggestion_replies: dict[str, str] = (
+        dict(saved["suggestion_replies"])
+        if saved is not None and "suggestion_replies" in saved
+        else {reply.reply_id: reply.content for reply in init_snapshot.suggestion_replies}
+    )
     if saved is not None:
         startup_now = now()
         emitted_answers = {str(k): str(v) for k, v in (saved.get("emitted_answers") or {}).items()}
@@ -1029,6 +1098,7 @@ def watch_human_edits(
                 last_human_change_at = startup_now
 
         emitted_on_startup = _process_comments(init_comments, init_snapshot)
+        emitted_on_startup = _process_suggestion_replies(init_snapshot) or emitted_on_startup
     else:
         tracked_comments, max_comment_mod = _seed_tracked_comments(init_comments)
         comment_watermark = max_comment_mod or _utc_now_iso()
@@ -1042,6 +1112,7 @@ def watch_human_edits(
         tracked_comments=tracked_comments,
         comment_watermark=comment_watermark,
         emitted_baseline=emitted_baseline,
+        known_suggestion_replies=known_suggestion_replies,
     )
     if emitted_on_startup and once:
         return 0
@@ -1115,6 +1186,8 @@ def watch_human_edits(
                     return rc
                 continue
 
+            if _process_suggestion_replies(current):
+                emitted_this_tick = True
             _reconcile_title_renames(answer_body_shas, current.answers, emitted_answers, pending_answers, recent_human_answer_activity)
             prev_read_answers = {a.key: a.text for a in last_read.answers}
 
@@ -1355,6 +1428,7 @@ def watch_human_edits(
                 tracked_comments=tracked_comments,
                 comment_watermark=comment_watermark,
                 emitted_baseline=emitted_baseline,
+                known_suggestion_replies=known_suggestion_replies,
             )
 
         if emitted_this_tick and once:
