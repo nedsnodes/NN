@@ -2,8 +2,7 @@
 
 No test may reach the user's Mac or run the real open program, which exists on Linux too. So every run of a ned-box command
 gets a fake ssh, and every run of the forced command through Mac.program() gets a fake open and a fake launchctl, even where
-nothing should be sent or opened. A test that runs the forced command's own file has the real programs in it, so it may send
-only wake agy.
+nothing should be sent or opened. A test that needs the forced command as a plain file runs Mac.file_with_fakes().
 """
 
 from __future__ import annotations
@@ -14,8 +13,6 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,21 +22,10 @@ FORCED_COMMAND_PATH = Path(forced_command.__file__)
 DESTINATION = "login@mac.example"
 DOC_ID = "aB3_-" * 8
 DOC_URL = f"https://docs.google.com/document/d/{DOC_ID}"
+OPEN_NAME = "open_doc_on_mac"
+OPEN_REQUEST = f"open {DOC_ID}"
+OPEN_ACKNOWLEDGEMENT = f"nn-open-ack {DOC_ID}"
 REFUSAL_START = "mac-request-from-ned-box-forced-command: "
-
-
-@dataclass(frozen=True)
-class Command:
-    name: str
-    good_argument: str
-    request: str
-    acknowledgement: str
-    done: str
-    not_confirmed: str
-
-
-WAKE = Command("mac_agent_wake", "agy", "wake agy", "nn-wake-ack agy", "woken", "not_woken")
-OPEN = Command("open_doc_on_mac", DOC_URL, f"open {DOC_ID}", f"nn-open-ack {DOC_ID}", "opened", "not_opened")
 
 
 def write_program(path: Path, script: str) -> None:
@@ -57,10 +43,7 @@ def log_time(**ago: float) -> str:
 
 
 def assert_promises_no_retry(reasons: list[str]) -> None:
-    """For the commands that nothing retries: open_doc_on_mac and open_nn_leader_on_mac."""
-    text = " ".join(reasons)
-    assert "mac_agent_wake" not in text
-    assert "retries" not in re.sub("nothing retries", "", text, flags=re.IGNORECASE)
+    assert "retries" not in re.sub("nothing retries", "", " ".join(reasons), flags=re.IGNORECASE)
 
 
 def who_is_to_be_told(text: str) -> list[str]:
@@ -101,14 +84,13 @@ class NedBox:
     def environment(self, **changes: str) -> dict[str, str]:
         return {"PATH": os.environ["PATH"], "HOME": str(self.home), "NN_MAC_SSH_PROGRAM": str(self.ssh), **changes}
 
-    def run_raw(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
-        start = ["-m", f"nn.identity_and_security.mac_requests.{command.name}"]
+    def run_raw(self, *arguments: str, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
+        """Run open_doc_on_mac."""
+        package = "nn.identity_and_security.mac_requests"
+        start = ["-m", f"{package}.{OPEN_NAME}"]
         if time_limit is not None:
-            package = "nn.identity_and_security.mac_requests"
-            start = [
-                "-c",
-                f"import sys\nfrom {package} import mac_agent_wake, {command.name}\nmac_agent_wake.SSH_TIMEOUT_SECONDS = {time_limit}\nsys.exit({command.name}.main())",
-            ]
+            change = f"mac_request_send.SSH_TIMEOUT_SECONDS = {time_limit}"
+            start = ["-c", f"import sys\nfrom {package} import mac_request_send, {OPEN_NAME}\n{change}\nsys.exit({OPEN_NAME}.main())"]
         return subprocess.run(
             [sys.executable, *start, *arguments],
             check=False,
@@ -118,20 +100,18 @@ class NedBox:
             input=b"input that is not for ssh\n",
         )
 
-    def run(self, command: Command, *arguments: str, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
+    def run(self, *arguments: str, time_limit: float | None = None, **environment: str) -> tuple[int, dict, str]:
         """Return (exit code, the JSON on stdout, stderr)."""
-        result = self.run_raw(command, *arguments, time_limit=time_limit, **environment)
+        result = self.run_raw(*arguments, time_limit=time_limit, **environment)
         stderr = result.stderr.decode(errors="replace")
         assert result.stdout, f"exit {result.returncode} and no JSON; stderr: {stderr}"
         given = json.loads(result.stdout)
         reasons = given["reasons"]
         assert reasons or (given.get("dry_run") and given["output_state"] == "opened")
-        if given["output_state"] in ("not_woken", "not_opened"):
-            assert "nn-leader" in who_is_to_be_told(" ".join(reasons))
         if given["output_state"] == "not_opened":
+            assert "nn-leader" in who_is_to_be_told(" ".join(reasons))
             assert "give the user the link" in " ".join(reasons)
-        if command is OPEN:
-            assert_promises_no_retry(reasons)
+        assert_promises_no_retry(reasons)
         return result.returncode, given, stderr
 
 
@@ -143,7 +123,6 @@ class Mac:
         self.home = folder / "mac-home"
         self.home.mkdir()
         self.log = self.home / ".claude" / "mac-window-opened-for-ned-box.log"
-        self.wake_folder = self.home / ".local" / "state" / "nn-agents" / "wake"
         self.open_program = folder / "fake-open"
         self.open_calls_file = folder / "open-calls"
         self.open_timeout: float | None = None
@@ -193,7 +172,17 @@ class Mac:
         )
         return [python, "-I", "-B", str(runner)]
 
-    def run(self, request: str | None, program: list[str] | None = None, before_start: Callable[[], None] | None = None) -> subprocess.CompletedProcess[str]:
+    def file_with_fakes(self) -> Path:
+        """A copy of the forced command's file that names the fake programs, to run it as sshd does: as a file, not as a module."""
+        text = FORCED_COMMAND_PATH.read_text(encoding="utf-8")
+        for real, fake in ((forced_command.OPEN_PROGRAM, self.open_program), (forced_command.LAUNCHCTL_PROGRAM, self.launchctl_program)):
+            assert real in text, f"the file doesn't name {real}, so a copy with a fake can't be made"
+            text = text.replace(real, str(fake))
+        copy = self.folder / FORCED_COMMAND_PATH.name
+        copy.write_text(text, encoding="utf-8")
+        return copy
+
+    def run(self, request: str | None, program: list[str] | None = None) -> subprocess.CompletedProcess[str]:
         """Run the forced command as sshd would. REQUEST None leaves SSH_ORIGINAL_COMMAND unset."""
         environment = {"PATH": os.environ["PATH"], "HOME": str(self.home)}
         if request is not None:
@@ -205,7 +194,6 @@ class Mac:
             text=True,
             timeout=60,
             env=environment,
-            preexec_fn=before_start,
             stdin=subprocess.DEVNULL,
         )
 
@@ -218,6 +206,3 @@ class Mac:
     def write_log(self, text: str | bytes) -> None:
         self.log.parent.mkdir(exist_ok=True)
         self.log.write_bytes(text.encode() if isinstance(text, str) else text)
-
-    def wake_files(self) -> dict[str, str]:
-        return {path.name: path.read_text(encoding="utf-8") for path in self.wake_folder.iterdir()} if self.wake_folder.is_dir() else {}
