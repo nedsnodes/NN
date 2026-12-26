@@ -42,8 +42,8 @@ class WatcherStateError(Exception):
     """The state file can't be used, so the watcher must stop."""
 
 
-class GoogleUnreachableError(Exception):
-    """nn-gdocs couldn't tell what changed; the next round asks again."""
+class NoAnswerError(Exception):
+    """nn-gdocs couldn't answer a question."""
 
 
 class CommandResult(Protocol):
@@ -157,13 +157,12 @@ class DocChangeWatcher:
         """Ask what changed, and run the checks if docs are ready."""
         try:
             self._note_changes()
-            self.save()
-            docs = self._pick_ready_docs()
-        except GoogleUnreachableError as error:
+        except NoAnswerError as error:
             self._note_unreachable(str(error))
         else:
             self._state.unreachable_since = ""
-            if docs:
+            self.save()
+            if docs := self._pick_ready_docs():
                 self._run_checks(docs)
         self.save()
 
@@ -173,9 +172,9 @@ class DocChangeWatcher:
             result = self._run_command(command, timeout_s=READ_TIMEOUT_S)
             output = _read_json(result)
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
-            raise GoogleUnreachableError(f"nn-gdocs {arguments[0]}: {type(error).__name__}: {error}") from error
+            raise NoAnswerError(f"nn-gdocs {arguments[0]}: {type(error).__name__}: {error}") from error
         if result.returncode not in (0, 1):
-            raise GoogleUnreachableError(f"nn-gdocs {arguments[0]}: {'; '.join(output.get('reasons') or ['no reason given'])}")
+            raise NoAnswerError(f"nn-gdocs {arguments[0]}: {'; '.join(output.get('reasons') or ['no reason given'])}")
         return result.returncode, output
 
     def _note_changes(self) -> None:
@@ -197,6 +196,17 @@ class DocChangeWatcher:
         if known is None or parse_time(modified_time) > parse_time(known):
             self._state.due[doc_id] = DueDoc(modified_time)
 
+    def _note_failure(self, doc_id: str) -> None:
+        """Try the doc again later, or, after too many failures in a row, only when it changes again."""
+        due = self._state.due[doc_id]
+        if due.failures + 1 < MAX_FAILURES:
+            self._state.due[doc_id] = DueDoc(due.modified_time, due.failures + 1, format_time(self._now() + RETRY_AFTER))
+        else:
+            self._note_done(doc_id)
+
+    def _note_done(self, doc_id: str) -> None:
+        self._state.checked[doc_id] = self._state.due.pop(doc_id).modified_time
+
     def _is_ready(self, due: DueDoc) -> bool:
         now = self._now()
         return now - parse_time(due.modified_time) >= QUIET_TIME and (not due.not_before or now >= parse_time(due.not_before))
@@ -217,7 +227,12 @@ class DocChangeWatcher:
             if len(docs) >= room or writes[doc_id] + WRITES_PER_RUN > MAX_WRITES_PER_DOC:
                 must_wait.append(doc_id)
                 continue
-            exit_code, probe = self._ask("probe-doc", doc_id)
+            try:
+                exit_code, probe = self._ask("probe-doc", doc_id)
+            except NoAnswerError as error:  # it may be this doc alone, so the others go on
+                print(f"{TOOL_NAME}: {doc_id}: {' '.join(str(error).split())}", file=sys.stderr, flush=True)
+                self._note_failure(doc_id)
+                continue
             if exit_code == 1:  # it is gone, or this account can't open it any more
                 del self._state.due[doc_id]
                 continue
@@ -247,12 +262,10 @@ class DocChangeWatcher:
                 changed_meanwhile |= link.changed_meanwhile
                 results.append(link)
         for doc_id in docs:
-            due = self._state.due[doc_id]
-            if doc_id in failed and due.failures + 1 < MAX_FAILURES:
-                self._state.due[doc_id] = DueDoc(due.modified_time, due.failures + 1, format_time(self._now() + RETRY_AFTER))
+            if doc_id in failed:
+                self._note_failure(doc_id)
             elif doc_id not in changed_meanwhile:
-                self._state.checked[doc_id] = due.modified_time
-                del self._state.due[doc_id]
+                self._note_done(doc_id)
         self._report(
             {
                 "at": format_time(self._now()),
@@ -312,7 +325,7 @@ class DocChangeWatcher:
             self._message(
                 "unreachable",
                 f"For the last hour or longer, since {self._state.unreachable_since}, it couldn't ask Google which docs changed. The last error: {why}. It goes on trying, "
-                f"and will catch up on every change by itself. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says. If instead the error says that the page token is invalid, stop nn-doc-change-watcher.service, delete {self._state_path} and start the service: it then starts from now.",
+                f"and then catches up on the changes since. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says. If instead the error says that the page token is invalid, stop nn-doc-change-watcher.service, delete {self._state_path} and start the service: it then starts from now, and docs that changed before are checked only after their next edit.",
             )
 
     def _message(self, kind: str, text: str) -> None:
