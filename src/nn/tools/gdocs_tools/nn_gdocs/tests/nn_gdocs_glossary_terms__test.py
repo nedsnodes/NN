@@ -17,10 +17,6 @@ import httpx
 import pytest
 
 GLOSSARY_ID = "GlossaryForTests_0123456789-abcdefghijklmno"
-GREEN = {
-    "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
-    "foregroundColor": {"color": {"rgbColor": {"red": 0.09411765, "green": 0.5019608, "blue": 0.21960784}}},
-}
 TERMS = ["tester", "test plan", "test plan row", "NN Glossary", "uv run", "#edit", "read_it", "work"]
 TITLES = {"IdContract_0123456789-abcdefghijklmnopqrstuv": "tools__contract", "IdGlossary_0123456789-abcdefghijklmnopqrstuv": "NN Glossary"}
 LINKS = {title: f"[{title}](https://docs.google.com/document/d/{doc_id}/edit)" for doc_id, title in TITLES.items()}
@@ -38,6 +34,11 @@ def _look(style: dict) -> str | None:
     rgb = [round(255 * (color or {}).get("rgbColor", {}).get(name, 0)) for name in ("red", "green", "blue")]
     is_green = font.get("fontFamily") == "Roboto Mono" and font.get("weight", 400) == 400 and rgb == [0x18, 0x80, 0x38]
     return "green" if is_green else "other"
+
+
+def shown_after_replace_all(doc) -> str:
+    """shown(), but the tab's last line break may have the look of a term right before it, as section 2 allows after edit-replace-all."""
+    return re.sub(r"\n\}$", "}\n", shown(doc))
 
 
 def shown(doc, *, tab: int = 0, accepted: bool = True, breaks_count: bool = True) -> str:
@@ -70,10 +71,13 @@ def nothing_else_changes_its_look(google, monkeypatch) -> None:
     """
     kind_of_doc = type(google.add(google.text("x\n")))
     google.docs.clear()
+    google.replaces_all = False
     write = kind_of_doc.batch_update
 
     def checked(doc, body):
         old = [(token, copy.deepcopy(token)) for tab in doc.tabs for token in tab.tokens if token["kind"] == "char"]
+        if google.replaces_all:  # the tab's last line break may get the look of a term right before it
+            old = [(token, before) for token, before in old if token is not doc.tokens[-1]]
         answer = write(doc, body)
         for token, before in old:
             now = [_without_link(style) for style in (token["text_style"], *token["style_changes"].values())]
@@ -208,9 +212,11 @@ def test_terms_in_new_text_become_green(google, terms, write, name, header, rest
         pytest.skip("refused on a #suggest doc")
     old = f"{header}🎉 Start old{rest}\nNext.\n"
     doc = google.add(google.text(old))
+    google.replaces_all = name == "edit-replace-all"
     out = write(name)
     expected = {"edit-append": f"{old[:-1]} {SHOWN}\n", "edit-replace-all": f"{SHOWN}\n"}.get(name) or f"{header}{COMMANDS[name][1]}{rest}\nNext.\n"
-    assert out.get("output_state") == "ok" and shown(doc) == expected and out["warnings"] == [], out
+    look = shown_after_replace_all if google.replaces_all else shown
+    assert out.get("output_state") == "ok" and look(doc) == expected and out["warnings"] == [], out
     if header or name.startswith("suggest"):
         assert out["write_mode"] == "SUGGEST" and shown(doc, accepted=False) == old
 
@@ -387,6 +393,112 @@ def test_a_term_beside_text_in_another_font_becomes_green_and_that_text_keeps_it
     assert re.sub("[«»]", "", shown(doc)) == "Use this {tester}\nEnd.\n"
 
 
+# A term that is also a name of an NN doc.
+
+
+@pytest.mark.parametrize("why", ["own_title", "title_of_two_docs", "no_list_of_titles", "no_folder"])
+def test_a_term_that_is_a_name_that_stays_plain_becomes_green(google, terms, run_ok, monkeypatch, why) -> None:
+    kept = f"doc-titles/{google.nn_folder_id}.json"
+    if why == "title_of_two_docs":
+        _keep(kept, docs={**TITLES, "IdTwin_0123456789-abcdefghijklmnopqrstuvwxyz": "NN Glossary"})
+    elif why == "no_list_of_titles":
+        _keep(kept, docs=TITLES, age=timedelta(hours=2))
+        google.list_failure = 503
+    elif why == "no_folder":
+        monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "")
+    doc = google.add(google.text("Text.\n"), title="NN Glossary" if why == "own_title" else "Page")
+    run_ok("edit-append", "--text", " NN Glossary, tester")
+    assert shown(doc) == "Text. {NN Glossary}, {tester}\n"
+
+
+# create --from-md, where Google itself gives the text between backticks the look of a term.
+
+
+@pytest.fixture(params=["command", "mcp"])
+def create(request, google, run_command, run_mcp_tool, tmp_path):
+    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
+
+    def run(markdown: str, title: str = "Fresh page"):
+        if request.param == "mcp":
+            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
+        else:
+            page = tmp_path / "page.md"
+            page.write_text(markdown)
+            out = run_command("create", "--title", title, "--from-md", str(page)).out
+        assert out.get("output_state") == "ok", out
+        return google.docs[out["document_id"]], out
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("A tester, or test plan row.", "A {tester}, or {test plan row}."),
+        ("read\\_it, \\#edit, read_it, #edit", "{read_it}, {#edit}, {read_it}, {#edit}"),
+        ("src\\_tester, tester\\_x, \\#tester", "src_tester, tester_x, #tester"),
+        ("**tester** (tester) tester's", "**{tester}** ({tester}) {tester}'s"),
+        ("`uv sync`tester", "{uv synctester}"),
+        ("tester`uv sync`", "{testeruv sync}"),
+        ("`a tester b` `read\\_it`", "{a tester b} {read\\_it}"),
+        ("# A tester", "A tester"),
+        ("## A tester, `uv sync`", "A tester, {uv sync}"),
+        (
+            "| tester | b |\n| --- | --- |\n| A tester | read\\_it |\n| `a tester b` | src/tester |",
+            "{tester}\nb\nA {tester}\n{read_it}\n{a tester b}\nsrc/tester",
+        ),
+        (f"[all of tester here]({OTHER}), [tester]({OTHER})", f"[all of tester here]({OTHER}), [tester]({OTHER})"),
+        ("NN Glossary, tools\\_\\_contract", f"{LINKS['NN Glossary']}, {LINKS['tools__contract']}"),
+        ("[[test plan]] https://example.com/?q=(tester)", "[[test plan]] https://example.com/?q=(tester)"),
+        ("Testers, src/tester.md", "Testers, src/tester.md"),
+    ],
+    ids=[
+        "terms",
+        "backslash_in_a_term",
+        "backslash_beside_a_term",
+        "marks",
+        "after_code",
+        "before_code",
+        "in_code",
+        "heading",
+        "heading_with_code",
+        "table",
+        "links",
+        "names",
+        "brackets_and_address",
+        "other_words",
+    ],
+)
+def test_create_colors_terms_by_the_same_rules(google, terms, create, line, expected) -> None:
+    doc, out = create(f"Intro.\n\n{line}\n\nThen tester.\n")
+    assert shown(doc) == f"Intro.\n\n{expected}\n\nThen {{tester}}.\n" and out["warnings"] == []
+
+
+def test_create_leaves_a_code_block_as_google_makes_it(google, terms, create) -> None:
+    page = "Intro.\n```\ntester\nx read\\_it\n```\nThen {}.\n"
+    plain, _ = create(page.format("nothing"))
+    doc, _ = create(page.format("tester"))
+    assert shown(doc) == shown(plain).replace("nothing", "{tester}") and "tester\nx read\\_it" in shown(doc)
+
+
+def test_the_header_lines_of_a_created_doc_stay_plain(google, terms, create) -> None:
+    doc, _ = create(f"{HEADER.lstrip()}\nA tester\nOwner: tester\n")
+    assert shown(doc) == f"{HEADER.lstrip()}\nA {{tester}}\nOwner: {{tester}}\n"
+
+
+@pytest.mark.parametrize("title", ["some__prompt", "some__instructions", "some__handoff"])
+def test_create_colors_nothing_in_a_doc_with_such_a_title(google, terms, create, title) -> None:
+    doc, _ = create("A tester\n", title=title)
+    other, _ = create("A tester\n", title=f"{title}_notes")
+    assert (shown(doc), shown(other)) == ("A tester\n", "A {tester}\n")
+
+
+def test_create_does_not_fail_without_a_readable_glossary(google, glossary, create) -> None:
+    google.doc_failures[GLOSSARY_ID] = 503
+    doc, out = create("A tester\n")
+    assert out["warnings"] and shown(doc) == "A tester\n"
+
+
 # Headings and header lines.
 
 HEADING_STYLES = ["HEADING_1", "HEADING_6", "TITLE", "SUBTITLE"]
@@ -421,8 +533,9 @@ HEADER = "\nParent: tester\nIndex: tester\n\nOwner: tester\nExports To: tester\n
 def test_header_lines_in_the_text_of_edit_replace_all_stay_plain(google, terms, run_ok, above) -> None:
     kept = [google.text(f"{above}\n"), google.horizontal_line()] if above else []
     doc = google.add(*kept, google.text("Old.\n"))
+    google.replaces_all = True
     run_ok("edit-replace-all", "--text", f"{HEADER}A tester\nOwner: tester", "--expected-revision-id", "rev-1")
-    assert shown(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
+    assert shown_after_replace_all(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
 
 
 # Docs and commands that are left out.
@@ -493,7 +606,7 @@ def test_the_same_text_is_not_written_although_it_holds_a_term(google, terms, re
 
 
 def green(google, words: str) -> list[dict]:
-    return [token | {"text_style": copy.deepcopy(GREEN)} for token in google.text(words)]
+    return [token | {"text_style": copy.deepcopy(google.code_style)} for token in google.text(words)]
 
 
 @pytest.fixture(params=["edit_doc", "suggest_doc"])
@@ -593,7 +706,7 @@ def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above,
     units = [token.get("unit", "") for token in doc.tokens]
     start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
     for token in doc.tokens[start + green_from : start + len(words)]:
-        token["text_style"] = copy.deepcopy(GREEN)
+        token["text_style"] = copy.deepcopy(google.code_style)
     old = shown(doc)
     apply({"op": "table_row_insert", "find": "first", "cells": [new, "second"]})
     # The contract doesn't say how the line break of a new cell looks.
@@ -602,8 +715,9 @@ def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above,
 
 def test_edit_replace_all_never_takes_over_the_old_look(google, terms, run_ok) -> None:
     doc = google.add(green(google, "uv run x"), google.text(" and more", font="Courier New"), google.text("\n"))
+    google.replaces_all = True
     run_ok("edit-replace-all", "--text", "A runner\nand tools__contract, tester", "--expected-revision-id", "rev-1")
-    assert shown(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
+    assert shown_after_replace_all(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
 
 
 # Where the terms come from.

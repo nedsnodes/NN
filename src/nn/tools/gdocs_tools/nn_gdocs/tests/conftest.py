@@ -97,13 +97,62 @@ def text(
     return tokens
 
 
+# What Google gives the text between Markdown's backticks: Roboto Mono in #188038.
+CODE_STYLE = {
+    "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
+    "foregroundColor": {"color": {"rgbColor": {"red": 0.09411765, "green": 0.5019608, "blue": 0.21960784}}},
+}
+
+
+def _styled(content: str, *names: str) -> list[Token]:
+    """Tokens with these parts of CODE_STYLE."""
+    return [token | {"text_style": {name: copy.deepcopy(CODE_STYLE[name]) for name in names}} for token in text(content)]
+
+
+def _from_markdown_words(line: str) -> list[Token]:
+    """Text between backticks is code, [words](address) is a link, a backslash before a mark goes outside code, and the rest is typed."""
+    tokens, position = [], 0
+    for found in re.finditer(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)", line):
+        tokens += text(_without_backslashes(line[position : found.start()]))
+        if found["code"]:
+            tokens += _styled(found["code"], *CODE_STYLE)
+        else:
+            tokens += text(_without_backslashes(found["words"]), link=found["address"])
+        position = found.end()
+    return tokens + text(_without_backslashes(line[position:]))
+
+
+def _without_backslashes(words: str) -> str:
+    return re.sub(r"\\([_\[\]()`*#.-])", r"\1", words)
+
+
 def from_markdown(markdown: str) -> list[Token]:
-    """What Google makes of a Markdown file, as far as the tests need it: [words](address) is a link, a backslash before a mark goes, and the rest is typed."""
-    tokens = []
-    for part in re.split(r"(\[[^\[\]]*\]\(https?://[^()\s]+\))", markdown.rstrip("\n") + "\n"):
-        link = re.fullmatch(r"\[(.*)\]\((.*)\)", part) if part.endswith(")") else None
-        words, address = link.groups() if link else (part, None)
-        tokens += text(re.sub(r"\\([_\[\]()`*#.-])", r"\1", words), link=address)
+    """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does."""
+    tokens: list[Token] = []
+    lines = markdown.rstrip("\n").split("\n")
+    while lines:
+        line = lines.pop(0)
+        if line.startswith("```") and "```" in lines:
+            end = lines.index("```")
+            edge = _styled("\ue907", "foregroundColor")
+            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge), *text("\n")]
+            del lines[: end + 1]
+        elif line.startswith("|") and lines and re.fullmatch(r"[|\s:-]+", lines[0]):
+            del lines[0]
+            rows = [line]
+            while lines and lines[0].startswith("|"):
+                rows.append(lines.pop(0))
+            cells = [[_from_markdown_words(cell.strip()) for cell in row.strip().strip("|").split("|")] for row in rows]
+            tokens.append({"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in cells[0]]})
+            for row in cells:
+                tokens.append({"kind": "row"})
+                for cell in row:
+                    tokens += [{"kind": "cell"}, *cell, *text("\n")]
+            tokens += [{"kind": "table_end"}, *(text("\n") if not lines else [])]
+        else:
+            heading = re.match(r"(#{1,6}) ", line)
+            tokens += _from_markdown_words(line[heading.end() :] if heading else line)
+            tokens += text("\n", style=f"HEADING_{len(heading[1])}" if heading else None)
     return tokens
 
 
@@ -489,12 +538,15 @@ class FakeDoc:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
         fields = _fields(arguments)
+        styled = [(token, fields, new) for token in tab.tokens[start:end]]
         if end < len(tab.tokens) and tab.tokens[end].get("unit") == "\n":
-            end += 1  # Google also styles the line break of a paragraph whose last character gets a style
-        for token in tab.tokens[start:end]:
+            # A font or color that reaches a paragraph's last character also goes on its line break. A link doesn't.
+            spreading = fields & {"weightedFontFamily", "foregroundColor"}
+            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new})] if spreading else []
+        for token, changed, values in styled:
             if token["kind"] != "char":
                 continue
-            style = {k: v for k, v in token["text_style"].items() if k not in fields and "*" not in fields} | new
+            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | values
             if suggestion and suggestion not in token["inserted_by"]:
                 token["style_changes"] = {**token["style_changes"], suggestion: style}
             else:
@@ -695,6 +747,7 @@ class FakeGoogle:
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
     chip, picture = staticmethod(chip), staticmethod(picture)
+    code_style = CODE_STYLE
 
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
