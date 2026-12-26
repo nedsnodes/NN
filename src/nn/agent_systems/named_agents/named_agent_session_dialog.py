@@ -171,21 +171,27 @@ def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
     return "\n".join(parts)
 
 
+def write_previous_dialog(transcript: Path, dialog_file: Path) -> tuple[SessionDialog, int]:
+    """Write transcript's dialog to dialog_file; return it and the file's length in characters."""
+    dialog = read_session_dialog(transcript)
+    if not dialog.turns and not dialog.unread:
+        raise ValueError("it holds no dialog")
+    text = format_session_dialog(dialog, transcript)
+    dialog_file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=dialog_file.parent, prefix=f".{dialog_file.name}.", delete=False) as file:
+        file.write(text)  # the temporary file is readable only by its owner, like the transcript
+    os.replace(file.name, dialog_file)
+    return dialog, len(text)
+
+
 def write_previous_dialog_and_build_prompt(transcript: Path, dialog_file: Path) -> str:
     """Write transcript's dialog to dialog_file and return the prompt text that tells the new session to read it.
 
     It never raises: after any failure the text says what failed and names the transcript, because a hand-off must always start the new session.
     """
     try:
-        dialog = read_session_dialog(transcript)
-        if not dialog.turns and not dialog.unread:
-            raise ValueError("it holds no dialog")
-        text = format_session_dialog(dialog, transcript)
-        dialog_file.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=dialog_file.parent, prefix=f".{dialog_file.name}.", delete=False) as file:
-            file.write(text)  # the temporary file is readable only by its owner, like the transcript
-        os.replace(file.name, dialog_file)
-        return read_prompt_file(PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{len(text):,}", transcript=transcript)
+        _, characters = write_previous_dialog(transcript, dialog_file)
+        return read_prompt_file(PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript)
     except Exception as error:  # noqa: BLE001 - see the docstring
         print(f"named_agent_start: previous dialog not written: {type(error).__name__}: {error}", file=sys.stderr)
         return (
