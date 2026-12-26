@@ -512,3 +512,8 @@ def print_pull_request_merge_error(reason: str, args: argparse.Namespace, change
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 2
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{PULL_REQUEST_MERGE_TOOL_NAME}: Run the package instead: {PULL_REQUEST_MERGE_COMMAND}\n")
+    sys.exit(2)

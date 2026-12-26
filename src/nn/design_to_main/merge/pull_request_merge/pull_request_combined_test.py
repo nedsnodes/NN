@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -154,3 +155,8 @@ def find_newer_nn_files(running_from: Path, prefixes: tuple[str, ...], runner: R
         diff = ["git", "-C", clone, "diff", "--name-only", "--no-renames", running, "refs/heads/main"]
         changed = run_step(runner, diff, "compare the running commit with NN's main", COMBINED_TEST_GIT_TIMEOUT_S)
     return [path for path in changed.decode().splitlines() if path.startswith(prefixes)]
+
+
+if __name__ == "__main__":
+    sys.stderr.write("pull_request_combined_test: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
+    sys.exit(2)
