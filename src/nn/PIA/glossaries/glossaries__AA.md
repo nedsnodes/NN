@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T04:44Z · #last\_fast\_review: 2026-12-26T04:44Z · #last\_full\_review: 2026-12-26T04:43Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T11:46Z · #last\_fast\_review: 2026-12-26T04:44Z · #last\_full\_review: 2026-12-26T04:43Z
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -40,7 +40,7 @@ Each NN term has one full definition, in its glossary entry or on another page t
 
 ## Writing an Entry
 
-- [NN\_glossary](./docs/NN_glossary.md) is `#suggest`: any agent may add, change, rename or remove an entry with a Suggested Edit. The user accepts or rejects it. Only the header is edited directly.
+- [NN\_glossary](./docs/NN_glossary.md) is `#suggest`: any agent may add, change, rename or remove an entry with a Suggested Edit. The user accepts or rejects it. Only the header and any `user_approved_change` are edited directly.
 - Name the term by [naming\_\_AA](../naming__AA.md), so it is unique for grep and clear to a fresh reader.
 - If the full definition or rule is under 250 words, it may sit in the glossary. If it is kept on another page, whatever its length, the entry gives a correct summary of under 60 words and ends "See \<link\>".
 - List every way the term is written in its Term cell, separated by commas.

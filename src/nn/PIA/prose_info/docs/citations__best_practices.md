@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/citations\_\_best\_practices.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T06:44Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/citations\_\_best\_practices.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [naming\_\_AA](../../naming__AA.md)
 
@@ -6,7 +6,7 @@ Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [naming\_\_AA](
 
 ## 1. Purpose
 
-An NN-citation points to the evidence behind a claim, ruling, finding or dependency, so that a human or agent can open or find it in one step: a click, or one grep. Rulings, root-cause reports, review findings, and the `#blocked_by` and `#blocking` tags all depend on citations.
+An NN-citation points to the evidence behind a claim, decision, finding or dependency, so that a human or agent can open or find it in one step: a click, or one grep. Root-cause reports, review findings, and the `#blocked_by` and `#blocking` tags all depend on citations.
 
 ## 2. Format
 
@@ -25,7 +25,7 @@ Where links don't work, as in a commit message or a PR title, write the title in
 | session | the agent's name + session ID + line number in the session's transcript | pia\_manager, session SESSION\_ID, transcript line 1850 |
 | skill | the skill name with its leading slash | /cold-read |
 | tag | the tag as written | `#blocked_by` |
-| user-ruling | who and when, the exact words, and where they were said, as a session or a linked doc | The user, 2026-12-07: "..." (nn-leader, session SESSION\_ID, transcript line 210) |
+| user-answer, in a message or a pull request, never in a doc | who and when, the exact words, and where they were said, as a session or a linked doc | The user, 2026-12-07: "..." (nn-leader, session SESSION\_ID, transcript line 210) |
 
 ## 3. Citing a Spot Inside a File
 
@@ -38,12 +38,10 @@ Line numbers drift with every edit, so prefer the nearest section heading or anc
 
 ## 5. Bare-Citation Rewrite (Partly Built)
 
-- What runs today: bare\_citation\_rewrite (src/nn/PIA/prose\_info/bare\_citation\_rewrite/), run by hand. It is code only. It reads text on stdin and prints JSON with the corrected text, in which each citation of a GitHub PR, GHI or commit has its title and link. It changes nothing on GitHub. It reports what it can't identify for certain, and leaves that text as it was. To run it: uv run python -m nn.PIA.prose\_info.bare\_citation\_rewrite --default-repo OWNER/REPO \< FILE. The default repo is the one that a bare "PR 12" belongs to; without it, such a citation is only reported. The tool also rewrites citations inside a quotation, so put the user's exact words back afterwards. The hooks, the prompt step and the Drive lookups below are planned. When finished, it checks any text an agent is about to publish (a PR title or body, a commit message, a GHI, a review finding, or a Google Docs edit) and fixes bare citations before a reader sees them. A chat reply isn't covered: no hook sees it before it is sent.
+- What runs today: bare\_citation\_rewrite (src/nn/PIA/prose\_info/bare\_citation\_rewrite/), run by hand. It is code only. It reads text on stdin and prints JSON with the corrected text, in which each citation of a GitHub PR, GHI or commit has its title and link. It changes nothing on GitHub. It reports what it can't identify for certain, and leaves that text as it was. To run it: uv run python -m nn.PIA.prose\_info.bare\_citation\_rewrite --default-repo OWNER/REPO \< FILE. The default repo is the one that a bare "PR 12" belongs to; without it, such a citation is only reported. The tool also rewrites citations inside a quotation, so put the user's exact words back afterwards. It doesn't know the form PR 12 "TITLE" yet, and would add a link to it, so don't run it on commit messages or PR titles. The hooks, the prompt step and the Drive lookups below are planned. When finished, it checks any text an agent is about to publish (a PR title or body, a commit message, a GHI, a review finding, or a Google Docs edit) and fixes bare citations before a reader sees them. A chat reply isn't covered: no hook sees it before it is sent.
 - Code, step 1 (detect): find candidate bare citations: #123, PR 123, `GHI` 123, issue 123, a 7- to 40-character hex string that looks like a commit hash, a bare Google Docs URL or Drive ID, and a link whose text is its own URL. Skip tags, $states, code blocks, quoted words, and anything already in the format in section 2, such as the hash in commit b2caf54 "Subject line".
 - Code, step 2 (resolve): look each one up (gh for PR and `GHI` titles and URLs, git log for a commit's subject line, the Drive API for a doc's title) and rewrite it in the format in section 2. A number without a repo belongs to the repo that the text is for, if there is only one.
 - Prompt, only when code can't decide: which repo a bare #123 belongs to, whether a hex string is really a commit, and whether a number is a citation at all ("3 docs" is not). What the prompt finds not to be a citation is passed on to step 3, which skips it.
 - Code, step 3 (verify): run step 1 again on the rewritten text and report `$pass` (the text had no bare citations), $fixed (every bare citation was rewritten) or `$needs_human` (something it couldn't identify for certain, or a lookup that failed).
 - Where it runs: in each CLI's pre-tool hook (Claude Code, Codex and agy), and as a CI check on PR titles, PR bodies and commit messages. On $fixed, the hook blocks the call and gives the agent the corrected text to send instead. Open questions (#open-question): on $needs\_human, does the hook block the text, or let it through with a warning? And does the CI check fail, or only comment? agy has no hook that runs before a chat reply is sent: its Stop hook fires afterwards and can only ask for a corrected follow-up. The hook's lookups use a short-lived local title cache and have 10 seconds in all. A citation that isn't looked up by then, or when offline, counts as $needs\_human, so slow lookups can't use up the hook's 30 seconds.
 - Why build it: it's small, every agent needs it today (agents still slip into bare numbers), and it exercises the whole meta-tool pattern, including a `CPC` step (code, then a prompt, then code) that returns one schema-checked $state. Its tests come straight from real slips.
-
-Reference (obsolete v1, for history only): ID-type in the [nedsnodes glossary](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-glossary.md)

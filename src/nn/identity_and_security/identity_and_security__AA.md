@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/identity\_and\_security/identity\_and\_security\_\_AA.md · Owner: identity\_and\_security\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T10:08Z · #last\_fast\_review: 2026-12-26T04:35Z · #last\_full\_review: 2026-12-26T04:35Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/identity\_and\_security/identity\_and\_security\_\_AA.md · Owner: identity\_and\_security\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:15Z · #last\_fast\_review: 2026-12-26T04:35Z · #last\_full\_review: 2026-12-26T04:35Z
 
 ---
 
@@ -15,3 +15,4 @@ Which accounts, tokens and permissions people, agents and tools use, and how we 
 | identity\_and\_security\_\_contract (Drive only) | What our programs promise to their callers: the requests that ned-box sends to the user's Mac (such as opening a doc there), github\_token\_mint, which makes one-hour GitHub tokens, and github\_account\_token\_store, with which the user stores an agent account's new token |
 | identity\_and\_security\_risky\_cases\_\_list (Drive only) | The cases most likely to go wrong. identity\_and\_security\_tester reads it only after working out its own cases from the contract |
 | identity\_and\_security\_\_test\_plan (Drive only) | Which promises of the contract are tested, and how |
+| ways\_out\_of\_nn\_\_list (Drive only) | What can leave NN for good and what checks it, and what isn't backed up |
