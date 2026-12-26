@@ -200,9 +200,6 @@
     "src/nn/tools/docs/technique_choice__runbook.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/tools/gdocs_tools/docs/gdocs_content_bridge__HLD.md": {
-      "applied_suggestion_ids": []
-    },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.3w4ub2bbji86",
