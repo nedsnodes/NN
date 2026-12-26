@@ -24,4 +24,4 @@ The skills NN needs. A skill is a named, reusable procedure an agent invokes as 
 | /root-cause | Finds and fixes why a problem could happen, in code or prose, instead of patching the one case; used at the first failure, and again when a fix didn't work. File: .agents/skills/root-cause/SKILL.md (master NN root-cause SKILL.md\_\_instructions; see [root\_cause](../common/docs/root_cause.md)) | #live |
 | /sanity-check | Simplifies, cleans up or stress-tests a design | #aspirational |
 
-Skill names follow [naming\_\_AA](../PIA/naming/naming__AA.md): the name of an action starts with its verb, as in /find-info. /advisor-consult, /ghi-write, /hld-write and /pr-review-write don't follow that rule yet; give each a verb-first name when it is built (for example, /write-ghi).
+Skill names follow [naming\_\_AA](../PIA/naming__AA.md): the name of an action starts with its verb, as in /find-info. /advisor-consult, /ghi-write, /hld-write and /pr-review-write don't follow that rule yet; give each a verb-first name when it is built (for example, /write-ghi).

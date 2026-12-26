@@ -1,7 +1,7 @@
 {
   "kind": "cold-read",
   "model": "claude-sonnet-5-6",
-  "files": ["AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming/naming__AA.md"],
+  "files": ["AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md"],
   "tools": [],
   "timeout_s": 900
 }

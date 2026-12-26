@@ -146,6 +146,10 @@ class World:
 
     def run(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         self.prepare()
+        return self.run_on_what_is_left(*arguments)
+
+    def run_on_what_is_left(self, *arguments: str) -> tuple[int, dict[str, Any]]:
+        """Run on the docs as the last run left them."""
         code = run_dead_thread_sweep_cli([*self.options(), *arguments])
         captured = self.capsys.readouterr()
         output, self.stderr = json.loads(captured.out), captured.err
@@ -388,6 +392,15 @@ def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: Wor
         ["read", "DOC_2", "--include-closed"],
     ]
     assert world.left("DOC_1") == {"USERS_OPEN", "USERS_CLOSED", "suggest.pending", "suggest.users"}
+
+
+def test_a_second_run_finds_nothing_left_to_delete(world: World) -> None:
+    two_docs(world)
+    world.run("--apply")
+    deletions, copies = world.deletions(), world.copied()
+    code, output = world.run_on_what_is_left("--apply")
+    assert (code, output["changed"], output["dead"], output["deleted"], output["errors"]) == (0, False, [], [], [])
+    assert deletions and (world.deletions(), world.copied()) == (deletions, copies)
 
 
 def test_each_deletion_names_the_newest_time_in_that_threads_copy(world: World) -> None:
@@ -768,10 +781,13 @@ def test_the_folder_option_wins_over_the_config(world: World) -> None:
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--ap"], 2), (["--max", "3"], 2)])
-def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_and_a_bad_argument_print_no_json_and_do_nothing(world: World, arguments: list[str], code: int) -> None:
+    two_docs(world)
+    world.prepare()
     with pytest.raises(SystemExit) as stopped:
-        run_dead_thread_sweep_cli(arguments)
-    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
+        run_dead_thread_sweep_cli([*world.options(), *arguments])
+    assert stopped.value.code == code and "output_state" not in world.capsys.readouterr().out
+    assert (world.calls(), world.copied()) == ([], [])
 
 
 def test_the_command_runs_as_a_module(world: World) -> None:

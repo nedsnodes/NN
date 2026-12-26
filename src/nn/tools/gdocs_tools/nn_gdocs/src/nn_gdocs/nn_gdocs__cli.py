@@ -35,7 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
     post_entry,
     validate_sender,
 )
-from nn_gdocs.doc_read_trim import trim_doc_read
+from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
@@ -484,12 +484,18 @@ def build_parser() -> argparse.ArgumentParser:
     # read
     rd = sub.add_parser(
         "read",
-        help="Read doc text, inline suggestions, links, and comments.",
+        help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
-        "whose last message is from a person. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
+        "suggestions that the output leaves out. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
+    rd.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="Give closed threads too (resolved comments, accepted or rejected suggestions). With a trimmed read, only the kinds it asks for.",
+    )
     trim = rd.add_argument_group(
         "trimmed read",
         "Any of these returns only what is asked for plus counts of open comments and suggestion threads, "
@@ -1144,7 +1150,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 "tail_chars": args.tail_chars,
             }
             if any(v is not None and v is not False for v in trim_args.values()):
-                result = trim_doc_read(result, **trim_args)
+                result = trim_doc_read(result, include_closed=args.include_closed, **trim_args)
+            else:
+                result = drop_closed_threads(result, include_closed=args.include_closed)
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
             _print_json(_with_output_state(result))

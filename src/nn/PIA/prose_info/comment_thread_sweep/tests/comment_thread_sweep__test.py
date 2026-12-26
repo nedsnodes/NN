@@ -56,6 +56,12 @@ def suggestion(suggestion_id: str, hours: float | None, status: str = "ACCEPTED"
 PENDING = [{"ids": ["suggest.both"], "type": "insertion", "text": "new"}]
 
 
+def without_closed(doc: dict[str, Any]) -> dict[str, Any]:
+    """What nn-gdocs reads without --include-closed: closed comment threads and decided suggestions are left out."""
+    kept = {name: [entry for entry in doc[name] if entry["status"] == "OPEN"] for name in ("comments", "suggestion_threads")}
+    return {**doc, **kept}
+
+
 class Drive:
     """A fake nn-gdocs with some docs. later holds what a doc becomes after its first read."""
 
@@ -98,7 +104,7 @@ class Drive:
         if command == "read":
             doc = copy.deepcopy(self.docs[target])
             self.docs[target] = self.later.get(target, self.docs[target])
-            return doc
+            return doc if "--include-closed" in arguments else without_closed(doc)
         assert command == "comment_thread_sweep_resolve"
         self.resolved.append(arguments[1:])
         return {}
@@ -549,7 +555,7 @@ here = pathlib.Path(__file__).parent
 with open(here / "calls.jsonl", "a") as calls:
     calls.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
 answers = json.loads((here / "answers.json").read_text())
-answer = "{{}}" if sys.argv[1] == "-m" else answers.get(sys.argv[-1]) or answers.get(sys.argv[-2])
+answer = "{{}}" if sys.argv[1] == "-m" else answers.get(" ".join(sys.argv[-2:])) or answers.get(sys.argv[-1])
 if not answer or "BROKEN" in sys.argv:
     sys.exit("no access")
 print(answer)
@@ -574,7 +580,8 @@ class Command:
     def run(self, *arguments: str, folder: str = "FOLDER", named: bool = True) -> tuple[int, dict[str, Any]]:
         (self.folder / "calls.jsonl").write_text("")
         listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
-        answers = {folder: json.dumps(listing), **{doc_id: json.dumps(doc) for doc_id, doc in self.drive.docs.items()}}
+        answers = {folder: json.dumps(listing), **{doc_id: json.dumps(without_closed(doc)) for doc_id, doc in self.drive.docs.items()}}
+        answers |= {f"{doc_id} --include-closed": json.dumps(doc) for doc_id, doc in self.drive.docs.items()}
         (self.folder / "answers.json").write_text(json.dumps(answers))
         code = run_comment_thread_sweep_cli([*arguments, "--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])])
         captured = self.capsys.readouterr()
@@ -611,6 +618,14 @@ def test_the_command_limits_docs_and_passes_the_account_on(command: Command) -> 
     code, output = command.run("--apply", "--max-close", "1")
     assert (code, ids(output["closed"]), ids(output["capped_candidates"])) == (0, ["THREAD_1"], ["THREAD_2"])
     assert not any("--account" in call for program in ("nn-gdocs", "python") for call in command.calls(program))
+
+
+def test_the_command_closes_a_thread_that_names_an_accepted_suggestion(command: Command) -> None:
+    """nn-gdocs shows that a suggestion was accepted only with --include-closed, in the first read and in the one before the closing."""
+    accepted = thread(last="Done, you accepted suggest.one.", hours=60, now=datetime.now(UTC), text_gone=False)
+    command.drive.add(accepted, doc_id="DOC_1", title="Page 1", suggestion_threads=(suggestion("suggest.one", 60),))
+    code, output = command.run("--apply", "--doc", "DOC_1")
+    assert (code, ids(output["closed"]), output["aborted"]) == (0, ["THREAD_1"], [])
 
 
 def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
@@ -707,7 +722,8 @@ def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
-def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
-        run_comment_thread_sweep_cli(arguments)
-    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
+        command.run(*arguments)
+    assert stopped.value.code == code and "output_state" not in command.capsys.readouterr().out
+    assert (command.calls("nn-gdocs"), command.calls("python")) == ([], [])

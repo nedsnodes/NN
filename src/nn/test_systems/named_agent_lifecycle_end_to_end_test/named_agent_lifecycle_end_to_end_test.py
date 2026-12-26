@@ -146,6 +146,10 @@ class EndToEndTestPaths:
     def session_record(self, name: str) -> Path:
         return self.park_log_folder / f"{name}-session.json"
 
+    def messaging_socket(self, name: str, pid: str) -> Path:
+        """Where claude puts its socket when its CLAUDE_CODE_TMPDIR is the folder that named_agent_start gives name."""
+        return self.park_log_folder / "claude_tmp" / name / "cc-socks" / f"{pid}.sock"
+
 
 @dataclass(frozen=True)
 class EndToEndTestSettings:
@@ -494,7 +498,11 @@ def run_end_to_end_test_start(live: EndToEndTestRun) -> None:
     live.timings["start_first_turn_s"] = live.wait_until(
         f"a finished first turn from {live.settings.name}", lambda: live.has_finished_turn(live.session_id), END_TO_END_TEST_FIRST_TURN_TIMEOUT_S
     )
-    check_end_to_end_test_claude_alive(live)
+    messaging_socket = live.paths.messaging_socket(live.settings.name, check_end_to_end_test_claude_alive(live))
+    if not messaging_socket.is_socket():
+        raise EndToEndTestStepFailed(
+            f"claude's messaging socket isn't at {messaging_socket}, so its temporary files aren't in {live.settings.name}'s own folder"
+        )
 
 
 def run_end_to_end_test_crash(live: EndToEndTestRun) -> None:

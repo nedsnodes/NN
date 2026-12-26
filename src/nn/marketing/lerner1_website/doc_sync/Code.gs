@@ -92,11 +92,20 @@ function makePublication(document) {
   return result;
 }
 
+// Stop, so that the last good version stays live, instead of leaving text out.
+function refuse(type, element) {
+  const near = element.getText ? element.getText().trim().slice(0, 60) : '';
+  throw Error('The site cannot show this, so nothing was published: ' + type + ' near "' + near + '". Use plain paragraphs and ordinary links.');
+}
+
 function linkedRuns(paragraph) {
   const elements = [];
   for (let n = 0; n < paragraph.getNumChildren(); ++n) {
     const child = paragraph.getChild(n);
-    if (child.getType() !== DocumentApp.ElementType.TEXT) continue;
+    const type = child.getType();
+    const E = DocumentApp.ElementType;
+    if ([E.INLINE_IMAGE, E.INLINE_DRAWING, E.HORIZONTAL_RULE, E.PAGE_BREAK].includes(type)) continue;
+    if (type !== DocumentApp.ElementType.TEXT) refuse(type, paragraph);
     const text = child.asText();
     const value = text.getText();
     const offsets = text.getTextAttributeIndices();
@@ -166,6 +175,8 @@ function boundPublication() {
             const part = cell.getChild(j);
             if (part.getType() === DocumentApp.ElementType.PARAGRAPH) {
               cellContent.push({paragraph: {elements: linkedRuns(part.asParagraph())}});
+            } else {
+              refuse(part.getType(), part);
             }
           }
           tableCells.push({content: cellContent});
@@ -173,6 +184,8 @@ function boundPublication() {
         tableRows.push({tableCells});
       }
       content.push({table: {tableRows}});
+    } else {
+      refuse(type, item);
     }
   }
   if (chapter !== 6 || !content.some(item => item.paragraph?.paragraphStyle.headingId === 'h.q0o3jv5nygry')) {

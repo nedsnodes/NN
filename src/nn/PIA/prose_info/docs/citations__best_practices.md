@@ -1,6 +1,6 @@
 Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/citations\_\_best\_practices.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
-Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../naming/docs/tags__glossary.md) · [naming\_\_AA](../../naming/naming__AA.md)
+Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [naming\_\_AA](../../naming__AA.md)
 
 ---
 
@@ -16,7 +16,7 @@ Write the citation-type, then the item's title or name, and make it a clickable 
 | --- | --- | --- |
 | commit | commit + short hash + subject line | commit b2caf54 "Tighten Git and GitHub multi-agent anti-collision rules in AGENTS.md" |
 | definition | the term, linked to its glossary | NN\_cost in [NN\_glossary](../../glossaries/docs/NN_glossary.md) |
-| file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | src/nn/PIA/naming/naming\_\_AA.md › 4. A name is good, plain English: "starts with its verb" |
+| file | repo-relative path, plus the nearest section heading and a quoted phrase when citing inside it | src/nn/PIA/naming\_\_AA.md › 4. A name is good, plain English: "starts with its verb" |
 | GHI | GHI + linked title | GHI \<linked issue title\> |
 | Google Doc | linked doc title › section heading | [NN\_principles](../../../common/docs/NN_principles.md) › NN\_principles |
 | PR | PR + linked title | PR \<linked PR title\> |

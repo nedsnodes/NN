@@ -68,7 +68,7 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 | --- | --- |
 | [PIA\_\_runbook](./docs/PIA__runbook.md) | Which sections a subsystem's page has, how to find something, and where to put it |
 | [documentation\_\_AA](./prose_info/documentation__AA.md) | How docs are written, given a header and a status, and exported to Git. It links to [citations\_\_best\_practices](./prose_info/docs/citations__best_practices.md) |
-| [naming\_\_AA](./naming/naming__AA.md) | How to name anything, including tags |
+| [naming\_\_AA](./naming__AA.md) | How to name anything, including tags |
 | [glossaries\_\_AA](./glossaries/glossaries__AA.md) | How terms are defined and kept consistent |
 | [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) | The directory tree that Google Drive and the repo share |
 | [prose\_review\_\_AA](./prose_review/prose_review__AA.md) | Cold reads and other reviews of prose |

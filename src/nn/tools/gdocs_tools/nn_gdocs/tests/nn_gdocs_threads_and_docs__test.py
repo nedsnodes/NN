@@ -348,7 +348,13 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
 
 def test_reading_commands_never_write(google, run_command, doc, tmp_path) -> None:
     before = doc.snapshot()
-    for argv in (["read", google.doc_id], ["export", google.doc_id], ["export", google.doc_id, "-o", str(tmp_path / "x.md")], ["probe-doc", google.doc_id]):
+    for argv in (
+        ["read", google.doc_id],
+        ["read", google.doc_id, "--include-closed"],
+        ["export", google.doc_id],
+        ["export", google.doc_id, "-o", str(tmp_path / "x.md")],
+        ["probe-doc", google.doc_id],
+    ):
         assert run_command(*argv).state == "ok", argv
     assert google.writes_received == 0 and doc.snapshot() == before and "Text." in (tmp_path / "x.md").read_text()
 
@@ -357,7 +363,7 @@ def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_comm
     author = {"displayName": USER, "me": False}
     _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
     _thread(doc, "comment.user")["replies"].append(_reply())
-    _thread(doc, "suggest.user")["status"] = "RESOLVED"
+    _thread(doc, "suggest.user")["status"] = "ACCEPTED"
     listed = json.dumps(run_command("read", google.doc_id).out["threads_awaiting_agent"])
     assert "comment.agent" in listed and all(other not in listed for other in ("comment.user", "suggest.user", "suggest.agent")), listed
 
