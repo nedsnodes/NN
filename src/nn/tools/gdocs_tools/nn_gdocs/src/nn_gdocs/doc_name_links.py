@@ -311,11 +311,6 @@ class DocNameLinker:
             return False
         return [_address(doc_id) for doc_id in self._doc_ids_by_title.get(words, [])] == [url]
 
-    def is_link_to_its_title(self, words: str, url: str) -> bool:
-        """Whether the link's words are the title of the one NN doc that it leads to, however its address ends (as in /edit?usp=sharing)."""
-        match = _DOC_ID_IN_ADDRESS_RE.match(url)
-        return match is not None and self._load_titles is not None and _may_be_title(words) and self._doc_ids_by_title.get(words) == [match[1]]
-
     def write_out_short_links(self, text: str, *, markdown: bool = False) -> str:
         """The new text with each [[TITLE]] as [TITLE](address); in Markdown for Drive, code stays as it is.
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -26,10 +25,6 @@ QUIET_TIME = timedelta(minutes=2)
 TIME_BETWEEN_RUNS = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=10)
 MAX_FAILURES = 3
-WRITES_WINDOW = timedelta(hours=1)
-MAX_WRITES = 20
-MAX_WRITES_PER_DOC = 6
-WRITES_PER_RUN = 2  # each of the two checks can write once in a doc
 UNREACHABLE_FOR = timedelta(hours=1)
 TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 CHECK_TIMEOUT_S = 600.0
@@ -68,7 +63,6 @@ class WatcherState:
     page_token: str = ""  # empty until the first answer from Google
     checked: dict[str, str] = field(default_factory=dict)  # by doc ID: the modified time that the last checks covered
     due: dict[str, DueDoc] = field(default_factory=dict)
-    writes: list[tuple[str, str]] = field(default_factory=list)  # time and doc ID
     messaged: dict[str, str] = field(default_factory=dict)  # by kind of message: when it was last sent
     unreachable_since: str = ""
 
@@ -87,10 +81,8 @@ def load_watcher_state(path: Path) -> WatcherState:
     """An empty state if there is no file, which makes the watcher start from now."""
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        state = WatcherState(
-            **{**saved, "due": {doc_id: DueDoc(**due) for doc_id, due in saved["due"].items()}, "writes": [(at, doc) for at, doc in saved["writes"]]}
-        )
-        times = [*state.checked.values(), *state.messaged.values(), *(at for at, _ in state.writes), *(due.modified_time for due in state.due.values())]
+        state = WatcherState(**{**saved, "due": {doc_id: DueDoc(**due) for doc_id, due in saved["due"].items()}})
+        times = [*state.checked.values(), *state.messaged.values(), *(due.modified_time for due in state.due.values())]
         times += [time for time in (state.unreachable_since, *(due.not_before for due in state.due.values())) if time]
         if not isinstance(state.page_token, str) or any(parse_time(time).tzinfo is None for time in times):
             raise TypeError("a value in it has the wrong form")
@@ -223,18 +215,9 @@ class DocChangeWatcher:
         now = self._now()
         if self._last_run and now - self._last_run < TIME_BETWEEN_RUNS:
             return []
-        self._state.writes = [(at, doc_id) for at, doc_id in self._state.writes if now - parse_time(at) < WRITES_WINDOW]
-        writes = Counter(doc_id for _, doc_id in self._state.writes)
-        room = (MAX_WRITES - len(self._state.writes)) // WRITES_PER_RUN
         docs: list[str] = []
-        must_wait = []
         for doc_id, due in sorted(self._state.due.items(), key=lambda item: parse_time(item[1].modified_time)):
             if not self._is_ready(due):
-                continue
-            if room == 0 or writes[doc_id] + WRITES_PER_RUN > MAX_WRITES_PER_DOC:
-                must_wait.append(doc_id)
-                continue
-            if len(docs) == room:  # no limit is reached: the next run takes it
                 continue
             try:
                 exit_code, probe = self._ask("probe-doc", doc_id)
@@ -248,13 +231,6 @@ class DocChangeWatcher:
             self._note_modified(doc_id, probe["modified_time"])
             if self._is_ready(self._state.due[doc_id]):
                 docs.append(doc_id)
-        if must_wait:
-            self._message(
-                "limit",
-                f"{len(must_wait)} docs wait for their checks, because the checks wrote {len(self._state.writes)} times in the last hour. The limits are "
-                f"{MAX_WRITES} writes in all and {MAX_WRITES_PER_DOC} in one doc. The docs stay due, and are checked when there is room. If many docs were edited, that is "
-                f"fine. If not, look in the journal of nn-doc-change-watcher.service for a check that keeps writing in the same doc: {', '.join(must_wait[:5])}.",
-            )
         return docs
 
     def _run_checks(self, docs: list[str]) -> None:
@@ -262,11 +238,9 @@ class DocChangeWatcher:
         header = self._check_headers(docs) if docs else CheckResult(HEADER_CHECK, 0)
         results = [header] if docs else []
         failed, changed_meanwhile = set(header.failed), set()
-        self._count_writes(header)
         for doc_id in docs:
             if doc_id not in failed:
                 link = self._link_names(doc_id)
-                self._count_writes(link)
                 failed |= link.failed
                 changed_meanwhile |= link.changed_meanwhile
                 results.append(link)
@@ -285,11 +259,6 @@ class DocChangeWatcher:
                 ],
             }
         )
-
-    def _count_writes(self, result: CheckResult) -> None:
-        at = format_time(self._now())
-        self._state.writes += [(at, doc_id) for doc_id in result.written]
-        self.save()  # a stop during the next check must not lose them
 
     def _check_headers(self, docs: list[str]) -> CheckResult:
         command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
