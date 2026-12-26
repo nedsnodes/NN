@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](../tools__AA.md) · Exports To: src/nn/tools/meta\_tools/meta\_tools\_\_AA.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:49Z · #last\_full\_review: pending
+Parent: [tools\_\_AA](../tools__AA.md) · Exports To: src/nn/tools/meta\_tools/meta\_tools\_\_AA.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:49Z · #last\_fast\_review: 2026-12-25T06:49Z · #last\_full\_review: pending
 
 Related: [meta\_tool\_plans\_\_HLD](./docs/meta_tool_plans__HLD.md) · [mini\_agents\_\_HLD](../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 

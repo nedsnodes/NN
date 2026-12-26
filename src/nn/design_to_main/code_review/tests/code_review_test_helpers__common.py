@@ -12,6 +12,7 @@ import tarfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -236,6 +237,17 @@ class ReviewerCall:
     files: set[str]  # the files in the folder it starts in, and below
 
 
+def find_reviewer(argv: list[str]) -> tuple[str, int]:
+    """The family that argv runs, and where its own command starts: after bwrap's arguments, if it runs in bwrap.
+
+    bwrap's arguments can name a reviewer's program too, so the argument that follows it counts as well.
+    """
+    if Path(argv[0]).name == "claude":
+        return "claude", 0
+    commands = {("codex", "exec"): "gpt", ("agy", "-p"): "gemini"}
+    return next((commands[command], i) for i, (arg, following) in enumerate(pairwise(argv)) if (command := (Path(arg).name, following)) in commands)
+
+
 class FakeReviewers:
     """The runner of pull_request_review. Each family gets one answer for every run, or a list with one for each run.
 
@@ -250,8 +262,7 @@ class FakeReviewers:
         return [call for call in self.calls if call.family == family]
 
     def __call__(self, argv, stdin_text, env, cwd, timeout_s):
-        names = [Path(arg).name for arg in argv]
-        family = "gpt" if "codex" in names else {"claude": "claude", "agy": "gemini"}[names[0]]
+        family, _ = find_reviewer(argv)
         beside = [path.read_text() for path in Path(cwd).iterdir() if path.is_file()] if family == "gemini" else []
         files = {str(path.relative_to(cwd)) for path in Path(cwd).rglob("*") if path.is_file()}
         call = ReviewerCall(family, list(argv), "\n".join([stdin_text or "", *argv, *beside]), dict(env), Path(cwd), timeout_s, files)

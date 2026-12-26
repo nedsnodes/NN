@@ -5,7 +5,9 @@ so this is a module only it runs, not an option of the reply command or an MCP t
 Agents: never run this yourself; reply on the thread and leave it open.
 
 The sweep decides which threads are ready. This module reads the thread again and refuses unless it is open, its last reply
-is still the one the sweep judged, an agent wrote that reply, it starts with Done or Suggested, and it is at least 48 hours old.
+is still the one the sweep judged, an agent wrote that reply, and it starts with Done or Suggested. The reply must also be
+at least 48 hours old, unless the text the comment is attached to is gone from the doc and the reply has no question mark
+(the user, 2026-12-24).
 
     python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment_id ID --last_reply_post_id ID --text AUDIT_REPLY
 
@@ -22,6 +24,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher, build_reply_comment_requests
 
 MIN_AGE = timedelta(hours=48)
@@ -34,7 +37,7 @@ def sweep_resolve_refusal(
     raw: dict[str, Any], comment_id: str, last_reply_post_id: str, *, is_agent: Callable[[dict[str, Any]], bool], now: datetime
 ) -> str | None:
     """Return why the sweep may not resolve this thread, or None if it may. ``raw`` must be read with comments."""
-    thread = next((t for t in raw.get("comments") or [] if t.get("commentId") == comment_id), None)
+    thread = next((t for t in comments_with_text_gone(raw) if t.get("commentId") == comment_id), None)
     if thread is None:
         return "the thread isn't in the doc"
     if thread.get("status") != "OPEN":
@@ -54,8 +57,10 @@ def sweep_resolve_refusal(
         return "the last reply isn't by an agent account"
     if not _READY_REPLY_RE.match(str(last.get("content") or "").strip()):
         return "the last reply doesn't start with Done or Suggested"
-    if not old_enough:
-        return "the last reply is less than 48 hours old"
+    if not old_enough and not thread["text_gone"]:
+        return "the last reply is less than 48 hours old, and the commented text isn't gone from the doc"
+    if not old_enough and "?" in str(last.get("content") or ""):
+        return "the last reply is less than 48 hours old and has a question mark"
     return None
 
 

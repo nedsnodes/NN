@@ -1,8 +1,9 @@
 """A made-up ned-box and a made-up Mac for the tests of the requests to the Mac.
 
 No test may reach the user's Mac or run the real open program, which exists on Linux too. So every run of a ned-box command
-gets a fake ssh, and every run of the forced command through Mac.program() gets a fake open, even where nothing should be sent
-or opened. A test that runs the forced command's own file has the real open program in it, so it may send only a wake.
+gets a fake ssh, and every run of the forced command through Mac.program() gets a fake open and a fake launchctl, even where
+nothing should be sent or opened. A test that runs the forced command's own file has the real programs in it, so it may send
+only wake agy.
 """
 
 from __future__ import annotations
@@ -124,6 +125,25 @@ class Mac:
         self.open_calls_file = folder / "open-calls"
         self.open_timeout: float | None = None
         self.open_with("exit 0")
+        self.launchctl_program = folder / "fake-launchctl"
+        self.launchctl_calls_file = folder / "launchctl-calls"
+        self.leader_answers = self.home / ".local" / "state" / "nn-agents" / "nn-leader-open.jsonl"
+        self.leader_timeout = 5.0
+        self.launchctl_with("exit 0")
+
+    def launchctl_with(self, script: str) -> None:
+        calls = shlex.quote(str(self.launchctl_calls_file))
+        write_program(self.launchctl_program, f'printf "%s\\n" "$@" "end of call" >> {calls}\n{script}')
+
+    def answer_leader(self, line: str, after: float = 0) -> None:
+        """Let the job add LINE to its answers, AFTER seconds from when launchctl starts it."""
+        file = shlex.quote(str(self.leader_answers))
+        add = f"mkdir -p \"$(dirname {file})\"; printf '%s\\n' {shlex.quote(line)} >> {file}"
+        self.launchctl_with(f"(sleep {after}; {add}) >/dev/null 2>&1 &" if after else add)
+
+    def launchctl_calls(self) -> list[list[str]]:
+        text = self.launchctl_calls_file.read_text(encoding="utf-8") if self.launchctl_calls_file.exists() else ""
+        return [call.splitlines() for call in text.split("end of call\n")[:-1]]
 
     def open_with(self, script: str) -> None:
         calls = shlex.quote(str(self.open_calls_file))
@@ -134,7 +154,7 @@ class Mac:
         return [call.splitlines() for call in text.split("end of call\n")[:-1]]
 
     def program(self, python: str = sys.executable) -> list[str]:
-        """The command line that runs the forced command with the fake open."""
+        """The command line that runs the forced command with the fake open and the fake launchctl."""
         runner = self.folder / "run_forced_command.py"
         timeout = "" if self.open_timeout is None else f"module.OPEN_TIMEOUT_SECONDS = {self.open_timeout}\n"
         runner.write_text(
@@ -143,6 +163,8 @@ class Mac:
             "module = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(module)\n"
             f"module.OPEN_PROGRAM = {str(self.open_program)!r}\n{timeout}"
+            f"module.LAUNCHCTL_PROGRAM = {str(self.launchctl_program)!r}\n"
+            f"module.OPEN_NN_LEADER_TIMEOUT_SECONDS = {self.leader_timeout}\n"
             "sys.exit(module.main())\n",
             encoding="utf-8",
         )

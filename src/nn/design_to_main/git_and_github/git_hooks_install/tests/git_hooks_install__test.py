@@ -26,11 +26,10 @@ FOREIGN = "#!/bin/sh\nexit 0\n"
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch, tmp_path):
     """No Git settings, session name or home folder of the machine that runs the tests."""
-    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE"))]:
+    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE")) and key != "GIT_CONFIG_SYSTEM"]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_EDITOR", "true")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     for role in ("AUTHOR", "COMMITTER"):

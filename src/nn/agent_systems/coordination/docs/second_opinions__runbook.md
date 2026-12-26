@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:12Z · #last\_fast\_review: 2026-12-25T06:46Z
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:00Z · #last\_fast\_review: 2026-12-25T06:46Z
 
 Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
@@ -8,7 +8,7 @@ How a named agent asks another model for advice on a plan, a design or a doc bef
 
 ## 1. When to Ask
 
-- Before a large or hard-to-undo change: a doc restructure, a new system, a migration plan.
+- Before a large or hard-to-undo change: a doc restructure, a new subsystem, a migration plan.
 - When the user asks for a specific model's view, such as "use Fable" or "run it by neon".
 - Ask a model from another family when you want a view that isn't anchored on your own. Models from different companies often see different problems; models\_\_AA (Drive only), section 1, says what we have measured.
 

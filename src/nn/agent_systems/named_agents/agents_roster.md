@@ -13,11 +13,11 @@ Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [NN Directory Stru
 We use many named agents, so that problems can be solved by agents with focused context, bespoke skills, and specific persistent ([agents.md](http://agents.md)) and short term instructions.
 
 - Where possible, agents use their name as their display and messaging name. Claude agents use their name as their **remote control name**.
-- Currently we have four types of named agents, indicated by a suffix: one -leader, \<name\>-manager, \<name\>-expert and \<name\>-tester. managers interact with users, and are responsible for writing and maintaining the code, prose and data in their areas of responsibility, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their system, to answer other agents’ questions about them. Testers own each system’s test system.
+- Currently we have four types of named agents, indicated by a suffix: one -leader, \<name\>-manager, \<name\>-expert and \<name\>-tester. managers interact with users, and are responsible for writing and maintaining the code, prose and data in their areas of responsibility, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their subsystem, to answer other agents’ questions about them. Testers own each subsystem’s test system. Experts and testers are headless: they have no open tab, close when their work is done, and start again only when they are needed, because an open agent takes about a gigabyte of memory.
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
 - Each named agent also has a handoff doc in the NN Drive folder (its name ends in \_\_handoff): its saved state, which it updates with small edits before it parks or hands off, and reads first on every start. named\_agent\_create makes it.
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a \_N suffix. (e.g., code\_review\_manager\_2).
-- As NN expands we will add more systems each with their own named agents.
+- As NN expands we will add more subsystems each with their own named agents.
 - The obsolete NedsNodes used a database and code to manage agents. NN will need this too. Agents will need to able create named agents, exit them when they are not needed (to free up memory), resume them when they are needed again.
 
 ---
@@ -29,22 +29,22 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent_systems_manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster Instructions: NN agent\_systems\_manager\_\_instructions. | yes |
 | `agy-manager` | Gemini and Antigravity specific tools and systems | not yet |
 | `claude-manager` | Claude specific tools and systems | not yet |
-| `code_review_manager` | NN code review system. Own the code-reviewer agents Instructions: NN code\_review\_manager\_\_instructions. | yes |
+| `code_review_manager` | NN code review subsystem. Own the code-reviewer agents Instructions: NN code\_review\_manager\_\_instructions. | yes |
 | `codex-manager` | Codex specific tools and systems | not yet |
 | `prose_info_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pia\_manager. Instructions: NN prose\_info\_manager\_\_instructions. | yes |
 | `efficiency_manager` | What our agents cost in tokens, time and CPU, and how to lower it (efficiency\_\_AA). | yes |
 | `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` | not yet |
 | `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac | not yet |
 | `maintenance_manager` | NN regular maintenance systems, from both scheduled (hourly-monthly) and rate limited. Includes backups and restores. Instructions: NN maintenance\_manager\_\_instructions. | yes |
-| `misc_manager` | What belongs to no system: files and tasks outside every system’s directory. | yes |
+| `misc_manager` | What belongs to no subsystem: files and tasks outside every subsystem’s directory. | yes |
 | `nn-leader` | Overall manager of NN Instructions: NN nn-leader\_\_instructions. | yes |
-| `prose_review_manager` | NN prose review system including cold-read. Owns the prose-reviewer agents. Instructions: NN prose\_review\_manager\_\_instructions. | yes |
+| `prose_review_manager` | NN prose review subsystem including cold-read. Owns the prose-reviewer agents. Instructions: NN prose\_review\_manager\_\_instructions. | yes |
 | `identity_and_security_manager` | Which accounts, tokens and permissions people, agents and tools use, and how we keep them safe (identity\_and\_security\_\_AA). | yes |
-| `state-machine-manager` | NN state machine system | not yet |
+| `state-machine-manager` | NN state machine subsystem | not yet |
 | `test_systems_manager` | NN test systems used by all system tests and test agents Instructions: NN test\_systems\_manager\_\_instructions. | yes |
-| `tools_manager` | NN tool system, internal NN tools and wrappers/MCP for external tools. Instructions: NN tools\_manager\_\_instructions. | yes |
+| `tools_manager` | NN tool subsystem, internal NN tools and wrappers/MCP for external tools. Instructions: NN tools\_manager\_\_instructions. | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
-| `user-ruling-manager` | System to turn user statements into actionable guidance and rulings. | not yet |
+| `user-ruling-manager` | Subsystem to turn user statements into actionable guidance and rulings. | not yet |
 | `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
 | `pia_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
 | `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
@@ -59,14 +59,14 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent_instructions_manager` | Where each kind of agent instruction belongs, and what each coding agent loads and when (agent\_instructions\_\_AA). | yes |
 | `git_and_github_manager` | How we use Git and GitHub: branches, worktrees, commits and pull requests (git\_and\_github\_\_AA). | yes |
 | `meta_tools_manager` | Tools that blend code and prompts: how to design them and which to build (meta\_tools\_\_AA). | yes |
-| `efficiency_tester` | Checks that the efficiency system does what efficiency\_\_contract promises. Never reads its code or design. | yes |
-| `identity_and_security_tester` | Checks that the identity\_and\_security system does what identity\_and\_security\_\_contract promises. Never reads its code or design. | yes |
-| `agent_systems_tester` | Checks that the agent\_systems system does what agent\_systems\_\_contract promises. Never reads its code or design. | yes |
-| `code_review_tester` | Checks that the code\_review system does what code\_review\_\_contract promises. Never reads its code or design. | yes |
-| `git_and_github_tester` | Checks that the git\_and\_github system does what git\_and\_github\_\_contract promises. Never reads its code or design. | yes |
-| `maintenance_tester` | Checks that the maintenance system does what maintenance\_\_contract promises. Never reads its code or design. | yes |
-| `prose_info_tester` | Checks that the prose\_info system does what prose\_info\_\_contract promises. Never reads its code or design. | yes |
-| `prose_review_tester` | Checks that the prose\_review system does what prose\_review\_\_contract promises. Never reads its code or design. | yes |
-| `test_systems_tester` | Checks that the test\_systems system does what test\_systems\_\_contract promises. Never reads its code or design. | yes |
-| `tools_tester` | Checks that the tools system does what tools\_\_contract promises. Never reads its code or design. | yes |
+| `efficiency_tester` | Checks that the efficiency subsystem does what efficiency\_\_contract promises. Never reads its code or design. | yes |
+| `identity_and_security_tester` | Checks that the identity\_and\_security subsystem does what identity\_and\_security\_\_contract promises. Never reads its code or design. | yes |
+| `agent_systems_tester` | Checks that the agent\_systems subsystem does what agent\_systems\_\_contract promises. Never reads its code or design. | yes |
+| `code_review_tester` | Checks that the code\_review subsystem does what code\_review\_\_contract promises. Never reads its code or design. | yes |
+| `git_and_github_tester` | Checks that the git\_and\_github subsystem does what git\_and\_github\_\_contract promises. Never reads its code or design. | yes |
+| `maintenance_tester` | Checks that the maintenance subsystem does what maintenance\_\_contract promises. Never reads its code or design. | yes |
+| `prose_info_tester` | Checks that the prose\_info subsystem does what prose\_info\_\_contract promises. Never reads its code or design. | yes |
+| `prose_review_tester` | Checks that the prose\_review subsystem does what prose\_review\_\_contract promises. Never reads its code or design. | yes |
+| `test_systems_tester` | Checks that the test\_systems subsystem does what test\_systems\_\_contract promises. Never reads its code or design. | yes |
+| `tools_tester` | Checks that the tools subsystem does what tools\_\_contract promises. Never reads its code or design. | yes |
 | `design_to_main_tester` | Checks that merging (design\_to\_main/merge) does what design\_to\_main\_\_contract promises. Never reads its code or design. | yes |

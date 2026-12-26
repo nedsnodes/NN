@@ -1,10 +1,10 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:23Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T22:29Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [tags\_\_glossary](../naming/docs/tags__glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
 ---
 
-NN's documentation system: what it is, how it works and why
+NN's documentation subsystem: what it is, how it works and why
 
 ## 1. Summary
 
@@ -12,7 +12,7 @@ This page covers how docs link into one graph, what’s in their header or front
 
 When info changes, update its primary place and correct every other doc that the change makes wrong, as part of the same task. Edit the Google Docs, never the exported copies.
 
-If no documents are an appropriate home for this info, agents create a new, correctly named document in its system's folder. Most document subtypes have (or should have) clearly defined sections.
+If no documents are an appropriate home for this info, agents create a new, correctly named document in its subsystem's folder. Most document subtypes have (or should have) clearly defined sections.
 
 If there are multiple existing documents, carefully select the primary location of the new or changed info, and update that spot.
 
@@ -31,7 +31,7 @@ Aspirational content is welcome, but it should be marked #aspirational.
 | **Component** | **What it is** |
 | --- | --- |
 | temp-docs | Temporary docs including: logs, reviews, message queues, scratchpads, one-off briefs, … |
-| Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its system's directory: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
+| Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its subsystem's directory: a periodic snapshot of the publishable docs, with Google Docs links rewritten to relative .md paths |
 | [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
 | published docs | Docs that have been exported to main, whatever their status. Except for marketing docs, most docs are published in MD format, not Google Doc format. |
@@ -39,8 +39,8 @@ Aspirational content is welcome, but it should be marked #aspirational.
 ## 3. The Doc Graph
 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
-- Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; a subsystem doc's parent is its system's page.
-- NN\_\_AA lists the top-level systems, each with its agent, and the foundational documents. Other docs are linked from their system's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
+- NN\_\_AA lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that builds other pages (for example a runbook or HLD that defines a kind of page) links to the pages it builds, and they link back.
 
@@ -50,15 +50,15 @@ Aspirational content is welcome, but it should be marked #aspirational.
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
 - The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens (file\_subtypes\_\_glossary). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
-- Title casing & doc types: object-first so a system's pages sort together.
-- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first (the user, 2026-12-24: "Export is not restricted."). Only handoffs, scratchpads, agents' instructions, user\_tasks\_\_list, archived docs and pages with private content, such as models\_\_AA (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So whoever adds a page reads it first for anything else private. prose\_info\_manager runs the export and opens its PR; to have a page added, ask it.
+- Title casing & doc types: object-first so a subsystem's pages sort together.
+- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first (the user, 2026-12-24: "Export is not restricted."). Only handoffs, scratchpads, agents' instructions, user\_tasks\_\_list, archived docs and pages with private content, such as models\_\_AA (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So whoever adds a page reads it first for anything else private. prose\_info\_manager runs the export and opens its PR; to have a page added, ask it. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. A doc's owner doesn't open an export PR of its own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. If main needs your doc soon, message prose\_info\_manager with the doc's name and the reason; it can export just that doc.
 - Suggestions on Git export: the copy of a doc in Git includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.PIA.prose\_info.docs\_export) lists the suggestions it included in its manifest (src/nn/PIA/prose\_info/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
 
 Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds two short paragraphs:
 
-1. Parent: \<parent page link\> · Exports To: src/nn/\<system\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last\_edit: TIME · #last\_fast\_review: TIME or pending · #last\_full\_review: TIME or pending
+1. Parent: \<parent page link\> · Exports To: src/nn/\<subsystem\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · #edit or #suggest (default #edit) · #last\_edit: TIME · #last\_fast\_review: TIME or pending · #last\_full\_review: TIME or pending
 2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank, except in a \_\_handoff doc
 
 The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by pia\_manager. The owner keeps the page correct, so tell the owner in the page's header when something in it is wrong. For a named agent's own instructions doc, that is nn-leader.
@@ -93,7 +93,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 - Give every doc a fast cold read, even at #raw, as soon as you finish writing it or have changed more than 30 words of it, while you still have the context to fix what the reader didn't understand. Then stamp it. A #placeholder doc needs none, and neither does a kind of doc that NN\_glossary marks "Cold read: none". See [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
 - (#aspirational): a meta-tool that scans every doc's header and lists docs whose reviews are stale or missing, so reviews can be queued without anyone keeping a separate list.
 
-## 8. Where Doc-System Rules Live
+## 8. Where Doc-Subsystem Rules Live
 
 | **Topic** | **Canonical page** |
 | --- | --- |
@@ -102,7 +102,7 @@ Only the user's approval moves a page from #raw to #aspirational or #live. Mark 
 | Glossaries | [glossaries\_\_AA](../glossaries/glossaries__AA.md) |
 | Prose vs code tracks | [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) |
 | Reviewing prose | [prose\_review\_\_AA](../prose_review/prose_review__AA.md) |
-| The doc system as a whole | This page |
+| The doc subsystem as a whole | This page |
 
 ## 9. Gotchas Sections
 
