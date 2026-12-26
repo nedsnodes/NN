@@ -339,37 +339,36 @@ def main(
     paths = paths or DocumentationExpertPaths(home=args.home or config.home)
     output: dict = {"output_state": "error", "passed_on": False, "refresh_started": False, "reasons": [], "warnings": []}
     started = time.monotonic()
+    question, asker = "", None
     try:
         question = stdin() if args.question == "-" else args.question
         output["question"] = question
         asker = find_asker(environment, run, agents_config or WakePaths().config)
-        try:
-            if not question.strip():
-                raise DocumentationExpertError(f"the question is blank; pass one question about {config.source}")
-            output["output_state"] = ask_documentation_expert(
-                paths,
-                config,
-                question,
-                output,
-                timeout=args.timeout,
-                refresh=not args.no_refresh,
-                keep_transcript=args.keep_transcript,
-                run=run,
-                environment=environment,
-                spawn=spawn,
-                now=now,
-                pass_on=not args.no_pass_on,
-                asker=asker,
-            )
-        except DocumentationExpertError as error:
-            output["output_state"] = "error"
-            output["reasons"].append(f"{str(error).rstrip('.')}. {config.search_yourself}" if question.strip() else str(error))
-        _log_ask(paths, output, asker, now, time.monotonic() - started)
-        return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
+        if not question.strip():
+            raise DocumentationExpertError(f"the question is blank; pass one question about {config.source}")
+        output["output_state"] = ask_documentation_expert(
+            paths,
+            config,
+            question,
+            output,
+            timeout=args.timeout,
+            refresh=not args.no_refresh,
+            keep_transcript=args.keep_transcript,
+            run=run,
+            environment=environment,
+            spawn=spawn,
+            now=now,
+            pass_on=not args.no_pass_on,
+            asker=asker,
+        )
+    except DocumentationExpertError as error:
+        output["output_state"] = "error"
+        output["reasons"].append(f"{str(error).rstrip('.')}. {config.search_yourself}" if question.strip() else str(error))
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell prose_info_manager about this error."
-        output.update(output_state="error", reasons=[*output["reasons"], reason])
-        return print_ask_output(output, f"error: {reason}")
+        output["output_state"] = "error"
+        output["reasons"].append(f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell prose_info_manager about this error.")
+    _log_ask(paths, output, asker, now, time.monotonic() - started)
+    return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
 
 
 def _log_ask(paths: DocumentationExpertPaths, output: dict, asker: str | None, now: Callable[[], datetime], seconds: float) -> None:
@@ -391,7 +390,7 @@ def _log_ask(paths: DocumentationExpertPaths, output: dict, asker: str | None, n
                 "unverified_citations": sum(1 for citation in output.get("citations", []) if not citation.get("verified")),
             },
         )
-    except OSError as error:
+    except (OSError, ValueError) as error:  # ValueError: text that UTF-8 can't hold
         output["warnings"].append(f"could not write {paths.asks_log}: {error}")
 
 
