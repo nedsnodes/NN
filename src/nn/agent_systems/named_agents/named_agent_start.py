@@ -359,7 +359,7 @@ def start_named_agent(
         try:
             link_transcripts([paths.claude_projects_folder, paths.state_folder / "mac-transcripts"], paths.transcript_links_folder)
         except OSError as error:  # such as a transcript that Claude Code deleted meanwhile; the next start links the rest
-            warnings.append(f"could not link every transcript into {paths.transcript_links_folder}: {error}")
+            warnings.append(f"could not link every transcript into {paths.transcript_links_folder}: {error}. The next start of any agent links the rest")
     return NamedAgentStartResult(
         presets_written=presets_written,
         tmux_command=tmux_command,
