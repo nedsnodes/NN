@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle
 
 NAME = "nn-lifecycle-trial"
 DAEMON = f"{NAME}-resume-daemon"
+DEFAULT_AGENTS = {NAME: {"github_account": "mac-claude"}}
 
 
 def _assistant_line(model: str, stop_reason: str) -> str:
@@ -69,28 +71,35 @@ def _another_message(message_file: str) -> str:
 
 
 class FakeLifecycle:
-    """tmux, the trial agent, its park helper, the resume daemon and Drive, simulated on a fake clock.
+    """tmux, the trial agent, its park helper and the resume daemon, simulated on a fake clock.
 
-    Each switch turns off one behaviour, so a test can show the driver catches that failure.
+    Each fault changes one behaviour, so a test can show the driver catches that failure. A run parks four times
+    (late_message, park, hand_off, final_park) and sends two messages (late_message, resume). A fault read with
+    fault_at can be a dict, which gives its value for some of these only: {2: value} is the second park or message.
     """
 
     def __init__(self, **faults) -> None:
         self.t = 0.0
         self.sessions: dict[str, int] = {}
         self.next_pid = 100
-        self.entries: list[tuple[str, str, list[str], str]] = []  # header, sender, recipients, body
-        self.state_text = "Index: x\n\nLast updated: then · Status: active · Last scratchpad entry handled: [none]"
         self.events: list[tuple[float, str, dict]] = []
         self.calls: list[list[str]] = []
         self.daemon_ready_file: Path | None = None
         self.unread: list[str] = []  # the message files that the daemon hasn't delivered yet
         self.sent: list[dict] = []
+        self.requests: list[dict] = []  # each request to park or hand off that was typed
+        self.parks = 0
+        self.wakes = 0
         self.crashed = False
         self.faults = faults
         self.presets_needed = faults.get("presets_needed", False)
         self.paths: EndToEndTestPaths | None = None  # set by _run
         self.session_id = ""
         self.typed = ""
+
+    def fault_at(self, name: str, number: int, default=None):
+        value = self.faults.get(name, default)
+        return value.get(number, default) if isinstance(value, dict) else value
 
     # --- clock ---
     def now(self) -> float:
@@ -107,12 +116,6 @@ class FakeLifecycle:
         self.events.append((self.t + delay, kind, data))
 
     # --- simulated agent and helper ---
-    def add_entry(self, sender: str, recipients: list[str], body: str = "") -> str:
-        # The header has only minutes, as in the real scratchpad, so two entries of one sender can look the same.
-        header = f"[2026-12-08 10:{int(self.t // 60):02d} PST — {sender} → {', '.join(recipients)}]"
-        self.entries.append((header, sender, recipients, body))
-        return header
-
     def write_transcript(self, text: str) -> None:
         folder = self.paths.claude_projects_folder / "trial"
         folder.mkdir(parents=True, exist_ok=True)
@@ -164,10 +167,12 @@ class FakeLifecycle:
     def _on_daemon_looks(self) -> None:
         if DAEMON not in self.sessions:
             return
-        if self.unread and NAME not in self.sessions and not self.faults.get("daemon_no_wake"):
+        parking = f"{NAME}-park" in self.sessions
+        if self.unread and NAME not in self.sessions and not parking and not self.fault_at("daemon_no_wake", self.wakes + 1):
+            self.wakes += 1
             message_file = self.unread.pop()
-            self.start(resumed=bool(self.faults.get("wake_resumes_the_old_session")))
-            for delay, line in self.faults.get("received", ((0, _between_turns),)):
+            self.start(resumed=bool(self.fault_at("wake_resumes_the_old_session", self.wakes)))
+            for delay, line in self.fault_at("received", self.wakes, ((0, _between_turns),)):
                 self.at(delay, "received", text=line(message_file))
         self.at(self.faults.get("daemon_wakes_s", 5), "daemon_looks")
 
@@ -185,31 +190,27 @@ class FakeLifecycle:
         if self.faults["half_written_turn"] != "forever":
             self.write_transcript(FINISHED_TURN[40:])
 
-    def _on_agent_parks(self, hand_off: bool, cursor_after: int) -> None:
+    def _on_agent_parks(self, hand_off: bool) -> None:
         if NAME in self.sessions:
             if self.faults.get("old_session_replies"):
                 self.write_transcript(FINISHED_TURN)
             self.sessions[f"{NAME}-park"] = 1
-            self.at(self.faults.get("helper_kills_s", 20), "helper_kills", hand_off=hand_off, cursor_after=cursor_after)
+            self.at(self.fault_at("helper_kills_s", self.parks + 1, 20), "helper_kills", hand_off=hand_off)
 
-    def _on_helper_kills(self, hand_off: bool, cursor_after: int) -> None:
+    def _on_helper_kills(self, hand_off: bool) -> None:
         self.sessions.pop(NAME, None)
         (self.paths.park_log_folder / f"{NAME}-session.json").unlink()
-        self.parks = getattr(self, "parks", 0) + 1
+        self.parks += 1
         if not (self.faults.get("final_helper_lingers") and self.parks == 4):
             self.sessions.pop(f"{NAME}-park", None)
-        # The real helper knows the last handled entry only by its header.
-        headers = [entry[0] for entry in self.entries]
-        handled = len(headers) - headers[::-1].index(headers[cursor_after - 1])
-        late = any(NAME in r for _, s, r, _ in self.entries[handled:] if s != NAME)
         if hand_off:
-            restart = not self.faults.get("hand_off_no_restart")
+            delay = None if self.faults.get("hand_off_no_restart") else self.faults.get("restart_delay_s", 0)
         else:
-            restart = late and not self.faults.get("late_entry_ignored") or self.faults.get("restarts_after_clean_park")
-        if restart and self.faults.get("restart_delay_s"):
-            self.at(self.faults["restart_delay_s"], "restart")
-        elif restart:
+            delay = self.fault_at("restarts_after_clean_park_s", self.parks)
+        if delay == 0:
             self.start()
+        elif delay is not None:
+            self.at(delay, "restart")
         if hand_off and self.faults.get("helper_log_failure"):
             with self.faults["helper_log_failure"].open("a", encoding="utf-8") as log:
                 log.write("2026-12-08 10:00:00 named_agent_park: FAILED: restart for hand-off failed: boom\n")
@@ -241,17 +242,12 @@ class FakeLifecycle:
                 if cmd[-2] == "-l":
                     self.typed += cmd[-1]
                 elif cmd[-1] == "Enter":
-                    status = "active" if self.typed.startswith("Hand off") else "parked"
-                    cursor = self.entries[-1][0]
-                    assert f"Status: {status} · Last scratchpad entry handled: {cursor}" in self.state_text, "the handoff doc must be ready first"
                     if self.faults.get("api_error_on_request"):
                         self.write_transcript(FINISHED_TURN + API_ERROR + "\n")  # an earlier turn must not hide the error
                         return ok()
-                    if self.typed.startswith("Hand off"):
-                        self.daemon_runs_at_hand_off = DAEMON in self.sessions
-                    self.requests = [*getattr(self, "requests", []), self.typed]
+                    self.requests.append({"text": self.typed, "daemon_runs": DAEMON in self.sessions})
                     if not self.faults.get("agent_ignores_requests"):
-                        self.at(self.faults.get("agent_parks_s", 15), "agent_parks", hand_off=self.typed.startswith("Hand off"), cursor_after=len(self.entries))
+                        self.at(self.faults.get("agent_parks_s", 15), "agent_parks", hand_off=self.typed.startswith("Hand off"))
                     self.typed = ""
                 return ok()
             if cmd[1] == "kill-session":
@@ -268,17 +264,25 @@ class FakeLifecycle:
             return ok()
         if _is_send(cmd):
             message_file = f"/messages/{len(self.sent) + 1}.md"
-            self.sent.append({"to": cmd[-2], "text": cmd[-1], "agent_runs": NAME in self.sessions, "daemon_runs": DAEMON in self.sessions})
-            if str(self.daemon_ready_file.parent) not in cmd:
+            parking = f"{NAME}-park" in self.sessions
+            self.sent.append({"to": cmd[-2], "text": cmd[-1], "agent_runs": NAME in self.sessions, "parking": parking, "daemon_runs": DAEMON in self.sessions})
+            if NAME in self.sessions and not parking:  # the real one gives it to a running agent at once
+                self.write_transcript(_between_turns(message_file))
+                return ok(json.dumps({"output_state": "sent", "message_file": message_file}))
+            if self.daemon_ready_file is None or str(self.daemon_ready_file.parent) not in cmd:
                 return self.refusal(cmd, "no daemon watches this requests folder")
+            if self.faults.get("old_session_gets_the_late_message") and len(self.sent) == 1:
+                self.write_transcript(_between_turns(message_file))
             # Like the real one, it answers once the daemon has started the agent, and refuses after 180 seconds.
             self.unread.append(message_file)
-            deadline = self.t + 180
+            began = self.t
+            deadline = began + 180
             while self.unread and self.t < deadline:
                 self.sleep(1)
             if self.unread:
                 self.unread.clear()
                 return self.refusal(cmd, "the daemon didn't start it")
+            self.sent[-1]["took_s"] = self.t - began
             return ok(json.dumps({"output_state": "sent", "message_file": message_file}))
         if cmd[:2] == ["uv", "run"]:
             module, args = cmd[cmd.index("-m") + 1], cmd[cmd.index("-m") + 2 :]
@@ -300,36 +304,19 @@ class FakeLifecycle:
         if cmd[2] == "nn.agent_systems.named_agents.send_named_agent_message":
             self.alerts = getattr(self, "alerts", []) + [kwargs["input"]]
             return ok("{}")
-        if "nn-gdocs" in cmd[0]:
-            return self.nn_gdocs(cmd, ok, fail)
         raise AssertionError(f"unexpected command {cmd}")
 
     def refusal(self, cmd, why: str) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(cmd, 1, json.dumps({"output_state": "not_sent", "refused": {NAME: why}, "unknown": {}}), "")
 
-    def nn_gdocs(self, cmd, ok, fail):
-        if self.faults.get("drive_down"):
-            return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
-        sub = cmd[3]
-        if sub == "list-folder":
-            return ok(json.dumps({"files": [{"id": "STATE", "name": f"{NAME}__handoff"}]}))
-        if sub == "read":
-            if cmd[4] == "STATE":
-                return ok(json.dumps({"text": self.state_text, "revision_id": "R"}))
-            return ok(json.dumps({"text": "\n".join(f"{h} {b}" for h, _, _, b in self.entries)}))
-        if sub == "edit-replace-all":
-            if not self.faults.get("state_write_ignored"):
-                self.state_text = cmd[cmd.index("--text") + 1]
-            return ok("{}")
-        if sub == "entry-post":
-            sender, to, body = cmd[cmd.index("--from") + 1], cmd[cmd.index("--to") + 1], cmd[-1]
-            header = self.add_entry(sender, to.split(","), body)
-            return ok(json.dumps({"header": header}))
-        raise AssertionError(f"unexpected nn-gdocs call {cmd}")
-
 
 def _is_send(cmd: list[str]) -> bool:
     return cmd[:2] == ["uv", "run"] and "-c" in cmd and (cmd[-5], cmd[-3]) == ("--from", "--to")
+
+
+def _write_config(paths, agents=DEFAULT_AGENTS) -> None:
+    config = {} if agents is None else {"agents": agents}
+    (paths.checkout.parent / "test.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 @pytest.fixture
@@ -339,20 +326,12 @@ def paths(tmp_path: Path) -> EndToEndTestPaths:
         worktrees_folder=tmp_path / "wt",
         results_folder=tmp_path / "results",
         park_log_folder=tmp_path / "agents-state",
-        alert_config=tmp_path / "nn-agents.json",
-        instructions_folder=tmp_path / "instructions",
         claude_projects_folder=tmp_path / "projects",
-        nn_gdocs=tmp_path / "nn-gdocs",
     )
     (p.checkout / ".git").mkdir(parents=True)
     ((p.worktrees_folder / NAME) / ".claude").mkdir(parents=True)
     ((p.worktrees_folder / NAME) / ".claude" / "settings.local.json").write_text('{"model": "haiku"}', encoding="utf-8")
-    p.instructions_folder.mkdir()
-    (p.instructions_folder / f"{NAME}__instructions.md").write_text("Your scratchpad is TEST-SCRATCH.", encoding="utf-8")
-    p.alert_config.write_text(json.dumps({"folder_id": "REAL-FOLDER", "scratchpad_id": "REAL-SCRATCH"}), encoding="utf-8")
-    (tmp_path / "test.json").write_text(
-        json.dumps({"folder_id": "TEST-FOLDER", "scratchpad_id": "TEST-SCRATCH", "agents": {NAME: {"github_account": "mac-claude"}}}), encoding="utf-8"
-    )
+    _write_config(p)
     return p
 
 
@@ -368,8 +347,12 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     code, out = _run(paths, world, capsys)
     assert code == 0 and out["output_state"] == "pass", out
     assert out["sha"] == "abc123def456"
-    for key in ("start_first_turn_s", "crash_first_turn_s", "late_entry_restart_s", "late_entry_first_turn_s", "resume_first_turn_s", "hand_off_first_turn_s"):
-        assert key in out["timings"]
+    timings = out["timings"]
+    assert all(isinstance(seconds, int | float) for seconds in timings.values()), timings
+    for step in ("start", "crash", "late_message", "resume", "hand_off"):
+        assert 0 < timings[f"{step}_first_turn_s"] <= 120, (step, timings)
+    for step, sent in zip(("late_message", "resume"), world.sent, strict=True):
+        assert timings[f"{step}_message_sent_s"] == pytest.approx(sent["took_s"], abs=0.1), (step, timings)
     line = json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert line["output_state"] == "pass"
     assert not getattr(world, "alerts", []) and not (paths.results_folder / "alerts").exists()
@@ -381,31 +364,34 @@ def test_tools_run_from_the_test_checkout_and_park_uses_the_test_config(paths, c
     _run(paths, world, capsys)
     uv_runs = [c for c in world.calls if c[:2] == ["uv", "run"]]
     assert uv_runs and all(c[c.index("--project") + 1] == str(paths.checkout) for c in uv_runs)
-    requests = world.requests
+    requests = [request["text"] for request in world.requests]
     assert len(requests) == 4 and all(f"--config {paths.checkout.parent / 'test.json'}" in b for b in requests)
-    assert any("--hand-off" in b for b in requests)
+    assert ["--hand-off" in b for b in requests] == [False, False, True, False]
     (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
     words = shlex.split(daemon[-1])
     assert str(paths.checkout) in words and words[words.index("--config") + 1] == str(paths.checkout.parent / "test.json")
-    (send,) = [c for c in world.calls if _is_send(c)]
-    assert words[words.index("--state-file") + 1] + ".wake-requests" in send, "the message must go to the test's own daemon"
-    assert str(paths.results_folder / "named_agent_lifecycle_messages") in send
-    assert not any("REAL-SCRATCH" in word or "REAL-FOLDER" in word for c in world.calls for word in c)
+    sends = [c for c in world.calls if _is_send(c)]
+    assert len(sends) == 2
+    for send in sends:
+        assert words[words.index("--state-file") + 1] + ".wake-requests" in send, "the message must go to the test's own daemon"
+        assert str(paths.results_folder / "named_agent_lifecycle_messages") in send
 
 
 @pytest.mark.parametrize(
     ("fault", "step"),
     [
-        ("agent_ignores_requests", "late_entry"),
-        ("late_entry_ignored", "late_entry"),
-        ("restarts_after_clean_park", "park"),
-        ("daemon_no_wake", "resume"),
-        ("hand_off_no_restart", "hand_off"),
-        ("final_helper_lingers", "final_park"),
+        ({"agent_ignores_requests": True}, "late_message"),
+        ({"daemon_no_wake": {1: True}}, "late_message"),
+        ({"restarts_after_clean_park_s": {2: 0}}, "park"),
+        ({"restarts_after_clean_park_s": {2: 25}}, "park"),
+        ({"daemon_no_wake": {2: True}}, "resume"),
+        ({"hand_off_no_restart": True}, "hand_off"),
+        ({"final_helper_lingers": True}, "final_park"),
+        ({"restarts_after_clean_park_s": {4: 0}}, "final_park"),
     ],
 )
 def test_each_broken_step_fails_names_the_step_and_sends_one_alert(paths, capsys, fault, step) -> None:
-    world = FakeLifecycle(**{fault: True})
+    world = FakeLifecycle(**fault)
     code, out = _run(paths, world, capsys)
     assert code == 1 and out["output_state"] == "fail" and out["failed_step"] == step, out
     assert out["reasons"]
@@ -419,7 +405,7 @@ def test_each_broken_step_fails_names_the_step_and_sends_one_alert(paths, capsys
     [
         (1, "start"),
         (2, "crash"),  # the first session's finished turn and the synthetic line don't count
-        (3, "late_entry"),
+        (3, "late_message"),
         (4, "resume"),
         (5, "hand_off"),
     ],
@@ -435,8 +421,9 @@ def test_a_start_whose_model_never_finishes_a_turn_fails_its_step(paths, capsys,
     [
         ({"api_error_at_start": 1}, "start"),
         ({"api_error_at_start": 2}, "crash"),
+        ({"api_error_at_start": 3}, "late_message"),
         ({"api_error_at_start": 4}, "resume"),
-        ({"api_error_on_request": True}, "late_entry"),
+        ({"api_error_on_request": True}, "late_message"),
     ],
 )
 def test_a_failed_model_call_is_no_answer_not_a_regression(paths, capsys, fault, step) -> None:
@@ -449,34 +436,12 @@ def test_a_failed_model_call_is_no_answer_not_a_regression(paths, capsys, fault,
 def test_a_request_that_cannot_be_typed_fails_the_step(paths, capsys) -> None:
     world = FakeLifecycle(override=_when(lambda c: c[:2] == ["tmux", "send-keys"], _answer(1, err="no pane")))
     code, out = _run(paths, world, capsys)
-    assert code == 1 and out["failed_step"] == "late_entry" and out["reasons"]
-
-
-def test_drive_down_is_no_answer_not_a_regression(paths, capsys) -> None:
-    world = FakeLifecycle(drive_down=True)
-    code, out = _run(paths, world, capsys)
-    assert code == 2 and out["output_state"] == "no_answer"
-    assert out["reasons"] and not world.sessions
-    assert json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8"))["output_state"] == "no_answer"
-
-
-def test_alert_for_no_answer_says_it_is_not_a_regression(paths, capsys, monkeypatch) -> None:
-    world = FakeLifecycle()
-    original = world.nn_gdocs
-
-    def flaky(cmd, ok, fail):
-        if cmd[3] == "entry-post":
-            return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
-        return original(cmd, ok, fail)
-
-    world.nn_gdocs = flaky
-    _, out = _run(paths, world, capsys)
-    assert out["output_state"] == "no_answer" and "unavailable" in world.alerts[0]
+    assert code == 1 and out["failed_step"] == "late_message" and out["reasons"]
 
 
 def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys) -> None:
     # Each wait stays within its own limit, and together they pass 30 minutes in the last step.
-    world = FakeLifecycle(turn_s=105, agent_parks_s=165, helper_kills_s=215)
+    world = FakeLifecycle(turn_s=105, agent_parks_s=165, helper_kills_s={1: 165, 2: 215, 3: 215, 4: 215})
     code, out = _run(paths, world, capsys)
     assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "final_park"), out
     assert 30 * 60 <= world.t < 30 * 60 + 10 and NAME not in world.sessions
@@ -488,11 +453,14 @@ def test_a_run_stops_at_its_30_minute_limit_even_inside_a_step(paths, capsys) ->
         ({"turn_s": 105}, None),
         ({"turn_s": 135}, "start"),
         ({"agent_parks_s": 165}, None),
-        ({"agent_parks_s": 195}, "late_entry"),
-        ({"helper_kills_s": 215}, None),
-        ({"helper_kills_s": 250}, "late_entry"),
+        ({"agent_parks_s": 195}, "late_message"),
+        # In the first park a message waits, and the send tool refuses it 180 seconds after the send began.
+        ({"helper_kills_s": {1: 165}}, None),
+        ({"helper_kills_s": {1: 195}}, "late_message"),
+        ({"helper_kills_s": {2: 215, 3: 215, 4: 215}}, None),
+        ({"helper_kills_s": {2: 250}}, "park"),
         ({"daemon_ready_s": 50}, None),
-        ({"daemon_ready_s": 70}, "resume"),
+        ({"daemon_ready_s": 70}, "late_message"),
     ],
 )
 def test_each_wait_has_the_promised_limit(paths, capsys, faults, step) -> None:
@@ -511,10 +479,8 @@ def _input_error(paths, capsys, world=None, *args) -> dict:
 def test_a_name_without_trial_suffix_is_refused(paths, capsys) -> None:
     # Everything else that nn-leader needs is right, so only its name can be refused.
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "nn-leader")
-    (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "nn-leader__instructions.md")
     _write_config(paths, agents={"nn-leader": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "nn-leader__handoff"}]})
-    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
+    world = FakeLifecycle()
     out = _input_error(paths, capsys, world, "--name", "nn-leader")
     assert out["reasons"] and out["failed_step"] == "preflight"
 
@@ -522,10 +488,8 @@ def test_a_name_without_trial_suffix_is_refused(paths, capsys) -> None:
 def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
     """The same setup as in the test above, so that test fails only because of the name."""
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "other-trial")
-    (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "other-trial__instructions.md")
     _write_config(paths, agents={"other-trial": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "other-trial__handoff"}]})
-    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
+    world = FakeLifecycle()
     code, out = _run(paths, world, capsys, "--name", "other-trial", "--dry-run")
     assert (code, out["output_state"]) == (0, "pass"), out
 
@@ -541,16 +505,8 @@ def test_presets_needed_is_refused_so_claude_json_is_never_written(paths, capsys
     assert ".claude.json" in " ".join(out["reasons"])
 
 
-def test_test_config_naming_the_shared_scratchpad_is_refused(paths, capsys) -> None:
-    config = paths.checkout.parent / "test.json"
-    config.write_text(json.dumps({"folder_id": "F", "scratchpad_id": "REAL-SCRATCH", "agents": {NAME: {}}}), encoding="utf-8")
-    out = _input_error(paths, capsys)
-    assert "own scratchpad" in " ".join(out["reasons"])
-
-
 def test_test_config_without_the_trial_agent_is_refused(paths, capsys) -> None:
-    config = paths.checkout.parent / "test.json"
-    config.write_text(json.dumps({"folder_id": "F", "scratchpad_id": "S", "agents": {}}), encoding="utf-8")
+    _write_config(paths, agents={})
     out = _input_error(paths, capsys)
     assert out["reasons"]
 
@@ -567,7 +523,7 @@ def test_dry_run_moves_nothing_starts_nothing_posts_nothing_records_nothing(path
     code, out = _run(paths, world, capsys, "--dry-run")
     assert code == 0 and out["output_state"] == "pass"
     assert not any(c[0] == "git" and ("fetch" in c or "checkout" in c) for c in world.calls)
-    assert not any("entry-post" in c or "edit-replace-all" in c for c in world.calls)
+    assert not world.sent and not world.requests
     assert not world.sessions and not (paths.results_folder / "named_agent_lifecycle.jsonl").exists()
 
 
@@ -592,31 +548,10 @@ def test_unexpected_crash_is_an_error_json_and_is_still_recorded(paths, capsys) 
     assert out["warnings"], "the alert post also crashed, and that is reported"
 
 
-@pytest.mark.parametrize("text", ["Scratchpads: TEST-SCRATCH and REAL-SCRATCH.", "You have no scratchpad."])
-def test_instructions_must_name_only_the_test_scratchpad(paths, capsys, text) -> None:
-    (paths.instructions_folder / f"{NAME}__instructions.md").write_text(text, encoding="utf-8")
-    out = _input_error(paths, capsys)
-    assert out["reasons"]
-
-
 def test_a_turn_finished_before_the_new_pane_is_seen_still_counts(paths, capsys) -> None:
     world = FakeLifecycle(restart_delay_s=12, instant_turn=True, old_session_replies=True)
     code, out = _run(paths, world, capsys)
     assert code == 0 and out["output_state"] == "pass"
-
-
-def test_an_nn_gdocs_refusal_is_a_failure_not_no_answer(paths, capsys) -> None:
-    world = FakeLifecycle()
-    original = world.nn_gdocs
-
-    def refusing(cmd, ok, fail):
-        if cmd[3] == "edit-replace-all":
-            return subprocess.CompletedProcess(cmd, 1, "", "revision conflict")
-        return original(cmd, ok, fail)
-
-    world.nn_gdocs = refusing
-    code, out = _run(paths, world, capsys)
-    assert code == 1 and out["output_state"] == "fail" and out["reasons"]
 
 
 def test_a_failure_in_the_park_log_fails_the_step(paths, capsys) -> None:
@@ -633,7 +568,7 @@ def test_each_request_ends_with_a_command_named_agent_park_parses(paths, capsys)
     """Round trip: the command the agent copies out of the entry must parse in named_agent_park, with nothing stray."""
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    requests = world.requests
+    requests = [request["text"] for request in world.requests]
     assert len(requests) == 4
     for body in requests:
         assert body.endswith("`")
@@ -659,6 +594,15 @@ def _when(predicate, answer):
     return lambda world, cmd: answer(world, cmd) if predicate(cmd) else None
 
 
+def _at_message(number: int, answer):
+    """Answer for the send command, for the first message (late_message) or the second (resume) only."""
+
+    def override(world, cmd):
+        return answer(world, cmd) if _is_send(cmd) and sum(map(_is_send, world.calls)) == number else None
+
+    return override
+
+
 def _is_tool(module: str):
     def matches(cmd) -> bool:
         return cmd[:2] == ["uv", "run"] and "-m" in cmd and cmd[cmd.index("-m") + 1].endswith(module) and "--dry-run" not in cmd
@@ -675,24 +619,12 @@ def _is_tool(module: str):
         (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "no_answer", "preflight"),
         (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "no_answer", "preflight"),
         (_when(_is_tool("named_agent_start"), _answer(2, json.dumps({"output_state": "error", "reasons": ["no token"]}))), "fail", "start"),
-        (_when(_is_send, _raise(subprocess.TimeoutExpired("uv", 60))), "no_answer", "resume"),
-        (_when(_is_send, _raise(FileNotFoundError("uv"))), "no_answer", "resume"),
-        (_when(_is_send, _answer(1)), "fail", "resume"),
-        (_when(_is_send, _answer(0, "not json")), "fail", "resume"),
-        (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "resume"),
-        (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "resume"),
-        (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight"),
-        # A doc with the old title doesn't count.
-        (
-            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__handoff"}]}))),
-            "error",
-            "preflight",
-        ),
-        (
-            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"{NAME}__handoff"} for i in "AB"]}))),
-            "error",
-            "preflight",
-        ),
+        (_at_message(1, _raise(subprocess.TimeoutExpired("uv", 60))), "no_answer", "late_message"),
+        (_at_message(2, _raise(FileNotFoundError("uv"))), "no_answer", "resume"),
+        (_at_message(1, _answer(1)), "fail", "late_message"),
+        (_at_message(2, _answer(0, "not json")), "fail", "resume"),
+        (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "late_message"),
+        (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "late_message"),
     ],
 )
 def test_each_outside_failure_gets_the_right_state_and_step(paths, capsys, override, state, step) -> None:
@@ -702,23 +634,34 @@ def test_each_outside_failure_gets_the_right_state_and_step(paths, capsys, overr
     assert code == (1 if state == "fail" else 2)
 
 
-def test_the_message_goes_to_the_parked_agent_while_the_daemon_runs(paths, capsys) -> None:
+def test_the_first_message_goes_out_while_the_agent_parks_and_the_second_once_it_is_parked(paths, capsys) -> None:
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    (sent,) = world.sent
-    assert sent["to"] == NAME and sent["text"] and sent["daemon_runs"] and not sent["agent_runs"]
+    late, resume = world.sent
+    assert late["to"] == resume["to"] == NAME and late["text"] and resume["text"]
+    assert late["parking"] and late["daemon_runs"]
+    assert not resume["agent_runs"] and not resume["parking"] and resume["daemon_runs"]
 
 
-def test_a_daemon_that_ends_before_it_is_ready_fails_the_resume_step(paths, capsys) -> None:
+def test_a_daemon_that_ends_before_it_is_ready_fails_the_late_message_step(paths, capsys) -> None:
     world = FakeLifecycle(daemon_ends_early=True)
     code, out = _run(paths, world, capsys)
-    assert (code, out["output_state"], out.get("failed_step")) == (1, "fail", "resume") and out["reasons"], out
+    assert (code, out["output_state"], out.get("failed_step")) == (1, "fail", "late_message") and out["reasons"], out
 
 
-def test_no_daemon_runs_during_the_hand_off(paths, capsys) -> None:
+def test_one_daemon_runs_through_the_park_step_and_none_during_the_hand_off(paths, capsys) -> None:
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    assert world.daemon_runs_at_hand_off is False
+    _, park, hand_off, final_park = (request["daemon_runs"] for request in world.requests)
+    assert park and world.sent[1]["daemon_runs"] and not hand_off and not final_park
+    assert len([c for c in world.calls if c[:2] == ["tmux", "new-session"]]) == 1, "the same daemon, so it also ran while the agent stayed parked"
+
+
+@pytest.mark.parametrize("faults", [{}, {"restarts_after_clean_park_s": {2: 0}}], ids=["a pass", "a failure"])
+def test_the_run_itself_uses_no_google_doc(paths, capsys, faults) -> None:
+    world = FakeLifecycle(**faults)
+    _run(paths, world, capsys)
+    assert world.calls and not [c for c in world.calls if any("nn-gdocs" in word or "nn_gdocs" in word for word in c)]
 
 
 RECEIVED = {
@@ -738,15 +681,28 @@ RECEIVED = {
 
 @pytest.mark.parametrize(("received", "passes"), RECEIVED.values(), ids=RECEIVED.keys())
 def test_the_message_must_arrive_exactly_once(paths, capsys, received, passes) -> None:
-    world = FakeLifecycle(received=received)
+    world = FakeLifecycle(received={2: received})
     code, out = _run(paths, world, capsys)
     assert (code, out["output_state"], out.get("failed_step")) == ((0, "pass", None) if passes else (1, "fail", "resume")), out
     assert not world.sessions
 
 
-def test_a_message_that_wakes_the_old_session_fails_the_resume_step(paths, capsys) -> None:
-    code, out = _run(paths, FakeLifecycle(wake_resumes_the_old_session=True), capsys)
-    assert (code, out.get("failed_step")) == (1, "resume") and out["reasons"], out
+@pytest.mark.parametrize("case", ["during a turn", "never", "twice at once", "again 25 seconds after the turn"])
+def test_the_message_sent_during_the_park_must_arrive_exactly_once(paths, capsys, case) -> None:
+    received, passes = RECEIVED[case]
+    code, out = _run(paths, FakeLifecycle(received={1: received}), capsys)
+    assert (code, out["output_state"], out.get("failed_step")) == ((0, "pass", None) if passes else (1, "fail", "late_message")), out
+
+
+def test_a_message_that_only_the_ending_session_receives_fails_the_late_message_step(paths, capsys) -> None:
+    code, out = _run(paths, FakeLifecycle(old_session_gets_the_late_message=True, received={1: ()}), capsys)
+    assert (code, out["output_state"], out.get("failed_step")) == (1, "fail", "late_message") and out["reasons"], out
+
+
+@pytest.mark.parametrize(("message", "step"), [(1, "late_message"), (2, "resume")])
+def test_a_message_that_wakes_the_old_session_fails_its_step(paths, capsys, message, step) -> None:
+    code, out = _run(paths, FakeLifecycle(wake_resumes_the_old_session={message: True}), capsys)
+    assert (code, out.get("failed_step")) == (1, step) and out["reasons"], out
 
 
 def _requests_folder(send: list[str]) -> str:
@@ -754,12 +710,14 @@ def _requests_folder(send: list[str]) -> str:
     return folder
 
 
-@pytest.mark.parametrize("daemon_runs", [True, False], ids=["a running daemon", "no daemon"])
-def test_the_real_program_accepts_the_send_command(paths, capsys, tmp_path, daemon_runs) -> None:
+@pytest.mark.parametrize(
+    ("message", "daemon_runs"), [(1, True), (2, True), (2, False)], ids=["late_message, a running daemon", "resume, a running daemon", "resume, no daemon"]
+)
+def test_the_real_program_accepts_the_send_command(paths, capsys, tmp_path, message, daemon_runs) -> None:
     """The real send program, as a dry run. Tests block tmux, so the trial agent looks parked."""
     world = FakeLifecycle()
     _run(paths, world, capsys)
-    (send,) = [c for c in world.calls if _is_send(c)]
+    send = [c for c in world.calls if _is_send(c)][message - 1]
     requests = tmp_path / "test.wake-requests"  # the run has removed the daemon's own folder
     requests.mkdir()
     if daemon_runs:
@@ -775,45 +733,47 @@ def test_the_real_program_accepts_the_send_command(paths, capsys, tmp_path, daem
 
 def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     world = FakeLifecycle()
-    _run(paths, world, capsys, "--docs-account", "other")
+    _run(paths, world, capsys)
     (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
-    (send,) = [c for c in world.calls if _is_send(c)]
+    sends = [c for c in world.calls if _is_send(c)]
     words = shlex.split(daemon[-1])
     arguments = words[words.index("nn.agent_systems.named_agents.named_agent_resume_daemon") + 1 :]
     arguments = arguments[: next((i for i, word in enumerate(arguments) if ">" in word), None)]  # the shell takes the redirections
     options = build_named_agent_resume_daemon_parser().parse_args(arguments)
-    assert str(options.config) == str(paths.checkout.parent / "test.json") and options.account == "other"
-    assert f"{options.state_file}.wake-requests" == _requests_folder(send)
-    assert not options.once
+    assert str(options.config) == str(paths.checkout.parent / "test.json")
+    assert sends and {f"{options.state_file}.wake-requests"} == {_requests_folder(send) for send in sends}
 
 
 @pytest.mark.parametrize(
-    ("answer", "state"),
+    ("message", "answer", "state"),
     [
-        ({"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
-        ({"output_state": "error", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
-        ({"output_state": "error", "refused": {NAME: "WHY"}}, "fail"),
-        ({"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+        (1, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
+        (2, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
+        (1, {"output_state": "error", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+        (2, {"output_state": "error", "refused": {NAME: "WHY"}}, "fail"),
+        (1, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
+        (2, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
     ],
-    ids=["error, unknown", "error, nothing unknown", "error, no unknown", "not_sent"],
+    ids=["1, error, unknown", "2, error, unknown", "1, error, nothing unknown", "2, error, no unknown", "1, not_sent", "2, not_sent"],
 )
-def test_a_message_that_isnt_sent_has_the_right_result_and_says_why(paths, capsys, answer, state) -> None:
-    world = FakeLifecycle(override=_when(_is_send, _answer(2 if answer["output_state"] == "error" else 1, json.dumps(answer))))
+def test_a_message_that_isnt_sent_has_the_right_result_and_says_why(paths, capsys, message, answer, state) -> None:
+    step = {1: "late_message", 2: "resume"}[message]
+    world = FakeLifecycle(override=_at_message(message, _answer(2 if answer["output_state"] == "error" else 1, json.dumps(answer))))
     code, out = _run(paths, world, capsys)
-    assert (code, out["output_state"], out["failed_step"]) == ({"fail": 1, "no_answer": 2}[state], state, "resume"), out
+    assert (code, out["output_state"], out["failed_step"]) == ({"fail": 1, "no_answer": 2}[state], state, step), out
     assert "WHY" in " ".join(out["reasons"]) and not world.sessions, out
 
 
 def test_an_error_that_names_nobody_fails_the_resume_step(paths, capsys) -> None:
     broken = _answer(2, json.dumps({"output_state": "error", "reasons": ["x"], "refused": {}, "unknown": {}}))
-    code, out = _run(paths, FakeLifecycle(override=_when(_is_send, broken)), capsys)
+    code, out = _run(paths, FakeLifecycle(override=_at_message(2, broken)), capsys)
     assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "resume") and out["reasons"], out
 
 
 def test_a_refusal_after_a_long_wait_leaves_no_session(paths, capsys) -> None:
     world = FakeLifecycle(daemon_wakes_s=400)
     code, out = _run(paths, world, capsys)
-    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "resume") and world.starts == 3, out
+    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "late_message") and world.starts == 2, out
     assert "the daemon didn't start it" in " ".join(out["reasons"]), out
     assert not world.sessions
 
@@ -823,22 +783,6 @@ def test_sha_option_reaches_git_checkout(paths, capsys) -> None:
     _run(paths, world, capsys, "--sha", "feedface")
     checkout = next(c for c in world.calls if c[0] == "git" and "checkout" in c)
     assert checkout[-1] == "feedface"
-
-
-@pytest.mark.parametrize("missing", ["instructions", "worktree", "config"])
-def test_missing_inputs_are_refused(paths, capsys, missing) -> None:
-    import shutil
-
-    if missing == "instructions":
-        (paths.instructions_folder / f"{NAME}__instructions.md").unlink()
-    elif missing == "worktree":
-        shutil.rmtree(paths.worktrees_folder / NAME)
-    else:
-        (paths.checkout.parent / "test.json").unlink()
-    out = _input_error(paths, capsys)
-    assert {"instructions": "can't read the trial instructions", "worktree": "no trial worktree", "config": "can't read the test config"}[missing] in out[
-        "reasons"
-    ][0]
 
 
 @pytest.mark.parametrize(
@@ -871,16 +815,6 @@ def test_a_failed_alert_post_is_a_warning_and_the_alert_file_remains(paths, caps
     assert out["warnings"] and len(list((paths.results_folder / "alerts").iterdir())) == 1
 
 
-@pytest.mark.parametrize("content", [None, "{}"])
-def test_a_missing_or_empty_alert_config_is_refused(paths, capsys, content) -> None:
-    if content is None:
-        paths.alert_config.unlink()
-    else:
-        paths.alert_config.write_text(content, encoding="utf-8")
-    out = _input_error(paths, capsys)
-    assert out["reasons"]
-
-
 def test_start_that_says_started_but_leaves_no_session_fails(paths, capsys) -> None:
     def started_nothing(world, cmd):
         if _is_tool("named_agent_start")(cmd):
@@ -910,7 +844,10 @@ def test_a_crashed_session_that_is_not_resumed_fails_the_crash_step(paths, capsy
 # --- Contract, sections 2 and 4
 
 
-@pytest.mark.parametrize(("arguments", "code"), [([], 2), (["--config"], 2), (["--config", "x", "--unknown"], 2), (["--help"], 0)])
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [([], 2), (["--config"], 2), (["--config", "x", "--unknown"], 2), (["--config", "x", "--docs-account", "claude"], 2), (["--help"], 0)],
+)
 def test_a_bad_argument_and_help(paths, capsys, arguments, code) -> None:
     world = FakeLifecycle()
     with pytest.raises(SystemExit) as stop:
@@ -931,17 +868,11 @@ def _kills(world) -> list[list[str]]:
     return [call for call in world.calls if "kill-session" in call or call[0] == "kill"]
 
 
-def _write_config(paths, **changes) -> None:
-    config = {"folder_id": "F", "scratchpad_id": "TEST-SCRATCH", "agents": {NAME: {"github_account": "mac-claude"}}, **changes}
-    text = json.dumps({key: value for key, value in config.items() if value is not None})
-    (paths.checkout.parent / "test.json").write_text(text, encoding="utf-8")
-
-
 WRONG_INPUTS = {
     "the config isn't JSON": lambda p, w: (p.checkout.parent / "test.json").write_text("{", encoding="utf-8"),
     "the config isn't an object": lambda p, w: (p.checkout.parent / "test.json").write_text("[]", encoding="utf-8"),
-    "no folder_id": lambda p, w: _write_config(p, folder_id=None),
-    "no scratchpad_id": lambda p, w: _write_config(p, scratchpad_id=None),
+    "no config": lambda p, w: (p.checkout.parent / "test.json").unlink(),
+    "no worktree": lambda p, w: shutil.rmtree(p.worktrees_folder / NAME),
     "no agents": lambda p, w: _write_config(p, agents=None),
     "another model": lambda p, w: ((p.worktrees_folder / NAME) / ".claude" / "settings.local.json").write_text('{"model": "opus"}', encoding="utf-8"),
     "NN-test isn't a checkout": lambda p, w: (p.checkout / ".git").rmdir(),
@@ -963,15 +894,6 @@ def test_a_wrong_input_stops_before_the_first_step_and_kills_nothing(paths, caps
     assert (paths.results_folder / "named_agent_lifecycle.jsonl").exists() is not bool(options)
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real run", "dry run"])
-def test_a_test_folder_that_nn_gdocs_cant_find_is_a_failure_before_any_session(paths, capsys, options) -> None:
-    not_found = _answer(1, json.dumps({"output_state": "error", "reasons": ["folder not found"]}), "folder not found")
-    world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, not_found))
-    code, out = _run(paths, world, capsys, *options)
-    assert (code, out["output_state"], out["failed_step"]) == (1, "fail", "preflight") and out["reasons"], out
-    assert not any(c[:2] == ["uv", "run"] and "--dry-run" not in c for c in world.calls) and not _kills(world)
-
-
 def test_a_dry_run_leaves_only_the_results_folder_and_an_empty_lock_file(paths, capsys) -> None:
     world = FakeLifecycle()
     _run(paths, world, capsys, "--dry-run")
@@ -989,28 +911,15 @@ def test_a_busy_run_kills_and_records_nothing(paths, capsys) -> None:
     assert [path.name for path in paths.results_folder.iterdir()] == ["named_agent_lifecycle.lock"]
 
 
-@pytest.mark.parametrize("stdout", ["", "not json"])
-def test_nn_gdocs_that_prints_no_json_is_no_answer(paths, capsys, stdout) -> None:
-    code, out = _run(paths, FakeLifecycle(override=_when(lambda c: "nn-gdocs" in c[0], _answer(0, stdout))), capsys)
-    assert (code, out["output_state"]) == (2, "no_answer"), out
-
-
 @pytest.mark.parametrize("error", [FileNotFoundError("uv"), subprocess.TimeoutExpired("uv", 60)])
 def test_an_nn_tool_that_cant_run_is_no_answer(paths, capsys, error) -> None:
     code, out = _run(paths, FakeLifecycle(override=_when(_is_tool("named_agent_start"), _raise(error))), capsys)
     assert (code, out["output_state"], out["failed_step"]) == (2, "no_answer", "start"), out
 
 
-def test_only_the_test_scratchpad_and_the_handoff_doc_are_written(paths, capsys) -> None:
-    world = FakeLifecycle()
-    _run(paths, world, capsys)
-    writes = [call for call in world.calls if "nn-gdocs" in call[0] and call[3] not in ("read", "list-folder")]
-    assert writes and {call[4] for call in writes} <= {"TEST-SCRATCH", "STATE"}
-
-
 def test_each_run_adds_a_line(paths, capsys) -> None:
     lines = []
-    for faults in ({}, {"drive_down": True}):
+    for faults in ({}, {"api_error_at_start": 1}):
         code, out = _run(paths, FakeLifecycle(**faults), capsys)
         text = (paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8")
         assert text.splitlines()[:-1] == lines

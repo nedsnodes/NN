@@ -60,9 +60,14 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     assert f"{limit + 2}%" in reminder and f"{limit}%" in reminder
     command = rf"named_agent_park {agent} \S+ --hand-off"
     assert re.search(command, reminder)
-    # Who leaves out --hand-off and who keeps it: the words aren't promised, only that the reminder says it beside the command.
-    beside = re.sub(command, "", reminder)
-    assert "--hand-off" in beside and "nn-leader" in beside
+    # An agent with no work left leaves out --hand-off, and nn-leader keeps it. The exact words aren't promised.
+    said = [sentence for sentence in re.split(r"(?<=[.;:])\s+", re.sub(command, "", reminder)) if "--hand-off" in sentence]
+    of_nn_leader = [sentence for sentence in said if "nn-leader" in sentence]
+    leaves_out = re.compile(r"\b(without|leaves? out|omits?|drops?)\b.*--hand-off")
+    assert any(leaves_out.search(sentence) for sentence in said if sentence not in of_nn_leader)
+    assert any(re.search(r"\b(keeps?|still|always)\b", sentence) for sentence in of_nn_leader) and not any(
+        leaves_out.search(sentence) for sentence in of_nn_leader
+    )
 
 
 def test_past_threshold_reminds_once_per_session(home):

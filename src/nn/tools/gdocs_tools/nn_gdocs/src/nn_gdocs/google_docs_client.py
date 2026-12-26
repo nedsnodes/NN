@@ -48,6 +48,7 @@ from nn_gdocs.doc_text_index import (
     TextRange,
     body_end_index,
     body_ends_in_link,
+    build_char_index_map,
     collect_tab_suggestion_ids,
     find_header_last_edit_range,
     find_text_range,
@@ -1810,7 +1811,17 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         assert glossary is not None
         return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
 
-    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title, load_terms=load_terms if glossary else None)
+    def forget_titles() -> None:
+        assert folder is not None
+        delete_kept_titles(extract_folder_id(folder))
+
+    return DocNameLinker(
+        load_titles if folder else None,
+        doc_id=doc_id,
+        doc_title=doc_title,
+        load_terms=load_terms if glossary else None,
+        forget_titles=forget_titles if folder else None,
+    )
 
 
 @contextlib.contextmanager
@@ -2542,7 +2553,8 @@ class GoogleDocsClient:
         place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
-        new_text = replace if is_same else names.write_out_short_links(replace)
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
+        new_text = replace if is_same else names.write_out_short_links(replace, replaced=target.text, around=around)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
@@ -2573,9 +2585,7 @@ class GoogleDocsClient:
             at_paragraph_end=place.at_text_end,
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
-            find_names=(names.without_links_at if takes_link_off else names.at)(
-                text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
-            ),
+            find_names=(names.without_links_at if takes_link_off else names.at)(around),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2636,7 +2646,8 @@ class GoogleDocsClient:
         place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start = place.at_start
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
-        text = names.write_out_short_links(text)
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)
+        text = names.write_out_short_links(text, around=around)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
@@ -2652,7 +2663,7 @@ class GoogleDocsClient:
             at_paragraph_start=at_start,
             at_paragraph_end=place.at_text_end,
             place=place,
-            find_names=names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)),
+            find_names=names.at(around),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2701,9 +2712,10 @@ class GoogleDocsClient:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
+        text = names.write_out_short_links(text, around=around)
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
         find_names = names.at(around) if link_names else names.only_font_at(around)
         in_headings = heading_lines_after_write(plain, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
         names_found = find_names(plain, inline_links, in_headings)
@@ -2770,7 +2782,7 @@ class GoogleDocsClient:
             mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
             payload, stamp = self._build_append_payload(
                 raw,
-                text=names.write_out_short_links(text),
+                text=text,
                 write_mode=mode,
                 effective_tab=effective_tab,
                 tab_id_only=tab_id_only,
@@ -3158,8 +3170,10 @@ class GoogleDocsClient:
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        doc_text, starts, *_ = build_char_index_map(select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)[0].get("body", {}).get("content", []))
+        old_body = "".join(char for char, start in zip(doc_text, starts, strict=True) if start >= start_idx)
         payload = build_replace_all_requests(
-            names.write_out_short_links(text),
+            names.write_out_short_links(text, replaced=old_body),
             body_end=end_idx,
             body_start=start_idx,
             tab_id=resolved_tab,

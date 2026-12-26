@@ -73,6 +73,7 @@ class Machine:
         self.now = 0.0
         self.events: list[tuple[float, object]] = []
         self.listeners: dict[str, socket.socket] = {}
+        self.socket_paths: dict[str, Path] = {}
 
     # --- setting things up
 
@@ -139,7 +140,7 @@ class Machine:
         """Claude Code runs as name, in a tmux session. Returns its socket's path."""
         name = name or self.name
         self.end_session(name)
-        path = str(self.sockets / f"{name}.sock")
+        path = str(self.socket_paths.setdefault(name, self.sockets / str(len(self.socket_paths))))  # not the name, which may be too long
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(path)
         listener.listen(4096)
@@ -159,7 +160,7 @@ class Machine:
         self.tmux.discard(name)
         if listener := self.listeners.pop(name, None):
             listener.close()
-            (self.sockets / f"{name}.sock").unlink()
+            self.socket_paths[name].unlink()
             (self.sessions_folder / f"{name}.json").unlink(missing_ok=True)
 
     # --- time

@@ -215,8 +215,8 @@ def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[
 def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
+    note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
-        note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed)
         return (
             f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
             "If you fix one instead, push, then run this command again."
@@ -228,7 +228,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
     if state.open_requests:
         steps = [
             (
-                "Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). "
+                f"{note}Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). "
                 "Push (an empty commit if you declined everything), then run this command again."
             )
         ]
@@ -243,16 +243,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
         return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
     if "claude" in failed:
         return CLAUDE_FAILED_STEP
+    if "claude" in state.on_head and all(n in failed for n in state.seconds):
+        return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
         return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask nn-leader to decide."
-    if "claude" not in state.on_head or not all(n in failed for n in state.seconds):
-        return "Do what the reasons say, then run this command again."
-    if len(state.seconds) < len(SECOND_FAMILY_TOOLS):
-        return "Neither codex nor agy could review, and one of them wrote the PR. Ask nn-leader what to do."
-    return (
-        "Neither codex nor agy could review. If the PR changes a protected file, ask nn-leader. "
-        'Otherwise note "no other family could review" on the PR, and merge with the merge skill once CI is green.'
-    )
+    return "Do what the reasons say, then run this command again."
 
 
 def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = subprocess.run) -> None:
