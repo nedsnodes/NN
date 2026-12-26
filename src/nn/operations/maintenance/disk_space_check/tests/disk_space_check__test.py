@@ -151,8 +151,9 @@ def test_used_limit_and_percent(box: NedBox) -> None:
     assert (output["used"], output["limit"], output["percent"]) == (432_100 * BLOCK, LIMIT * BLOCK, 43.2)
 
 
-def test_number_of_files_is_not_measured(box: NedBox) -> None:
-    box.disk = SimpleNamespace(**vars(_usage(10)), f_files=1000, f_ffree=10, f_favail=10)
+@pytest.mark.parametrize(("files", "free"), [(1000, 10), (0, 0)], ids=["nearly-out", "no-fixed-number"])
+def test_number_of_files_is_not_measured(box: NedBox, files: int, free: int) -> None:
+    box.disk = SimpleNamespace(**vars(_usage(10)), f_files=files, f_ffree=free, f_favail=free)
     code, output = box.check()
     assert (code, output["output_state"], output["percent"], output["new_warning"]) == (0, "enough_space", 10, None)
 
