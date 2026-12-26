@@ -93,7 +93,7 @@ def run_codex_update(paths: CodexUpdatePaths, run: Runner, now: Callable[[], dat
     target = version or run_checked(run, ["npm", "view", PACKAGE, "version"])
     result: dict[str, Any] = {"output_state": "up_to_date", "changed": False, "dry_run": dry_run, "old_version": old_version, "new_version": target}
     in_use = paths.link.resolve().is_relative_to(paths.versions.resolve() / target)
-    if not in_use and version is None and target in {switch["new_version"] for switch in switches}:
+    if not in_use and version is None and any(target in (switch["old_version"], switch["new_version"]) for switch in switches):
         reason = f"codex was switched from {target}, the newest version, back to {old_version}, so {old_version} stays until a newer one is out."
         return result | {"output_state": "held", "reasons": [f"{reason} To use {target} again: {_COMMAND} --version {target}"]}
     previous = old_version

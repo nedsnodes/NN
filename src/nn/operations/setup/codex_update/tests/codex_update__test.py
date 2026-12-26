@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ from nn.operations.setup.codex_update.codex_update import CodexUpdatePaths, find
 
 
 class Box:
-    """A temporary ned-box. npm, sudo and ps are fakes; ln, mv, mkdir, rm and the installed codex really run."""
+    """A temporary ned-box. Every program is a fake; those that change files do it with Python."""
 
     def __init__(self, root: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.capsys = capsys
@@ -27,21 +28,33 @@ class Box:
 
     def _write_codex(self, path: Path, version: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("#!/bin/sh\nexit 3\n" if self.broken else f"#!/bin/sh\necho codex-cli {version}\n")
-        path.chmod(0o755)
+        path.write_text("broken" if self.broken else version)
 
     def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess:
-        if command[:2] == ["sudo", "-n"]:
-            command = command[2:]
-        if command[:2] == ["npm", "view"]:
-            return subprocess.CompletedProcess(command, 0, f"{self.newest}\n", "")
-        if command[:2] == ["npm", "install"]:
-            folder = Path(command[command.index("--prefix") + 1])
-            self._write_codex(folder / "node_modules/.bin/codex", command[-1].rpartition("@")[2])
-            return subprocess.CompletedProcess(command, 0, "", "")
-        if command[0] == "ps":
-            return subprocess.CompletedProcess(command, 0, self.processes, "")
-        return subprocess.run(command, check=False, **options)
+        command = command[2:] if command[:2] == ["sudo", "-n"] else command
+        code, output = 0, ""
+        match command:
+            case ["npm", "view", *_]:
+                output = f"{self.newest}\n"
+            case ["npm", "install", "--prefix", folder, *_, package]:
+                self._write_codex(Path(folder) / "node_modules/.bin/codex", package.rpartition("@")[2])
+            case ["ps", *_]:
+                output = self.processes
+            case ["mkdir", "-p", folder]:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+            case ["ln", "-sfn", target, link]:
+                Path(link).symlink_to(target)
+            case ["mv", "-f", source, target]:
+                Path(source).replace(target)
+            case ["rm", "-rf", *folders]:
+                for folder in folders:
+                    shutil.rmtree(folder)
+            case [program, "--version"]:
+                version = Path(program).read_text()
+                code, output = (3, "") if version == "broken" else (0, f"codex-cli {version}\n")
+            case _:
+                raise AssertionError(f"unexpected command: {command}")
+        return subprocess.CompletedProcess(command, code, output, "")
 
     def update(self, *argv: str) -> tuple[int, dict[str, Any]]:
         code = run_codex_update_cli(list(argv), self.paths, self._run, lambda: datetime(2026, 1, 2, tzinfo=UTC))
@@ -55,7 +68,7 @@ class Box:
 
     @property
     def version(self) -> str:
-        return subprocess.run([self.paths.link, "--version"], capture_output=True, text=True, check=True).stdout.split()[-1]
+        return self.paths.link.read_text()
 
     @property
     def installed(self) -> set[str]:
@@ -122,6 +135,13 @@ def test_after_a_switch_back_the_bad_version_is_held_until_a_newer_one_is_out(bo
     assert (code, result["output_state"], box.version) == (0, "held", "0.2.0")
     assert "--version 0.3.0" in result["reasons"][0]
     box.update_to("0.4.0")
+
+
+def test_a_switch_back_that_is_the_first_switch_is_held_too(box: Box) -> None:
+    box.newest = "0.1.0"  # what the link already points at, outside the versions folder
+    box.update("--version", "0.0.9")
+    code, result = box.update()
+    assert (code, result["output_state"], box.version) == (0, "held", "0.0.9")
 
 
 def test_a_dry_run_changes_nothing(box: Box) -> None:
