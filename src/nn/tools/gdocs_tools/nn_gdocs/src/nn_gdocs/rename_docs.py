@@ -40,6 +40,7 @@ class _LinkReport:
     changed: list[dict[str, Any]] = field(default_factory=list)
     left: list[dict[str, Any]] = field(default_factory=list)
     failed: list[dict[str, Any]] = field(default_factory=list)
+    not_listed: bool = False  # Drive didn't list the docs, so none was looked at
 
     def fields(self) -> dict[str, Any]:
         return {"links_changed": self.changed, "links_left": self.left, "docs_failed": self.failed}
@@ -157,7 +158,7 @@ def _rename_and_fix(
     try:
         report = _fix_links(client, titles, folder, dry_run=dry_run)
     except (RuntimeError, httpx.HTTPError) as exc:
-        return results, _LinkReport(), [f"The docs that may show an old title couldn't be listed: {_why(exc)}"], []
+        return results, _LinkReport(not_listed=True), [f"The docs that may show an old title couldn't be listed: {_why(exc)}"], []
     return results, report, [f"{doc['doc_title']} ({doc['document_id']}): {doc['why']}" for doc in report.failed], []
 
 
@@ -169,7 +170,10 @@ def rename_doc_and_links(client: GoogleDocsClient, doc: str, *, title: str, expe
     if unfinished:
         old = result["old_title"] if result["changed"] else expect_title
         unfinished.append(f"Links in these docs may still show the old title. To finish them, run this rename again with --expect-title {old!r}.")
-        result = {**result, "output_state": "unfinished"}
+        result = {**result, "output_state": "error" if report.not_listed else "unfinished"}
+    elif report.changed:
+        result = {**result, "output_state": "would_rename" if dry_run else "renamed"}
+    result = {**result, "changed": result["changed"] or bool(report.changed)}
     return {**result, **report.fields(), "reasons": unfinished, "warnings": warnings}
 
 
@@ -189,7 +193,7 @@ def rename_docs(client: GoogleDocsClient, renames: Any, *, dry_run: bool = False
     results, report, unfinished, warnings = _rename_and_fix(client, renames, dry_run=dry_run)
     states = {result["output_state"] for result in results}
     failed = [f"{result['document_id']}: {reason}" for result in results for reason in result.get("reasons") or []]
-    if "error" in states:
+    if "error" in states or report.not_listed:
         state = "error"
     elif states <= {"refused", "not_found"}:
         state = "refused"
@@ -201,7 +205,7 @@ def rename_docs(client: GoogleDocsClient, renames: Any, *, dry_run: bool = False
         unfinished.append(
             "Links in these docs may still show an old title. To finish them, run the same list again, with each doc's old title as its expect_title."
         )
-    changed = [result["changed"] for result in results]
+    changed = [*(result["changed"] for result in results), bool(report.changed)]
     return {
         "output_state": state,
         "changed": True if any(changed) else None if None in changed else False,

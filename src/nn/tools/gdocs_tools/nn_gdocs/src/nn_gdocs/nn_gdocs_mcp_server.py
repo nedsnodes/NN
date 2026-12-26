@@ -546,10 +546,11 @@ def gdocs_rename(
 ) -> dict[str, Any]:
     """Rename a doc in Drive, and change the words of links to it in other NN docs that are exactly the old title (half a minute).
 
-    links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. output_state unfinished: docs_failed names docs whose links
-    may still show the old title; rename again with expect_title OLD to finish them.
-    expect_title (the exact current title) refuses the rename if the title differs. A doc already
-    titled `title` reports changed false. Refused for a trashed file or one Drive says you cannot
+    links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. Links that are only in
+    a pending suggestion aren't listed. output_state unfinished: docs_failed names docs whose links may still show the old
+    title; rename again with expect_title OLD to finish them.
+    expect_title (the exact current title) refuses the rename if the title differs, unless the doc is
+    titled `title` already. Refused for a trashed file or one Drive says you cannot
     rename. dry_run runs every check without renaming.
     """
     with _client() as client:
