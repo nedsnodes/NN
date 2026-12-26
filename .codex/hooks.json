@@ -1,4 +1,5 @@
 {
+  "description": "Codex runs a hook here only while its user trusts it. Changing a hook's settings (such as command, matcher or timeout), or its position among the hooks for the same event, ends that trust on every machine once ~/NN is pulled. codex exec then skips the hook without a warning; interactive codex asks at startup. So add a new hook after the event's others, and before you merge such a change, tell nn-leader: the user must then start codex in ~/NN on each machine and trust the hook, at startup or with /hooks. Worktrees use ~/NN's copy of this file, not their own.",
   "hooks": {
     "PreToolUse": [
       {
