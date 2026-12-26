@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T22:51Z · #last\_fast\_review: 2026-12-25T22:51Z · #last\_full\_review: 2026-12-25T22:51Z
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-25T22:51Z · #last\_full\_review: 2026-12-25T22:51Z
 
 Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
@@ -14,7 +14,7 @@ How a named agent asks another model for advice on a plan, a design or a doc bef
 
 ## 2. Prepare the Folder
 
-1. Make an empty temporary folder outside the repo: D=$(mktemp -d).
+1. Make an empty folder inside your session's own temporary folder: D=$(mktemp -d -p SCRATCHPAD), where SCRATCHPAD is the path of that folder ([directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md), "Temporary files", says where it is). Delete D when you have the answers and no more follow-ups to ask.
 2. Put everything the advisor needs into it as files: your plan, if there is one, as plan.md, and each Google Doc it should read as JSON from nn-gdocs --account ACCOUNT read DOC\_ID \> "$D/NAME.json", where ACCOUNT is your Google Docs account: claude, agy or codex.
 3. Write brief.md. It states the goal, what is already decided, the questions you want answered, and a word limit. It also says "read and advise only".
 
@@ -31,6 +31,6 @@ Run these commands in the background, and work on something else until each one 
 ## 4. Using the Answers
 
 - Read each answer in full. Where the advisors agree on something worth doing, do it. Where they disagree, or you asked only one, decide on each finding yourself, and say why.
-- Weigh how likely each problem is, and how much harm it would do, against what the fix costs. Codex in particular raises unlikely or nearly impossible edge cases that would bloat the code; decline those in one line. The user, 2026-12-11: "Codex is paranoid, it finds unlikely or nearly impossible edge cases with no real value that massively bloat code".
-- A user ruling beats any advisor.
+- Weigh how likely each problem is, and how much harm it would do, against what the fix costs. Codex in particular raises unlikely or nearly impossible edge cases that would bloat the code; decline those in one line.
+- What the user or the `PIA` says beats any advisor.
 - Tell the user, in a few lines, what each advisor changed in your work, and which advice you declined and why.

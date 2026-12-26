@@ -44,7 +44,6 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `test_systems_manager` | NN test systems used by all system tests and test agents Instructions: test\_systems\_manager\_\_instructions (Drive only). | yes |
 | `tools_manager` | NN tool subsystem, internal NN tools and wrappers/MCP for external tools. Instructions: tools\_manager\_\_instructions (Drive only). | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
-| `user-ruling-manager` | Subsystem to turn user statements into actionable guidance and rulings. | not yet |
 | `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
 | `pia_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
 | `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
