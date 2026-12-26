@@ -2,3 +2,5 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+# Only the temp/ at the top: files that belong to one worktree (directory_structure__AA, "Temporary files")
+/temp/
