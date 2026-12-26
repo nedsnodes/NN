@@ -832,7 +832,7 @@ def _header_changed(before: dict[str, Any], now: dict[str, Any], changes: list[d
     for without_deleted in (False, True):
         text, starts, old = read(before, without_deleted)
         last = bisect.bisect_left(starts, max((o.end for o in planned if o.indices), default=0))
-        line_end = text.find("\n", max(last - 1, 0))
+        line_end = text.find("\n", last)
         was = old[: line_end + 1] if line_end >= 0 else old
         if read(now, without_deleted)[2][: len(was)] != was:
             return True

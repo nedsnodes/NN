@@ -312,6 +312,8 @@ class _ChangeFinder:
         self.bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
         self.lines = lines
         self.removed: set[int] = set()  # the numbers of the lines that the draft leaves out
+        self.is_edit = is_edit
+        self.gets_lines: set[int] = set()  # the numbers of the lines that new lines were put below, not counting removed lines between them
         self.last_insert: int | None = None  # where in the text the last change was, if it only added something below or behind
         self.last_before: int | None = None  # its doc index, if it added something in front
         self.found = DraftChanges()
@@ -433,6 +435,7 @@ class _ChangeFinder:
         while above in self.removed:
             above -= 1
         place = above + 1
+        self.gets_lines.add(above)
         if above >= 0 and _is_rule_row(self.lines[above].text) and not self.lines[above].at:
             above -= 1
         if not (above >= 0 and self.lines[above].at and _is_row(self.lines[above].text)):  # rows below a row that is typed as text are text too
@@ -545,7 +548,9 @@ class _ChangeFinder:
                 following += 1
             kept = self.lines[first - 1] if first else None
             # Google keeps a doc's last line break, and with it the last line's style, so it can end the kept line only if that has the same.
-            if following == len(self.lines) and kept and kept.newline_at is not None and kept.kind == self.lines[-1].kind:
+            # A suggested deletion takes the kept line's break only once it is accepted, which would give new lines there the last line's style.
+            ends_kept = self.is_edit or first - 1 not in self.gets_lines
+            if following == len(self.lines) and ends_kept and kept and kept.newline_at is not None and kept.kind == self.lines[-1].kind:
                 self._add("replace", self.lines[n - 1].newline_at or 0, "\n" + line.words, line.text, text="")
             elif n + 1 < len(self.lines) and not self.lines[n + 1].cells:
                 self._add("replace", line.start, line.words + "\n", line.text, text="")
@@ -740,7 +745,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     together = [_changed_texts(stretch, before, after) for stretch in _stretches(before, after)]
     for attempt in range(1, _ATTEMPTS + 1):
         raw = client.get_raw_doc(doc_id, include_comments=True)
-        names = doc_name_linker(client, doc_id=doc_id, doc_title="")
+        names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
         merged, clashes = merge_texts(before, [line.text for line in lines], after)
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"

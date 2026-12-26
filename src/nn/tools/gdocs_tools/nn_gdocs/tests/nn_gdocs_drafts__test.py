@@ -961,3 +961,17 @@ def test_a_space_in_a_new_list_item_is_kept_when_only_part_of_a_word_is_replaced
     change = {"op": "replace", "find": "Step", "text": "- Step "}
     assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
     assert ("bullet", "Step 1") in doc.lines(), doc.lines()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER])
+@pytest.mark.parametrize(
+    ("old", "new", "last"),
+    [("- two\n", "Plain line.\n", ("text", "Plain line.")), ("- one\n- two\n", "- one\n## New section\n", ("h2", "New section"))],
+)
+def test_what_replaces_the_last_line_has_its_own_style(google, run_command, draft, header, old, new, last) -> None:
+    doc = google.add(google.text(header + "Above.\n"), google.text("one\ntwo\n", bullet=True))
+    file = draft()
+    _edit(file, (old, new))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied", result
+    assert [line for line in doc.lines(accepted=True) if line[1]][-2:] == [("bullet", "one"), last], doc.lines(accepted=True)
