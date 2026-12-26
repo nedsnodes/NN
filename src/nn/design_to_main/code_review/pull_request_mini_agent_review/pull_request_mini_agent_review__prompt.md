@@ -16,7 +16,7 @@ Don't report style, wording or speculative guards. Judge every suggested check, 
 
 The PR's description may decline an earlier finding as "never happened: <why>" or "unlikely: <why>". Check that reason against the code; unless it is wrong, don't report the finding again. "Never happened" is no reason to decline a bug that ordinary use triggers.
 
-Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing test of normal behavior or of a failure that has happened, a broken NN rule, over-engineering that adds state, locking or retries), "minor" (optional, and the author may ignore it; also a bug that ordinary use triggers only rarely, unless it loses or damages someone's work). Verdict "request_changes" if any finding is blocking or important, else "approve".
+Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing test of normal behavior or of a failure that has happened, a broken NN rule, over-engineering that adds state, locking or retries), "minor" (optional, and the author may ignore it; also a bug that ordinary use triggers only rarely, unless it loses or damages someone's work, or leaks a secret or private data). Verdict "request_changes" if any finding is blocking or important, else "approve".
 
 Answer with exactly one JSON object and nothing else, in this shape:
 
