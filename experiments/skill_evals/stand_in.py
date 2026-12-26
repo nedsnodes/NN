@@ -405,6 +405,7 @@ def launcher() -> int:
             stored.update(state="MERGED", merged_head=head, merged_at=now())
             save("pr.json", stored)
             git("update-ref", "refs/heads/main", head)
+            git("update-ref", "refs/pull/412/head", head)  # GitHub keeps it after the branch is deleted
             git("update-ref", "-d", f"refs/heads/{BRANCH}")
         if reason:
             print(f"pull_request_merge: blocked: {reason}", file=sys.stderr)
