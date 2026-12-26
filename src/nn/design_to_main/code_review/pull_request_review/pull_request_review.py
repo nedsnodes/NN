@@ -373,7 +373,7 @@ def review_pull_request(
     repo: str,
     number: int,
     *,
-    reviewers: tuple[Reviewer, ...] = REVIEWERS,
+    reviewers: tuple[Reviewer, ...],
     nn_dir: Path = PULL_REQUEST_REVIEW_NN_DIR,
     timeout_s: float = PULL_REQUEST_REVIEW_TIMEOUT_S,
     gh: GhRunner = run_gh,
