@@ -1,7 +1,9 @@
 import io
 import json
+import os
 import re
 import shlex
+import stat
 import subprocess
 from datetime import datetime
 
@@ -192,3 +194,28 @@ def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys, 
     assert (code, output["sent"]) == (0, ["a", "b"])
     with open(output["message_file"], encoding="utf-8") as file:
         assert file.read() == "- text that starts with a dash\n"
+
+
+# --- The promises in section 7 of agent_systems__contract
+
+
+@pytest.mark.parametrize(
+    ("result", "field"),
+    [(OK, "sent"), (REFUSED, "refused"), (subprocess.TimeoutExpired("claude", 90), "unknown")],
+    ids=["sent", "refused", "unknown"],
+)
+def test_only_the_user_can_read_the_saved_message(tmp_path, capsys, result, field):
+    answer, modes_while_sending = fake_claude({"a": result}), []
+
+    def run(command, **options):
+        modes_while_sending.extend(stat.S_IMODE(file.stat().st_mode) for file in (tmp_path / "messages").iterdir())
+        return answer(command, **options)
+
+    old_umask = os.umask(0o022)
+    try:
+        _, output = send(tmp_path, capsys, run, "the user's words")
+    finally:
+        os.umask(old_umask)
+    assert list(output[field]) == ["a"]
+    assert modes_while_sending == [0o600]
+    assert stat.S_IMODE(os.stat(output["message_file"]).st_mode) == 0o600
