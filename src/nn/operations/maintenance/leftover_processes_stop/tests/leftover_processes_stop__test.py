@@ -1,0 +1,745 @@
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.leftover_processes_stop.leftover_processes_stop import LeftoverPaths, run_leftover_processes_stop_cli
+from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import Process
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+ME, ROOT = 1000, 0
+FLEET = "fleet-tmux.service"
+INIT, USER_SYSTEMD, OWN = 1, 900, 5000
+PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
+WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
+PRIVATE = "private-words"  # in command lines, session names and folders, and never in what the command prints, sends or logs
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports", "warnings"}
+SECOND, MINUTE, HOUR, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def no_real_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*arguments: object) -> None:
+        pytest.fail(f"a test tried to signal a real process: {arguments}")
+
+    for module, name in ((os, "kill"), (os, "killpg"), (signal, "pidfd_send_signal")):
+        monkeypatch.setattr(module, name, refuse)
+
+
+@pytest.fixture(autouse=True)
+def time_limit() -> Iterator[None]:
+    def stop(*arguments: object) -> None:
+        pytest.fail("the command didn't end in 5 seconds")
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
+
+
+def _session_id(pid: int) -> str:
+    return f"0a1b2c3d-0000-4000-8000-{pid:012d}"
+
+
+class FakeProcesses:
+    """A made-up process table with a clock, which is also PROCESSES, SIGNALER, SLEEP, CLOCK and the message sender."""
+
+    own_uid, own_pid = ME, OWN
+
+    def __init__(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.capsys = capsys
+        self.home = tmp_path / "home"
+        self.state = self.home / ".local/state/nn-agents/maintenance_manager"
+        self.log, self.reported = self.state / "leftover-processes-stop.jsonl", self.state / "leftover-processes-reported.json"
+        self.home.mkdir()
+        self.table: dict[int, dict[str, Any]] = {}
+        self.next_pid = 10_000
+        self.elapsed = 0.0
+        self.seconds_to_stop: dict[int, float | None] = {}  # after SIGTERM. None ignores it
+        self.refuses: set[int] = set()  # SIGTERM isn't permitted
+        self.stops_at: dict[int, float] = {}
+        self.signaled: list[int] = []
+        self.alive_at_signal: list[set[int]] = []
+        self.after_list: list[Callable[[], None]] = []  # one is taken and called after each list
+        self.on_exit: dict[int, Callable[[], None]] = {}
+        self.swap: float | Exception = 10.0
+        self.messages: list[str] = []
+        self.send_result: tuple[int, str] | Exception = (0, '{"sent": ["maintenance_manager"]}')
+        self.stderr = ""
+        self.add(["/sbin/init"], pid=INIT, parent=0, uid=ROOT, unit="init.scope")
+        self.add(["/usr/lib/systemd/systemd", "--user"], pid=USER_SYSTEMD, parent=INIT, unit="init.scope")
+        self.add([PYTHON, "-m", "nn.operations.maintenance.leftover_processes_stop"], pid=OWN, parent=USER_SYSTEMD, unit="leftover.service", age=SECOND)
+
+    # The process table
+
+    def add(self, argv: list[str], *, parent: int = INIT, pid: int = 0, uid: int = ME, mb: float = 50, age: timedelta = 10 * DAY, unit: str = FLEET) -> int:
+        self.next_pid += 1
+        pid = pid or self.next_pid
+        self.table[pid] = {"pid": pid, "parent": parent, "start": str(self.next_pid), "uid": uid, "argv": argv, "mb": mb, "age": age, "unit": unit}
+        return pid
+
+    def chain(self, *programs: list[str], unit: str = FLEET, parent: int = INIT) -> int:
+        """Add these programs, each the parent of the next, and return the last."""
+        for argv in programs:
+            parent = self.add(argv, parent=parent, unit=unit)
+        return parent
+
+    def exit(self, pid: int) -> None:
+        del self.table[pid]
+        self.stops_at.pop(pid, None)
+        for row in self.table.values():
+            if row["parent"] == pid:
+                row["parent"] = INIT
+        self.on_exit.pop(pid, lambda: None)()
+
+    def replace(self, pid: int) -> None:
+        """The process ends, and a new one of the same program gets its PID."""
+        argv = self.table[pid]["argv"]
+        if pid in self.table:
+            self.exit(pid)
+        self.add(argv, pid=pid, age=SECOND)
+
+    def list(self) -> list[Process]:
+        listed = [Process(**{**row, "argv": [*row["argv"]]}) for row in self.table.values()]
+        if self.after_list:
+            self.after_list.pop(0)()
+        return listed
+
+    def swap_percent(self) -> float:
+        if isinstance(self.swap, Exception):
+            raise self.swap
+        return self.swap
+
+    def signal(self, process: Process) -> None:
+        row = self.table.get(process.pid)
+        if row is None or row["start"] != process.start:
+            raise ProcessLookupError(process.pid)
+        if process.pid in self.refuses:
+            raise PermissionError(process.pid)
+        self.signaled.append(process.pid)
+        self.alive_at_signal.append(set(self.table))
+        seconds = self.seconds_to_stop.get(process.pid, 0.1)
+        if seconds is not None:
+            self.stops_at.setdefault(process.pid, self.elapsed + seconds)
+
+    def sleep(self, seconds: float) -> None:
+        self.elapsed += seconds
+        for pid in [pid for pid, at in self.stops_at.items() if at <= self.elapsed]:
+            self.exit(pid)
+
+    def _send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        assert "nn.agent_systems.named_agents.send_named_agent_message" in command
+        assert command[command.index("--from") + 1] == "leftover-processes-stop" and command[command.index("--to") + 1] == "maintenance_manager"
+        self.messages.append(options["input"])
+        if isinstance(self.send_result, Exception):
+            raise self.send_result
+        return subprocess.CompletedProcess(command, self.send_result[0], self.send_result[1], "")
+
+    # Claude app sessions
+
+    def session(
+        self, unused: timedelta | None = 5 * DAY, *, age: timedelta = 10 * DAY, project: str = "p", options: tuple[str, ...] = (), **fields: Any
+    ) -> int:
+        """Add an app session. unused is the age of its transcript, or None for no transcript."""
+        program = str(self.home / ".claude/remote/ccd-cli/2.1.300")
+        server = self.add([str(self.home / ".claude/remote/server")], unit="session-3.scope")
+        pid = self.add([program, *options, "--append-system-prompt", PRIVATE], parent=server, age=age, unit="session-3.scope")
+        record = {"pid": pid, "sessionId": _session_id(pid), "procStart": self.table[pid]["start"], "entrypoint": "claude-desktop", "name": PRIVATE}
+        self.session_file(pid).parent.mkdir(parents=True, exist_ok=True)
+        self.session_file(pid).write_text(json.dumps({**record, "cwd": f"/{PRIVATE}", **fields}))
+        if unused is not None:
+            self.transcript(pid, unused, project=project)
+        return pid
+
+    def session_file(self, pid: int) -> Path:
+        return self.home / f".claude/sessions/{pid}.json"
+
+    def transcript(self, pid: int, unused: timedelta, name: str = "", project: str = "p") -> Path:
+        path = self.home / f".claude/projects/{project}/{_session_id(pid)}{name or '.jsonl'}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+        when = (NOW - unused).timestamp()
+        os.utime(path, (when, when))
+        return path
+
+    # Runs
+
+    def files(self) -> dict[str, tuple[int, bytes]]:
+        return {str(path): (path.stat().st_mtime_ns, path.read_bytes()) for path in self.home.rglob("*") if path.is_file() and os.access(path, os.R_OK)}
+
+    def run(self, *arguments: str) -> tuple[int, dict[str, Any]]:
+        self.signaled, self.alive_at_signal, self.messages = [], [], []
+        files = self.files()
+        code = run_leftover_processes_stop_cli(
+            list(arguments),
+            paths=LeftoverPaths(home=self.home),
+            processes=self,
+            signaler=self.signal,
+            run=self._send,
+            now=lambda: NOW + timedelta(seconds=self.elapsed),
+            sleep=self.sleep,
+        )
+        printed = self.capsys.readouterr()
+        self.stderr = printed.err
+        output = json.loads(printed.out)
+        assert (code == 2) is (output["output_state"] == "error")
+        if code == 2:
+            assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
+            assert self.stderr and all(line.startswith("leftover_processes_stop") for line in self.stderr.splitlines())
+        else:
+            assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--apply" not in arguments)
+        for text in (printed.out, printed.err, *self.messages, self.log.read_text() if self.log.exists() else ""):
+            assert PRIVATE not in text
+        if "--apply" not in arguments:
+            assert (self.signaled, self.messages, self.files()) == ([], [], files) and not output.get("changed")
+        return code, output
+
+    def stopped(self) -> list[int]:
+        """Run without --apply and then with it, without an error, and return the PIDs that got a signal, sorted. Both runs must say the same."""
+        _, planned = self.run()
+        code, output = self.run("--apply")
+        assert code == 0
+        pids = sorted(self.signaled)
+        assert len(set(pids)) == len(pids) and not set(pids) & set(self.table)
+        assert sorted(row["pid"] for row in output["stopped"]) == sorted(row["pid"] for row in planned["stopped"]) == pids
+        assert planned["output_state"] == ("found" if pids or planned["reports"] else "nothing_found")
+        assert output["output_state"] == ("done" if pids or output["reports"] else "nothing_found")
+        assert output["reports"] == planned["reports"]
+        return pids
+
+    def reports(self, kind: str) -> list[dict[str, Any]]:
+        """The reports of this kind in a run without --apply."""
+        return [report for report in self.run()[1]["reports"] if report["kind"] == kind]
+
+
+@pytest.fixture
+def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> FakeProcesses:
+    return FakeProcesses(tmp_path, capsys)
+
+
+def test_nothing_to_do(box: FakeProcesses) -> None:
+    box.add(["/usr/bin/firefox", PRIVATE])
+    for arguments in ((), ("--apply",)):
+        code, output = box.run(*arguments)
+        assert (code, output["output_state"], output["stopped"], output["reports"]) == (0, "nothing_found", [], [])
+    assert box.messages == []
+
+
+# --- orphaned helpers and leftovers ---
+
+HELPERS = [
+    [PYTHON, "/x/bin/nn-gdocs-mcp"],
+    WATCHER,
+    [PYTHON, GDOCS, "watch", "DOC"],
+    [PYTHON, GDOCS, "--account", "claude", "human-edits-watch", "DOC"],
+]
+LEFTOVERS = [
+    [PYTHON, "/x/bin/pytest", "-q"],
+    [PYTHON, "-m", "pytest"],
+    ["python", "-m", "nn.tools.a_tool", "--option"],
+    [PYTHON, "-u", "-X", "dev", "-m", "nn.tools.a_tool"],
+    [PYTHON, "-m", "nn.agent_systems.other.a_tool"],
+]
+DUE = [*((argv, "gdocs_helper_orphaned", HOUR) for argv in HELPERS), *((argv, "nn_leftover", DAY) for argv in LEFTOVERS)]
+
+
+@pytest.mark.parametrize(("argv", "rule", "limit"), DUE)
+def test_an_orphan_is_stopped_from_its_limit_on(box: FakeProcesses, argv: list[str], rule: str, limit: timedelta) -> None:
+    due = box.add([*argv, PRIVATE], age=limit)
+    box.add([*argv, PRIVATE], age=limit - SECOND)
+    (planned,) = box.run()[1]["stopped"]
+    assert (planned["pid"], planned["rule"], planned["mb"]) == (due, rule, 50) and planned["days"] == pytest.approx(limit / DAY, abs=0.1)
+    names = ("nn-gdocs-mcp", "nn-gdocs", "pytest", "a_tool")
+    assert any(name in planned["program"] for name in names) and "/" not in planned["program"]
+    assert box.stopped() == [due]
+
+
+@pytest.mark.parametrize("parent", [INIT, USER_SYSTEMD])
+@pytest.mark.parametrize("unit", [FLEET, "session-12.scope"])
+@pytest.mark.parametrize("above", [[], [["bash"]], [["/bin/sh", "-c", "x"], ["/x/bin/uv", "run", "x"], [PYTHON, "x.py"], ["/usr/bin/bash"]]])
+def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesses, above: list[list[str]], unit: str, parent: int) -> None:
+    due = box.chain(*above, WATCHER, unit=unit, parent=parent)
+    box.add(["sleep", "9"], parent=due)
+    assert box.stopped() == [due]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["grep", "pytest"],
+        ["tail", "-f", "/x/bin/nn-gdocs-mcp"],
+        ["vim", "/x/bin/pytest"],
+        ["bash", "-c", "pytest -q; nn-gdocs watch DOC"],
+        ["bash", "-c", "x", "nn-gdocs-mcp"],
+        ["/usr/bin/node", "/x/bin/server.js", "nn-gdocs-mcp"],
+        [PYTHON, "/x/tool.py", "pytest"],
+        [PYTHON, "/x/tool.py", "-m", "pytest"],
+        [PYTHON, "/x/tool.py", "-m", "nn.tools.a_tool"],
+        [PYTHON, "/x/tool.py", "/x/bin/nn-gdocs-mcp"],
+        [PYTHON, "-c", "import pytest", "-m", "nn.tools.a_tool"],
+        [PYTHON, "-c", "pass", "/x/bin/pytest"],
+        [PYTHON, "-W", "pytest", "/x/tool.py"],
+        [PYTHON, "-m", "http.server", "nn.tools.a_tool"],
+        [PYTHON, "-m", "http.server", "-m", "pytest"],
+        [PYTHON, "-m", "nnx.tools.a_tool"],
+        [PYTHON, "-m", "other.nn.tools"],
+        [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"],
+        [PYTHON, "-u", "-m", "nn.agent_systems.named_agents.folder.a_tool", "--x"],
+        ["/x/bin/nn-gdocs-mcp-other"],
+        ["/x/nn-gdocs-mcp/server"],
+        ["/x/pytest/bin/server"],
+        [PYTHON],
+        [PYTHON, "-m"],
+        [],
+        [""],
+        [PYTHON, GDOCS],
+        [PYTHON, GDOCS, "read", "watch"],
+        [PYTHON, GDOCS, "--account", "watch", "read", "DOC"],
+        [PYTHON, GDOCS, "--account", "claude", "entry-post", "DOC", "--to", "agy", "human-edits-watch"],
+    ],
+    ids=str,
+)
+def test_a_program_that_only_mentions_or_resembles_a_name_is_left_alone(box: FakeProcesses, argv: list[str]) -> None:
+    box.add(argv, age=300 * DAY)
+    assert box.stopped() == []
+
+
+@pytest.mark.parametrize("argv", [WATCHER, [PYTHON, "/x/bin/nn-gdocs-mcp"], [PYTHON, "-m", "pytest"], [PYTHON, "-m", "nn.tools.a_tool"]], ids=" ".join)
+@pytest.mark.parametrize(
+    "above",
+    [
+        [["claude", "--name", "one"]],
+        [["claude"], ["bash"]],
+        [["bash"], ["claude"], ["bash"], ["uv", "run"], [PYTHON, "x.py"]],
+        [["codex"], ["sh"]],
+        [["agy"]],
+        [["tmux", "new-session"], ["bash"]],
+        [["sshd: ned@pts/0"], ["bash"]],
+        [["/usr/bin/node", "x.js"]],
+        [["sudo", "x"]],
+        [["/x/bash/server"]],
+    ],
+    ids=str,
+)
+def test_what_runs_below_an_agent_tmux_sshd_or_another_program_is_left_alone(box: FakeProcesses, above: list[list[str]], argv: list[str]) -> None:
+    box.chain(*above, argv)
+    assert box.stopped() == []
+
+
+@pytest.mark.parametrize("unit", ["nn-job.service", "user@1000.service", "cron.service", "other-fleet-tmux.service", "run-u12.scope", "app.slice", ""])
+@pytest.mark.parametrize("above", [[], [["bash"]]])
+def test_what_runs_in_a_service_of_its_own_is_left_alone(box: FakeProcesses, unit: str, above: list[list[str]]) -> None:
+    box.chain(*above, WATCHER, unit=unit, parent=USER_SYSTEMD)
+    box.chain(*above, [PYTHON, "-m", "nn.tools.a_tool"], unit=unit, parent=USER_SYSTEMD)
+    assert box.stopped() == []
+
+
+@pytest.mark.parametrize("above", ["missing", "loop", "itself"])
+def test_a_process_whose_parents_cannot_be_followed_is_left_alone(box: FakeProcesses, above: str) -> None:
+    parent = box.add(["bash"])
+    box.table[parent]["parent"] = {"missing": 777, "loop": box.add(["bash"], parent=parent), "itself": parent}[above]
+    box.add(WATCHER, parent=parent)
+    assert box.stopped() == []
+
+
+def test_the_job_and_every_process_above_it_are_left_alone(box: FakeProcesses) -> None:
+    above = box.chain([PYTHON, "-m", "nn.tools.a_tool"], ["bash"], [PYTHON, "-m", "pytest"])
+    box.table[OWN].update(parent=above, unit=FLEET, age=9 * DAY)
+    assert box.stopped() == []
+
+
+# --- gvfsd-http ---
+
+
+def test_only_a_large_gvfsd_http_is_stopped(box: FakeProcesses) -> None:
+    unit = "gvfs-daemon.service"
+    due = box.add(["/usr/libexec/gvfsd-http", "--spawner"], mb=301, age=MINUTE, unit=unit, parent=USER_SYSTEMD)
+    box.add(["/usr/libexec/gvfsd-http"], mb=300, unit=unit)
+    box.add(["/usr/libexec/gvfsd-dav"], mb=400, unit=unit)
+    box.add(["/tmp/gvfsd-http"], mb=400, unit=unit)
+    box.add(["less", "/usr/libexec/gvfsd-http"], mb=400, unit=unit)
+    assert box.run()[1]["stopped"][0]["rule"] == "gvfsd_http_large"
+    assert box.stopped() == [due]
+
+
+@pytest.mark.parametrize("argv", [WATCHER, [PYTHON, "-m", "pytest"], ["/usr/libexec/gvfsd-http"]], ids=" ".join)
+@pytest.mark.parametrize("uid", [ROOT, 1001])
+def test_another_users_process_is_left_alone(box: FakeProcesses, argv: list[str], uid: int) -> None:
+    box.add(argv, uid=uid, mb=400)
+    assert box.stopped() == []
+
+
+# --- app sessions ---
+
+
+def test_an_idle_session_is_stopped_first_and_then_all_that_it_started(box: FakeProcesses) -> None:
+    session = box.session()
+    shell = box.add(["bash", "-c", PRIVATE], parent=session, age=MINUTE)
+    below = [
+        box.add(["node", "/x/server.js", PRIVATE], parent=shell),
+        box.add([PYTHON, "-c", PRIVATE], parent=shell),
+        box.add(["/x/bin/nn-gdocs-mcp"], parent=session),
+    ]
+    deepest = box.add(["sleep", "9"], parent=below[0], unit="x.service")
+    beside = box.add(["node"], parent=box.table[session]["parent"])
+    box.seconds_to_stop[session] = 5
+    assert {row["rule"] for row in box.run()[1]["stopped"]} == {"app_session_idle"}
+    assert box.stopped() == sorted([session, shell, *below, deepest])
+    assert box.signaled[0] == session and not any(session in alive for alive in box.alive_at_signal[1:])
+    assert beside in box.table
+
+
+def test_what_ends_with_its_session_counts_as_stopped(box: FakeProcesses) -> None:
+    session = box.session()
+    child = box.add(["node"], parent=session)
+    box.on_exit[session] = lambda: box.exit(child)
+    code, output = box.run("--apply")
+    assert (code, output["output_state"], box.signaled) == (0, "done", [session])
+    assert {row["pid"] for row in output["stopped"]} == {session, child}
+
+
+@pytest.mark.parametrize(("unused", "age", "due"), [(3, 3, True), (3 - 1e-4, 9, False), (9, 3 - 1e-4, False)])
+def test_the_edges_of_an_idle_session(box: FakeProcesses, unused: float, age: float, due: bool) -> None:
+    session = box.session(unused * DAY, age=age * DAY)
+    box.add(["node"], parent=session)
+    assert (session in box.stopped()) is due
+    assert due or box.signaled == []
+
+
+@pytest.mark.parametrize(("name", "project"), [("/subagents/agent-1.jsonl", "p"), (".jsonl", "another"), ("/subagents/agent-1.jsonl", "another")])
+def test_a_session_with_one_newer_transcript_is_left_alone(box: FakeProcesses, name: str, project: str) -> None:
+    session = box.session()
+    box.transcript(session, 9 * DAY, "/subagents/agent-0.jsonl")
+    box.transcript(session, 9 * DAY, project=project if project != "p" else "old")
+    box.transcript(session, 9 * DAY, project="z")
+    box.transcript(session, DAY, name, project)
+    assert box.stopped() == []
+
+
+def test_other_files_do_not_make_a_session_used_and_transcripts_are_not_opened(box: FakeProcesses) -> None:
+    session = box.session()
+    box.transcript(session, HOUR, "/subagents/agent-1.meta.json")
+    box.transcript(session, HOUR, "0.jsonl")  # of a session whose name begins the same
+    box.transcript(session, 5 * DAY).chmod(0)
+    assert box.stopped() == [session]
+
+
+def test_a_session_whose_subagents_cannot_be_read_is_left_alone(box: FakeProcesses) -> None:
+    session = box.session()
+    folder = box.transcript(session, HOUR, "/subagents/agent-1.jsonl").parent
+    folder.chmod(0)
+    try:
+        code, _ = box.run("--apply")
+    finally:
+        folder.chmod(0o755)
+    assert (code, box.signaled) == (2, [])
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"procStart": "1"},  # the file of an earlier process with this PID
+        {"procStart": None},
+        {"entrypoint": "cli"},
+        {"entrypoint": None},
+        {"sessionId": None},
+        {"sessionId": "*"},
+        {"sessionId": "0a1b2c3d-0000-4000-8000-000000000000"},
+        "",
+        "{oops",
+        "[]",
+        "null",
+        None,  # no file
+    ],
+    ids=str,
+)
+def test_a_session_whose_file_does_not_fit_is_reported_and_left_alone(box: FakeProcesses, content: dict[str, Any] | str | None) -> None:
+    session = box.session(**content) if isinstance(content, dict) else box.session()
+    if content is None:
+        box.session_file(session).unlink()
+    elif isinstance(content, str):
+        box.session_file(session).write_text(content)
+    box.add(["node"], parent=session)
+    _, output = box.run()
+    assert (output["stopped"], [report["kind"] for report in output["reports"]]) == ([], ["unmatched_session"])
+    box.run("--apply")
+    assert box.signaled == []
+
+
+@pytest.mark.parametrize(("age", "count"), [(3 * DAY, 1), (3 * DAY - SECOND, 0)])
+def test_a_session_without_a_transcript_is_reported_from_3_days_on(box: FakeProcesses, age: timedelta, count: int) -> None:
+    box.session(None, age=age)
+    assert len(box.reports("unmatched_session")) == count
+    assert box.stopped() == []
+
+
+@pytest.mark.parametrize("program", ["/usr/bin/claude", "/x/.claude/remote/ccd-cli/2.1.300", "HOME/.claude/remote/ccd-cli-old/2.1.300", "vim"])
+def test_a_session_file_of_another_program_is_not_enough(box: FakeProcesses, program: str) -> None:
+    session = box.session()
+    box.table[session]["argv"] = [program.replace("HOME", str(box.home)), box.table[session]["argv"][0]]
+    assert box.stopped() == []
+
+
+CONTAINERS = ["docker", "dockerd", "containerd", "containerd-shim", "containerd-shim-runc-v2", "podman"]
+DATABASES = ["postgres", "mysqld", "mariadbd", "mongod", "redis-server"]
+EDITORS = ["gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", "nano", "emacs", "soffice.bin"]
+NAMED_AGENTS = [["claude", "--name", "one"], ["/x/bin/claude", "--resume", "x", "--name=one"]]
+KEPT_AND_REPORTED = [*([f"/usr/bin/{name}", PRIVATE] for name in CONTAINERS + DATABASES + EDITORS), *NAMED_AGENTS]
+KEPT = [["tmux", "new-session"], ["/usr/sbin/sshd", "-D"], ["/usr/lib/systemd/systemd", "--user"]]
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+@pytest.mark.parametrize("argv", [*KEPT_AND_REPORTED, *KEPT], ids=lambda argv: argv[0].rsplit("/", 1)[-1])
+def test_an_idle_sessions_database_editor_or_agent_is_left_alone(box: FakeProcesses, argv: list[str], depth: int) -> None:
+    session = box.session()
+    shells = [box.add(["bash"], parent=session) for _ in range(depth)]
+    box.add(argv, parent=shells[0] if depth else session)
+    kinds = ["kept_child"] if argv in KEPT_AND_REPORTED else []
+    assert [report["kind"] for report in box.run()[1]["reports"]] == kinds
+    assert box.stopped() == [session, *shells]
+
+
+@pytest.mark.parametrize("argv", [["/usr/bin/postgres"], ["/usr/bin/containerd-shim-runc-v2"], ["tmux", "new-session"], *NAMED_AGENTS], ids=str)
+def test_what_runs_below_a_process_that_is_kept_is_left_alone(box: FakeProcesses, argv: list[str]) -> None:
+    session = box.session()
+    below = box.chain(argv, ["bash"], ["node"], parent=session)
+    assert box.stopped() == [session] and below in box.table
+
+
+def test_an_idle_session_that_the_job_runs_in_is_left_alone(box: FakeProcesses) -> None:
+    session = box.session()
+    box.table[OWN]["parent"] = box.add(["bash"], parent=session)
+    box.add(["node"], parent=session)
+    box.run("--apply")
+    assert box.signaled == []
+
+
+def test_an_idle_sessions_child_of_another_user_is_left_alone(box: FakeProcesses) -> None:
+    session = box.session()
+    box.add(["sleep", "9"], parent=session, uid=ROOT)
+    assert box.stopped() == [session]
+
+
+# --- how a process is stopped ---
+
+
+def test_a_new_process_with_the_same_pid_is_left_alone(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.after_list = [lambda: box.replace(orphan)]
+    code, output = box.run("--apply")
+    assert (code, box.signaled, output["reports"]) == (0, [], []) and orphan in box.table
+
+
+@pytest.mark.parametrize("reused", ["session", "child"])
+def test_a_pid_that_is_used_again_while_a_session_stops(box: FakeProcesses, reused: str) -> None:
+    session = box.session()
+    child, other = box.add(["node"], parent=session), box.add(["node"], parent=session)
+    if reused == "session":
+        box.on_exit[session] = lambda: box.add(["node"], pid=session, age=SECOND) and None
+    else:
+        box.on_exit[session] = lambda: box.replace(child)
+    code, output = box.run("--apply")
+    assert (code, output["reports"]) == (0, [])
+    assert sorted(box.signaled) == ([session, child, other] if reused == "session" else [session, other])
+    assert (session if reused == "session" else child) in box.table
+
+
+def test_a_process_may_take_a_while_to_stop(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.seconds_to_stop[orphan] = 15
+    assert box.stopped() == [orphan]
+
+
+def test_a_session_that_ignores_the_signal_keeps_what_it_started(box: FakeProcesses) -> None:
+    session, orphan = box.session(), box.add(WATCHER)
+    child = box.add(["node"], parent=session)
+    box.seconds_to_stop[session] = None
+    code, output = box.run("--apply")
+    assert code == 2 and [report["kind"] for report in output["reports"]] == ["ignored_stop"]
+    assert sorted(box.signaled) == sorted([session, orphan]) and {session, child} <= set(box.table)
+    assert [row["pid"] for row in output["stopped"]] == [orphan]
+    assert len(box.messages) == 1 and "ignored_stop" in box.messages[0]
+
+
+def test_an_orphan_that_ignores_the_signal_is_waited_for_20_seconds(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.seconds_to_stop[orphan] = None
+    code, output = box.run("--apply")
+    assert (code, output["stopped"], box.signaled) == (2, [], [orphan]) and [report["kind"] for report in output["reports"]] == ["ignored_stop"]
+    assert 15 < box.elapsed <= 21
+
+
+@pytest.mark.parametrize("refusing", ["session", "orphan"])
+def test_a_signal_that_is_not_permitted_is_an_error_and_the_rest_is_stopped(box: FakeProcesses, refusing: str) -> None:
+    session, orphan = box.session(), box.add(WATCHER)
+    child = box.add(["node"], parent=session)
+    box.refuses.add(session if refusing == "session" else orphan)
+    code, output = box.run("--apply")
+    assert code == 2
+    assert sorted(box.signaled) == ([orphan] if refusing == "session" else [session, child])
+    assert sorted(row["pid"] for row in output["stopped"]) == sorted(box.signaled)
+
+
+def test_processes_that_cannot_be_listed_again_are_not_stopped_blindly(box: FakeProcesses) -> None:
+    session = box.session()
+    child = box.add(["node"], parent=session)
+
+    def fail() -> None:
+        raise OSError("no /proc")
+
+    box.seconds_to_stop[session] = None
+    box.after_list = [lambda: None, *[fail] * 500]
+    code, _ = box.run("--apply")
+    assert code == 2 and child not in box.signaled
+
+
+@pytest.mark.parametrize("arguments", [(), ("--apply",)])
+def test_processes_that_cannot_be_listed_at_all(box: FakeProcesses, arguments: tuple[str, ...]) -> None:
+    def fail() -> None:
+        raise OSError("no /proc")
+
+    box.after_list = [fail] * 500
+    assert box.run(*arguments)[0] == 2 and box.signaled == []
+
+
+def test_unknown_swap_is_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.swap = OSError("no /proc/meminfo")
+    assert box.run("--apply")[0] == 2 and box.signaled == [orphan]
+
+
+# --- reports ---
+
+
+def test_large_old_processes_are_reported_once_for_each_program(box: FakeProcesses) -> None:
+    box.add(["/usr/bin/bigd", PRIVATE], mb=600, age=9 * DAY, uid=ROOT)
+    box.add(["/usr/bin/bigd", PRIVATE], mb=700, age=4 * DAY)
+    box.add(["/usr/bin/bigd"], mb=500, age=20 * DAY)
+    box.add(["/usr/bin/bigd"], mb=900, age=3 * DAY)
+    (report,) = box.reports("large_old")
+    assert (report["program"], report["count"], report["mb"]) == ("bigd", 2, 700) and report["days"] == pytest.approx(9, abs=0.1)
+    assert box.stopped() == []
+
+
+def test_what_a_rule_stops_is_not_reported_again(box: FakeProcesses) -> None:
+    session = box.session()
+    box.table[session]["mb"] = 900
+    due = [box.add(["/usr/libexec/gvfsd-http"], mb=900), *(box.add(WATCHER, mb=900) for _ in range(9)), box.add(["node"], parent=session, mb=900), session]
+    assert box.run()[1]["reports"] == []
+    assert box.stopped() == sorted(due)
+
+
+@pytest.mark.parametrize(("copies", "age", "uid", "reported"), [(6, DAY, ME, 1), (5, DAY, ME, 0), (9, DAY - SECOND, ME, 0), (9, DAY, ROOT, 0)])
+def test_copies_without_a_session(box: FakeProcesses, copies: int, age: timedelta, uid: int, reported: int) -> None:
+    for _ in range(copies):
+        box.add(["/usr/bin/helperd", PRIVATE], age=age, uid=uid)
+    reports = box.reports("many_copies")
+    assert [report["program"] for report in reports] == ["helperd"] * reported
+
+
+@pytest.mark.parametrize("program", ["claude", "/x/bin/codex"])
+@pytest.mark.parametrize(("sessions", "copies", "reported"), [(12, 1, 0), (1, 6, 0), (1, 7, 1), (3, 3, 1)])
+def test_one_copy_under_each_session_is_not_extra(box: FakeProcesses, program: str, sessions: int, copies: int, reported: int) -> None:
+    for _ in range(sessions):
+        session = box.add([program])
+        for _ in range(copies):
+            box.add(["/usr/bin/helperd"], parent=box.add(["bash"], parent=session))
+    assert len(box.reports("many_copies")) == reported
+
+
+def test_shells_and_agents_do_not_count_as_copies(box: FakeProcesses) -> None:
+    for argv in (["bash"], ["/bin/sh"], ["tmux"], ["/usr/sbin/sshd"], ["/usr/lib/systemd/systemd"], ["claude"], ["codex"]):
+        for _ in range(9):
+            box.add(argv)
+    assert box.run()[1]["reports"] == []
+
+
+@pytest.mark.parametrize(("percent", "reported"), [(50, 0), (50.5, 1), (90, 1)])
+def test_high_swap(box: FakeProcesses, percent: float, reported: int) -> None:
+    box.swap = percent
+    reports = box.reports("swap_high")
+    assert [(r["program"], r["count"], r["mb"], r["days"]) for r in reports] == [("swap", 1, 0, 0)] * reported
+    assert all(report["percent"] == pytest.approx(percent, abs=1) for report in reports)
+
+
+# --- messages and files ---
+
+
+def test_only_new_reports_are_sent_and_one_that_comes_back_is_new(box: FakeProcesses) -> None:
+    box.swap = 60
+    code, output = box.run("--apply")
+    assert (code, output["output_state"], output["changed"], len(box.messages)) == (0, "done", True, 1) and "swap_high" in box.messages[0]
+    assert json.loads(box.reported.read_text()) == [["swap_high", "swap"]]
+    box.swap = 80
+    code, output = box.run("--apply")
+    assert (code, output["output_state"], output["changed"], box.messages) == (0, "done", False, []) and len(output["reports"]) == 1
+    big = box.add(["/usr/bin/bigd"], mb=600)
+    box.run("--apply")
+    assert len(box.messages) == 1 and "bigd" in box.messages[0] and "swap_high" not in box.messages[0]
+    box.exit(big)
+    assert box.run("--apply")[1]["changed"] is True and box.messages == []
+    box.add(["/usr/bin/bigd"], mb=600)
+    box.run("--apply")
+    assert len(box.messages) == 1 and "bigd" in box.messages[0]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [(1, '{"sent": []}'), (2, "oops"), FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)],
+    ids=["refused", "unreadable", "missing", "timeout"],
+)
+def test_a_report_whose_message_failed_is_sent_by_the_next_run(box: FakeProcesses, result: tuple[int, str] | Exception) -> None:
+    orphan = box.add(WATCHER)
+    box.swap, works, box.send_result = 60, box.send_result, result
+    assert box.run("--apply")[0] == 2 and box.signaled == [orphan]
+    box.send_result = works
+    assert box.run("--apply")[0] == 0 and len(box.messages) == 1 and "swap_high" in box.messages[0]
+    assert box.run("--apply")[0] == 0 and box.messages == []
+
+
+@pytest.mark.parametrize("content", [b"", b"{oops", b"{}", b"null", b"[1]", b'[["swap_high"]]', b'["ab"]', b'[["swap_high", 1]]', b"\xff\xfe"])
+def test_an_unusable_file_of_reports_is_replaced_and_all_are_sent(box: FakeProcesses, content: bytes) -> None:
+    box.state.mkdir(parents=True)
+    box.reported.write_bytes(content)
+    box.swap = 60
+    code, output = box.run("--apply")
+    assert (code, len(box.messages)) == (0, 1) and output["warnings"]
+    assert json.loads(box.reported.read_text()) == [["swap_high", "swap"]]
+
+
+def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.run("--apply")
+    box.run("--apply")
+    first, second = (json.loads(line) for line in box.log.read_text().splitlines())
+    assert set(first) >= OUTPUT_FIELDS | {"time"} and datetime.fromisoformat(first["time"]).tzinfo
+    assert ([row["pid"] for row in first["stopped"]], second["stopped"]) == ([orphan], [])
+    assert (first["output_state"], first["changed"], second["output_state"]) == ("done", True, "nothing_found")
+
+
+def test_files_that_cannot_be_written_are_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.swap = 60
+    box.state.parent.mkdir(parents=True)
+    box.state.write_text("not a folder")
+    assert box.run("--apply")[0] == 2 and box.signaled == [orphan] and len(box.messages) == 1
+
+
+@pytest.mark.parametrize(("argument", "code"), [("--help", 0), ("--nope", 2), ("--appl", 2), ("extra", 2)])
+def test_usage(box: FakeProcesses, argument: str, code: int) -> None:
+    box.add(WATCHER)
+    with pytest.raises(SystemExit) as stopped:
+        box.run(argument)
+    assert (stopped.value.code, box.signaled) == (code, [])
+    if code:
+        printed = box.capsys.readouterr()
+        assert printed.out == "" and printed.err

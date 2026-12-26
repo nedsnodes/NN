@@ -15,6 +15,7 @@ COMMANDS = [
     "failed_calls_digest",
     "github_workflow_push_audit",
     "instructions_export_drift_check",
+    "leftover_processes_stop",
     "mac_files_push",
     "scratchpad_entries_archive",
     "transcript_sweep",
