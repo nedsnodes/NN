@@ -62,16 +62,19 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
     return records
 
 
+def drop_link_lookalikes(markdown: str) -> str:
+    """Without the brackets that are code, or that the export escaped: such text reads like a Markdown link, but can't be clicked."""
+    return re.sub(r"\\[\[\]]", "", _CODE_RE.sub(lambda code: re.sub(r"[\[\]]", "", code[0]), markdown))
+
+
 def find_linked_doc_ids(markdown: str) -> set[str]:
-    """Only real links count: an address that is plain text or code can't be clicked."""
-    addresses = (link[2] for link in INLINE_LINK_RE.finditer(_CODE_RE.sub("code", markdown)))
+    addresses = (link[2] for link in INLINE_LINK_RE.finditer(drop_link_lookalikes(markdown)))
     return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
 
 
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    # Brackets that the export escapes are text that only looks like a link, and parse_doc_header would unescape them.
-    header = parse_doc_header(re.sub(r"\\[\[\]]", "", export_doc(doc.doc_id)["markdown"]))
+    header = parse_doc_header(drop_link_lookalikes(export_doc(doc.doc_id)["markdown"]))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
