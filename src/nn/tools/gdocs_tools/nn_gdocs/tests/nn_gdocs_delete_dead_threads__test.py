@@ -18,8 +18,9 @@ COMMENT, ACCEPTED, REJECTED = "comment.resolved", "suggest.accepted", "suggest.r
 DEAD = [COMMENT, ACCEPTED, REJECTED]
 
 
-def _post(author: str | None, content: str = "", **more: Any) -> dict[str, Any]:
-    by = {"author": {"displayName": author, "me": author == AGENT}} if author else {}
+def _post(author: str | None, content: str = "", *, me: bool | None = None, **more: Any) -> dict[str, Any]:
+    """A reply. With me=False, an agent's is by another account than the calling one."""
+    by = {"author": {"displayName": author, "me": author == AGENT if me is None else me}} if author else {}
     return by | {"content": content, "createTime": "2026-01-02T00:00:00Z", "postId": "post.x"} | more
 
 
@@ -117,14 +118,27 @@ def test_the_users_accept_or_reject_without_words_does_not_count(delete, doc, th
     assert delete(thread_id).state == "deleted" and thread_id not in _left(doc)
 
 
-def _add_open_comment(doc, quote: str | None = "words that are gone", anchor: str | None = "kix.lost") -> None:
+def _add_open_comment(doc, *replies: dict[str, Any], quote: str | None = "words that are gone", anchor: str | None = "kix.lost") -> None:
+    """An open comment whose text is gone and which ends in an agent's Done, unless the test says otherwise."""
     doc.add_thread("comment", "comment.open", AGENT)
     doc.comments[-1] |= {key: value for key, value in (("plainTextQuote", quote), ("anchorId", anchor)) if value is not None}
+    doc.comments[-1]["replies"] = list(replies) or [_post(AGENT, "Done: fixed.")]
 
 
-def test_an_open_comment_whose_text_is_gone_is_dead(delete, doc) -> None:
-    _add_open_comment(doc)
+@pytest.mark.parametrize(
+    "replies",
+    [[_post(AGENT, "Done")], [_post(USER, "Why?"), _post(AGENT, "Done: it was old.")], [_post(AGENT, "Done.", me=False)]],
+    ids=["done", "after_the_users_question", "by_another_agent_account"],
+)
+def test_an_open_comment_whose_text_is_gone_and_that_ends_in_an_agents_done_is_dead(delete, doc, replies) -> None:
+    _add_open_comment(doc, *replies)
     assert delete("comment.open").state == "deleted" and "comment.open" not in _left(doc)
+
+
+@pytest.mark.parametrize("words", ["Suggested: suggest.a", "Question: which one?"])
+def test_a_resolved_comment_needs_no_done(delete, doc, words) -> None:
+    _thread(doc, COMMENT)["replies"] = [_post(AGENT, words, me=False)]
+    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
 
 
 # What it refuses.
@@ -142,7 +156,34 @@ def _assert_refused(google, delete, doc, thread_id: str) -> None:
     ("quote", "anchor"), [("Text accepted", "kix.lost"), (None, "kix.lost"), ("words that are gone", None)], ids=["words_there", "no_quote", "no_anchor"]
 )
 def test_an_open_comment_whose_text_is_not_gone_is_refused(google, delete, doc, quote, anchor) -> None:
-    _add_open_comment(doc, quote, anchor)
+    _add_open_comment(doc, quote=quote, anchor=anchor)
+    _assert_refused(google, delete, doc, "comment.open")
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        *(
+            [_post(AGENT, words)]
+            for words in ("Question: which one", "Suggested: suggest.a", "Deferred: later", "Donec", "Not Done", "Done?", "Done. Is that all?")
+        ),
+        [_post(USER, "Done")],
+        [_post(AGENT, "Done"), _post(USER, commentAction="REOPEN")],
+        [_post(AGENT, "Done"), _post(AGENT, commentAction="REOPEN")],
+        [_post(AGENT, "Done"), _post(AGENT, "One more thing")],
+        [_post(AGENT, "Done"), _post(USER, "No, wait")],
+        [_post(None, "Done")],
+    ],
+    ids=lambda replies: "+".join(f"{p.get('author', {}).get('displayName', 'nobody')} {p['content'] or p['commentAction']}" for p in replies).replace(" ", "_"),
+)
+def test_an_open_comment_that_does_not_end_in_an_agents_done_is_refused(google, delete, doc, replies) -> None:
+    _add_open_comment(doc, *replies)
+    _assert_refused(google, delete, doc, "comment.open")
+
+
+def test_an_open_comment_without_an_answer_is_refused(google, delete, doc) -> None:
+    _add_open_comment(doc)
+    doc.comments[-1]["replies"] = []
     _assert_refused(google, delete, doc, "comment.open")
 
 
@@ -284,8 +325,9 @@ def test_without_a_usable_list_of_agents_nothing_is_deleted(google, delete, doc,
     assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
 
 
-def test_when_the_list_names_no_agent_only_threads_without_words_are_deleted(delete, doc) -> None:
-    _agents_file().write_text('{"ignore_display_names": []}')
+def test_words_of_an_account_that_the_list_does_not_name_are_not_an_agents(delete, doc) -> None:
+    _agents_file().write_text('{"ignore_display_names": ["Another agent"]}')
+    _thread(doc, COMMENT)["replies"] = [_post(AGENT, "Done", me=False)]
     assert _statuses(delete(COMMENT, ACCEPTED)) == [(COMMENT, "refused"), (ACCEPTED, "deleted")] and COMMENT in _left(doc)
 
 
