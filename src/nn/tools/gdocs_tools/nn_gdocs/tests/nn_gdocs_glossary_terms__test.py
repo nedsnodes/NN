@@ -735,16 +735,22 @@ def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
     assert re.fullmatch(r"Text\.\n\[[^{}]*\] Ask a tester\n\{tester\}\n", shown(doc)), shown(doc)
 
 
+@pytest.mark.parametrize("words", ["tester", "tester, #edit", ""], ids=["term", "list", "empty_paragraph"])
 @pytest.mark.parametrize("way", ["command", "mcp"])
 @pytest.mark.parametrize("tag", ["#edit", "#suggest"])
-def test_an_entry_after_a_green_term_is_ordinary(google, terms, run_ok, run_mcp_tool, way, tag) -> None:
-    doc = google.add(google.text(f"Owner: x · {tag}\nText "), green(google, "tester"), google.text("\n"))
-    style_last_break(doc)
+def test_an_entry_after_a_green_term_is_ordinary(google, terms, run_ok, run_mcp_tool, way, tag, words) -> None:
+    end = [google.text("Text "), green(google, words), google.text("\n")] if words else [google.text("Text\n"), green(google, "\n")]
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *end)
+    if words:
+        style_last_break(doc)
     if way == "command":
         run_ok("entry-post", "--to", "agy", "Ask a tester\nof tools__contract")
     else:
         run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="Ask a tester\nof tools__contract")
-    assert re.fullmatch(rf"Owner: x · {tag}\nText \{{tester\}}\n\[[^{{}}«»]*→ agy\] Ask a tester\nof tools__contract«\n»", shown(doc)), shown(doc)
+    look = shown(doc, breaks_count=bool(words))
+    above, last = (f"Text {{{words}}}\n", "«\n»") if words else ("Text\n", "\n")
+    entry = re.fullmatch(re.escape(f"Owner: x · {tag}\n{above}") + r"\n?\[[^{}«»]*→ agy\] Ask a tester\nof tools__contract" + last, look)
+    assert entry, look
 
 
 def test_archived_entries_get_no_color(google, terms, run_ok) -> None:
@@ -851,13 +857,14 @@ def test_text_after_a_green_term_takes_no_font_from_the_words_around_it(google, 
     assert shown(doc) == "«A »{tester} or runner« now\n»"
 
 
+@pytest.mark.parametrize("words", ["tester", "tester, #edit"], ids=["term", "list"])
 @pytest.mark.parametrize("options", [[], ["--suggest"]], ids=["direct", "suggest"])
 @pytest.mark.parametrize("new", [" and more", "\nEnd", "\nA tester"], ids=["same_line", "new_line", "new_line_with_a_term"])
-def test_an_append_after_a_green_term_leaves_the_last_line_break_alone(google, terms, run_ok, new, options) -> None:
-    doc = google.add(google.text("A "), green(google, "tester"), google.text("\n"))
+def test_an_append_after_a_green_term_leaves_the_last_line_break_alone(google, terms, run_ok, new, options, words) -> None:
+    doc = google.add(google.text("A "), green(google, words), google.text("\n"))
     style_last_break(doc)
     run_ok("edit-append", "--text", new, *options)
-    assert shown(doc) == f"A {{tester}}{new.replace('tester', '{tester}')}«\n»"
+    assert shown(doc) == f"A {{{words}}}{new.replace('tester', '{tester}')}«\n»"
 
 
 def test_an_append_after_a_green_term_is_ordinary(google, terms, run_ok) -> None:
