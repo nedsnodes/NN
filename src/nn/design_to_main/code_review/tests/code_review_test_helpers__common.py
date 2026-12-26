@@ -213,9 +213,6 @@ class FakeReviewers:
         self.answers = {family: list(given) if isinstance(given, list) else given for family, given in answers.items()}
         self.during, self.calls, self.lock = during, [], threading.Lock()
 
-    def of(self, family: str) -> list[ReviewerCall]:
-        return [call for call in self.calls if call.family == family]
-
     def __call__(self, argv, stdin_text, env, cwd, timeout_s):
         family, _ = find_reviewer(argv)
         beside = [path.read_text() for path in Path(cwd).iterdir() if path.is_file()] if family == "gemini" else []
