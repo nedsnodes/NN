@@ -1351,7 +1351,7 @@ def test_build_replace_all_requests_handles_headings_fences_links_and_empty_body
     assert reqs[3]["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
     assert set(reqs[3]["updateParagraphStyle"]["fields"].split(",")) == {"namedStyleType", "spaceBelow", "indentStart", "indentFirstLine"}
     assert reqs[4]["updateTextStyle"]["textStyle"] == {}
-    assert reqs[4]["updateTextStyle"]["fields"] == "link"
+    assert set(reqs[4]["updateTextStyle"]["fields"].split(",")) == {"link", "foregroundColor", "weightedFontFamily"}
 
     # Headings: only "## 1. Status" (HEADING_2) and "### Details" (HEADING_3); "# not a heading" inside fence ignored!
     heading_ops = [r["updateParagraphStyle"] for r in reqs[5:] if "updateParagraphStyle" in r]

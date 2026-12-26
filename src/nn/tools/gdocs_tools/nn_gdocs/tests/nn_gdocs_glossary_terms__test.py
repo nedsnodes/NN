@@ -1,0 +1,746 @@
+"""tools__contract, sections 2 and 9: NN's glossary terms become green in new text, where they stay plain, text that lands at a green term, and the kept
+list of terms.
+
+In the expected text of these tests, {words} are green, [words](address) is a link, and «words» have another font or color. The line break of a paragraph
+counts as well, so a color that leaks onto it shows as {words\n}. A fixture also checks, at every write, that text already in the doc keeps its font and color.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+GLOSSARY_ID = "GlossaryForTests_0123456789-abcdefghijklmno"
+GREEN = {
+    "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
+    "foregroundColor": {"color": {"rgbColor": {"red": 0.09411765, "green": 0.5019608, "blue": 0.21960784}}},
+}
+TERMS = ["tester", "test plan", "test plan row", "NN Glossary", "uv run", "#edit", "read_it", "work"]
+TITLES = {"IdContract_0123456789-abcdefghijklmnopqrstuv": "tools__contract", "IdGlossary_0123456789-abcdefghijklmnopqrstuv": "NN Glossary"}
+LINKS = {title: f"[{title}](https://docs.google.com/document/d/{doc_id}/edit)" for doc_id, title in TITLES.items()}
+OTHER = "https://example.com/old"
+SUGGEST = "Owner: x · #suggest\n"
+
+
+def _look(style: dict) -> str | None:
+    """What a reader sees of a text style: green, a link's address, other, or None for ordinary text."""
+    if style.get("link", {}).get("url"):
+        return style["link"]["url"]
+    font, color = style.get("weightedFontFamily") or {}, (style.get("foregroundColor") or {}).get("color")
+    if not font and not color:
+        return None
+    rgb = [round(255 * (color or {}).get("rgbColor", {}).get(name, 0)) for name in ("red", "green", "blue")]
+    is_green = font.get("fontFamily") == "Roboto Mono" and font.get("weight", 400) == 400 and rgb == [0x18, 0x80, 0x38]
+    return "green" if is_green else "other"
+
+
+def shown(doc, *, tab: int = 0, accepted: bool = True, breaks_count: bool = True) -> str:
+    """The words of a tab with their looks, with suggestions accepted or rejected. The looks of line breaks can be left out."""
+    units, last = [], None
+    for token in [*doc.tabs[tab].tokens, {"kind": "end"}]:
+        if token["kind"] not in ("char", "end") or token.get("deleted_by" if accepted else "inserted_by"):
+            continue
+        style = token.get("text_style", {})
+        if accepted and token.get("style_changes"):
+            style = next(iter(token["style_changes"].values()))
+        look = _look(style) if breaks_count or token.get("unit") != "\n" else None
+        if look != last:
+            units += {None: "", "green": "}", "other": "»"}.get(last, f"]({last})")
+            units += {None: "", "green": "{", "other": "«"}.get(look, "[")
+            last = look
+        units += token.get("unit", "")
+    return "".join(units).encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+
+
+def _without_link(style: dict) -> dict:
+    return {name: value for name, value in style.items() if name != "link"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_else_changes_its_look(google, monkeypatch) -> None:
+    """At every write, text that was in the doc keeps its font and color, line breaks included, and gets no suggested one.
+
+    A failed check counts as something that the fake Google can't answer, which fails the test when it ends.
+    """
+    kind_of_doc = type(google.add(google.text("x\n")))
+    google.docs.clear()
+    write = kind_of_doc.batch_update
+
+    def checked(doc, body):
+        old = [(token, copy.deepcopy(token)) for tab in doc.tabs for token in tab.tokens if token["kind"] == "char"]
+        answer = write(doc, body)
+        for token, before in old:
+            now = [_without_link(style) for style in (token["text_style"], *token["style_changes"].values())]
+            ordinary = _without_link(before["text_style"])
+            assert all(style == ordinary for style in now) or token["style_changes"] == before["style_changes"] and now[0] == ordinary, (
+                f"{token['unit']!r} was already in the doc, and its look changed from {before} to {token}"
+            )
+        return answer
+
+    monkeypatch.setattr(kind_of_doc, "batch_update", checked)
+
+
+def configure(**settings) -> None:
+    config = Path.home() / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps(settings))
+
+
+def _keep(path: str, *, age: timedelta = timedelta(minutes=10), **content) -> Path:
+    kept = Path.home() / ".local/state/nn-gdocs" / path
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({"saved_at": (datetime.now(UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ"), **content}))
+    return kept
+
+
+def keep_terms(terms, **options) -> Path:
+    return _keep(f"glossary-terms/{GLOSSARY_ID}.json", terms=terms, **options)
+
+
+@pytest.fixture
+def folder(google, monkeypatch) -> None:
+    """The NN folder, with the titles of its docs in the kept list, and the glossary's ID in the config file."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    _keep(f"doc-titles/{google.nn_folder_id}.json", docs=TITLES)
+    configure(glossary_id=GLOSSARY_ID)
+
+
+@pytest.fixture
+def terms(folder) -> None:
+    """The same, with TERMS in the kept list of terms."""
+    keep_terms(TERMS)
+
+
+@pytest.fixture
+def glossary(google, folder):
+    """The same, with no kept list of terms, but a glossary doc that has the terms tester and test plan."""
+    return google.add(google.text("Words.\n"), google.table(["Term", "Meaning"], ["tester, test plan", "x"]), google.text("End.\n"), doc_id=GLOSSARY_ID)
+
+
+@pytest.fixture
+def run_ok(google, run_command):
+    """Run a command on the doc, and check that its state is ok."""
+
+    def run(name: str, *argv: str) -> dict:
+        result = run_command(name, google.doc_id, *argv)
+        assert result.state == "ok", result
+        return result.out
+
+    return run
+
+
+@pytest.fixture
+def apply(google, run_mcp_tool):
+    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+
+    def run(*changes: dict, **options) -> dict:
+        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
+        assert out.get("output_state") == "applied", out
+        return out
+
+    return run
+
+
+@pytest.fixture(params=["edit-replace", "suggest-replace", "change_list"])
+def replace(request, run_ok, apply):
+    """Replace text in the doc, by each of the three ways."""
+
+    def run(find: str, new: str) -> dict:
+        if request.param == "change_list":
+            return apply({"op": "replace", "find": find, "text": new})
+        return run_ok(request.param, "--find", find, "--replace", new)
+
+    return run
+
+
+@pytest.fixture(params=["edit-insert", "suggest-insert", "change_list"])
+def insert(request, run_ok, apply):
+    """Insert text into the doc, by each of the three ways."""
+
+    def run(after: str, new: str) -> dict:
+        if request.param == "change_list":
+            return apply({"op": "insert_after", "find": after, "text": new})
+        return run_ok(request.param, "--after", after, "--text", new)
+
+    return run
+
+
+# Every command that writes new text into a doc. The new text starts and ends with a term.
+
+NEW = "tester or test plan"
+SHOWN = "{tester} or {test plan}"
+COMMANDS = {
+    "edit-replace": ({"find": "old", "replace": NEW}, f"🎉 Start {SHOWN}"),
+    "suggest-replace": ({"find": "old", "replace": NEW}, f"🎉 Start {SHOWN}"),
+    "edit-insert": ({"after": "old", "text": f" {NEW}"}, f"🎉 Start old {SHOWN}"),
+    "suggest-insert": ({"after": "old", "text": f" {NEW}"}, f"🎉 Start old {SHOWN}"),
+    "edit-append": ({"text": f" {NEW}"}, None),
+    "edit-replace-all": ({"text": NEW, "expected-revision-id": "rev-1"}, None),
+}
+each_command = pytest.mark.parametrize("name", COMMANDS)
+
+
+@pytest.fixture(params=["command", "mcp"])
+def write(request, google, run_command, run_mcp_tool):
+    """Run one of COMMANDS on the doc, as the command or as the MCP tool."""
+
+    def run(name: str) -> dict:
+        options = COMMANDS[name][0]
+        if request.param == "command":
+            return run_command(name, google.doc_id, *(part for key, value in options.items() for part in (f"--{key}", value))).out
+        tool = "gdocs_overwrite_body_below_rule" if name == "edit-replace-all" else f"gdocs_{name.replace('-', '_')}"
+        return run_mcp_tool(tool, doc_id_or_url=google.doc_id, **{key.replace("-", "_"): value for key, value in options.items()})
+
+    return run
+
+
+@each_command
+@pytest.mark.parametrize("header", ["", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("rest", ["", " end."], ids=["paragraph_end", "mid_paragraph"])
+def test_terms_in_new_text_become_green(google, terms, write, name, header, rest) -> None:
+    if name == "edit-replace-all" and header:
+        pytest.skip("refused on a #suggest doc")
+    old = f"{header}🎉 Start old{rest}\nNext.\n"
+    doc = google.add(google.text(old))
+    out = write(name)
+    expected = {"edit-append": f"{old[:-1]} {SHOWN}\n", "edit-replace-all": f"{SHOWN}\n"}.get(name) or f"{header}{COMMANDS[name][1]}{rest}\nNext.\n"
+    assert out.get("output_state") == "ok" and shown(doc) == expected and out["warnings"] == [], out
+    if header or name.startswith("suggest"):
+        assert out["write_mode"] == "SUGGEST" and shown(doc, accepted=False) == old
+
+
+CHANGES = {
+    "replace": ({"op": "replace", "find": "old", "text": NEW}, "old", SHOWN),
+    "insert_after": ({"op": "insert_after", "find": "old", "text": f" {NEW}"}, "old", f"old {SHOWN}"),
+    "append": ({"op": "append", "text": f" {NEW}"}, "End.", f"End. {SHOWN}"),
+    "table_row_insert": ({"op": "table_row_insert", "find": "one", "cells": ["two", NEW]}, "first\n", f"first\ntwo\n{SHOWN}\n"),
+    "table_cell_set": ({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": NEW}, "first", SHOWN),
+}
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("ops", [*([op] for op in CHANGES), ["replace", "append", "table_row_insert", "table_cell_set"]], ids=[*CHANGES, "several"])
+def test_terms_in_a_change_list_become_green(google, terms, apply, ops, header) -> None:
+    doc = google.add(google.text(header + "🎉 Start old\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"))
+    before = expected = shown(doc)
+    for op in ops:
+        _, old, new = CHANGES[op]
+        expected = expected.replace(old, new)
+    out = apply(*(CHANGES[op][0] for op in ops))
+    assert shown(doc) == expected and out["warnings"] == []
+    assert shown(doc, accepted=False) == (before if header == SUGGEST else expected)
+
+
+@each_command
+def test_a_dry_run_writes_nothing(google, terms, run_ok, name) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"))
+    before = doc.snapshot()
+    out = run_ok(name, *(part for key, value in COMMANDS[name][0].items() for part in (f"--{key}", value)), "--dry-run")
+    assert doc.snapshot() == before and out["changed"] is True and out["warnings"] == []
+
+
+def test_a_term_in_a_later_tab_becomes_green_there(google, terms, run_ok) -> None:
+    doc = google.add(google.text("A first tab with some words.\n"))
+    google.add_tab(doc, google.text("Text\n"))
+    run_ok("edit-insert", "--after", "Text", "--text", " of a tester", "--tab", "Second")
+    assert (shown(doc), shown(doc, tab=1)) == ("A first tab with some words.\n", "Text of a {tester}\n")
+
+
+def test_an_append_that_tries_again_colors_the_term_at_its_new_place(google, terms, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"))
+
+    def someone_else_writes_once() -> None:
+        google.before_write = None
+        doc.someone_inserts("Text", "Some more words. ")
+
+    google.before_write = someone_else_writes_once
+    run_ok("edit-append", "--text", " See tester")
+    assert shown(doc) == "Some more words. Text. See {tester}\n"
+
+
+def test_a_term_in_bullets_and_several_lines_becomes_green_but_not_in_a_heading(google, terms, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", "\n# A tester\n- 🙂 tester\ntester\n\n###### tester\ntest plan, tester")
+    assert shown(doc) == "Text.\nA tester\n🙂 {tester}\n{tester}\n\ntester\n{test plan}, {tester}\n"
+    assert [kind for kind, _ in doc.lines()] == ["text", "h1", "bullet", "text", "text", "h6", "text"]
+
+
+# Which terms count. A tester in the same text must become green each time.
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("test plan row", "{test plan row}"),
+        ("test plan, test plan row, test plan", "{test plan}, {test plan row}, {test plan}"),
+        ("Test plan, TESTER, Uv run", "Test plan, TESTER, Uv run"),
+        ("testers, protester, networks", "testers, protester, networks"),
+        ("read_it, #edit", "{read_it}, {#edit}"),
+        ("test plan rows", "{test plan} rows"),
+    ],
+    ids=["longer", "longer_and_shorter", "letter_case", "inside_words", "marks_in_a_term", "longer_one_does_not_fit"],
+)
+def test_only_exact_terms_become_green(google, terms, run_ok, new, expected) -> None:
+    doc = google.add(google.text("Text.\n"))
+    out = run_ok("edit-append", "--text", f" {new} and tester.")
+    assert shown(doc) == f"Text. {expected} and {{tester}}.\n" and out["warnings"] == []
+
+
+@pytest.mark.parametrize("before", ["a", "é", "7", "_", "/", ".", "-", "#", "$"])
+def test_a_term_directly_after_such_a_character_stays_plain(google, terms, run_ok, before) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", f" See {before}test plan and tester.")
+    assert shown(doc) == f"Text. See {before}test plan and {{tester}}.\n"
+
+
+@pytest.mark.parametrize("after", ["a", "é", "7", "_", "/", "-", ".md", ".7", "._"])
+def test_a_term_directly_before_such_a_character_stays_plain(google, terms, run_ok, after) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", f" See test plan{after} and tester.")
+    assert shown(doc) == f"Text. See test plan{after} and {{tester}}.\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("(", ")"),
+        ('"', '"'),
+        ("“", "”"),
+        ("**", "**"),
+        ("🙂", "🙂"),
+        (":", ":"),
+        ("[", "]"),
+        ("\\", "\\"),
+        ("@", "("),
+        ("=", "="),
+        ("~", "~"),
+        ("", "."),
+        ("", "..."),
+    ],
+)
+def test_a_term_beside_other_marks_becomes_green(google, terms, run_ok, before, after) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", f" See {before}test plan{after}")
+    assert shown(doc) == f"Text. See {before}{{test plan}}{after}\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "expected"),
+    [
+        ("Our test now.\n", "test", " plan, tester,", "Our test plan, {tester}, now.\n"),
+        ("Our row now.\n", "Our", " tester, test plan", "Our {tester}, test plan row now.\n"),
+        ("In src/ now.\n", "src/", "test plan, tester", "In src/test plan, {tester} now.\n"),
+        ("In s now.\n", "In ", "tester, test plan", "In {tester}, test plans now.\n"),
+        ("`run it` now.\n", "run ", "test plan`, tester, `", "`run test plan`, {tester}, `it` now.\n"),
+        ("```\nuv sync\n```\nEnd.\n", "uv sync", "\ntest plan", "```\nuv sync\ntest plan\n```\nEnd.\n"),
+        ("\ue907uv sync\n\ue907\nEnd.\n", "uv sync", "\ntest plan", "\ue907uv sync\ntest plan\n\ue907\nEnd.\n"),
+    ],
+    ids=["starts_in_the_doc", "longer_one_ends_in_the_doc", "slash_before", "letter_after", "backticks_around", "typed_block", "googles_block"],
+)
+def test_text_already_in_the_doc_counts(google, terms, insert, run_ok, old, after, new, expected) -> None:
+    doc = google.add(google.text(old))
+    insert(after, new)
+    run_ok("edit-append", "--text", " tester")
+    assert shown(doc) == f"{expected[:-1]} {{tester}}\n"
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        (f"[all of test plan here]({OTHER})", None),
+        (f"[test plan]({OTHER})", None),
+        ("`test plan`", None),
+        ("```\ntest plan\n```", None),
+        ("~~~\ntest plan\n~~~", None),
+        ("`a` test plan `b`", "`a` {test plan} `b`"),
+        ("https://example.com/?q=(tester)", None),
+        ("https://example.com/?q= tester", "https://example.com/?q= {tester}"),
+        ("[[test plan]] [[see tester now]]", None),
+        ("NN Glossary", LINKS["NN Glossary"]),
+        ("[[NN Glossary]]", LINKS["NN Glossary"]),
+        ("tools__contract, test plan", f"{LINKS['tools__contract']}, {{test plan}}"),
+    ],
+)
+def test_terms_in_links_code_and_brackets_get_no_color(google, terms, run_ok, new, expected) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", f"\n{new}\nThen tester")
+    assert shown(doc) == f"Text.\n{expected or new}\nThen {{tester}}\n"
+
+
+@pytest.mark.parametrize("font", ["Courier New", "Menlo"])
+def test_a_term_that_takes_a_monospaced_font_gets_no_color(google, terms, insert, run_ok, font) -> None:
+    doc = google.add(google.text("Use "), google.text("uv sync", font=font), google.text(" now.\n"))
+    insert("uv sync", " tester")
+    run_ok("edit-append", "--text", " tester")
+    assert shown(doc) == "Use «uv sync tester» now. {tester}\n"
+
+
+def test_a_term_beside_text_in_another_font_becomes_green_and_that_text_keeps_its_font(google, terms, insert) -> None:
+    doc = google.add(google.text("Use this", font="Georgia"), google.text("\nEnd.\n"))
+    insert("this", " tester")
+    assert re.sub("[«»]", "", shown(doc)) == "Use this {tester}\nEnd.\n"
+
+
+# Headings and header lines.
+
+HEADING_STYLES = ["HEADING_1", "HEADING_6", "TITLE", "SUBTITLE"]
+
+
+@pytest.mark.parametrize("style", HEADING_STYLES)
+def test_only_the_lines_between_the_first_and_last_become_green_in_a_heading(google, terms, insert, style) -> None:
+    doc = google.add(google.text("Top now\n", style=style), google.text("End.\n"))
+    insert("Top", " tester\ntester\nA tester")
+    assert shown(doc) == "Top tester\n{tester}\nA tester now\nEnd.\n"
+
+
+@pytest.mark.parametrize("style", HEADING_STYLES)
+def test_a_term_that_replaces_a_heading_stays_plain(google, terms, replace, style) -> None:
+    doc = google.add(google.text("Top\n", style=style), google.text("End\n"))
+    replace("Top", "tester")
+    replace("End", "tester")
+    assert shown(doc) == "tester\n{tester}\n"
+
+
+def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
+    doc = google.add(google.text("Parent: x · Owner: y · #raw\nRelated: z\nText\n"))
+    for after in ("y", "z", "Text"):
+        insert(after, " tester")
+    assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
+
+
+HEADER = "\nParent: tester\nIndex: tester\n\nOwner: tester\nExports To: tester\nStatus: tester\nRelated: tester\n"
+
+
+@pytest.mark.parametrize("above", ["", "Above."], ids=["whole_tab", "below_a_line"])
+def test_header_lines_in_the_text_of_edit_replace_all_stay_plain(google, terms, run_ok, above) -> None:
+    kept = [google.text(f"{above}\n"), google.horizontal_line()] if above else []
+    doc = google.add(*kept, google.text("Old.\n"))
+    run_ok("edit-replace-all", "--text", f"{HEADER}A tester\nOwner: tester", "--expected-revision-id", "rev-1")
+    assert shown(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
+
+
+# Docs and commands that are left out.
+
+ELSEWHERE = "Other_0123456789-abcdefghijklmnopqrstuvwxyz"
+
+
+def _append_to_both(google, run_mcp_tool) -> str:
+    """Append a term to the doc and to one elsewhere, and give the doc as shown."""
+    doc, other = google.docs[google.doc_id], google.add(google.text("Text.\n"), doc_id=ELSEWHERE, title="Elsewhere")
+    changes = [{"op": "append", "text": " tester"}, {"op": "append", "doc": ELSEWHERE, "text": " tester"}]
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert out.get("output_state") == "applied" and all(result["warnings"] == [] for result in out["docs"]), out
+    return shown(doc) + shown(other)
+
+
+@pytest.mark.parametrize("title", ["some__prompt", "some__instructions", "some__handoff"])
+def test_no_terms_are_colored_in_a_doc_with_such_a_title(google, terms, run_mcp_tool, title) -> None:
+    google.add(google.text("Text.\n"), title=title)
+    assert _append_to_both(google, run_mcp_tool) == "Text. tester\nText. {tester}\n"
+
+
+def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) -> None:
+    configure(glossary_id=GLOSSARY_ID, docs_without_green=["another", google.doc_id])
+    google.add(google.text("Text.\n"))
+    assert _append_to_both(google, run_mcp_tool) == "Text. tester\nText. {tester}\n"
+
+
+@pytest.mark.parametrize(
+    ("value", "is_green"),
+    [([], True), ("x", False), ({}, False), (7, False), (None, False), ([7], False), (["x", None], False), (False, False)],
+    ids=repr,
+)
+def test_a_damaged_list_of_published_docs_stops_all_color(google, terms, run_mcp_tool, value, is_green) -> None:
+    configure(glossary_id=GLOSSARY_ID, docs_without_green=value)
+    google.add(google.text("Text.\n"))
+    assert _append_to_both(google, run_mcp_tool) == ("Text. {tester}\n" if is_green else "Text. tester\n") * 2
+
+
+def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("comment", "--quote", "Text", "--text", "A tester")
+    assert run_ok("entry-post", "--to", "agy", "Ask a tester")["warnings"] == []
+    run_ok("edit-append", "--text", "\ntester")
+    assert doc.comments[0]["headPost"]["content"] == "A tester"
+    assert re.fullmatch(r"Text\.\n\[[^{}]*\] Ask a tester\n\{tester\}\n", shown(doc)), shown(doc)
+
+
+def test_archived_entries_get_no_color(google, terms, run_ok) -> None:
+    google.add(google.text("Intro.\n" + "".join(f"[2026-01-0{day} 10:00 PST — claude → agy] A tester\n" for day in (1, 2))))
+    run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
+    (archive,) = [other for other in google.docs.values() if other.doc_id != google.doc_id]
+    assert "A tester\n" in shown(archive)
+
+
+def test_link_doc_names_colors_nothing(google, terms, run_ok) -> None:
+    doc = google.add(google.text("A tester and tools__contract and test plan\n"))
+    run_ok("link_doc_names")
+    assert shown(doc) == f"A tester and {LINKS['tools__contract']} and test plan\n"
+
+
+def test_the_same_text_is_not_written_although_it_holds_a_term(google, terms, replace) -> None:
+    google.add(google.text("A tester now.\n"))
+    assert replace("tester", "tester")["changed"] is False and google.writes_received == 0
+
+
+# Text that lands at a green term. Real code from backticks looks the same, and only its words tell it apart.
+
+
+def green(google, words: str) -> list[dict]:
+    return [token | {"text_style": copy.deepcopy(GREEN)} for token in google.text(words)]
+
+
+@pytest.fixture(params=["edit_doc", "suggest_doc"])
+def around(request, google):
+    """A doc with these green words between other words."""
+
+    def make(words: str, before: str = "A ", after: str = " now"):
+        header = SUGGEST if request.param == "suggest_doc" else ""
+        doc = google.add(google.text(f"{header}First.\n{before}"), green(google, words), google.text(f"{after}\nNext.\n"))
+        return doc, lambda: shown(doc).removeprefix(f"{header}First.\n").removesuffix("\nNext.\n")
+
+    return make
+
+
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        (" more", " more"),
+        (" or test plan", " or {test plan}"),
+        (" of tools__contract", f" of {LINKS['tools__contract']}"),
+        (", x\nThen tester", ", x\nThen {tester}"),
+    ],
+    ids=["words", "term", "name", "two_lines"],
+)
+def test_text_after_a_green_term_is_ordinary(around, terms, insert, new, expected, after) -> None:
+    _, look = around("tester", after=after)
+    insert("tester", new)
+    assert look() == f"A {{tester}}{expected}{after}"
+
+
+def test_an_append_after_a_green_term_is_ordinary(google, terms, run_ok) -> None:
+    doc = google.add(google.text("A tester\n"))
+    run_ok("edit-replace", "--find", "tester", "--replace", "test plan")
+    run_ok("edit-append", "--text", " and more")
+    run_ok("edit-append", "--text", "\ntester")
+    run_ok("edit-append", "--text", "\nEnd")
+    assert shown(doc) == "A {test plan} and more\n{tester}\nEnd\n"
+
+
+def test_text_before_a_green_term_at_the_start_of_a_paragraph_is_ordinary(around, terms, insert) -> None:
+    _, look = around("tester", before="")
+    insert("First.\n", "My ")
+    assert look() == "My {tester} now"
+
+
+@pytest.mark.parametrize(
+    ("find", "new", "expected"),
+    [
+        ("tester", "runner", "A {runner} now"),
+        ("tester", "a runner", "A a runner now"),
+        ("tester", "test plan", "A {test plan} now"),
+        ("tester", "tools__contract", f"A {LINKS['tools__contract']} now"),
+        ("A tester", "Something", "Something now"),
+        ("tester now", "runner", "A runner"),
+        ("test", "wait", "A {waiter} now"),
+        ("ster", "xt", "A {text} now"),
+        ("tester", "", "A  now"),
+    ],
+    ids=["one_word", "with_a_space", "another_term", "a_name", "more_than_the_term", "from_the_term_on", "its_start", "its_end", "deleted"],
+)
+def test_text_that_replaces_a_green_term(around, terms, replace, find, new, expected) -> None:
+    _, look = around("tester")
+    replace(find, new)
+    assert look() == expected
+
+
+def test_text_put_into_the_middle_of_a_green_term_counts_as_code(around, terms, insert) -> None:
+    _, look = around("test plan")
+    insert("test", " of tools__contract tester")
+    assert look() == "A {test of tools__contract tester plan} now"
+
+
+@pytest.mark.parametrize("code", ["uv run x", "testers", "tester test plan"])
+def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> None:
+    _, look = around(code)
+    insert(code, " tester tools__contract")
+    assert look() == f"A {{{code} tester tools__contract}} now"
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("above", "new", "expected"),
+    [
+        (["tester", 0], "runner", "{runner}"),
+        (["tester", 0], "a runner", "a runner"),
+        (["tester", 0], "a tester", "a {tester}"),
+        (["tester", 0], "tools__contract", LINKS["tools__contract"]),
+        (["uv run x", 0], "a tester", "{a tester}"),
+        (["my tester", 3], "runner", "runner"),
+    ],
+    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "not_only_a_term"],
+)
+def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above, new, expected) -> None:
+    words, green_from = above
+    doc = google.add(google.text(header), google.table(["Term", "Meaning"], [words, "first"]), google.text("End.\n"))
+    units = [token.get("unit", "") for token in doc.tokens]
+    start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
+    for token in doc.tokens[start + green_from : start + len(words)]:
+        token["text_style"] = copy.deepcopy(GREEN)
+    old = shown(doc)
+    apply({"op": "table_row_insert", "find": "first", "cells": [new, "second"]})
+    # The contract doesn't say how the line break of a new cell looks.
+    assert shown(doc, breaks_count=False) == old.replace("first\n", f"first\n{expected}\nsecond\n")
+
+
+def test_edit_replace_all_never_takes_over_the_old_look(google, terms, run_ok) -> None:
+    doc = google.add(green(google, "uv run x"), google.text(" and more", font="Courier New"), google.text("\n"))
+    run_ok("edit-replace-all", "--text", "A runner\nand tools__contract, tester", "--expected-revision-id", "rev-1")
+    assert shown(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
+
+
+# Where the terms come from.
+
+
+def test_the_terms_are_in_the_first_columns_of_the_first_tabs_tables(google, folder, run_ok) -> None:
+    pending = google.table(["Head", "x"], ["kept", "x"], ["gone", "x"], ["added", "x"])
+    for words, key in (("gone", "deleted_by"), ("added", "inserted_by")):
+        units = [token.get("unit", "") for token in pending]
+        start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
+        for token in pending[start : start + len(words)]:
+            token[key] = ["suggest.1"]
+    glossary = google.add(
+        google.text("outside\n"),
+        google.table(["Head", "Mean"], ["one, two words,three", "second"]),
+        google.text("between\n"),
+        pending,
+        google.text("End.\n"),
+        doc_id=GLOSSARY_ID,
+    )
+    google.add_tab(glossary, google.text("x\n"), google.table(["Head", "x"], ["later", "x"]), google.text("\n"))
+    doc = google.add(google.text("Text.\n"))
+    out = run_ok("edit-append", "--text", " one two words three second Head Mean outside between kept gone added later")
+    assert shown(doc) == "Text. {one} {two words} {three} second Head Mean outside between {kept} gone {added} later\n" and out["warnings"] == []
+
+
+def test_the_glossary_is_read_once_and_then_kept(google, glossary, run_ok) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", " tester")
+    reads = google.docs_read.count(GLOSSARY_ID)
+    assert reads > 0
+    run_ok("edit-append", "--text", ", test plan")
+    assert google.docs_read.count(GLOSSARY_ID) == reads and shown(doc) == "Text. {tester}, {test plan}\n"
+
+
+def test_a_fresh_kept_list_is_used_without_reading_the_glossary(google, glossary, run_ok) -> None:
+    keep_terms(["runner"], age=timedelta(minutes=50))
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", " runner, tester")
+    assert GLOSSARY_ID not in google.docs_read and shown(doc) == "Text. {runner}, tester\n"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda: keep_terms(["runner"], age=timedelta(minutes=70)),
+        lambda: keep_terms(["runner"], age=-timedelta(days=1)),
+        lambda: keep_terms(["runner"]).write_text("{"),
+        lambda: keep_terms(["runner"]).write_text("[]"),
+        lambda: keep_terms(["runner"]).write_text(json.dumps({"terms": ["runner"]})),
+        lambda: keep_terms(["runner"]).write_text(json.dumps({"saved_at": "today", "terms": ["runner"]})),
+        lambda: keep_terms({"runner": 1}),
+        lambda: keep_terms("runner"),
+        lambda: keep_terms(["runner", 7]),
+        lambda: keep_terms(["runner"]).write_bytes(b"\xff\xfe\x00"),
+    ],
+    ids=["too_old", "in_the_future", "broken_json", "a_list", "no_time", "a_bad_time", "terms_is_an_object", "terms_is_a_string", "a_number", "not_text"],
+)
+def test_a_kept_list_that_cannot_be_used_is_ignored_and_written_again(google, glossary, run_ok, spoil) -> None:
+    doc = google.add(google.text("Text.\n"))
+    spoil()
+    assert run_ok("edit-append", "--text", " runner, tester")["warnings"] == []
+    reads = google.docs_read.count(GLOSSARY_ID)
+    assert reads > 0
+    run_ok("edit-append", "--text", ", tester")
+    assert google.docs_read.count(GLOSSARY_ID) == reads and shown(doc) == "Text. runner, {tester}, {tester}\n"
+
+
+@pytest.mark.parametrize("new", [" 12 + 3 = 15!", "\n# A tester", " `tester`", "\n```\ntester\n```"], ids=["no_letter", "heading", "code", "code_block"])
+def test_the_glossary_is_not_read_when_nothing_could_become_green(google, glossary, run_ok, new) -> None:
+    google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", new)
+    assert GLOSSARY_ID not in google.docs_read
+    google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", " x")
+    assert GLOSSARY_ID in google.docs_read
+
+
+@pytest.mark.parametrize(
+    ("title", "argv"),
+    [
+        ("some__prompt", ["edit-append", "--text", " tester"]),
+        ("Page", ["comment", "--quote", "tester", "--text", "tester"]),
+        ("Page", ["entry-post", "--to", "agy", "tester"]),
+        ("Page", ["link_doc_names"]),
+        ("Page", ["edit-replace", "--find", "tester", "--replace", "tester"]),
+    ],
+    ids=["left_out_doc", "comment", "entry", "link_doc_names", "same_text"],
+)
+def test_the_glossary_is_not_read_where_no_terms_are_colored(google, glossary, run_ok, title, argv) -> None:
+    google.add(google.text("A tester of tools__contract now.\n"), title=title)
+    run_ok(*argv)
+    assert GLOSSARY_ID not in google.docs_read
+
+
+FAILURES = [403, 404, 503, httpx.ReadTimeout, httpx.ConnectError]
+
+
+@pytest.mark.parametrize("failure", FAILURES, ids=lambda failure: getattr(failure, "__name__", str(failure)))
+@pytest.mark.parametrize("is_kept", [False, True], ids=["no_kept_list", "kept_too_long"])
+def test_without_a_readable_glossary_the_text_goes_in_plain_with_a_warning(google, glossary, run_ok, failure, is_kept) -> None:
+    doc = google.add(google.text("Text.\n"))
+    if is_kept:
+        keep_terms(TERMS, age=timedelta(hours=2))
+    if failure == 404:
+        del google.docs[GLOSSARY_ID]
+    else:
+        google.doc_failures[GLOSSARY_ID] = failure
+    out = run_ok("edit-append", "--text", " tester of tools__contract")
+    assert shown(doc) == f"Text. tester of {LINKS['tools__contract']}\n" and out["changed"] is True and out["warnings"], out
+    google.doc_failures.clear()
+    google.docs[GLOSSARY_ID] = glossary
+    assert run_ok("edit-append", "--text", " tester")["warnings"] == [] and shown(doc).endswith(" {tester}\n")
+
+
+@each_command
+def test_no_command_fails_without_a_readable_glossary(google, glossary, write, name) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"))
+    google.doc_failures[GLOSSARY_ID] = 503
+    out = write(name)
+    assert out.get("output_state") == "ok" and out["warnings"] and NEW in shown(doc), out
+
+
+def test_a_change_list_does_not_fail_without_a_readable_glossary(google, glossary, apply) -> None:
+    doc = google.add(google.text("Text.\n"))
+    google.doc_failures[GLOSSARY_ID] = 503
+    assert apply({"op": "append", "text": " tester"})["warnings"] and shown(doc) == "Text. tester\n"
+
+
+@pytest.mark.parametrize("config", [None, "{", "[]", "{}", '{"glossary_id": 7}', '{"glossary_id": null}', '{"glossary_id": ["x"]}'])
+def test_without_a_glossary_id_nothing_is_green_and_google_gets_no_extra_calls(google, terms, run_ok, config) -> None:
+    path = Path.home() / ".config/nn-agents/nn-agents.json"
+    path.unlink() if config is None else path.write_text(config)
+    doc = google.add(google.text("Text.\n"))
+    out = run_ok("edit-append", "--text", " tester")
+    assert shown(doc) == "Text. tester\n" and out["warnings"] == []
+    assert set(google.docs_read) == {google.doc_id} and google.lists_received == 0
+    requests = google.requests_received
+    run_ok("edit-append", "--text", " 12")  # text that could hold no term
+    assert google.requests_received == 2 * requests

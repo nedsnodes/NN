@@ -489,6 +489,8 @@ class FakeDoc:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
         fields = _fields(arguments)
+        if end < len(tab.tokens) and tab.tokens[end].get("unit") == "\n":
+            end += 1  # Google also styles the line break of a paragraph whose last character gets a style
         for token in tab.tokens[start:end]:
             if token["kind"] != "char":
                 continue
@@ -543,9 +545,15 @@ class FakeDoc:
         row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
         position = rows[row] if row < len(rows) else end
         by = {"inserted_by": [suggestion] if suggestion else []}
+        beside = rows[cell.get("rowIndex", 0)]
+        cells = [i for i in range(beside, _part_end(tokens, beside)) if tokens[i]["kind"] == "cell"]
         new = [{"kind": "row", **by}]
-        for _ in tokens[start]["columns"]:
-            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", inserted_by=suggestion)]
+        for column in range(len(tokens[start]["columns"])):
+            held = [t for t in tokens[cells[column] : _part_end(tokens, cells[column])] if t["kind"] == "char"]
+            words = [t for t in held if t["unit"] != "\n"] or held
+            # A new cell takes the text style, but no link, of the one in the row beside it.
+            style = {name: value for name, value in words[-1]["text_style"].items() if name != "link"}
+            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
@@ -694,6 +702,7 @@ class FakeGoogle:
         self.requests_received = 0  # reads and writes
         self.writes_received = 0
         self.lists_received = 0  # reads of what a Drive folder holds
+        self.docs_read: list[str] = []  # the ID of each doc that was asked for, once for each read
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
@@ -705,6 +714,7 @@ class FakeGoogle:
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
+        self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
 
     def add(self, *tokens: list[Token], doc_id: str = DOC_ID, title: str = "Test doc") -> FakeDoc:
         """Add a doc with one tab."""
@@ -768,6 +778,9 @@ class FakeGoogle:
         host, path = request.url.host, request.url.path
         last = path.rsplit("/", 1)[-1]
         if host == "docs.googleapis.com" and path == f"/v1/documents/{last}":
+            self.docs_read.append(last)
+            if last in self.doc_failures:
+                return self._fail(self.doc_failures[last], request)
             doc = self.docs.get(last)
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
