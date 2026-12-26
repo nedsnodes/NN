@@ -693,8 +693,6 @@ def _load_watch_state(state_file: Path, doc_id: str) -> dict[str, Any] | None:
         raise ValueError(f"Watch state file {state_file} belongs to document {raw.get('document_id')!r}, not {doc_id!r}.")
     if not isinstance(raw.get("emitted_answers", {}), dict) or not isinstance(raw.get("tracked_comments", {}), dict):
         raise TypeError(f"Corrupt watch state file {state_file}: emitted_answers and tracked_comments must be JSON objects.")
-    if not isinstance(raw.get("suggestion_replies", {}), dict):
-        raise TypeError(f"Corrupt watch state file {state_file}: suggestion_replies must be a JSON object.")
     if not isinstance(raw.get("answer_body_shas", {}), dict):
         raise TypeError(f"Corrupt watch state file {state_file}: answer_body_shas must be a JSON object.")
     for cid, tc in (raw.get("tracked_comments") or {}).items():

@@ -12,7 +12,7 @@ from nn_gdocs.coordination_doc_entries_archive import (
     archive_entries,
     count_entries_already_copied,
     find_archive_docs,
-    header_time,
+    parse_header_time,
 )
 from nn_gdocs.coordination_doc_entries_watch import dated_entries
 from nn_gdocs.doc_text_index import render_document_markdown, utf16_len
@@ -279,13 +279,13 @@ def test_refuses_bad_options(options: dict[str, Any]) -> None:
         ("[2026-12-10 — agy]", datetime(2026, 12, 11, 11, 59, tzinfo=UTC)),
     ],
 )
-def test_header_time_never_makes_an_entry_older(header: str, expected: datetime) -> None:
-    assert header_time(header) == expected
+def test_parse_header_time_never_makes_an_entry_older(header: str, expected: datetime) -> None:
+    assert parse_header_time(header) == expected
 
 
-def test_header_time_refuses_text_without_a_date() -> None:
+def test_parse_header_time_refuses_text_without_a_date() -> None:
     with pytest.raises(ValueError, match="Not a dated"):
-        header_time("[hello]")
+        parse_header_time("[hello]")
 
 
 def test_find_archive_docs_orders_by_date_and_ignores_other_files() -> None:
