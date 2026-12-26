@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import stat
+import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.ned_box_records_fetch.ned_box_records_fetch import run_ned_box_records_fetch_cli
+
+SESSIONS = ".codex/sessions"
+AGENTS = ".local/state/nn-agents"
+CHANGING = [".claude/projects", SESSIONS, ".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/conversations", ".local/state/NN_logs", AGENTS]
+OLD_LOGS = ["nedsnodes-logs", "archive"]
+ODD_NAME = """it's a "log" $HOME; 1"""
+SECRET = b"secretmarker"
+LEFT_OUT = [
+    ".claude/projects/deep/er/.credentials.json",
+    "nedsnodes-logs/first/deep/.credentials.json",
+    f"{AGENTS}/claude_tmp/a",
+    f"{AGENTS}/mac-transcripts/a",
+    f"{AGENTS}/mac-codex-sessions/a",
+    f"{AGENTS}/mac-state/a",
+    f"{AGENTS}/github-app/a",
+    f"{AGENTS}/claude.json",
+    f"{AGENTS}/claude.json.backup",
+    "archive/claude-projects-2026-12-08/a",
+]
+PACIFIC = timezone(timedelta(hours=-8))
+Failure = int | Exception
+Files = dict[str, tuple[int, int, bytes]]
+
+
+def _files(top: Path) -> Files:
+    """The mode, time and content of every file below top, or of top itself."""
+    paths = [top] if top.is_file() else [path for path in top.rglob("*") if path.is_file()]
+    return {str(path.relative_to(top)): (path.stat().st_mode, int(path.stat().st_mtime), path.read_bytes()) for path in paths}
+
+
+def _pack_name(clock: datetime) -> str:
+    return f"{clock.astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.zst"
+
+
+class Records:
+    """A temporary home folder for the Mac, and a local folder in place of ned-box's home."""
+
+    def __init__(self, root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home = root / "mac"
+        self.box = root / "box"
+        self.programs = root / "programs"  # first on ned-box's PATH
+        self.unpacked = root / "unpacked"
+        self.target = self.home / "NN_records_from_ned-box"
+        self.capsys = capsys
+        self.platform = "darwin"
+        self.runs = 0
+        self.failing = ""  # a command whose script has this text fails
+        self.failure: Failure = 255
+        # The real clock never reaches an hour before this, so a pack of this time is newer than every file here.
+        self.clock = datetime.now(PACIFIC) + timedelta(hours=3)
+        self.home.mkdir()
+        self.programs.mkdir()
+        for folder in CHANGING:
+            self.write(f"{folder}/a.jsonl", folder)
+            self.write(f"{folder}/deep/{ODD_NAME}", "odd")
+        for folder in OLD_LOGS:
+            self.write(f"{folder}/first/deep/a.log", folder)
+            self.write(f"{folder}/second.log", "second")
+            self.write(f"{folder}/{ODD_NAME}/{ODD_NAME}", "odd")
+        for name in LEFT_OUT:
+            self.write(name, SECRET)
+
+    def write(self, name: str, content: str | bytes) -> Path:
+        path = self.box / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode() if isinstance(content, str) else content)
+        return path
+
+    def break_tar(self) -> None:
+        """Let ned-box's tar do its work and then exit as after a fatal error."""
+        program = self.programs / "tar"
+        program.write_text(f'#!/bin/sh\n{shutil.which("tar")} "$@"\necho "tar: a problem" >&2\nexit 2\n')
+        program.chmod(0o755)
+
+    def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[bytes]:
+        self.runs += 1
+        assert command[0] == "ssh" and command[-2] == "ned-box", "not a command of the form ssh OPTIONS ned-box SCRIPT"
+        assert options["stdin"] == subprocess.DEVNULL
+        assert options["timeout"] == 6 * 60 * 60
+        if self.failing and self.failing in command[-1]:
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            if hasattr(options.get("stdout"), "fileno"):
+                os.write(options["stdout"].fileno(), b"half a pack" * 100_000)
+            return subprocess.CompletedProcess(command, self.failure, b"", b"ssh: connection lost")
+        # ned-box's local time isn't UTC.
+        environment = {"HOME": str(self.box), "PATH": f"{self.programs}:{os.environ['PATH']}", "TZ": "America/Los_Angeles"}
+        return subprocess.run(["bash", "-c", command[-1]], check=False, **{**options, "cwd": self.box, "env": environment, "timeout": 60})
+
+    def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
+        self.runs = 0
+        code = run_ned_box_records_fetch_cli(list(argv), home=self.home, run=self._run, now=lambda: self.clock, platform=lambda: self.platform)
+        captured = self.capsys.readouterr()
+        output = json.loads(captured.out)
+        assert "Traceback" not in captured.err
+        if code == 2:
+            assert output["output_state"] == "error" and output["reasons"]
+            assert captured.err and all(line.startswith("ned_box_records_fetch") for line in captured.err.splitlines())
+        return code, output
+
+    def fetch(self) -> dict[str, Any]:
+        code, output = self.run("--apply")
+        assert (code, output["output_state"]) == (0, "fetched"), output
+        return output
+
+    def packs(self, folder: str = "") -> set[str]:
+        top = self.target / folder
+        return {str(path.relative_to(top)) for path in top.rglob("*.tar.zst")}
+
+    def unpack(self, folder: str, pack: str, item: str = "") -> Files:
+        """The files in a pack, named from the folder or item. The contract doesn't say where the names in a pack start."""
+        shutil.rmtree(self.unpacked, ignore_errors=True)
+        self.unpacked.mkdir()
+        subprocess.run(["tar", "--zstd", "-xpf", str(self.target / folder / pack), "-C", str(self.unpacked)], check=True, timeout=60)
+        starts = [self.unpacked / folder / item, self.unpacked / item]
+        return _files(next(start for start in starts if start.exists()))
+
+    def on_box(self, name: str) -> Files:
+        """The files that a pack of this folder or item should have."""
+        return {path: entry for path, entry in _files(self.box / name).items() if entry[2] != SECRET}
+
+
+@pytest.fixture
+def records(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[Records]:
+    before = os.umask(0o022)
+    yield Records(tmp_path, capsys)
+    os.umask(before)
+
+
+def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: Records) -> None:
+    records.write(f"{SESSIONS}/big.jsonl", os.urandom(3_000_000))
+    # The names left out of nn-agents are kept elsewhere, and so is a longer name that begins with one of them.
+    records.write(f"{SESSIONS}/mac-state/a", "kept")
+    records.write(f"{AGENTS}/mac-state-notes/a", "kept")
+    output = records.fetch()
+    assert output["changed"] is True
+    assert 2.8 < output["saved_mb"][SESSIONS] < 3.2
+    name = _pack_name(records.clock)
+    for folder in CHANGING:
+        assert records.packs(folder) == {name}
+        assert records.unpack(folder, name) == records.on_box(folder)
+    for folder in OLD_LOGS:
+        assert records.packs(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
+        for item in ("first", "second.log", ODD_NAME):
+            assert records.unpack(folder, f"{item}.tar.zst", item) == records.on_box(f"{folder}/{item}")
+    for path in [records.target, *records.target.rglob("*")]:
+        assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
+
+    saved = _files(records.target)
+    records.clock += timedelta(days=1)
+    assert records.fetch()["changed"] is False
+    assert _files(records.target) == saved
+
+
+def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(records: Records) -> None:
+    for name in ("renamed", "rights", "deleted", "folder/inside"):
+        records.write(f"{SESSIONS}/{name}", name)
+    cut = math.ceil(time.time() + 0.05)  # packs count in whole seconds
+    records.clock = datetime.fromtimestamp(cut, PACIFIC) + timedelta(hours=1)
+    first = _pack_name(records.clock)
+    records.fetch()
+    first_pack = (records.target / SESSIONS / first).read_bytes()
+
+    time.sleep(max(0, cut + 0.05 - time.time()))
+    top = records.box / SESSIONS
+    os.utime(records.write(f"{SESSIONS}/new", "new"), (0, 0))  # as a file that is moved in with its old time
+    records.write(f"{SESSIONS}/a.jsonl", "longer than before")
+    (top / "renamed").rename(top / "renamed-now")
+    (top / "rights").chmod(0o600)
+    (top / "deleted").unlink()
+    (top / "folder").rename(top / "folder-now")
+    records.clock += timedelta(days=1)
+    second = _pack_name(records.clock)
+    records.fetch()
+    assert records.packs(SESSIONS) == {first, second}
+    changed = {name: entry for name, entry in records.on_box(SESSIONS).items() if name in {"new", "a.jsonl", "renamed-now", "rights"}}
+    assert records.unpack(SESSIONS, second) == changed
+    assert records.packs(".claude/projects") == {first}
+    assert (records.target / SESSIONS / first).read_bytes() == first_pack
+    assert "deleted" in records.unpack(SESSIONS, first)
+
+    records.clock += timedelta(days=1)
+    records.fetch()
+    assert records.packs(SESSIONS) == {first, second}
+
+
+def test_item_of_old_logs_is_saved_once(records: Records) -> None:
+    records.fetch()
+    saved = _files(records.target)
+    records.write("archive/first/deep/a.log", "changed")
+    (records.box / "archive/second.log").unlink()
+    records.write("archive/new item/a", "new")
+    records.clock += timedelta(days=1)
+    assert records.fetch()["changed"] is True
+    now = _files(records.target)
+    assert now.keys() - saved.keys() == {"archive/new item.tar.zst"}
+    assert {name: now[name] for name in saved} == saved
+    assert records.unpack("archive", "new item.tar.zst", "new item") == records.on_box("archive/new item")
+
+
+@pytest.mark.parametrize(
+    ("failing", "folder", "failure"),
+    [
+        (SESSIONS, SESSIONS, 255),
+        (SESSIONS, SESSIONS, OSError("no ssh")),
+        (SESSIONS, SESSIONS, subprocess.TimeoutExpired("ssh", 21600)),
+        ("nedsnodes-logs", "nedsnodes-logs", 255),
+        ("second.log", "nedsnodes-logs", 255),
+    ],
+    ids=["exit", "not started", "too long", "list of old logs", "item of old logs"],
+)
+def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, failing: str, folder: str, failure: Failure) -> None:
+    if failing == "second.log":
+        (records.box / "archive/second.log").unlink()  # so that only one folder fails
+    records.failing, records.failure = failing, failure
+    code, output = records.run("--apply")
+    assert code == 2
+    assert folder in " ".join(output["reasons"])
+    for other in {*CHANGING, *OLD_LOGS} - {folder}:
+        assert records.packs(other), other
+        assert other not in " ".join(output["reasons"])
+    assert not {"second.log.tar.zst", _pack_name(records.clock)} & records.packs(folder)
+
+    records.failing = ""
+    records.clock += timedelta(days=1)
+    assert records.fetch()["changed"] is True
+    if folder in CHANGING:
+        assert records.unpack(folder, _pack_name(records.clock)) == records.on_box(folder)
+    else:
+        assert records.packs(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
+        assert records.unpack(folder, "second.log.tar.zst", "second.log") == records.on_box(f"{folder}/second.log")
+
+
+def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
+    records.break_tar()
+    code, output = records.run("--apply")
+    assert code == 2
+    assert all(folder in " ".join(output["reasons"]) for folder in [*CHANGING, *OLD_LOGS])
+    assert records.packs() == set()
+
+
+def test_file_that_grows_while_it_is_read_is_no_error(records: Records) -> None:
+    growing = records.write(f"{SESSIONS}/growing.jsonl", os.urandom(20_000_000))
+    stopped = threading.Event()
+
+    def grow() -> None:
+        with growing.open("ab", buffering=0) as file:
+            while not stopped.wait(0.0005):
+                file.write(b"more")
+
+    thread = threading.Thread(target=grow)
+    thread.start()
+    try:
+        plain_tar = subprocess.run(["tar", "-cf", "-", str(growing)], check=False, capture_output=True, timeout=60)
+        records.fetch()
+    finally:
+        stopped.set()
+        thread.join()
+    assert plain_tar.returncode == 1, "the file didn't grow while tar read it"
+    saved = records.unpack(SESSIONS, _pack_name(records.clock))
+    assert saved.keys() == records.on_box(SESSIONS).keys()
+    assert growing.read_bytes().startswith(saved["growing.jsonl"][2][:20_000_000])
+
+
+@pytest.mark.parametrize(("platform", "argv", "code"), [("darwin", [], 0), ("linux", [], 2), ("linux", ["--apply"], 2)])
+def test_nothing_is_run_or_written_without_apply_or_off_the_mac(records: Records, platform: str, argv: list[str], code: int) -> None:
+    records.platform = platform
+    actual, output = records.run(*argv)
+    assert actual == code
+    if code == 0:
+        assert output["output_state"] == "fetched" and output["planned_actions"]
+    assert records.runs == 0
+    assert list(records.home.iterdir()) == []
