@@ -32,7 +32,7 @@ SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
 _APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
-_PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?(?:</pasted_content(?P=id)>|\Z)", re.DOTALL)  # a paste can hold another
+_PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
 _PEER_MESSAGE_RE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
 _COMMAND_RE = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
@@ -134,7 +134,7 @@ def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | Non
             return None
         if element := _PEER_MESSAGE_RE.search(text):  # Claude Code puts its own notices before and after it
             text = element[0]
-        sender = _SENDER_RE.search(text)
+        sender = _SENDER_RE.match(text)
         speaker = sender[1] if sender else "another agent"
     elif entry.get("type") == "assistant":
         speaker = agent
