@@ -72,6 +72,7 @@ from nn_gdocs.nn_gdocs_errors import (
     DocFullError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -3371,6 +3372,7 @@ class GoogleDocsClient:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
         Refuses (``ThreadSettleRefusedError``) to resolve a thread the user started, or one whose starter can't be told.
+        Refuses (``ReplyRefusedError``) a reply in a person's thread that lacks what ``what_reply_lacks`` asks for.
         """
         action: Literal["RESOLVE", "REOPEN"] | None = None
         if resolve and reopen:
@@ -3390,7 +3392,12 @@ class GoogleDocsClient:
             raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
             if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
                 raise ThreadSettleRefusedError(*refusal.values())
-        return self.batch_update(doc_id_or_url, payload)
+        warnings: list[str] = []
+        lacks = what_reply_lacks(text)
+        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
+            raise ReplyRefusedError(lacks)
+        result = self.batch_update(doc_id_or_url, payload)
+        return result.model_copy(update={"warnings": [*result.warnings, *warnings]}) if warnings else result
 
     def format_tables(
         self,
@@ -3505,6 +3512,45 @@ def agent_account_matcher() -> IgnoredAccounts:
             return c.get_drive_user_identity()
 
     return resolve_ignored_accounts(None, resolve_identity=_resolve_identity)
+
+
+_SUGGESTION_ID_RE = re.compile(r"\bsuggest\.\w")
+_TRACKED_WORK_RE = re.compile(r"https?://|\[\[[^\[\]\n]+\]\]|#\d|\bagent_tasks__list\b")
+
+
+def what_reply_lacks(text: str) -> str | None:
+    """Return why a reply to the user can't be posted as it is: a Suggested without a suggestion's ID, or a Deferred without a link."""
+    if re.match(r"\s*Suggested\b", text) and not _SUGGESTION_ID_RE.search(text):
+        return (
+            "The reply starts with Suggested but names no suggestion, so nobody can tell when the user has accepted it and the thread is settled. "
+            "Add the ID of each suggestion you made for this thread, such as suggest.abc123, and send the reply again. "
+            "doc_change_list_apply gives them as suggestion_ids with each change it has made, and nn-gdocs read DOC lists them under suggestions. If you changed the text directly, start with Done instead."
+        )
+    if re.match(r"\s*Deferred\b", text) and not _TRACKED_WORK_RE.search(text):
+        return (
+            "The reply starts with Deferred but doesn't say where the work is tracked, so it can be forgotten. Add a link to its row in "
+            "agent_tasks__list or to its GitHub issue (create it first if there is none), and send the reply again."
+        )
+    return None
+
+
+def is_thread_of_a_person(raw: dict[str, Any], thread_id: str, warnings: list[str]) -> bool:
+    """Whether the thread is in ``raw``, which must be read with comments, and someone who is known not to be an agent started it.
+
+    If the agent accounts can't be looked up, the answer is no, and ``warnings`` gets the reason.
+    """
+    threads = [(t.get("commentId") or t.get("suggestionId"), t) for kind in ("comments", "suggestions") for t in raw.get(kind) or [] if isinstance(t, dict)]
+    author = next(((t.get("headPost") or {}).get("author") or {} for tid, t in threads if tid == thread_id), {})
+    if not author or author.get("me") is True:
+        return False
+    try:
+        return not agent_account_matcher().matches(author)
+    except Exception as exc:  # noqa: BLE001 - a reply isn't held back because the agent accounts can't be looked up
+        warnings.append(
+            f"The reply in thread {thread_id} wasn't checked for a suggestion's ID or a link to the tracked work, because the agent accounts "
+            f"couldn't be looked up ({' '.join(str(exc).split())}). If a person started the thread, check the reply yourself."
+        )
+        return False
 
 
 def thread_settle_refusals(raw: dict[str, Any], *, comment_ids: Iterable[str] = (), suggestion_ids: Iterable[str] = ()) -> dict[str, str]:
