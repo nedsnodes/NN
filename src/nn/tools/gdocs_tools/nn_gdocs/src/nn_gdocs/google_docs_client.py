@@ -1701,7 +1701,7 @@ def how_to_change(*, is_suggest: bool) -> str:
     """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
     tag = (
         "#suggest doc: the edit commands and change-list-apply turn a change into a suggestion by themselves, except one inside a header line. "
-        "Pass --mode edit only for a direct edit that the user approved."
+        "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for a direct edit that the user approved."
         if is_suggest
         else "#edit doc: edit it directly."
     )
