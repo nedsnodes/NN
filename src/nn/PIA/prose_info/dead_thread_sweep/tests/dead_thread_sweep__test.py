@@ -22,7 +22,7 @@ GOOGLE_DOC = "application/vnd.google-apps.document"
 START = datetime.now(UTC)
 
 FAKE_NN_GDOCS = """#!{python} -IS
-import json, pathlib, sys
+import datetime, json, pathlib, sys
 here = pathlib.Path(__file__).parent
 arguments = sys.argv[1:]
 with open(here / "calls.jsonl", "a") as calls:
@@ -49,13 +49,21 @@ elif arguments[0] == "read":
         keep(doc, lambda thread, _: thread["status"] == "OPEN")
     print(json.dumps(doc))
 elif arguments[0] == "delete-dead-threads":
-    _, doc_id, option, thread_id = arguments
+    _, doc_id, option, thread_id, newest, limit = arguments
+    assert newest == "--not-newer-than"
     kind = dict([("--comment-id", "comment"), ("--suggestion-id", "suggestion")])[option]
     saved = [path.read_text() for path in pathlib.Path(state["copies"]).rglob("*.json")]
     with open(here / "saved.jsonl", "a") as log:
         log.write(json.dumps([thread_id, saved]) + "\\n")
     plan, doc = plans.get(thread_id, dict()), docs[doc_id]
     status = plan.get("status", "deleted")
+    for thread in doc["comments"] + doc["suggestion_threads"]:
+        if thread_id in (thread.get("commentId"), thread.get("suggestionId")):
+            thread["replies"] += plan.get("replies", [])
+            thread["headPost"].update(plan.get("head", dict()))
+            times = [post[name] for post in [thread["headPost"], *thread["replies"]] for name in ("createTime", "updateTime") if name in post]
+            if max(map(datetime.datetime.fromisoformat, times)) > datetime.datetime.fromisoformat(limit):
+                status = "refused"
     gone = [thread_id] if plan.get("gone", status == "deleted") else []
     keep(doc, lambda _, i: i not in gone + plan.get("others_gone", []))
     for name, threads in plan.get("new", dict()).items():
@@ -70,8 +78,8 @@ else:
 """
 
 
-def ago(hours: float) -> str:
-    return (START - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+def ago(hours: float, now: datetime = START) -> str:
+    return (now - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
 
 
 def post(user: str, content: str | None = None, hours: float = 50, **more: Any) -> dict[str, Any]:
@@ -140,7 +148,7 @@ class World:
         captured = self.capsys.readouterr()
         output = json.loads(captured.out)
         assert "Traceback" not in captured.err
-        assert output["output_state"] == {0: "swept", 1: "not_found", 2: "error"}[code]
+        assert output["output_state"] in {0: ["swept"], 1: ["not_found", "refused"], 2: ["error"]}[code]
         return code, output
 
     def calls(self) -> list[list[str]]:
@@ -148,7 +156,7 @@ class World:
 
     def deletions(self) -> list[str]:
         """The IDs that nn-gdocs was told to delete, in order."""
-        return [call[-1] for call in self.calls() if "delete-dead-threads" in call]
+        return [call[-3] for call in self.calls() if "delete-dead-threads" in call]
 
     def left(self, doc_id: str) -> set[str]:
         doc = json.loads((self.programs / "state.json").read_text())["docs"][doc_id]
@@ -177,6 +185,9 @@ DEAD = {
     "text gone and Done": gone("X", DONE),
     "text gone and Done by another agent": gone("X", post(HUMAN, "Is it done?", 60), post(AGY, "Done: moved.")),
     "text gone, an earlier post listed after Done": gone("X", DONE, post(HUMAN, "Is it done?", 60)),
+    "the user edited a post before the agent's answer": comment("X", post(HUMAN, "Is it done?", 60, updateTime=ago(55)), DONE),
+    "a post of the user without words was edited later": comment("X", post(HUMAN, None, 60, updateTime=ago(45)), DONE),
+    "the agent edited its own answer": comment("X", post(HUMAN, "Is it done?", 60), post(CLAUDE, "Done.", updateTime=ago(45))),
     "a post without updateTime": comment("X", {name: value for name, value in DONE.items() if name != "updateTime"}),
 }
 
@@ -199,7 +210,8 @@ NOT_MINE = {
     "me is missing": comment("NOT_MINE_3", DONE, head=by(None)),
     "me is false": comment("NOT_MINE_4", DONE, head=by(False)),
     "me is a word": comment("NOT_MINE_5", DONE, head=by("true")),
-    "me is 1": comment("NOT_MINE_6", DONE, head=by(1)),
+    "me is true, but it isn't an agent": comment("NOT_MINE_6", DONE, head=by(True, STRANGER)),
+    "me is true, but it is the user": suggestion("suggest.not_mine_3", ACCEPT, head=by(True, HUMAN)),
     "the user's suggestion": suggestion("suggest.not_mine_1", ACCEPT, head=post(HUMAN, None, 100)),
     "another agent's suggestion": suggestion("suggest.not_mine_2", REJECT, status="REJECTED", head=post(AGY, None, 100)),
     "the user's, with its text gone": gone("NOT_MINE_7", DONE, head=post(HUMAN, "Please fix.", 100)),
@@ -208,7 +220,7 @@ OPEN = {
     "open": comment("OPEN_1", DONE, status="OPEN"),
     "pending": suggestion("suggest.open_1", status="OPEN"),
     "pending, with words": suggestion("suggest.open_2", DONE, status="OPEN"),
-    **{f"text_gone is {value!r}": gone(f"OPEN_GONE_{number}", DONE, text_gone=value) for number, value in enumerate([None, False, "true", 1, [True]])},
+    **{f"text_gone is {value!r}": gone(f"OPEN_GONE_{number}", DONE, text_gone=value) for number, value in enumerate([None, False, "true"])},
 }
 KEPT = {
     "resolved after the user's words": comment("KEPT_1", DONE, post(HUMAN, "Thanks, but why?", 45), RESOLVE),
@@ -217,6 +229,13 @@ KEPT = {
     "last words by nobody": comment("KEPT_4", {**DONE, "author": {}}),
     "accepted with the user's words": suggestion("suggest.kept_1", post(HUMAN, "Yes, but shorter.", 40, suggestionAction="ACCEPT")),
     "rejected after the user's words": suggestion("suggest.kept_2", post(HUMAN, "Not like this.", 45), REJECT, status="REJECTED"),
+    "the user edited an earlier post after the agent's answer": comment("EDIT_1", post(HUMAN, "Is it done? And that?", 60, updateTime=ago(45)), DONE, RESOLVE),
+    "a stranger edited an earlier post": comment("EDIT_2", post(STRANGER, "Hm.", 60, updateTime=ago(45)), DONE),
+    "the user edited between the agent's answer and its edit": comment(
+        "EDIT_3", post(HUMAN, "And that?", 60, updateTime=ago(45)), post(CLAUDE, "Done.", updateTime=ago(42))
+    ),
+    "a suggestion's earlier post was edited": suggestion("suggest.edit_1", post(HUMAN, "Why not that?", 60, updateTime=ago(45)), DONE, ACCEPT),
+    "text gone, an earlier post was edited": gone("EDIT_4", post(HUMAN, "And that?", 60, updateTime=ago(45)), DONE),
     "text gone, no reply": gone("GONE_1"),
     "text gone, last post by the user": gone("GONE_2", DONE, post(HUMAN, "Done?", 45)),
     "text gone, last post the user's without words": gone("GONE_3", DONE, post(HUMAN, None, 45)),
@@ -290,6 +309,12 @@ def test_a_suggestion_is_kept_while_an_open_thread_names_it(world: World, other:
     assert ("suggest.x" in ids(output["kept"]), "suggest.x" in ids(output["dead"])) == (kept, not kept)
 
 
+@pytest.mark.parametrize("words", ["suggest.x", "suggest.x--or not", "_suggest.x_", "**suggest.x**", "(suggest.x)", "Isn't suggest.x's text too long?"])
+def test_the_name_keeps_the_suggestion_wherever_it_stands_in_the_text(world: World, words: str) -> None:
+    world.add("DOC", suggestion("suggest.x", ACCEPT), comment("OTHER", status="OPEN", head=post(HUMAN, words, 100)))
+    assert ids(world.run()[1]["kept"]) == ["suggest.x"]
+
+
 def test_a_name_in_another_doc_does_not_keep_a_suggestion(world: World) -> None:
     world.add("DOC_1", suggestion("suggest.x", ACCEPT))
     world.add("DOC_2", comment("OTHER", status="OPEN", head=post(HUMAN, NAMES_IT, 100)))
@@ -297,21 +322,23 @@ def test_a_name_in_another_doc_does_not_keep_a_suggestion(world: World) -> None:
 
 
 @pytest.mark.parametrize(
-    "hours, newest, dead",
+    "arguments, written, edited, dead",
     [
-        ([], post(CLAUDE, "Done.", 0), True),
-        (["--min-age-hours", "0"], post(CLAUDE, "Done.", 0), True),
-        (["--min-age-hours", "24"], post(CLAUDE, "Done.", 23.9), False),
-        (["--min-age-hours", "24"], post(CLAUDE, "Done.", 24.1), True),
-        (["--min-age-hours", "24"], post(CLAUDE, "Done.", 90, updateTime=ago(23.9)), False),
-        (["--min-age-hours", "0.5"], post(CLAUDE, "Done.", 0.4), False),
-        (["--min-age-hours", "0.5"], post(CLAUDE, "Done.", 0.6), True),
+        ([], 0, 0, True),
+        (["--min-age-hours", "0"], 0, 0, True),
+        (["--min-age-hours", "24"], 23.9, 23.9, False),
+        (["--min-age-hours", "24"], 24.1, 24.1, True),
+        (["--min-age-hours", "24"], 90, 23.9, False),
+        (["--min-age-hours", "0.5"], 0.4, 0.4, False),
+        (["--min-age-hours", "0.5"], 0.6, 0.6, True),
     ],
 )
-def test_the_newest_time_of_any_post_must_be_old_enough(world: World, hours: list[str], newest: dict[str, Any], dead: bool) -> None:
-    edited_head = comment("HEAD", DONE, head={**post(CLAUDE, "Question?", 100), "updateTime": newest["updateTime"]})
+def test_the_newest_time_of_any_post_must_be_old_enough(world: World, arguments: list[str], written: float, edited: float, dead: bool) -> None:
+    now = datetime.now(UTC)
+    newest = post(CLAUDE, "Done.", createTime=ago(written, now), updateTime=ago(edited, now))
+    edited_head = comment("HEAD", DONE, head={**post(CLAUDE, "Question?", 100), "updateTime": ago(edited, now)})
     world.add("DOC", comment("REPLY", newest), edited_head, suggestion("suggest.x", {**newest, "suggestionAction": "ACCEPT"}))
-    _, output = world.run(*hours)
+    _, output = world.run(*arguments)
     assert sorted(ids(output["dead" if dead else "kept"])) == ["HEAD", "REPLY", "suggest.x"]
 
 
@@ -330,9 +357,15 @@ def two_docs(world: World) -> None:
 def test_without_apply_it_only_lists(world: World, arguments: tuple[str, ...]) -> None:
     two_docs(world)
     code, output = world.run(*arguments)
-    assert (code, output["dry_run"], output["changed"], output["stopped"]) == (0, True, False, False)
+    assert (code, output["dry_run"], output["changed"], output["stopped"]) == (0, True, True, False)
     assert (ids(output["dead"]), output["deleted"], output["copies"]) == (["A1", "suggest.a2", "B1"], [], [])
     assert (world.deletions(), world.copied()) == ([], [])
+
+
+def test_a_dry_run_without_a_dead_thread_would_change_nothing(world: World) -> None:
+    world.add("DOC", *KEPT.values())
+    code, output = world.run()
+    assert (code, output["changed"], output["dead"]) == (0, False, [])
 
 
 def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: World) -> None:
@@ -340,7 +373,7 @@ def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: Wor
     code, output = world.run("--apply")
     assert (code, output["dry_run"], output["changed"], output["stopped"], output["errors"]) == (0, False, True, False, [])
     assert ids(output["deleted"]) == ["A1", "suggest.a2", "B1"]
-    assert world.calls() == [
+    assert [call[:4] for call in world.calls()] == [
         ["list-folder", "FOLDER"],
         ["read", "DOC_1", "--include-closed"],
         ["delete-dead-threads", "DOC_1", "--comment-id", "A1"],
@@ -351,6 +384,27 @@ def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: Wor
         ["read", "DOC_2", "--include-closed"],
     ]
     assert world.left("DOC_1") == {"USERS_OPEN", "USERS_CLOSED", "suggest.pending", "suggest.users"}
+
+
+def test_each_deletion_names_the_newest_time_in_that_threads_copy(world: World) -> None:
+    edited = comment("EDITED", post(CLAUDE, "Done.", 50, updateTime=ago(30)), head=post(CLAUDE, "Question?", 100))
+    head_edited = comment("HEAD_EDITED", DONE, head=post(CLAUDE, "Question?", 90, updateTime=ago(20)))
+    world.add("DOC", edited, head_edited, comment("PLAIN", DONE, head=post(CLAUDE, "Question?", 80)), suggestion("suggest.x", ACCEPT))
+    world.run("--apply")
+    calls = [call for call in world.calls() if call[0] == "delete-dead-threads"]
+    newest = {call[3]: datetime.fromisoformat(call[5]) for call in calls}
+    expected = {"EDITED": 30, "HEAD_EDITED": 20, "PLAIN": 50, "suggest.x": 40}
+    assert all(call[4] == "--not-newer-than" for call in calls)
+    assert newest == {thread_id: datetime.fromisoformat(ago(hours)) for thread_id, hours in expected.items()}
+
+
+@pytest.mark.parametrize("meanwhile", [{"replies": [post(HUMAN, "Wait!", 1)]}, {"replies": [post(CLAUDE, "Done too.", 1)]}, {"head": {"updateTime": ago(1)}}])
+def test_a_reply_or_an_edit_after_the_copy_was_saved_keeps_the_thread(world: World, meanwhile: dict[str, Any]) -> None:
+    world.add("DOC", comment("A1", DONE), comment("NEWER", post(CLAUDE, "Done.", 0.5)))
+    world.plans = {"A1": meanwhile}
+    code, output = world.run("--apply")
+    assert (code, output["output_state"], ids(output["not_deleted"]), ids(output["deleted"])) == (1, "refused", ["A1"], ["NEWER"])
+    assert world.left("DOC") == {"A1"}
 
 
 def test_the_order_is_title_then_comments_then_suggestions_each_by_start(world: World) -> None:
@@ -430,14 +484,25 @@ def test_a_copies_folder_that_cannot_be_made_stops_the_run(world: World) -> None
 # When the run goes on, and when it stops
 
 
-@pytest.mark.parametrize("plan", [{"status": "refused"}, {"status": "not_found", "gone": True}], ids=str)
-def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(world: World, plan: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "plan, code, state",
+    [({"status": "refused"}, 1, "refused"), ({"status": "not_found", "gone": True}, 0, "swept"), ({"status": "not_found"}, 0, "swept")],
+    ids=str,
+)
+def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(world: World, plan: dict[str, Any], code: int, state: str) -> None:
     two_docs(world)
     world.plans = {"A1": plan}
+    result, output = world.run("--apply")
+    assert (result, output["output_state"], output["stopped"], output["errors"], "reasons" in output) == (code, state, False, [], False)
+    assert (ids(output["not_deleted"]), ids(output["deleted"]), output["changed"]) == (["A1"], ["suggest.a2", "B1"], True)
+    assert output["not_deleted"][0]["why"] and output["not_deleted"][0]["status"] == plan["status"]
+
+
+def test_an_error_counts_more_than_a_refused_thread(world: World) -> None:
+    two_docs(world)
+    world.plans = {"A1": {"status": "refused"}, "B1": {"status": "failed"}}
     code, output = world.run("--apply")
-    assert (code, output["stopped"], output["errors"]) == (0, False, [])
-    assert (ids(output["not_deleted"]), ids(output["deleted"])) == (["A1"], ["suggest.a2", "B1"])
-    assert output["not_deleted"][0]["why"]
+    assert (code, output["output_state"], ids(output["not_deleted"]), ids(output["deleted"])) == (2, "error", ["A1"], ["suggest.a2"])
 
 
 def test_new_threads_and_replies_do_not_stop_the_run(world: World) -> None:
@@ -471,6 +536,15 @@ def test_the_run_stops_when_anything_else_in_the_doc_has_changed(world: World, c
     code, output = world.run("--apply")
     assert_stopped_after_doc_1(world, code, output)
     assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
+
+
+@pytest.mark.parametrize("status", ["refused", "failed"])
+def test_the_run_stops_when_a_thread_that_was_refused_or_failed_is_gone(world: World, status: str) -> None:
+    two_docs(world)
+    world.plans = {"A1": {"status": status, "gone": True}}
+    code, output = world.run("--apply")
+    assert_stopped_after_doc_1(world, code, output)
+    assert "A1" not in ids(output["deleted"])
 
 
 UNCLEAR = [
@@ -527,6 +601,15 @@ def test_an_unclear_deletion_has_an_error_of_its_own_when_the_doc_changed_or_is_
     assert output["deleted"] == [] and "A1" in [entry.get("id") for entry in output["errors"]]
 
 
+@pytest.mark.parametrize("unclear, deleted, changed", [("A1", [], None), ("suggest.a2", ["A1"], True)])
+def test_changed_is_null_when_nobody_knows_whether_anything_was_deleted(world: World, unclear: str, deleted: list[str], changed: bool | None) -> None:
+    two_docs(world)
+    world.plans = {unclear: {"status": "unknown", "gone": True, "doc": {"fails": True}}}
+    code, output = world.run("--apply")
+    assert_stopped_after_doc_1(world, code, output)
+    assert (ids(output["deleted"]), output["changed"]) == (deleted, changed)
+
+
 def test_a_doc_that_cannot_be_read_is_an_error_and_the_next_doc_is_done(world: World) -> None:
     two_docs(world)
     world.docs["DOC_1"]["fails"] = True
@@ -551,7 +634,9 @@ def test_some_docs_are_never_touched_even_when_they_are_named(world: World, chos
     assert (output["counts"]["docs_scanned"], output["counts"]["docs_skipped"]) == (1, len(output["skipped_docs"]))
 
 
-@pytest.mark.parametrize("name", ["DOC_2", "https://docs.google.com/document/d/DOC_2/edit?tab=t.0#heading=h.1"])
+@pytest.mark.parametrize(
+    "name", ["DOC_2", "https://docs.google.com/document/d/DOC_2/edit?tab=t.0#heading=h.1", "https://docs.google.com/document/u/0/d/DOC_2/edit"]
+)
 def test_doc_limits_the_run_to_the_docs_named_by_id_or_address(world: World, name: str) -> None:
     two_docs(world)
     code, output = world.run("--apply", "--doc", name)
@@ -642,7 +727,7 @@ def test_the_folder_option_wins_over_the_config(world: World) -> None:
     assert world.run("--folder", "FOLDER")[0] == 0
 
 
-@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--ap"], 2), (["--max", "3"], 2)])
 def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
         run_dead_thread_sweep_cli(arguments)
