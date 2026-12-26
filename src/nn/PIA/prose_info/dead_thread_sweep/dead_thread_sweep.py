@@ -231,7 +231,7 @@ def _next_step(doc_id: str) -> str:
 
 
 def _read(run_gdocs: Callable[[list[str]], Any], doc_id: str) -> tuple[dict[str, Any], dict[ThreadKey, dict[str, Any]]]:
-    doc = run_gdocs(["read", doc_id, "--include-closed"])
+    doc = run_gdocs(["read", doc_id, "--include-closed", "--link-addresses"])
     if not isinstance(doc, dict) or not isinstance(doc.get("text"), str):
         raise SweepError("read gave no text")
     return doc, _threads(doc)

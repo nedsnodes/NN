@@ -315,6 +315,7 @@ def plan_doc_changes(
                     is_same = replace_changes_nothing(
                         find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
+                    takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
                     new = names.write_out_short_links(text) if names and not is_same else text
                     reqs = build_replace_requests(
                         target,
@@ -324,7 +325,7 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_no_names if text in (find, short_links_as_words(find)) else find_names_at(*span),
+                        find_names=find_no_names if takes_link_off or text == find else find_names_at(*span),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it

@@ -2449,7 +2449,7 @@ class GoogleDocsClient:
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
             find_names=find_no_names
-            if replace in (find, short_links_as_words(find))
+            if replace == find or (not preserve_link and replace == short_links_as_words(find))
             else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
         )
         stamp_info: LastEditStamp | None = None

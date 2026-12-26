@@ -142,9 +142,7 @@ class DocNameLinker:
             titles = self._load_titles()
         except Exception as exc:  # noqa: BLE001 - a missing link is no reason to lose the caller's write
             self._load_error = f"the list of titles couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())})"
-            self.warnings.append(
-                f"The names of NN docs in the new text were not made links, because {self._load_error}. This affects nothing else in the command."
-            )
+            self.warnings.append(f"The names of NN docs in the new text were not made links, because {self._load_error}.")
             return {}
         by_title: dict[str, list[str]] = {}
         for doc_id, title in titles.items():
@@ -180,7 +178,7 @@ class DocNameLinker:
 
     def is_short_link(self, words: str, url: str) -> bool:
         """Whether [[WORDS]] stands for exactly this link, so that a read may leave out the address."""
-        if self._load_titles is None or not _may_be_title(words) or not url.startswith(_DOC_ADDRESS_START):
+        if self._load_titles is None or not _may_be_title(words) or not url.startswith(_DOC_ADDRESS_START) or not SHORT_LINK_RE.fullmatch(f"[[{words}]]"):
             return False
         return [_address(doc_id) for doc_id in self._doc_ids_by_title.get(words, [])] == [url]
 
