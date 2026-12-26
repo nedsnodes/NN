@@ -1,8 +1,9 @@
 """Move a named agent's worktree to origin/main before its session starts, so it loads main's current skills and AGENTS.md.
 
-It moves only a worktree that is detached, clean and has no commit missing from
-origin/main. Any other worktree, and any git failure (such as a fetch without a
-network), leaves the worktree as it was, so the agent still starts.
+It moves only a worktree that is clean and has no commit missing from origin/main.
+If a branch was checked out, the branch itself stays as it was. Any other worktree,
+and any git failure (such as a fetch without a network), leaves the worktree as it
+was, so the agent still starts.
 """
 
 from __future__ import annotations
@@ -22,8 +23,6 @@ def refresh_named_agent_worktree(worktree: Path, run: Callable[..., subprocess.C
         return run(["git", "-C", str(worktree), *arguments], capture_output=True, text=True, timeout=GIT_WORKTREE_REFRESH_COMMAND_TIMEOUT_S)
 
     try:
-        if git("symbolic-ref", "-q", "HEAD").returncode == 0:  # on a branch
-            return False
         status = git("status", "--porcelain")
         if status.returncode != 0 or status.stdout.strip():
             return False

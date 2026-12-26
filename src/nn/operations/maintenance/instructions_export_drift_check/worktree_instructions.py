@@ -57,7 +57,7 @@ def _is_agent_parked(name: str, run: Runner) -> bool:
 
 
 def _will_refresh_at_start(worktree: Path, base: str, run: Runner) -> bool:
-    """Whether refresh_named_agent_worktree will move this detached worktree, whose merge-base with main is base."""
+    """Whether refresh_named_agent_worktree will move this worktree, whose merge-base with main is base."""
     if _git(run, worktree, "rev-parse", "HEAD").strip() != base:  # it has a commit main lacks
         return False
     if _git(run, worktree, "--no-optional-locks", "status", "--porcelain").strip():
@@ -109,7 +109,7 @@ def find_behind_worktrees(
         if not behind:
             continue
         try:
-            if branch == "HEAD" and worktree.name in startable_agents and _will_refresh_at_start(worktree, base, run):
+            if worktree.name in startable_agents and _will_refresh_at_start(worktree, base, run):
                 continue
             # main's latest change to these files, so a later change is posted as a new finding
             main_change = _git(run, worktree, "log", "-1", "--format=%h", "origin/main", "--", *behind).strip()
