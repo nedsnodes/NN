@@ -145,18 +145,6 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
     return result
 
 
-def find_newer_nn_files(running_from: Path, prefixes: tuple[str, ...], runner: Runner = subprocess.run) -> list[str]:
-    """The files under prefixes that differ between the NN commit checked out at running_from and NN's main now."""
-    running = run_step(runner, ["git", "-C", str(running_from), "rev-parse", "HEAD"], "read the running commit", COMBINED_TEST_GIT_TIMEOUT_S).decode().strip()
-    with tempfile.TemporaryDirectory(prefix="combined-test-") as folder:
-        clone = f"{folder}/clone"
-        url = f"https://github.com/{COMBINED_TEST_NN_REPO}.git"
-        run_step(runner, ["git", "clone", "--quiet", "--bare", url, clone], "clone NN", COMBINED_TEST_GIT_TIMEOUT_S)
-        diff = ["git", "-C", clone, "diff", "--name-only", "--no-renames", running, "refs/heads/main"]
-        changed = run_step(runner, diff, "compare the running commit with NN's main", COMBINED_TEST_GIT_TIMEOUT_S)
-    return [path for path in changed.decode().splitlines() if path.startswith(prefixes)]
-
-
 if __name__ == "__main__":
     sys.stderr.write("pull_request_combined_test: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
     sys.exit(2)
