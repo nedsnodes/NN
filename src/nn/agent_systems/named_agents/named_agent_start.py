@@ -7,10 +7,12 @@ It checks that the agent's worktree (~/NN-worktrees/NAME), its instructions
 (~/.config/nn-agents/NAME__instructions.md) and the account's GitHub token
 (~/.config/nedsnodes/GITHUB_ACCOUNT.token) exist, sets the worktree's own git
 author to GITHUB_ACCOUNT (named_agent_worktree_git_author_write.py), pre-answers
-Claude Code's start-up screens in ~/.claude.json, moves the worktree to
-origin/main if that loses nothing (named_agent_worktree_refresh.py), and
+Claude Code's start-up screens in ~/.claude.json, exports the agent's instructions doc to
+the instructions file (named_agent_instructions_export.py; if that fails, the file stays as it is and warnings says why),
+moves the worktree to origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
-reads the token into GH_TOKEN, sets IS_DEMO=1, and replaces itself with
+reads the token into GH_TOKEN, sets IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-box
+keeps /tmp in memory), and replaces itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file INSTRUCTIONS --session-id ID "FIRST PROMPT"
@@ -32,7 +34,7 @@ Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
 
 Output is one JSON object on stdout: output_state "started" (with name,
-account, worktree, the session ID and whether it was resumed, whether the git author and the presets were written and whether the worktree moved), "already_running"
+account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file were written and whether the worktree moved), "already_running"
 (NAME's tmux session exists; nothing changed) or "error" (with the reasons).
 Exit 0 for started, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
@@ -66,6 +68,7 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     prepare_named_agent_github_app,
     read_named_agent_github_app_identity,
 )
+from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_session_dialog import write_previous_dialog_and_build_prompt
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
@@ -121,12 +124,29 @@ class NamedAgentStartPaths:
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / f"{name}_previous_dialog.md"
 
+    def claude_temporary_folder(self, name: str) -> Path:
+        """NAME's CLAUDE_CODE_TMPDIR. Keep it short: a Unix socket's path in it may have at most 107 bytes."""
+        return self.state_folder / "claude_tmp" / name
+
+    @property
+    def nn_gdocs_program(self) -> Path:
+        return self.nn_gdocs_bin_folder / "nn-gdocs"
+
 
 class NamedAgentStartError(Exception):
     """A launch input is missing or unusable, or tmux failed; the message says which and what to do."""
 
-    def __init__(self, message: str, *, presets_written: bool = False, git_author_written: bool = False, worktree_refreshed: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        presets_written: bool = False,
+        git_author_written: bool = False,
+        instructions_written: bool = False,
+        worktree_refreshed: bool = False,
+    ) -> None:
         super().__init__(message)
+        self.instructions_written = instructions_written
         self.presets_written = presets_written
         self.git_author_written = git_author_written
         self.worktree_refreshed = worktree_refreshed
@@ -144,6 +164,7 @@ class NamedAgentStartResult:
     tmux_command: list[str]
     session: SessionPlan
     git_author_written: bool = False
+    instructions_written: bool = False
     worktree_refreshed: bool = False
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
     warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
@@ -277,9 +298,13 @@ def start_named_agent(
     if previous_transcript:
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
-    worktree_refreshed = False
+    instructions_written = worktree_refreshed = False
     warnings: list[str] = []
     if not dry_run:
+        try:
+            instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
+        except InstructionsExportError as error:
+            warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
         if not session.is_resume:  # a resumed session remembers its files as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
         started = run(tmux_command, capture_output=True, text=True)
@@ -288,6 +313,7 @@ def start_named_agent(
                 f"tmux could not start session {name}: {started.stderr.strip()}",
                 presets_written=presets_written,
                 git_author_written=git_author_written,
+                instructions_written=instructions_written,
                 worktree_refreshed=worktree_refreshed,
             )
         try:
@@ -302,6 +328,7 @@ def start_named_agent(
         tmux_command=tmux_command,
         session=session,
         git_author_written=git_author_written,
+        instructions_written=instructions_written,
         worktree_refreshed=worktree_refreshed,
         github_app_role=role,
         warnings=warnings,
@@ -321,6 +348,18 @@ def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
         return folder_id
     print(f"{NAMED_AGENT_START_TOOL_NAME}: {config} has no usable folder_id ({folder_id!r}); NN_GDOCS_DEFAULT_FOLDER not set", file=sys.stderr)
     return None
+
+
+def set_claude_temporary_folder(environment: dict[str, str], folder: Path) -> None:
+    """Point CLAUDE_CODE_TMPDIR at folder, making it if needed; if that fails, remove the variable, so claude uses /tmp."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)  # claude puts its messaging socket here
+    except OSError as error:
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: can't use {folder} ({error}), so this session's temporary files go to /tmp", file=sys.stderr)
+        environment.pop("CLAUDE_CODE_TMPDIR", None)
+        return
+    environment["CLAUDE_CODE_TMPDIR"] = str(folder)
 
 
 def exec_named_agent_claude(
@@ -348,6 +387,7 @@ def exec_named_agent_claude(
         child_environment = dict(environment)
         child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
+    set_claude_temporary_folder(child_environment, paths.claude_temporary_folder(name))
     if paths.nn_gdocs_bin_folder.is_dir():  # so instructions can say plain `nn-gdocs`; the CLI lives in its own venv
         child_environment["PATH"] = os.pathsep.join([str(paths.nn_gdocs_bin_folder), *filter(None, [child_environment.get("PATH")])])
     folder_id = read_nn_agents_folder_id(paths)
@@ -360,7 +400,7 @@ def exec_named_agent_claude(
         name,
         account,
         instructions_folder=paths.instructions_folder,
-        nn_gdocs=paths.nn_gdocs_bin_folder / "nn-gdocs",
+        nn_gdocs=paths.nn_gdocs_program,
         environment=child_environment,
         opening=opening,
         provenance=provenance,
@@ -482,9 +522,10 @@ def main(
             return print_named_agent_start_output(output, f"already_running: {error}")
         except NamedAgentStartError as error:
             output.update(
-                changed=error.presets_written or error.git_author_written or error.worktree_refreshed,
+                changed=error.presets_written or error.git_author_written or error.instructions_written or error.worktree_refreshed,
                 presets_written=error.presets_written,
                 git_author_written=error.git_author_written,
+                instructions_written=error.instructions_written,
                 worktree_refreshed=error.worktree_refreshed,
                 reasons=[str(error)],
             )
@@ -503,6 +544,7 @@ def main(
             output.update(
                 presets_written=result.presets_written,
                 git_author_written=result.git_author_written,
+                instructions_written=result.instructions_written,
                 worktree_refreshed=result.worktree_refreshed,
                 watch=f"tmux attach -t {args.name} (detach Ctrl-b d), or open {args.name} in claude.ai Remote Control",
             )
@@ -523,6 +565,7 @@ def main(
                     if result.git_author_written
                     else []
                 )
+                + [f"export {args.name}'s instructions doc to {paths.instructions(args.name)}"]
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
                 + (
                     []
