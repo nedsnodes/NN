@@ -46,7 +46,7 @@ def public_href(attribute):
 
 
 # Google Docs turns the example name blah.py into a link by itself, and it doesn't open.
-if any(visible_text(label) == "blah.py" for label in re.findall(r"<a\b[^>]*>(.*?)</a>", body, re.DOTALL)):
+if any("blah.py" in visible_text(label) for label in re.findall(r"<a\b[^>]*>(.*?)</a>", body, re.DOTALL)):
     raise ValueError("Remove the link on blah.py in the Google Doc, then save a new export")
 body = re.sub(r'href="([^"]+)"', public_href, body).strip()
 # Prefer installed copies of the fonts named by the document.

@@ -14,7 +14,9 @@ SOURCE = PROJECT / "pages"
 BUILD = PROJECT / "build"
 BUILD.mkdir(exist_ok=True)
 archive = BUILD / "lerner1-cloudflare-pages.zip"
-archive.unlink(missing_ok=True)  # A failed build must not leave an old ZIP to publish.
+# A failed build must not leave an old ZIP to publish.
+for old_archive in (archive, BUILD / "lerner1-doc-sync-pages.zip"):
+    old_archive.unlink(missing_ok=True)
 PUBLIC = PROJECT / "public"
 PUBLIC.mkdir(parents=True, exist_ok=True)
 ORIGIN = "https://www.lerner1.com"

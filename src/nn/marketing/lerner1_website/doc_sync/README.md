@@ -2,7 +2,7 @@
 
 The script is bound to the biography document. It reads the first tab using its current-document permission, sends the biography content to the site's authenticated write endpoint, and runs daily between 8 and 9 a.m. Pacific. It skips the request when the text and links are unchanged. The worker saves the last valid version in a dedicated Cloudflare KV namespace and serves it with the existing website design.
 
-The synced content includes the introduction, six chapter headings and their text, the two tables, the short biography and the downloadable bio. Retain the six main heading styles and the four section headings after them. Doc photos, research notes, comments and additional tabs are outside the sync. If a required heading, section or table is missing, the previous version stays live. Bulleted and numbered lists, and link, date and person chips, are left out of the live text without an error, so don't use them in the first tab.
+The synced content includes the introduction, six chapter headings and their text, the two tables, the short biography and the downloadable bio. Retain the six main heading styles and the four section headings after them. Doc photos, research notes, comments and additional tabs are outside the sync. If a required heading, section or table is missing, the previous version stays live. Bulleted and numbered lists, and link, date and person chips, are left out of the live text without an error, so don't use them in the first tab. A new or reworded photo caption is published as body text, unless `DISPLAY_ONLY` in `Code.gs` is updated first.
 
 Never put unapproved text in the first tab, even as a suggestion: the tab is published daily, with no approval step.
 
