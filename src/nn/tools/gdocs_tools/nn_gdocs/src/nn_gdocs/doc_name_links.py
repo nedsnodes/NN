@@ -260,7 +260,7 @@ class DocNameLinker:
         except Exception as exc:  # noqa: BLE001 - a missing color is no reason to lose the caller's write
             why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
             self.warnings.append(
-                f"The glossary terms in the new text were not made green, because the glossary couldn't be read ({why}). "
+                f"The glossary couldn't be read ({why}), so its terms in the new text may not be green, and text put beside a green term may look like code. "
                 "Leave the text as it is; if the next writes warn too, check that glossary_id in nn-agents.json names a doc you can read."
             )
             return frozenset()
@@ -373,7 +373,7 @@ class DocNameLinker:
 
         names = matches(self._name_pattern(markdown=False) if links_names and self._may_link(text, code) else None, plain, typed)
         links = [InlineLinkSpan(start, end, url) for start, end, title in names if (url := self._url_of(title))]
-        is_word_or_list = not re.search(r"(?<!,)\s|\n", text)  # a list such as "tester, #tester"
+        is_word_or_list = not re.search(r"(?<!,)\s|[\n/]", text)  # a list such as "tester, #tester", but no path or address
         if takes_green and around.replaces_green_run and is_word_or_list and not links and not typed and not in_headings:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
