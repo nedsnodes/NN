@@ -606,7 +606,7 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
             "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
-            "masked tool errors, CLI usage errors, wasted wakes and review requests not addressed to the reviewer. Calls no model. "
+            "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
         allow_abbrev=False,
