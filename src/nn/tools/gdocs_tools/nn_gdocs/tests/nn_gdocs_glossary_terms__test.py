@@ -25,10 +25,10 @@ SUGGEST = "Owner: x · #suggest\n"
 
 
 def _look(style: dict) -> str | None:
-    """What a reader sees of a text style: green, a link's address, other, or None for ordinary text."""
-    if style.get("link", {}).get("url"):
-        return style["link"]["url"]
+    """What a reader sees of a text style: green, a link's address (and whether it has a look too), other, or None for ordinary text."""
     font, color = style.get("weightedFontFamily") or {}, (style.get("foregroundColor") or {}).get("color")
+    if style.get("link", {}).get("url"):
+        return style["link"]["url"] + (" with a font or color" if font or color else "")
     if not font and not color:
         return None
     rgb = [round(255 * (color or {}).get("rgbColor", {}).get(name, 0)) for name in ("red", "green", "blue")]
@@ -52,6 +52,13 @@ def shown(doc, *, tab: int = 0, accepted: bool = True, breaks_count: bool = True
             last = look
         units += token.get("unit", "")
     return "".join(units).encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+
+
+def style_breaks(doc) -> None:
+    """Give every line break in the doc a font, so that nothing_else_changes_its_look also sees one that is cleared."""
+    for token in doc.tokens:
+        if token.get("unit") == "\n":
+            token["text_style"] = {"weightedFontFamily": {"fontFamily": "Georgia", "weight": 400}}
 
 
 def _without_link(style: dict) -> dict:
@@ -207,11 +214,13 @@ def test_terms_in_new_text_become_green(google, terms, write, name, header, rest
         pytest.skip("refused on a #suggest doc")
     old = f"{header}🎉 Start old{rest}\nNext.\n"
     doc = google.add(google.text(old))
+    google.is_replacing_all = name == "edit-replace-all"
+    style_breaks(doc)
     out = write(name)
     expected = {"edit-append": f"{old[:-1]} {SHOWN}\n", "edit-replace-all": f"{SHOWN}\n"}.get(name) or f"{header}{COMMANDS[name][1]}{rest}\nNext.\n"
-    assert out.get("output_state") == "ok" and shown(doc) == expected and out["warnings"] == [], out
+    assert out.get("output_state") == "ok" and shown(doc, breaks_count=google.is_replacing_all) == expected and out["warnings"] == [], out
     if header or name.startswith("suggest"):
-        assert out["write_mode"] == "SUGGEST" and shown(doc, accepted=False) == old
+        assert out["write_mode"] == "SUGGEST" and shown(doc, accepted=False, breaks_count=False) == old
 
 
 CHANGES = {
@@ -471,7 +480,7 @@ def test_create_leaves_a_code_block_as_google_makes_it(google, terms, create) ->
     page = "Intro.\n```\ntester\nx read\\_it\n```\nThen {}.\n"
     plain, _ = create(page.format("nothing"))
     doc, _ = create(page.format("tester"))
-    assert shown(doc) == shown(plain).replace("nothing", "{tester}") and "tester\nx read\\_it" in shown(doc)
+    assert shown(doc) == shown(plain).replace("nothing", "{tester}") and "{tester\nx read\\_it\n}" in shown(doc)
 
 
 def test_the_header_lines_of_a_created_doc_stay_plain(google, terms, create) -> None:
@@ -581,12 +590,23 @@ def test_archived_entries_get_no_color(google, terms, run_ok) -> None:
     run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
     (archive,) = [other for other in google.docs.values() if other.doc_id != google.doc_id]
     assert "A tester\n" in shown(archive)
+    run_ok("edit-append", "--text", " tester")
+    assert shown(google.docs[google.doc_id]).endswith("A tester {tester}\n")
 
 
 def test_link_doc_names_colors_nothing(google, terms, run_ok) -> None:
     doc = google.add(google.text("A tester and tools__contract and test plan\n"))
     run_ok("link_doc_names")
-    assert shown(doc) == f"A tester and {LINKS['tools__contract']} and test plan\n"
+    run_ok("edit-append", "--text", " tester")
+    assert shown(doc) == f"A tester and {LINKS['tools__contract']} and test plan {{tester}}\n"
+
+
+@pytest.mark.parametrize(("options", "expected"), [([], f"[tester]({OTHER})"), (["--no-preserve-link"], "{tester}")], ids=["kept", "dropped"])
+@pytest.mark.parametrize("name", ["edit-replace", "suggest-replace"])
+def test_a_term_that_replaces_a_link_is_green_only_without_the_link(google, terms, run_ok, name, options, expected) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now\n"))
+    run_ok(name, "--find", "old words", "--replace", "tester", *options)
+    assert shown(doc) == f"See {expected} now\n"
 
 
 def test_the_same_text_is_not_written_although_it_holds_a_term(google, terms, replace) -> None:
@@ -608,7 +628,8 @@ def around(request, google):
     def make(words: str, before: str = "A ", after: str = " now"):
         header = SUGGEST if request.param == "suggest_doc" else ""
         doc = google.add(google.text(f"{header}First.\n{before}"), green(google, words), google.text(f"{after}\nNext.\n"))
-        return doc, lambda: shown(doc).removeprefix(f"{header}First.\n").removesuffix("\nNext.\n")
+        style_breaks(doc)
+        return doc, lambda: shown(doc, breaks_count=False).removeprefix(f"{header}First.\n").removesuffix("\nNext.\n")
 
     return make
 
