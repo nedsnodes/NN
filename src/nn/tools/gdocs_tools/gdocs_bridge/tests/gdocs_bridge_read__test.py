@@ -155,7 +155,7 @@ def test_cli_refuses_a_saved_read_without_the_addresses_of_links(tmp_path: Path,
 
     assert run("[[tools__contract]]") == 2
     printed = capsys.readouterr()
-    assert "--link-addresses" in printed.out + printed.err
+    assert "--link_addresses" in printed.out + printed.err
     assert not out_dir.exists() or not list(out_dir.iterdir())
     assert run("[tools__contract](https://docs.google.com/document/d/ID/edit)") == 0 and list(out_dir.iterdir())
 
@@ -192,4 +192,4 @@ def test_fetch_doc_asks_for_the_addresses_of_links(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(subprocess, "run", fake_run)
     fetch_doc_via_nn_gdocs_cli("DOC1", nn_gdocs_bin="/usr/bin/true")
     (command,) = commands
-    assert "read" in command and "--link-addresses" in command
+    assert "read" in command and "--link_addresses" in command

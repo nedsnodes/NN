@@ -183,7 +183,7 @@ def test_the_calls_to_nn_gdocs(tool, argv, account):
     assert tool.run("--doc", url, *argv)[0] == 0
     start = ["/fake/nn-gdocs", "--account", account]
     assert [[str(word) for word in command] for command in tool.commands] == [
-        [*start, "read", url, "--link-addresses"],
+        [*start, "read", url, "--link_addresses"],
         [*start, "check_cold_read", "DOC9", "--with_text"],
     ]
     assert tool.timeouts == [120, 120]

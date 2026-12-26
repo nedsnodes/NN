@@ -1228,13 +1228,34 @@ def test_a_short_link_replaced_with_itself_needs_no_list(google, folder, replace
     assert google.writes_received == 0 and google.lists_received == 0 and doc.snapshot() == before
 
 
+each_doc_title = pytest.mark.parametrize("title", [OWN_TITLE, "some__handoff"], ids=["ordinary_doc", "handoff_doc"])
+
+
+@each_doc_title
 @pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
-@pytest.mark.parametrize("preserve_link", [True, False])
-def test_a_short_link_replaced_with_its_name_alone_loses_the_link_only_with_no_preserve_link(google, titles, replace, around, preserve_link) -> None:
-    doc = add_links(google, "See <tools__contract> now, stop.\n")
-    out = replace(around.format("[[tools__contract]]"), around.format("tools__contract"), preserve_link=preserve_link)
-    assert doc.view() == (real("See <tools__contract> now, stop.\n") if preserve_link else "See tools__contract now, stop.\n")
-    assert preserve_link or out["changed"] is True
+@pytest.mark.parametrize("url", [CONTRACT_URL, OTHER, None], ids=["its_link", "another_link", "plain"])
+def test_a_short_link_replaced_with_its_name_alone_is_not_written(google, titles, replace, title, around, url) -> None:
+    parts = [google.text("Owner: x · #edit · #last_edit: 2020-01-01\nSee "), google.text("tools__contract", link=url), google.text(" now, stop.\n")]
+    doc = google.add(*parts, title=title)
+    before = doc.snapshot()
+    assert replace(around.format("[[tools__contract]]"), around.format("tools__contract"))["changed"] is False
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@each_doc_title
+@pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
+def test_a_short_link_replaced_with_its_name_alone_loses_the_link_with_no_preserve_link(google, titles, replace, title, around) -> None:
+    doc = add_links(google, "See <tools__contract> now, stop.\n", title=title)
+    assert replace(around.format("[[tools__contract]]"), around.format("tools__contract"), preserve_link=False)["changed"] is True
+    assert doc.view() == "See tools__contract now, stop.\n"
+
+
+@pytest.mark.parametrize(("title", "expected"), [(OWN_TITLE, "See <tools__contract> now.\n"), ("some__handoff", "See tools__contract now.\n")])
+@pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
+def test_typed_double_brackets_replaced_with_the_name_alone_go_away(google, titles, replace, title, expected, around) -> None:
+    doc = google.add(google.text("See [[tools__contract]] now.\n"), title=title)
+    assert replace(around.format("[[tools__contract]]"), around.format("tools__contract"))["changed"] is True
+    assert doc.view() == real(expected)
 
 
 @pytest.mark.parametrize(
@@ -1338,6 +1359,17 @@ def test_a_read_shows_a_link_to_the_doc_itself_and_one_in_a_table_a_heading_or_a
     assert text.count("[[tools__contract]]") == 2 and f"[[{CONTROL}]]" in text and "https://" not in text, text
 
 
+def test_a_suggested_new_link_has_the_short_form_or_its_address(google, titles, read, run_command) -> None:
+    doc = google.add(google.text("See "), google.text("tools__contract", link=CONTRACT_URL, inserted_by="suggest.a"), google.text(" now.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    short, long = "[[tools__contract]]", f"[tools__contract]({CONTRACT_URL})"
+    text = read()["text"]
+    assert short in text and CONTRACT_URL not in text, text
+    for out in (read(include_links=True), run_command("read", google.doc_id, "--link_addresses").out):
+        assert long in out["text"] and short not in out["text"], out
+        assert out["links"] == [{"text": "tools__contract", "url": CONTRACT_URL}], out
+
+
 def _mixed(google):
     """A doc with a link that has a short form, one that hasn't, a comment, and suggestions."""
     doc = google.add(
@@ -1366,7 +1398,7 @@ def test_links_leaves_out_the_short_ones_and_two_options_give_every_address(goog
     long, short = f"See [tools__contract]({CONTRACT_URL})", "See [[tools__contract]]"
     plain = run()
     assert short in plain["text"] and plain["links"] == every[1:], plain
-    for out in (run("--include-links"), run("--link-addresses"), run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_links=True)):
+    for out in (run("--include-links"), run("--link_addresses"), run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_links=True)):
         assert long in out["text"] and "[[" not in out["text"] and out["links"] == every, out
 
 
@@ -1377,7 +1409,7 @@ def test_links_leaves_out_the_short_ones_and_two_options_give_every_address(goog
 )
 def test_link_addresses_changes_nothing_else_in_the_output(google, titles, run_command, options) -> None:
     _mixed(google)
-    short, long = (run_command("read", google.doc_id, *options, *more).out for more in ([], ["--link-addresses"]))
+    short, long = (run_command("read", google.doc_id, *options, *more).out for more in ([], ["--link_addresses"]))
     changed = {name for name in {*short, *long} if short.get(name) != long.get(name)}
     whole = {"text", "header_before_first_hr"} | (set() if options and options != ["--include-closed"] else {"links"})
     assert changed <= whole and short.keys() == long.keys(), changed
@@ -1405,7 +1437,7 @@ def test_code_blocks_and_the_header_fit_a_text_with_short_links(google, titles, 
     google.docs[google.doc_id].tokens.extend(
         [*google.text(".\n\ue907run "), *google.text("tools__contract", link=CONTRACT_URL), *google.text("\n\ue907\nBetween.\n\ue907uv sync\n\ue907\nEnd.\n")]
     )
-    for options, shown in (([], "[[tools__contract]]"), (["--link-addresses"], f"[tools__contract]({CONTRACT_URL})")):
+    for options, shown in (([], "[[tools__contract]]"), (["--link_addresses"], f"[tools__contract]({CONTRACT_URL})")):
         out = run_command("read", google.doc_id, *options).out
         assert [out["text"][start:end] for start, end in out["code_blocks"]] == [f"run {shown}\n", "uv sync\n"], out
         assert out["header_before_first_hr"].startswith(f"Owner: 😀 · See {shown}") and out["text"].startswith(out["header_before_first_hr"]), out
