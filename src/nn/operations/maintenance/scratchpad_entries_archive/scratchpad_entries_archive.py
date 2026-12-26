@@ -6,7 +6,7 @@ to the newest "NN Scratchpad Archive YYYY-MM-DD" doc, checks the copy, then dele
 creates the next one, in the folder that nn-agents.json names as scratchpad_archive_folder_id.
 
 This module adds what nn-gdocs doesn't know: which entries an agent still needs. For each agent in nn-agents.json it
-reads "Last scratchpad entry handled: [HEADER]" from NN NAME__handoff, and holds the first entry addressed to that
+reads "Last scratchpad entry handled: [HEADER]" from NAME__handoff, and holds the first entry addressed to that
 agent after it. An agent whose handoff doc names no cursor holds the first entry addressed to it.
 
 The Mac's agents (agy, in "mac_agents", and nn-leader) never park and keep no current cursor, and nothing delivers their

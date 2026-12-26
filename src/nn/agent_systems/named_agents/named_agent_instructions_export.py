@@ -23,9 +23,12 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
     run_named_agent_start_context_nn_gdocs,
 )
 
-INSTRUCTIONS_DOC_TITLE_TEMPLATE = "NN {name}__instructions"
+INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
 # Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
-TRIAL_DOC_TITLE_PREFIX = "NN Test — "
+TRIAL_DOC_TITLE_PREFIX = "trial_"
+# What the titles began with before; still accepted, until every doc has its new title.
+OLD_DOC_TITLE_PREFIX = "NN "
+OLD_TRIAL_DOC_TITLE_PREFIX = "NN Test — "
 # For the folder listing and the export together. nn_leader_open_job gives a whole start 75 s, and a slow git fetch and author check may use 60 of them.
 INSTRUCTIONS_EXPORT_TIMEOUT_S = 10
 # Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
@@ -59,6 +62,17 @@ def strip_google_markdown_escapes(text: str) -> str:
     return "".join(lines)
 
 
+def find_instructions_doc_ids(files: list[dict], name: str, *, trial: bool | None = None) -> list[str]:
+    """The ID of each doc in files (nn-gdocs list-folder) with a title, new or old, of NAME's instructions doc: a trial agent's, a real agent's, or either (None)."""
+    title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
+    titles = set()
+    if trial is not True:
+        titles |= {title, OLD_DOC_TITLE_PREFIX + title}
+    if trial is not False:
+        titles |= {TRIAL_DOC_TITLE_PREFIX + title, OLD_TRIAL_DOC_TITLE_PREFIX + title, OLD_TRIAL_DOC_TITLE_PREFIX + OLD_DOC_TITLE_PREFIX + title}
+    return [file["id"] for file in files if file.get("name") in titles]
+
+
 def export_instructions(document_id: str, target: Path, run_nn_gdocs: Callable[[list[str]], dict]) -> bool:
     """Export the instructions doc to target, replacing it atomically; return whether its content changed."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -87,8 +101,7 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
     try:
         folder_id = read_named_agent_start_context_config(target.parent)["folder_id"]
         files = run_nn_gdocs(["list-folder", folder_id]).get("files", [])
-        titles = {title, TRIAL_DOC_TITLE_PREFIX + title, TRIAL_DOC_TITLE_PREFIX + title.removeprefix("NN ")}  # the last is the lifecycle suite's
-        ids = [file["id"] for file in files if file["name"] in titles]
+        ids = find_instructions_doc_ids(files, name)
         if len(ids) != 1:
             raise InstructionsExportError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
         return export_instructions(ids[0], target, run_nn_gdocs)

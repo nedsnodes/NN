@@ -40,7 +40,7 @@ INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 def load_server_instructions() -> str:
     """The server instructions every client receives at initialize, from the packaged file.
 
-    The file is exported from its Google Doc master, NN nn-gdocs MCP__instructions, by NN's
+    The file is exported from its Google Doc master, nn_gdocs_MCP__instructions, by NN's
     plain_text_masters_export; edit the doc, never the file. A missing or empty file stops the server, so it never starts
     silently without its instructions.
     """
@@ -565,7 +565,7 @@ def gdocs_trash(
 
     Refused unless the calling account owns it, every Drive revision is its own, and it is
     in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
-    "NN Test —" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
+    "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
     (its exact title) and are logged first. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
     published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
     suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.

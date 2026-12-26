@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
-HANDOFF_DOC_TITLE_TEMPLATE = "NN {name}__handoff"
+HANDOFF_DOC_TITLE_TEMPLATE = "{name}__handoff"
+OLD_HANDOFF_DOC_TITLE_TEMPLATE = "NN {name}__handoff"  # still accepted, until every doc has its new title
 HANDOFF_DOC_STATUS_PATTERN = re.compile(r"Status: (active|parked)\b")
 HANDOFF_DOC_CURSOR_PATTERN = re.compile(r"Last scratchpad entry handled: (\[[^\]]+\])")
 # The dated entry headers nn-gdocs watch reads: [2026-12-08 15:34 PST — sender → a, b], also with '->', a '-' or '–'
@@ -34,9 +35,9 @@ NAMED_AGENT_RESUME_DAEMON_SENDER = "named-agent-resume-daemon"
 
 
 def find_handoff_doc_ids(files: list[dict[str, Any]], name: str) -> list[str]:
-    """The ID of each doc in files (nn-gdocs list-folder) with the title of NAME's handoff doc."""
-    title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
-    return [file["id"] for file in files if file.get("name") == title]
+    """The ID of each doc in files (nn-gdocs list-folder) with the title, new or old, of NAME's handoff doc."""
+    titles = {HANDOFF_DOC_TITLE_TEMPLATE.format(name=name), OLD_HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)}
+    return [file["id"] for file in files if file.get("name") in titles]
 
 
 def handoff_doc_first_body_line(handoff_doc_text: str) -> str:
