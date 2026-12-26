@@ -8,7 +8,7 @@ On each prompt (a user message or a background-task notification) it:
      roster name (so mini-agent reviews, agent_session_fork forks and test folders stay silent);
   2. reads the context in use from the last main-thread assistant entry of the transcript
      (input + cache read + cache creation tokens) over a 1M-token window;
-  3. once that passes 33% (90% for an -expert agent), prints a reminder as additionalContext,
+  3. once that passes 33% (50% for a coder or test_coder, 90% for an expert), prints a reminder as additionalContext,
      once per session, and records the session under
      ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated.
 
@@ -32,11 +32,13 @@ from pathlib import Path
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the
 # hook imports nothing from nn.
 NAMED_AGENT_NAME_PATTERN = re.compile(
-    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
 )
 NAMED_AGENT_EXPERT_PATTERN = re.compile(r".*[-_]expert(?:[-_]\d+)?")
+NAMED_AGENT_CODER_PATTERN = re.compile(r".*_coder(?:_\d+)?")  # a test_coder too
 CONTEXT_WINDOW_TOKENS = 1_000_000
 HANDOFF_THRESHOLD = 0.33
+CODER_HANDOFF_THRESHOLD = 0.50
 EXPERT_HANDOFF_THRESHOLD = 0.90
 TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold} and {name}; its master is in NN Agent Instructions.
@@ -51,7 +53,13 @@ def named_agent_name_or_none(project_dir: Path, worktrees_folder: Path) -> str |
     return project_dir.name
 
 
+def is_coder(name: str) -> bool:
+    return NAMED_AGENT_CODER_PATTERN.fullmatch(name) is not None
+
+
 def handoff_threshold(name: str) -> float:
+    if is_coder(name):
+        return CODER_HANDOFF_THRESHOLD
     return EXPERT_HANDOFF_THRESHOLD if NAMED_AGENT_EXPERT_PATTERN.fullmatch(name) else HANDOFF_THRESHOLD
 
 
