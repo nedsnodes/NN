@@ -383,11 +383,20 @@ def test_a_broken_last_line_with_a_line_break_cannot_be_read(sessions: Sessions)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can open every file")
-def test_a_record_that_cannot_be_opened_is_an_error_even_if_another_has_the_quote(sessions: Sessions) -> None:
-    closed, _ = sessions.add(ONE, named(), user("No tool.")), sessions.add(TWO, named(), user("No tool."))
-    sessions.link(closed, "2026-12-20_1200")
+@pytest.mark.parametrize("linked", [True, False])  # without a link, nobody can tell whose record it is
+def test_a_record_that_cannot_be_opened_is_named_and_never_gives_a_no(sessions: Sessions, linked: bool) -> None:
+    closed = sessions.add(ONE, named(), user("Every tool."))
+    sessions.add(TWO, named(), user("No tool."))
+    if linked:
+        sessions.link(closed, "2026-12-20_1200")
     closed.chmod(0)
-    assert [sessions.state("No tool", source) for source in (ONE, AGENT, TWO)] == ["error", "error", "found"]
+    output = sessions.check("No tool", AGENT)
+    warnings = " ".join(output["warnings"])
+    assert [spot["session"] for spot in output["spots"]] == [TWO] and ONE in warnings and "incomplete" in warnings
+    for source in (ONE, AGENT):
+        output = sessions.check("Every tool", source)
+        assert output["output_state"] == "error" and ONE in " ".join(output["reasons"])
+    assert sessions.check("No tool", TWO)["warnings"] == []
 
 
 def test_a_last_line_that_is_still_being_written_is_no_problem(sessions: Sessions) -> None:
