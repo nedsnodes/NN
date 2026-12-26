@@ -332,7 +332,7 @@ def read_doc_header(run: GdocsRunner, doc_id: str) -> tuple[DocHeader, DocHeader
 
     One Google Docs read for most docs. Only a header with suggestions in it needs the two exports, which take three more.
     """
-    doc = run(["read", doc_id])
+    doc = run(["read", doc_id, "--link_addresses"])
     block = doc["header_before_first_hr"]
     text = f"{block}\n---\n" if block.strip() else doc["text"]
     if "SUGGESTED_" not in extract_header_text(text) and "SUGGESTED_" not in text[:HEADER_SEARCH_CHARS]:

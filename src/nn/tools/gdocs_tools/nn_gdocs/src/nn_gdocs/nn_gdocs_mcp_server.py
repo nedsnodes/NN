@@ -144,18 +144,19 @@ def gdocs_read(
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on.
     When a count is nonzero and you will act on the doc, read again with include_comments or
-    include_suggestions (open threads only). include_links lists link targets. Narrow the text
+    include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
     A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
-    back into a real bullet or heading, so text you read can be written back as is. Exception: in a doc titled ...__prompt
+    back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
+    with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
     or ...__instructions only gdocs_overwrite_body_below_rule makes headings. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
         doc_ref, from_title = client.resolve_doc_title(doc_id_or_url, _folder(None))
-        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id))
+        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links))
     trimmed = trim_doc_read(
         result,
         include_comments=include_comments,
@@ -257,7 +258,7 @@ def gdocs_suggest_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that doc.
     """
     with _client() as client:
         return client.replace_text(
@@ -351,7 +352,7 @@ def gdocs_edit_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that doc.
     """
     with _client() as client:
         return client.replace_text(

@@ -21,7 +21,7 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from nn_gdocs.doc_text_index import fence_after
+from nn_gdocs.doc_text_index import fence_after, short_links_as_words
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
@@ -155,10 +155,10 @@ def extract_section(text: str, section: str, code_blocks: Sequence[Sequence[int]
     """Return the first section whose heading contains `section`; raise ValueError naming the headings if none does."""
     marked = _lines_with_headings(text, code_blocks)
     lines = [line for line, _ in marked]
-    wanted = section.strip().lower()
+    wanted = short_links_as_words(section).strip().lower()
     for start, (line, is_heading) in enumerate(marked):
         heading = HEADING.match(line) if is_heading else None
-        if heading and wanted in heading.group("title").lower():
+        if heading and wanted in short_links_as_words(heading.group("title")).lower():
             level = len(heading.group("marks"))
             end = len(lines)
             for later in range(start + 1, len(lines)):

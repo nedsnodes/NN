@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -598,7 +598,23 @@ def text_snippet(text: str, pos: int, length: int) -> str:
     return marked.replace("\n", " ⏎ ")
 
 
+# [[TITLE]] is how read shows a link to the NN doc with that title. Words with a space at either end are a shell test.
+SHORT_LINK_RE = re.compile(r"\[\[(?! )([^\[\]\n]+)(?<! )\]\]")
+
+
+def short_links_as_words(text: str) -> str:
+    """The text with each [[WORDS]] written as WORDS, which is what the doc itself holds."""
+    return SHORT_LINK_RE.sub(r"\1", text)
+
+
 def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+    """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
+    hits = _find_typed_needle_positions(full_text, starts, needle, bullet_starts)
+    words = short_links_as_words(needle)
+    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, bullet_starts)
+
+
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
     ``read`` shows a real list item as ``- item`` although the doc text holds only
@@ -674,13 +690,25 @@ def body_end_index(
     return max(1, end_idx - 1), resolved_tab_id
 
 
+# Says whether read may show the link with these words and this address as [[WORDS]].
+IsShortLink = Callable[[str, str], bool]
+
+
+def _no_short_link(_words: str, _url: str) -> bool:
+    return False
+
+
 def _render_paragraph_runs(
     elements: list[dict[str, Any]],
     links: list[dict[str, str]],
     suggestions: list[dict[str, Any]],
     *,
     inherited_deletion_ids: list[str] | None = None,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> str:
+    def show_link(words: str, url: str) -> str:
+        return f"[[{words}]]" if is_short_link(words, url) else f"[{words}]({url})"
+
     parts: list[str] = []
     for pe in elements:
         tr = pe.get("textRun")
@@ -715,7 +743,7 @@ def _render_paragraph_runs(
                             suggested_link_url = str(s_url) if s_url else None
                     suggested_link_ids.append(str(sid))
         effective_link_url = suggested_link_url if suggested_link_suggested else link_url
-        if effective_link_url and txt.strip():
+        if effective_link_url and txt.strip() and (del_ids or not is_short_link(txt.removesuffix("\n"), effective_link_url)):
             links.append({"text": txt.strip(), "url": effective_link_url})
         if ins_ids:
             suggestions.append({"type": "insertion", "ids": ins_ids, "text": txt, "start": pe.get("startIndex")})
@@ -739,16 +767,16 @@ def _render_paragraph_runs(
         if del_ids and body:
             parts.append(f"[-SUGGESTED_DEL:{body}]{nl}")
         elif ins_ids and body:
-            rendered = f"[{body}]({effective_link_url})" if (effective_link_url and body.strip()) else body
+            rendered = show_link(body, effective_link_url) if (effective_link_url and body.strip()) else body
             parts.append(f"[+SUGGESTED_INS:{rendered}]{nl}")
         elif suggested_link_suggested and suggested_link_url and body.strip():
-            parts.append(f"[+SUGGESTED_LINK:[{body}]({suggested_link_url})]{nl}")
+            parts.append(f"[+SUGGESTED_LINK:{show_link(body, suggested_link_url)}]{nl}")
         elif suggested_link_suggested and suggested_link_obj and body.strip():
             parts.append(f"[+SUGGESTED_LINK:{body}]{nl}")
         elif suggested_link_suggested and not suggested_link_obj and body.strip():
             parts.append(f"[-SUGGESTED_LINK:{body}]{nl}")
         elif link_url and body.strip():
-            parts.append(f"[{body}]({link_url}){nl}")
+            parts.append(f"{show_link(body, link_url)}{nl}")
         else:
             parts.append(txt)
     return "".join(parts).rstrip("\n")
@@ -762,6 +790,7 @@ def _render_structural_content(
     inline: bool = False,
     inherited_deletion_ids: list[str] | None = None,
     lists_map: dict[str, Any] | None = None,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> list[str]:
     """Recursively render paragraphs and tables (including nested tables inside cells).
 
@@ -788,7 +817,7 @@ def _render_structural_content(
                     "HEADING_5": "##### ",
                     "HEADING_6": "###### ",
                 }.get(style, "")
-            rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids)
+            rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
             if not inline and not prefix and rendered and _is_top_level_unordered(bullet, lists_map or {}):
                 prefix = LIST_MARKER
                 rendered = rendered.removeprefix(LIST_MARKER)
@@ -812,6 +841,7 @@ def _render_structural_content(
                         suggestions,
                         inline=True,
                         inherited_deletion_ids=c_del_ids,
+                        is_short_link=is_short_link,
                     )
                     cells_txt.append(" ".join(cell_parts).strip().replace("\n", " ").replace("|", r"\|"))
                 if inline:
@@ -830,6 +860,7 @@ def _render_structural_content(
                     suggestions,
                     inline=inline,
                     inherited_deletion_ids=toc_del_ids,
+                    is_short_link=is_short_link,
                 )
             )
     return lines
@@ -1731,13 +1762,13 @@ def render_accepted_markdown(
     )
 
 
-def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any]) -> list[tuple[int, int]]:
+def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
     """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
     edge_starts: list[int] = []
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
-        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map)
+        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
         runs = [e.get("textRun") or {} for e in (element.get("paragraph") or {}).get("elements") or []]
         for _ in range(sum(str(run.get("content") or "").count(CODE_BLOCK_EDGE) for run in runs)):
@@ -1753,8 +1784,11 @@ def render_document_markdown(
     *,
     tab_id: str | None = None,
     tab_id_only: bool = False,
+    is_short_link: IsShortLink = _no_short_link,
 ) -> dict[str, Any]:
     """Render a readable view of text, inline suggestions, links, comments, and suggestion threads.
+
+    A link that ``is_short_link`` accepts reads as [[WORDS]] and isn't in ``links``.
 
     Also computes ``header_before_first_hr``: the exact prefix of ``text`` rendered from
     structural elements up to and including the first ``horizontalRule`` paragraph (matching
@@ -1769,14 +1803,16 @@ def render_document_markdown(
     lists_map = doc_tab.get("lists") or {}
     lead_stripped = 0
     if hr_idx is None:
-        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map)
+        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
         raw_full = "\n".join(lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
-        header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map)
-        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map)
+        header_lines = _render_structural_content(
+            body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link
+        )
+        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
         raw_full = "\n".join(header_lines + body_lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
@@ -1790,7 +1826,9 @@ def render_document_markdown(
         }
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
-    code_blocks = [(max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map)]
+    code_blocks = [
+        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map, is_short_link)
+    ]
 
     return {
         "document_id": doc.get("documentId"),

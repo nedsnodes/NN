@@ -298,7 +298,7 @@ def read_agent_tasks_doc_id(config_path: Path) -> str:
 
 def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str | None, run: Runner) -> str:
     """Read the doc's text with `nn-gdocs read`; raise AgentTasksError if the read fails."""
-    command = [nn_gdocs_bin, *(["--account", account] if account else []), "read", doc_id]
+    command = [nn_gdocs_bin, *(["--account", account] if account else []), "read", doc_id, "--link_addresses"]
     try:
         completed = run(command)
     except (OSError, subprocess.SubprocessError) as error:

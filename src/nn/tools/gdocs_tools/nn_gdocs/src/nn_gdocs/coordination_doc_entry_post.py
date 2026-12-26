@@ -180,6 +180,7 @@ def post_entry(
         "output_state": "ok",
         "dry_run": dry_run,
         "changed": True,
+        "warnings": res.warnings,
         "header": header,
         "account": client.account,
         "sender": clean_sender,

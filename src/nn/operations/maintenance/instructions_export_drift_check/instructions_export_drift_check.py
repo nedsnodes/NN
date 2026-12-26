@@ -214,7 +214,7 @@ def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict
     page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
     if len(page_ids) != 1:
         raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
-    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0]], run))["text"]
+    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0], "--link_addresses"], run))["text"]
     section = MASTERS_SECTION_RE.search(text)
     if not section:
         raise DriftCheckError(f"it has no level-2 heading that ends in {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")

@@ -503,7 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
-        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
+        "to the NN doc with that title, also in text that you write. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -511,6 +512,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-closed",
         action="store_true",
         help="Give closed threads too (resolved comments, accepted or rejected suggestions). With a trimmed read, only the kinds it asks for.",
+    )
+    rd.add_argument(
+        "--link_addresses",
+        action="store_true",
+        help="Give every link's address, also of a link to an NN doc by its title, which otherwise reads as [[TITLE]]. For programs that need the addresses.",
     )
     trim = rd.add_argument_group(
         "trimmed read",
@@ -523,7 +529,7 @@ def build_parser() -> argparse.ArgumentParser:
     narrow.add_argument("--outline-only", action="store_true", help="Only the headings.")
     trim.add_argument("--include-comments", action="store_true", help="Add the open comment threads.")
     trim.add_argument("--include-suggestions", action="store_true", help="Add the open suggestion threads.")
-    trim.add_argument("--include-links", action="store_true", help="Add the link targets.")
+    trim.add_argument("--include-links", action="store_true", help="Add the links with their addresses, and show every address in the text too.")
 
     # probe-doc
     pd = sub.add_parser(
@@ -1179,7 +1185,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
-            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab))
+            short_links = not (args.link_addresses or args.include_links)
+            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links))
             trim_args = {
                 "include_comments": args.include_comments,
                 "include_suggestions": args.include_suggestions,

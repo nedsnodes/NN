@@ -43,6 +43,7 @@ from nn_gdocs.doc_text_index import (
     render_document_markdown,
     resolve_write_mode,
     select_tab,
+    short_links_as_words,
     split_heading_marks,
     split_list_markers,
     text_around,
@@ -515,11 +516,16 @@ def replace_changes_nothing(
 
     The same characters still change the doc when the write turns them into a link, a bullet or a heading, or drops the old link.
     """
-    if text != find or not preserve_link:
+    words = short_links_as_words(find)
+    if text not in (find, words) or not preserve_link:
         return False
-    _, links, list_lines, headings = parse_new_text(text, place, at_start=at_paragraph_start)
-    # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
-    return not links and not headings and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
+    # The match may be of find as typed, or with each [[WORDS]] in it as WORDS. In the second case the doc already holds the words.
+    for found in dict.fromkeys((text, words)):
+        _, links, list_lines, headings = parse_new_text(found, place, at_start=at_paragraph_start)
+        # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
+        if not links and not headings and target.end_index - target.start_index == utf16_len(found) - len(LIST_MARKER) * len(list_lines):
+            return True
+    return False
 
 
 def build_list_paragraph_requests(
@@ -2196,11 +2202,15 @@ class GoogleDocsClient:
             params["commentsViewMode"] = "COMMENTS_VIEW_MODE_INCLUDED"
         return self._request("GET", f"{DOCS_API}/{doc_id}", operation="docs.documents.get", params=params)
 
-    def read_doc(self, doc_id_or_url: str, *, tab_id: str | None = None) -> dict[str, Any]:
-        """Read a Google Doc and return text, inline suggestions, links, comments, and threads."""
+    def read_doc(self, doc_id_or_url: str, *, tab_id: str | None = None, short_links: bool = False) -> dict[str, Any]:
+        """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
+
+        With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out.
+        """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=True)
-        out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
+        out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
         out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
@@ -2264,7 +2274,7 @@ class GoogleDocsClient:
 
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
-            markdown = names.link_names_in_markdown(markdown)
+            markdown = names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True))
         with _titles_change():
             created = self._create_file(metadata, markdown)
 
@@ -2407,16 +2417,19 @@ class GoogleDocsClient:
         )
         at_start = paragraph_at(raw, target.start_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
         place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
+        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
+        new_text = replace if is_same else names.write_out_short_links(replace)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
             and _same_in_accepted_text(raw, find, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
             and _direct_in_header(
-                raw, target.start_index, target.end_index, replace, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only
+                raw, target.start_index, target.end_index, new_text, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only
             )
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        if replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place):
+        if is_same:
             return WriteResult(
                 changed=False,
                 dry_run=dry_run,
@@ -2426,10 +2439,9 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
             )
-        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_replace_requests(
             target,
-            replace,
+            new_text,
             write_mode=write_mode,
             required_revision_id=raw.get("revisionId"),
             preserve_link=preserve_link,
@@ -2438,7 +2450,7 @@ class GoogleDocsClient:
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
             find_names=find_no_names
-            if replace == find
+            if replace == find or (not preserve_link and replace == short_links_as_words(find))
             else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
         )
         stamp_info: LastEditStamp | None = None
@@ -2449,7 +2461,7 @@ class GoogleDocsClient:
                 tab_id=effective_tab,
                 tab_id_only=tab_id_only,
                 main_range=main_range,
-                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, replace),
+                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, new_text),
                 dry_run=dry_run,
             )
             payload["requests"] = merge_last_edit_stamp_requests(
@@ -2499,6 +2511,8 @@ class GoogleDocsClient:
         )
         place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start = place.at_start
+        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        text = names.write_out_short_links(text)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
@@ -2506,7 +2520,6 @@ class GoogleDocsClient:
             and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_insert_after_requests(
             anchor,
             text,
@@ -2558,14 +2571,15 @@ class GoogleDocsClient:
         effective_tab: str | None,
         tab_id_only: bool,
         dry_run: bool,
-        names: DocNameLinker | None,
+        names: DocNameLinker,
+        link_names: bool,
     ) -> tuple[dict[str, Any], LastEditStamp | None]:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if names else find_no_names
+        find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if link_names else find_no_names
         name_links = find_names(plain, inline_links)
         base_pinned = bool(inline_links or name_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
         if base_pinned:
@@ -2623,11 +2637,18 @@ class GoogleDocsClient:
         def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any], LastEditStamp | None]:
             nonlocal names
             raw = self.get_raw_doc(doc_id, include_comments=False)
-            if link_names and names is None:
+            if names is None:
                 names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
             mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
             payload, stamp = self._build_append_payload(
-                raw, text=text, write_mode=mode, effective_tab=effective_tab, tab_id_only=tab_id_only, dry_run=dry_run, names=names
+                raw,
+                text=names.write_out_short_links(text),
+                write_mode=mode,
+                effective_tab=effective_tab,
+                tab_id_only=tab_id_only,
+                dry_run=dry_run,
+                names=names,
+                link_names=link_names,
             )
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
@@ -2976,7 +2997,7 @@ class GoogleDocsClient:
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         payload = build_replace_all_requests(
-            text,
+            names.write_out_short_links(text),
             body_end=end_idx,
             body_start=start_idx,
             tab_id=resolved_tab,

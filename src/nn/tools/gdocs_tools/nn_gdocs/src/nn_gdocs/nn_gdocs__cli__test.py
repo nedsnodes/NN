@@ -62,7 +62,7 @@ class _StubClient:
         self.resolved = (doc, folder)
         return ("DOC_TITLED", doc) if " " in doc else (doc, None)
 
-    def read_doc(self, _doc: str, *, tab_id: str | None = None) -> dict[str, Any]:
+    def read_doc(self, _doc: str, *, tab_id: str | None = None, short_links: bool = False) -> dict[str, Any]:
         self.read_docs = [*getattr(self, "read_docs", []), _doc]
         self._maybe_raise()
         return {
