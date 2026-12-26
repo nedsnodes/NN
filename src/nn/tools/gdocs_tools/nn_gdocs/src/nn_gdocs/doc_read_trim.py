@@ -21,6 +21,7 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from nn_gdocs.doc_text_index import fence_after
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
@@ -182,14 +183,8 @@ def _lines_with_headings(text: str, code_blocks: Sequence[Sequence[int]]) -> lis
         if in_code_block:
             marked.append((line, False))
             continue
-        stripped = line.lstrip()
-        if fence is None and stripped[:3] in ("```", "~~~"):
-            fence = stripped[:3]
-        elif fence is not None and stripped.startswith(fence):
-            fence = None
-            marked.append((line, False))
-            continue
-        marked.append((line, fence is None and bool(HEADING.match(line))))
+        was_open, fence = fence, fence_after(line, fence)
+        marked.append((line, was_open is None and fence is None and bool(HEADING.match(line))))
     return marked
 
 
