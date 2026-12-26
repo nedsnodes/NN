@@ -1697,6 +1697,21 @@ def _shared_ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
+def how_to_change(*, is_suggest: bool) -> str:
+    """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
+    tag = (
+        "#suggest doc: the edit commands and change-list-apply turn a change into a suggestion by themselves, except one inside a header line. "
+        "Pass --mode edit only for a direct edit that the user approved."
+        if is_suggest
+        else "#edit doc: edit it directly."
+    )
+    return (
+        f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one change-list-apply (its --help gives the format). "
+        "Start each reply to a thread with Done, Suggested, Question or Deferred, and never resolve the user's threads. "
+        "Before you create, trash or export a doc, or change tables, links or layout, read gdocs_tools__runbook."
+    )
+
+
 class GoogleDocsClient:
     """HTTP client for Google Docs v1 + Drive v3 authenticated as one named agent."""
 
@@ -2168,6 +2183,7 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         if line := cold_read_line(raw):
             out["cold_read"] = line
+        out["how_to_change"] = how_to_change(is_suggest=resolve_write_mode(raw, "auto", effective_tab, tab_id_only)[0] == "SUGGEST")
         return out
 
     def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
