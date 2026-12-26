@@ -124,8 +124,14 @@ class NedBox:
         stderr = result.stderr.decode(errors="replace")
         assert result.stdout, f"exit {result.returncode} and no JSON; stderr: {stderr}"
         given = json.loads(result.stdout)
+        reasons = given["reasons"]
+        assert reasons or (given.get("dry_run") and given["output_state"] == "opened")
+        if given["output_state"] in ("not_woken", "not_opened"):
+            assert "nn-leader" in who_is_to_be_told(" ".join(reasons))
+        if given["output_state"] == "not_opened":
+            assert "give the user the link" in " ".join(reasons)
         if command is OPEN:
-            assert_promises_no_retry(given["reasons"])
+            assert_promises_no_retry(reasons)
         return result.returncode, given, stderr
 
 

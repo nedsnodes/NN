@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import stat
 import subprocess
+import sys
 from email.message import Message
 from pathlib import Path
 
@@ -50,9 +52,11 @@ class FakeGitHub:
         self.expiry = EXPIRY
         self.on_call = on_call
         self.calls = []
+        self.time_limits = set()
 
     def __call__(self, request, timeout):
         self.on_call()
+        self.time_limits.add(timeout)
         call = (request.get_method(), request.full_url)
         self.calls.append(call)
         login = request.get_header("Authorization") or ""
@@ -172,6 +176,7 @@ class Machine:
         self.github = FakeGitHub(self.assert_nothing_written)
         self.at_ssh = []  # what this machine held at each call of ssh
         self.ssh = FakeSsh(lambda: self.at_ssh.append(self.snapshot()))
+        self.time_limits = set()  # (program, seconds)
         self.typed = NEW
         self.prompts = 0
         self.before = None
@@ -219,21 +224,25 @@ class Machine:
         return self.typed
 
     def run_program(self, arguments, **options):
-        return (self.ssh if arguments[0] == "ssh" else self.gh)(arguments, **options)
+        program = "ssh" if arguments[0] == "ssh" else "gh"
+        self.time_limits.add((program, options.get("timeout")))
+        return getattr(self, program)(arguments, **options)
 
-    def run_raw(self, *arguments: str) -> tuple[int, str, str]:
+    def run_raw(self, *arguments: str, **replaced_fakes) -> tuple[int, str, str]:
+        """REPLACED_FAKES None leaves a fake out."""
         self.before = self.snapshot()
         self.capsys.readouterr()
+        fakes = {
+            "token_folder": self.tokens,
+            "process_folder": self.processes,
+            "read_token": self.read_token,
+            "open_url": self.github,
+            "run": self.run_program,
+            "environment": {"GH_CONFIG_DIR": str(self.gh.folder), "HOME": str(self.root), "PATH": "/nowhere", **dict.fromkeys(CREDENTIAL_VARIABLES, CALLER)},
+            **replaced_fakes,
+        }
         try:
-            code = run_github_account_token_store_cli(
-                list(arguments),
-                token_folder=self.tokens,
-                process_folder=self.processes,
-                read_token=self.read_token,
-                open_url=self.github,
-                run=self.run_program,
-                environment={"GH_CONFIG_DIR": str(self.gh.folder), "HOME": str(self.root), "PATH": "/nowhere", **dict.fromkeys(CREDENTIAL_VARIABLES, CALLER)},
-            )
+            code = run_github_account_token_store_cli(list(arguments), **{name: fake for name, fake in fakes.items() if fake is not None})
         except SystemExit as exited:
             code = exited.code
         out, err = self.capsys.readouterr()
@@ -243,13 +252,15 @@ class Machine:
         for _, environment in self.gh.calls:
             assert not set(CREDENTIAL_VARIABLES) & set(environment)
         assert set(self.github.calls) <= set(ALL_CALLS)  # so no other repository is asked about
+        assert self.github.time_limits <= {30} and self.time_limits <= {("gh", 60), ("ssh", 300)}
         if "--also_on" not in arguments:
             assert self.ssh.calls == []
         return code, out, err
 
-    def run(self, *arguments: str) -> dict:
+    def run(self, *arguments: str, **replaced_fakes) -> dict:
         """The JSON, once its state, exit code, account, reasons and stderr are found to agree."""
-        code, out, err = self.run_raw(*arguments)
+        ssh_calls = len(self.ssh.calls)
+        code, out, err = self.run_raw(*arguments, **replaced_fakes)
         result = json.loads(out)
         assert isinstance(result, dict)
         state = result["output_state"]
@@ -266,6 +277,11 @@ class Machine:
             assert result["expires_at"] == (self.github.expiry or "never")
         if state == "refused":
             assert result["changed"] is False
+        if state == "error" and len(self.ssh.calls) > ssh_calls:  # only the other machine failed
+            assert result["expires_at"] == (self.github.expiry or "never")
+            assert isinstance(result["changed"], bool) and "also_on" not in result
+        elif state == "error":
+            assert "expires_at" not in result and ("changed" not in result or "--dry-run" in arguments)
         return result
 
     def assert_stored(self, account: str = ACCOUNT) -> None:
@@ -305,8 +321,13 @@ def test_stores_the_token_of_each_account(machine: Machine, account: str):
 
 def test_creates_a_missing_folder_and_file(machine: Machine):
     assert not machine.tokens.exists()
-    assert machine.run(ACCOUNT)["output_state"] == "stored"
+    usual = os.umask(0)
+    try:
+        assert machine.run(ACCOUNT)["output_state"] == "stored"
+    finally:
+        os.umask(usual)
     machine.assert_stored()
+    assert stat.S_IMODE(machine.tokens.stat().st_mode) == 0o700
 
 
 @pytest.mark.parametrize("mode", [0o644, 0o400, 0o600])
@@ -330,6 +351,22 @@ def test_drops_spaces_and_line_breaks_around_the_token(machine: Machine, typed: 
     machine.typed = typed
     assert machine.run(ACCOUNT)["output_state"] == "stored"
     machine.assert_stored()
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [(f"{NEW}\n", True), (f"  {NEW} \r\n{STRAY}\n", True), (NEW, True), (f"\n{NEW}\n", False), ("", False)],
+    ids=["a line", "the first of two lines", "no line break", "an empty first line", "nothing"],
+)
+def test_reads_one_line_of_standard_input_that_is_no_terminal(used_machine: Machine, monkeypatch: pytest.MonkeyPatch, given: str, stored: bool):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+    result = used_machine.run(ACCOUNT, read_token=None)
+    if stored:
+        assert result["output_state"] == "stored"
+        used_machine.assert_stored()
+    else:
+        assert result["output_state"] in ("refused", "error")
+        used_machine.assert_nothing_written()
 
 
 @pytest.mark.parametrize("kind", ["absolute", "relative", "chain", "missing target"])
@@ -419,6 +456,12 @@ def test_a_403_for_a_rate_limit_is_an_error_and_not_a_refusal(used_machine: Mach
 @pytest.mark.parametrize("call", ALL_CALLS, ids=call_name)
 def test_any_other_answer_or_none_is_an_error(used_machine: Machine, call: tuple[str, str], answer):
     used_machine.github.answers[call] = answer
+    assert_stopped(used_machine, "error")
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_question_about_the_user_that_fails_is_an_error(used_machine: Machine, status: int):
+    used_machine.github.answers[GET_USER] = status
     assert_stopped(used_machine, "error")
 
 
@@ -513,12 +556,20 @@ def test_after_a_failed_gh_step_the_file_is_stored_and_a_second_run_finishes(use
     assert used_machine.gh.state() == ({ACCOUNT: (NEW, True), PERSON: (PERSON_SAVED, True)}, PERSON)
 
 
-def test_a_failed_switch_back_is_an_error(used_machine: Machine):
+def test_a_failed_switch_back_is_an_error_that_a_second_run_does_not_repair(used_machine: Machine):
     used_machine.gh.failures["switch"] = (1, f"cannot switch {NEW}")
     result = used_machine.run(ACCOUNT)
     assert result["output_state"] == "error"
-    assert "stored" in " ".join(result["reasons"])
+    reasons = " ".join(result["reasons"])
+    assert "stored" in reasons
+    assert "gh auth switch" in reasons and PERSON in reasons  # the command that switches back
     used_machine.assert_stored()
+
+    used_machine.gh.failures.clear()
+    result = used_machine.run(ACCOUNT)
+    used_machine.assert_nothing_written()
+    assert (result["output_state"], result["changed"]) == ("stored", False)
+    assert used_machine.gh.active == ACCOUNT
 
 
 @pytest.mark.parametrize("option", [[], ["--dry-run"], ["--check"]], ids=["store", "dry run", "check"])
@@ -589,9 +640,36 @@ def test_warns_of_each_other_file_that_cannot_be_read(machine: Machine):
     assert [stat.S_IMODE((machine.tokens / name).stat().st_mode) for name in unreadable] == [0, 0]
 
 
+def test_warns_of_a_link_into_a_folder_that_cannot_be_opened(machine: Machine):
+    machine.write_token()
+    closed = machine.root / "closed"
+    closed.mkdir()
+    (closed / "file").write_text(STRAY)
+    (machine.tokens / "spare.token.bak").symlink_to(closed / "file")
+    closed.chmod(0o000)
+    try:
+        result = machine.run(ACCOUNT)
+    finally:
+        closed.chmod(0o700)
+    assert result["output_state"] == "stored"
+    assert named_in(result["warnings"], "spare.token.bak")
+
+
+@pytest.mark.parametrize("when", ["first store", "second run", "only the mode", "dry run"])
+def test_does_not_warn_when_no_token_was_replaced(machine: Machine, when: str):
+    if when != "first store":
+        machine.write_token(OLD if when == "dry run" else NEW, mode=0o644 if when == "only the mode" else 0o600)
+    names = {"holds.token.bak": 0o600, "unreadable.token.bak": 0o000}
+    for name, mode in names.items():
+        machine.write_token(OLD if when == "dry run" else NEW, name, mode=mode)
+    result = machine.run(*(["--dry-run"] if when == "dry run" else []), ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", when != "second run")
+    assert [name for name in names if named_in(result["warnings"], name)] == []
+
+
 def test_a_file_that_cannot_be_read_does_not_keep_the_token_from_the_other_machine(machine: Machine):
     machine.write_token()
-    machine.write_token(OLD, "spare.token.bak", mode=0o000)
+    machine.write_token(STRAY, "spare.token.bak", mode=0o000)
     result = run_on_both(machine)
     assert result["output_state"] == "stored"
     assert named_in(result["warnings"], "spare.token.bak")
@@ -753,7 +831,7 @@ OTHER_FAILURES = {
 def test_any_other_answer_from_the_other_machine_is_an_error(used_machine: Machine, failure: str):
     used_machine.ssh.answer = OTHER_FAILURES[failure]
     result = run_on_both(used_machine)
-    assert result["output_state"] == "error"
+    assert (result["output_state"], result["changed"]) == ("error", True)
     reasons = " ".join(result["reasons"])
     assert "again" in reasons
     assert "this machine" in reasons.lower()  # that this one is done
@@ -774,6 +852,13 @@ def test_a_dry_run_that_fails_on_the_other_machine_says_that_nothing_was_stored(
     assert "nothing" in reasons.lower()
     if OTHER_REASON in str(used_machine.ssh.answer):
         assert OTHER_REASON in reasons
+
+
+def test_an_error_there_says_that_nothing_changed_here(machine: Machine):
+    machine.write_token(NEW)
+    machine.ssh.answer = (255, "", "ssh: connect failed")
+    result = run_on_both(machine)
+    assert (result["output_state"], result["changed"]) == ("error", False)
 
 
 def test_the_same_command_again_finishes_the_other_machine(used_machine: Machine):
@@ -946,6 +1031,19 @@ def test_check_lists_each_process_with_another_token(checked_machine: Machine, v
     for parts in (("70101", "claude", str(folders[0])), ("70202", "node", str(folders[1]))):
         assert any(all(part in reason for part in parts) for reason in result["reasons"])
     assert not any("70303" in reason for reason in result["reasons"])
+
+
+def test_check_lists_a_process_with_the_token_of_an_account_whose_file_is_missing(checked_machine: Machine):
+    checked_machine.token_file("nn-codex").unlink()
+    checked_machine.add_process(70101, {"GH_TOKEN": CODEX})
+    result = check(checked_machine)
+    assert result["output_state"] == "still_used"
+    assert any("70101" in reason for reason in result["reasons"])
+
+
+def test_check_is_an_error_when_another_accounts_file_cannot_be_read(checked_machine: Machine):
+    checked_machine.token_file("nn-codex").chmod(0o000)
+    assert check(checked_machine)["output_state"] == "error"
 
 
 def test_check_does_not_see_other_users_processes(checked_machine: Machine):
