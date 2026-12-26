@@ -84,10 +84,10 @@ class Records:
         path.write_bytes(content.encode() if isinstance(content, str) else content)
         return path
 
-    def break_tar(self) -> None:
-        """Let ned-box's tar do its work and then exit as after a fatal error."""
+    def replace_tar(self, script: str) -> None:
+        """Put a shell script before ned-box's tar. In it, TAR is the real one."""
         program = self.programs / "tar"
-        program.write_text(f'#!/bin/sh\n{shutil.which("tar")} "$@"\necho "tar: a problem" >&2\nexit 2\n')
+        program.write_text(f"#!/bin/sh\n{script.replace('TAR', str(shutil.which('tar')))}\n")
         program.chmod(0o755)
 
     def _run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[bytes]:
@@ -111,6 +111,7 @@ class Records:
         captured = self.capsys.readouterr()
         output = json.loads(captured.out)
         assert "Traceback" not in captured.err
+        assert not list(self.home.rglob("unfinished"))
         if code == 2:
             assert output["output_state"] == "error" and output["reasons"]
             assert captured.err and all(line.startswith("ned_box_records_fetch") for line in captured.err.splitlines())
@@ -120,6 +121,15 @@ class Records:
         code, output = self.run("--apply")
         assert (code, output["output_state"]) == (0, "fetched"), output
         return output
+
+    def plan(self) -> list[str]:
+        """The planned actions of a run without --apply, which must write nothing."""
+        before = sorted(self.home.rglob("*")), _files(self.home)
+        code, output = self.run()
+        assert (code, output["output_state"]) == (0, "fetched"), output
+        assert (sorted(self.home.rglob("*")), _files(self.home)) == before
+        assert output["changed"] is bool(output["planned_actions"])
+        return output["planned_actions"]
 
     def packs(self, folder: str = "") -> set[str]:
         top = self.target / folder
@@ -189,6 +199,8 @@ def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(r
     (top / "folder").rename(top / "folder-now")
     records.clock += timedelta(days=1)
     second = _pack_name(records.clock)
+    planned = records.plan()
+    assert len(planned) == 1 and SESSIONS in planned[0]
     records.fetch()
     assert records.packs(SESSIONS) == {first, second}
     changed = {name: entry for name, entry in records.on_box(SESSIONS).items() if name in {"new", "a.jsonl", "renamed-now", "rights"}}
@@ -238,6 +250,8 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
         assert records.packs(other), other
         assert other not in " ".join(output["reasons"])
     assert not {"second.log.tar.zst", _pack_name(records.clock)} & records.packs(folder)
+    assert output["changed"] is True
+    assert output["saved_mb"].get(folder, 0) < 0.5  # without the half pack, which is over 1 MB
 
     records.failing = ""
     records.clock += timedelta(days=1)
@@ -252,9 +266,12 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
 def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(records: Records) -> None:
     unreadable = records.write("archive/a bad item/a.log", "bad")  # the first item by name
     unreadable.chmod(0)
+    records.write("archive/first/big.log", os.urandom(3_000_000))
     code, output = records.run("--apply")
     assert code == 2
     assert "a bad item" in " ".join(output["reasons"])
+    assert output["changed"] is True
+    assert 2.8 < output["saved_mb"]["archive"] < 3.2
     others = {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
     assert records.packs("archive") == records.packs("nedsnodes-logs") == others
     assert all(records.packs(folder) for folder in CHANGING)
@@ -266,11 +283,13 @@ def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(record
 
 
 def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
-    records.break_tar()
+    records.replace_tar('TAR "$@"; echo "tar: a problem" >&2; exit 2')
     code, output = records.run("--apply")
     assert code == 2
     assert all(folder in " ".join(output["reasons"]) for folder in [*CHANGING, *OLD_LOGS])
     assert records.packs() == set()
+    assert output["changed"] is False
+    assert not any(output["saved_mb"].values())
 
 
 def test_file_that_grows_while_it_is_read_is_no_error(records: Records) -> None:
@@ -296,12 +315,34 @@ def test_file_that_grows_while_it_is_read_is_no_error(records: Records) -> None:
     assert growing.read_bytes().startswith(saved["growing.jsonl"][2][:20_000_000])
 
 
-@pytest.mark.parametrize(("platform", "argv", "code"), [("darwin", [], 0), ("linux", [], 2), ("linux", ["--apply"], 2)])
-def test_nothing_is_run_or_written_without_apply_or_off_the_mac(records: Records, platform: str, argv: list[str], code: int) -> None:
-    records.platform = platform
-    actual, output = records.run(*argv)
-    assert actual == code
-    if code == 0:
-        assert output["output_state"] == "fetched" and output["planned_actions"]
+def test_file_that_vanishes_before_tar_reads_it_is_no_error(records: Records) -> None:
+    vanishing = records.write(f"{SESSIONS}/deep/b vanishing.jsonl", "gone")
+    # Reading all of its input first lets find finish, so that the file is gone only after find has listed it.
+    names = records.programs / "names"
+    records.replace_tar(f"cat >'{names}'; rm -f '{vanishing}'; exec TAR \"$@\" <'{names}'")
+    records.fetch()
+    assert not vanishing.exists()
+    assert records.unpack(SESSIONS, _pack_name(records.clock)) == records.on_box(SESSIONS)
+
+
+def test_run_without_apply_lists_each_new_pack_and_writes_nothing(records: Records) -> None:
+    planned = records.plan()
+    assert len(planned) == len(CHANGING) + 3 * len(OLD_LOGS)
+    assert all(any(folder in line for line in planned) for folder in CHANGING)
+    assert all(any(folder in line and item in line for line in planned) for folder in OLD_LOGS for item in ("first", "second.log"))
+
+    records.fetch()
+    records.clock += timedelta(days=1)
+    assert records.plan() == []
+    records.write("archive/new item/a", "new")
+    planned = records.plan()
+    assert len(planned) == 1 and "archive" in planned[0] and "new item" in planned[0]
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_nothing_is_run_or_written_off_the_mac(records: Records, argv: list[str]) -> None:
+    records.platform = "linux"
+    code, _ = records.run(*argv)
+    assert code == 2
     assert records.runs == 0
     assert list(records.home.iterdir()) == []
