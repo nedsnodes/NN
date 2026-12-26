@@ -132,9 +132,9 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
         arguments = list(process.argv[1:])
         while arguments:
             argument = arguments.pop(0)
-            if argument in ("-e", "--eval", "-p", "--print", "-pe", "-"):
+            if argument in ("-e", "--eval", "-p", "--print", "-pe", "-") or argument.startswith(("--eval=", "--print=")):
                 break
-            if argument in ("-r", "--require", "--import"):
+            if argument in ("-r", "--require", "--import", "-C", "--conditions"):
                 arguments = arguments[1:]
             elif not argument.startswith("-"):
                 return argument.rpartition("/")[2]
