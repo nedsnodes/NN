@@ -207,8 +207,8 @@ class TranscriptSummary:
 
 
 def is_denial(text: str) -> bool:
-    """Whether a failed call's result text says a permission check refused it."""
-    return bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
+    """Whether a failed call's result text says a permission check refused it. With an exit code, the command ran: its output only quotes a refusal."""
+    return not text.startswith("Exit code") and bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
 
 
 def is_user_interrupt(text: str) -> bool:

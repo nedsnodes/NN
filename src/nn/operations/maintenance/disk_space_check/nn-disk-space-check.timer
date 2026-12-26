@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly, check how full /tmp and the main disk are
+Description=Hourly, check how full the main disk is, and delete closed sessions' temporary files
 
 [Timer]
 OnCalendar=hourly
