@@ -793,6 +793,7 @@ def sweep_comment_threads(
             "unanswered": len(unanswered),
         },
         "unanswered": unanswered,
+        "told": [],
         "candidates": candidates,
         "capped_candidates": capped_candidates,
         "closed": closed,
@@ -891,7 +892,11 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_comment_thread_sweep_cli(argv: list[str] | None = None, run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int:
+def run_comment_thread_sweep_cli(
+    argv: list[str] | None = None,
+    run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),  # local, since the audit reply shows it without --tz
+) -> int:
     parser = _build_parser()
     # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
     args = parser.parse_args(argv)
@@ -900,6 +905,7 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None, run_message: Cal
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     try:
+        run_time = now()
         config = load_sweep_config(args.config, folder_override=args.folder)
         nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
         runner = make_gdocs_runner(nn_gdocs_bin, account=args.account)
@@ -910,12 +916,13 @@ def run_comment_thread_sweep_cli(argv: list[str] | None = None, run_message: Cal
             max_close=args.max_close,
             min_age_hours=args.min_age_hours,
             doc_ids=args.doc_ids,
+            now=run_time,
             tz_name=args.tz,
             closed_out=closed_so_far,
         )
         if args.tell_owners:
             told, problems = tell_owners_of_unanswered_threads(
-                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, resolve_now(tz_name=args.tz), run_message
+                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, run_time, run_message
             )
             result["told"] = told
             if problems:

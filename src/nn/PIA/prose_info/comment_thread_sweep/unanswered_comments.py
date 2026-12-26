@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import normalize_agent_name, parse_doc_header
 
@@ -68,6 +67,12 @@ def tell_owners_of_unanswered_threads(
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Return the threads that were reported, each with its recipient in to, and what went wrong."""
     try:
+        agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
+        if not agents or not isinstance(agents, dict):
+            raise ValueError("its agents field must be an object with a key for each named agent")
+    except (OSError, ValueError, KeyError, TypeError) as error:  # without the names, every thread would go to NO_OWNER_RECIPIENT
+        return [], [f"Can't read the named agents from {agents_config}: {type(error).__name__}: {error}. No owner was told. The next run tries again."]
+    try:
         told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         recent = {thread_id: time for thread_id, time in told.items() if now - datetime.fromisoformat(time) < REPEAT_AFTER}
     except (OSError, ValueError, TypeError, AttributeError) as error:
@@ -79,7 +84,7 @@ def tell_owners_of_unanswered_threads(
     for thread in threads:
         if thread["id"] not in recent:
             owner = normalize_agent_name(thread["owner"])
-            recipient = owner if owner and is_named_agent(owner, agents_config) else NO_OWNER_RECIPIENT
+            recipient = owner if owner in agents else NO_OWNER_RECIPIENT
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
 
     reported, errors = [], []
