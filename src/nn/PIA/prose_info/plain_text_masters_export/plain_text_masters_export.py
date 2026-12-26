@@ -82,15 +82,6 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
-# new master title -> the title it had before; still accepted, until every doc has its new title
-OLD_MASTER_TITLES: dict[str, str] = {title: f"NN {title}" for title in PLAIN_TEXT_MASTERS} | {
-    "merge_skill__instructions": "NN merge SKILL.md__instructions",
-    "cold_read_skill__instructions": "NN cold-read SKILL.md__instructions",
-    "call_agent_skill__instructions": "NN call-agent SKILL.md__instructions",
-    "root_cause_skill__instructions": "NN root-cause SKILL.md__instructions",
-    "git_and_github_skill__instructions": "NN git-and-github SKILL.md__instructions",
-    "nn_gdocs_MCP__instructions": "NN nn-gdocs MCP__instructions",
-}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -143,11 +134,10 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
 
 
 def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN_TEXT_MASTERS) -> dict[str, str]:
-    new_titles = {OLD_MASTER_TITLES[title]: title for title in masters if title in OLD_MASTER_TITLES} | {title: title for title in masters}
     ids: dict[str, list[str]] = {}
     for file in files:
-        if file.get("name") in new_titles:
-            ids.setdefault(new_titles[file["name"]], []).append(file["id"])
+        if file.get("name") in masters:
+            ids.setdefault(file["name"], []).append(file["id"])
     missing = sorted(set(masters) - set(ids))
     duplicated = sorted(title for title, found in ids.items() if len(found) > 1)
     if missing or duplicated:

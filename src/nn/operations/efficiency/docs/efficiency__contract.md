@@ -1,4 +1,4 @@
-Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
+Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T04:56Z · #last\_fast\_review: 2026-12-25T05:42Z · #last\_full\_review: 2026-12-25T05:42Z
 
 Covers: src/nn/operations/efficiency/ and its daily\_spend\_cap/
 
@@ -14,7 +14,7 @@ The subsystem has three commands and the functions behind them:
 | `ab_benchmark_run` | Runs the same tasks under several variants (harness, model, settings) and records tokens, context, cost and quality |
 | `efficiency_report` | Ranks the variants in a file of recorded runs |
 
-A harness (agent\_binary in NN\_glossary) is the program that runs a model: `claude-code` (program `claude`), `codex` or `agy`.
+A harness (`agent_binary` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)) is the program that runs a model: `claude-code` (program `claude`), `codex` or `agy`.
 
 For all three commands:
 
@@ -101,7 +101,7 @@ A log holds one JSON object per line. The lists below give the records that each
 
 - A call: `{"type": "assistant", "requestId", "isSidechain", "message": {"id", "model", "usage": {"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "output_tokens_details": {"thinking_tokens"}}}}`. These map to `input_uncached`, `cache_write`, `cache_read`, `output` and `reasoning`.
 - Records with the same `message.id` and `requestId` are one call, and the last one counts. Messages whose model is \<synthetic\> (Claude Code's placeholder after an API error) are not calls.
-- A call with `isSidechain` true (a subagent) counts in `tokens` only, not in `calls`, `model` or context. A log with only such calls raises `HarnessLogError`.
+- A call with isSidechain true (a subagent) counts in tokens only, not in calls, model or context. A session with only such calls, wherever they are, raises HarnessLogError. Calls in the session's subagent files also count in tokens only, even without isSidechain. Those files are any agent-\*.jsonl at any depth in ID/subagents/, beside ID.jsonl. A call there with the same message.id and requestId as one in ID.jsonl is never counted, even if the one in ID.jsonl is before since. Nothing else in those files counts (not compactions, started\_at or wall\_s). since applies to them, and one that can't be read raises HarnessLogError naming it.
 - A compaction: `{"type": "system", "subtype": "compact_boundary"}`.
 
 **codex** (`timestamp` on each record)
@@ -164,7 +164,7 @@ It really runs `claude`, `codex` or `agy`, found on PATH, and spends money. It d
 - `tokens`, `context`, `turns` (the reading's `calls`), `model` and `started_at` come from the reading of the harness's log, never from what the agent says. If the log has no model or start time, the plan's model and the outcome's start time are used.
 - An `ok` run whose log is missing or unreadable becomes an `error`, except that a claude-code run of one turn with no log file uses the usage claude itself printed, if that is valid; a `timed_out` run stays `timed_out`. Without a reading, tokens, context and `turns` are 0, except `context.window`.
 - context.window comes from resolve\_context\_window, below, given the record's model: the log's, or the plan's if the log names none. If it can't tell, `ABPlanError` stops the benchmark, and that run isn't recorded.
-- A program or `cwd` that is missing makes that run an `error`, and so does a program that fails, claude reporting an error, or agy giving no answer because an action was denied. The remaining runs still go ahead. A failed claude-code run keeps the cost claude reported (unless it is a fork that printed its base's ID), and its tokens if its log can be read; if making its base session failed, it keeps only the cost. †
+- A program or `cwd` that is missing makes that run an `error`, and so does a program that fails, claude reporting an error, or agy giving no answer because an action was denied. The remaining runs still go ahead. A claude-code run that isn't ok, timed\_out included, keeps the cost claude reported before it ended (unless it is a fork that printed its base's ID), and its tokens if its log can be read; if making its base session failed, it keeps only the cost. †
 - `prereq_sha256` is null without `prereq_files`. Otherwise it is the same for the same files in the same order, and changes when their content does.
 - `inter_call_elapsed_s` is the seconds from the end of the same variant's previous run to the start of this one, and null for its first.
 

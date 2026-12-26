@@ -236,7 +236,6 @@ READY = {
     ),
     "an archived cursor": lambda box: box.docs.update({SCRATCHPAD_ID: "[2026-12-08 15:51 PST — agy → other] b\n"}),
     "no place in the config's agents": lambda box: box.write_config(agents={"other": {"github_account": ACCOUNT}}),
-    "a handoff doc with an old title": lambda box: box.files[0].update(name=f"NN {NAME}__handoff"),
     "a repeated cursor header": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n[2026-12-08 15:50 PST — other → trial] b\n{CURSOR} c\n"}),
 }  # fmt: skip
 
@@ -276,7 +275,6 @@ CANNOT_CHECK = {
     "no worktree": lambda box: box.git("worktree", "remove", "--force", str(box.worktree), folder=box.repository),
     "no handoff doc": lambda box: box.files.pop(0),
     "two handoff docs": lambda box: box.files.append({"id": "SECOND", "name": f"{NAME}__handoff"}),
-    "handoff docs with an old and a new title": lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__handoff"}),
     **{f"no {name}": lambda box, name=name: box.answers.append(fail(is_program(name), error=FileNotFoundError(name))) for name in ("git", "tmux", "nn-gdocs")},
     **{
         f"{name} hangs": lambda box, name=name: box.answers.append(fail(is_program(name), error=subprocess.TimeoutExpired(name, 1)))

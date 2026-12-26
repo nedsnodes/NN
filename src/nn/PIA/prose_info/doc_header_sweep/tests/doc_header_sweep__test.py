@@ -18,7 +18,6 @@ import pytest
 
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep__cli import run_doc_header_sweep_cli
 from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
-from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import OLD_MASTER_TITLES
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
 ROSTER = "| Agent | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes |\n| tools_manager | Tools | yes |\n| pia_manager | PIA | no |\n"
@@ -470,7 +469,7 @@ def test_a_second_page_in_the_top_folder_does_not_hide_the_first(sweep: Sweep) -
     assert sweep.run()[0] == 0
 
 
-@pytest.mark.parametrize("title", ["NN x__prompt", "x_skill__instructions"])
+@pytest.mark.parametrize("title", ["x__prompt", "x_skill__instructions"])
 def test_the_other_parent_of_a_prompt_or_of_instructions_for_no_agent_is_to_be_decided(sweep: Sweep, title: str) -> None:
     sweep.drive.add("right__prompt", page())
     sweep.drive.add("right__instructions", page())
@@ -496,10 +495,9 @@ def test_a_parent_that_does_not_lead_to_another_nn_doc_is_a_fix(sweep: Sweep, ti
     assert (entry["kind"], entry["should_be"]) == ("fix", "tools__AA")
 
 
-@pytest.mark.parametrize("start", ["", "NN "])
 @pytest.mark.parametrize("kind, owner", [("handoff", "tools_manager"), ("instructions", "nn-leader")])
-def test_an_agents_own_doc_may_name_the_roster_in_plain_text(sweep: Sweep, start: str, kind: str, owner: str) -> None:
-    sweep.drive.add(f"{start}tools_manager__{kind}", "Parent: agents_roster · " + page(owner).partition(" · ")[2], "agents/tools_manager")
+def test_an_agents_own_doc_may_name_the_roster_in_plain_text(sweep: Sweep, kind: str, owner: str) -> None:
+    sweep.drive.add(f"tools_manager__{kind}", "Parent: agents_roster · " + page(owner).partition(" · ")[2], "agents/tools_manager")
     assert sweep.run()[0] == 0
 
 
@@ -518,19 +516,18 @@ def test_a_parent_through_a_google_redirect_is_accepted(sweep: Sweep) -> None:
 @pytest.mark.parametrize("kind, owner", [("handoff", "tools_manager"), ("instructions", "nn-leader")])
 @pytest.mark.parametrize("address", ["https://docs.google.com/document/d/id-tools__AA/edit", "https://example.com/"])
 def test_a_link_that_is_only_labelled_as_the_roster_is_a_fix(sweep: Sweep, kind: str, owner: str, address: str) -> None:
-    title = f"NN tools_manager__{kind}"
+    title = f"tools_manager__{kind}"
     sweep.drive.add(title, f"Parent: [agents_roster]({address}) · " + page(owner).partition(" · ")[2], "agents/tools_manager")
     entry = difference(sweep.run()[1], title, "parent")
     assert (entry["kind"], entry["should_be"]) == ("fix", "agents_roster")
 
 
-@pytest.mark.parametrize("start", ["", "NN "])
-def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep, start: str) -> None:
+def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep) -> None:
     add_pia(sweep.drive)
     no_status = ("Status: #raw · ", "")
-    sweep.drive.add(f"{start}tools-manager__handoff", page(parent="agents_roster").replace(*no_status), "agents/tools_manager")
-    sweep.drive.add(f"{start}tools_manager__instructions", page("nn-leader", parent="agents_roster"), "tools/docs")
-    wrong = f"{start}pia_manager__handoff"
+    sweep.drive.add("tools-manager__handoff", page(parent="agents_roster").replace(*no_status), "agents/tools_manager")
+    sweep.drive.add("tools_manager__instructions", page("nn-leader", parent="agents_roster"), "tools/docs")
+    wrong = "pia_manager__handoff"
     sweep.drive.add(wrong, page("nn-leader", parent="NN__AA").replace(*no_status), "")
     output = sweep.run()[1]
     assert differing(output) == {(wrong, "parent"), (wrong, "owner")}
@@ -540,15 +537,15 @@ def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep, start: str) ->
 
 
 SETTLED_DOC = "tools_manager__instructions"
+OLD_SPELLING = "tools-manager__instructions"  # the same agent, but not the same title
 
 
 @pytest.mark.parametrize(
     "title, settled, right, wrong, kind",
     [
         (SETTLED_DOC, SETTLED_DOC, "tools__AA", "agents_roster", "decide"),
-        (f"NN {SETTLED_DOC}", f"NN {SETTLED_DOC}", "tools__AA", "agents_roster", "decide"),
-        (SETTLED_DOC, f"NN {SETTLED_DOC}", "agents_roster", "tools__AA", "fix"),
-        (f"NN {SETTLED_DOC}", SETTLED_DOC, "agents_roster", "tools__AA", "fix"),
+        (SETTLED_DOC, OLD_SPELLING, "agents_roster", "tools__AA", "fix"),
+        (OLD_SPELLING, SETTLED_DOC, "agents_roster", "tools__AA", "fix"),
         ("tools_manager__handoff", "tools_manager__handoff", "agents_roster", "tools__AA", "fix"),
     ],
 )
@@ -573,12 +570,6 @@ def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_r
         assert (entry["kind"], entry["should_be"]) == ("fix", value)
 
 
-def test_nns_own_settled_owners_file_has_a_renamed_master_under_both_titles_or_neither() -> None:
-    settled = json.loads((Path(__file__).parents[1] / "doc_header_sweep__settled_owners.json").read_text(encoding="utf-8"))
-    owners = {title: entry["owner"] for title, entry in settled.items()}
-    assert not [new for new, old in OLD_MASTER_TITLES.items() if owners.get(new) != owners.get(old)]
-
-
 # The report: owner
 
 
@@ -597,8 +588,8 @@ def test_nns_own_settled_owners_file_has_a_renamed_master_under_both_titles_or_n
         ("b__HLD", "agents", "pia-manager", "fix", "pia_manager", ""),
         ("b__HLD", "agents", "old-manager", "decide", "", "is not a live agent"),
         ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
-        ("NN tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
-        ("NN tools_manager__handoff", "agents/tools_manager", "pia_manager", "decide", "tools_manager", ""),
+        ("tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
+        ("tools_manager__handoff", "agents/tools_manager", "pia_manager", "decide", "tools_manager", ""),
         ("tools_manager__instructions", "tools/docs", "tools_manager", "decide", "nn-leader", ""),
         ("tools_manager__handoff", "PIA/docs", "pia_manager", "decide", "tools_manager", ""),
     ],
@@ -1580,7 +1571,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
-HANDOFF = "NN tools_manager__handoff"
+HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
 WRONG_FOLDER = "isn't in the Drive folder temp/handoffs/"
@@ -1591,9 +1582,8 @@ WRONG_FOLDER = "isn't in the Drive folder temp/handoffs/"
     [
         (HANDOFF, "tools_manager", HANDOFFS),
         (HANDOFF, "tools_manager", LIVE_TEST),
-        ("NN tools_manager__instructions", "nn-leader", "agents/tools_manager"),
+        ("tools_manager__instructions", "nn-leader", "agents/tools_manager"),
         ("tools_manager__instructions", "nn-leader", "tools/docs"),
-        ("tools_manager__handoff", "tools_manager", HANDOFFS),
     ],
 )
 def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str, folder: str) -> None:
@@ -1615,18 +1605,10 @@ def test_a_new_handoff_outside_its_folder_is_a_problem(sweep: Sweep, folder: str
     assert all(words in message for words in (HANDOFF, problem["missing"], "agents_roster"))
 
 
-def test_a_new_handoff_without_nn_in_its_title_outside_its_folder_is_a_problem(sweep: Sweep) -> None:
-    title = HANDOFF.removeprefix("NN ")
-    new_docs(sweep, {title: page(parent="agents_roster")})
-    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
-    assert (problem["doc"], problem["expected_parent"]) == (title, "agents_roster")
-    assert WRONG_FOLDER in problem["missing"]
-
-
 def test_a_new_settled_instructions_doc_belongs_under_its_folders_page(sweep: Sweep) -> None:
     sweep.paths["settled_owners"].write_text(json.dumps({SETTLED_DOC: {"owner": "tools_manager"}}))
     text = f"Parent: agents_roster · {no_parent()}"
-    new_docs(sweep, {SETTLED_DOC: text, f"NN {SETTLED_DOC}": text})
+    new_docs(sweep, {SETTLED_DOC: text, OLD_SPELLING: text})
     (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
     assert (problem["doc"], problem["expected_parent"]) == (SETTLED_DOC, "tools__AA")
 
@@ -1690,7 +1672,7 @@ def test_a_parent_that_only_looks_like_a_link_is_a_problem(sweep: Sweep, parent:
 
 @pytest.mark.parametrize("parent", ["agents_roster", "[agents_roster](https://example.com/)"])
 def test_an_agents_new_doc_may_name_the_roster_in_plain_text_only(sweep: Sweep, parent: str) -> None:
-    new_docs(sweep, {"NN tools_manager__instructions": f"Parent: {parent} · {no_parent('nn-leader')}"}, "agents/tools_manager")
+    new_docs(sweep, {"tools_manager__instructions": f"Parent: {parent} · {no_parent('nn-leader')}"}, "agents/tools_manager")
     problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
     assert [problem["expected_parent"] for problem in problems] == ([] if parent == "agents_roster" else ["agents_roster"])
     assert all("is wrong or isn't a link" in problem["missing"] for problem in problems)
@@ -1873,7 +1855,7 @@ def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: 
 @pytest.mark.parametrize("folder", ["temp", "temp/docs", HANDOFFS])
 def test_a_new_doc_in_temp_is_left_out_unless_it_is_a_handoff(sweep: Sweep, folder: str) -> None:
     check(sweep)
-    for title in ("b__HLD", "b__prompt", "NN tools_manager__instructions", "handoff__list"):
+    for title in ("b__HLD", "b__prompt", "tools_manager__instructions", "handoff__list"):
         sweep.drive.add(title, no_parent(), folder)
     for wait in (timedelta(0), SETTLED, DAY):
         code, output = check(sweep, after=wait)
@@ -2099,7 +2081,7 @@ def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> N
 
 def test_a_handoff_that_was_moved_to_its_folder_is_no_problem_at_the_next_check(sweep: Sweep) -> None:
     """A move changes only a doc's folder. The handoffs move before the first check, after it, and never."""
-    early, late, never = docs = ("NN pia_manager__handoff", HANDOFF, "NN nn-leader__handoff")
+    early, late, never = docs = ("pia_manager__handoff", HANDOFF, "nn-leader__handoff")
     new_docs(sweep, {title: page(parent="agents_roster") for title in docs}, "agents")
     set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
     sweep.drive.folders[early] = HANDOFFS

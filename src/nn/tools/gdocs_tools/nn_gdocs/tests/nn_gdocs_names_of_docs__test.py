@@ -1544,7 +1544,7 @@ def _linked_names(doc, tab: int, before: list[dict]) -> list[tuple[str, str]]:
 @pytest.fixture
 def link_names(google, run_ok):
     """Run link_doc_names three times, and give the real run's result: a dry run lists the same links and writes nothing, the real run changes only links
-    and lists them, and the run after it finds nothing to do. For docs without #last_edit, which would change too."""
+    and lists them, and the run after it finds nothing to do."""
 
     def run(*argv: str, tab: int = 0) -> dict:
         doc = google.docs[google.doc_id]
@@ -1895,27 +1895,13 @@ def test_a_failed_write_of_link_doc_names_says_whether_it_may_have_landed(google
 OLD_TIME = "2020-01-02T03:04Z"
 
 
-@pytest.mark.parametrize(
-    ("field", "body", "is_stamped"),
-    [
-        ("tools__contract", "Plain words.", False),
-        ("nobody", f"See {CONTROL}.", True),
-        ("tools__contract", f"See {CONTROL}.", True),
-    ],
-    ids=["only_the_header", "only_the_text", "both"],
-)
-def test_last_edit_is_set_only_when_the_text_below_the_header_gets_a_link(google, titles, run_ok, field, body, is_stamped) -> None:
+@pytest.mark.parametrize("field", ["nobody", "tools__contract"])
+@pytest.mark.parametrize("body", ["Plain words.", f"See {CONTROL}."], ids=["plain_text", "name_in_the_text"])
+def test_link_doc_names_never_sets_last_edit(google, titles, run_ok, field, body) -> None:
     doc = google.add(google.text(f"Parent: {field} · Owner: x · #edit · #last_edit: {OLD_TIME}\n{body}\n"), title=OWN_TITLE)
-    before = doc.snapshot()
-    dry = run_ok("link_doc_names", "--dry-run")
-    assert doc.snapshot() == before and (dry["last_edit"]["action"] == "would_stamp") == is_stamped, dry
-    out = run_ok("link_doc_names")
-    time = re.search(r"#last_edit: (\S+)\n", doc.view())[1]
-    assert (time != OLD_TIME) == is_stamped == out["last_edit"]["stamped"] and google.writes_received == 1, out
-    expected = f"Parent: {field} · Owner: x · #edit · #last_edit: {time}\n{body}\n".replace("tools__contract", "<tools__contract>")
-    assert doc.view() == real(expected.replace(CONTROL, f"<{CONTROL}>"))
-    after = doc.snapshot()
-    assert run_ok("link_doc_names")["changed"] is False and doc.snapshot() == after
+    before = doc.view()
+    assert run_ok("link_doc_names", "--dry-run")["last_edit"] is None and run_ok("link_doc_names")["last_edit"] is None
+    assert doc.view() == real(before.replace("tools__contract", "<tools__contract>").replace(CONTROL, f"<{CONTROL}>"))
 
 
 # Section 8: links in pending suggestions, in a read.
@@ -1936,3 +1922,336 @@ def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(googl
     out = run_ok("read")
     assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
     assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
+
+
+# Section 7: link_doc_names --unattended, and its record of the links that someone took off.
+
+BEFORE, AFTER = "0123456789 before it ", " after it 0123456789"  # more than 20 characters on each side of a name
+LINKED = f"{BEFORE}<tools__contract>{AFTER}\n"
+PLAIN = LINKED.replace("<", "").replace(">", "")
+
+
+def _configure(**settings) -> Path:
+    config = Path.home() / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps(settings))
+    return config
+
+
+def _record(google) -> Path:
+    return Path.home() / ".local/state/nn-gdocs/doc_links" / f"{google.doc_id}.json"
+
+
+def _positions(doc, words: str) -> list[int]:
+    units = [token.get("unit", "") for token in doc.tokens]
+    return [i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words]
+
+
+def take_link_off(doc, name: str = "tools__contract", which: int = 0, **changes) -> None:
+    """Someone takes the link off a name, and perhaps changes more of its characters' tokens."""
+    start = _positions(doc, name)[which]
+    for token in doc.tokens[start : start + len(name)]:
+        assert token["text_style"].pop("link", None), "the name had no link"
+        token |= changes
+    doc.revision += 1
+
+
+@pytest.fixture
+def unattended(google, titles, run_command):
+    """Run link_doc_names --unattended, and check its link_state, its exit code and that it writes to the doc only to add links."""
+    _configure(website_docs=["another"])
+
+    def run(link_state: str, *argv: str) -> dict:
+        doc = google.docs[google.doc_id]
+        before = doc.snapshot()
+        result = run_command("link_doc_names", google.doc_id, "--unattended", *argv)
+        expected = ("refused", 1) if link_state == "left_alone" else ("ok", 0)
+        assert (result.out.get("link_state"), result.state, result.exit_code) == (link_state, *expected), result
+        assert (doc.snapshot() != before) == (link_state == "linked" and "--dry-run" not in argv), result
+        if link_state != "left_alone":
+            assert bool(result.out["links"]) == result.out["changed"] == (link_state == "linked"), result
+            assert result.out["last_edit"] is None, result
+        return result.out
+
+    return run
+
+
+def test_unattended_links_names_once(google, unattended) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    unattended("linked", "--dry-run")
+    assert not _record(google).exists()
+    assert unattended("linked")["taken_off"] == []
+    assert doc.view() == real(LINKED)
+    unattended("nothing_to_link")
+
+
+@pytest.mark.parametrize("title", ["some__prompt", "some__instructions", "some__handoff"])
+def test_unattended_has_nothing_to_link_in_a_doc_with_such_a_title(google, unattended, title) -> None:
+    google.add(google.text(PLAIN), title=title)
+    unattended("nothing_to_link")
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
+@pytest.mark.parametrize("words", [PLAIN, "Plain words.\n"], ids=["names", "nothing_to_link"])
+@pytest.mark.parametrize("why", ["suggest_doc", "website_doc", "outside_the_folder", "scratchpad", "scratchpad_archive"])
+def test_unattended_leaves_such_docs_alone(google, unattended, folder, why, words, options) -> None:
+    google.add(google.text((SUGGEST if why == "suggest_doc" else "") + words), title=OWN_TITLE)
+    if why == "website_doc":
+        _configure(website_docs=["another", google.doc_id])
+    if why == "outside_the_folder":
+        keep_titles(google, TITLES)
+    if why == "scratchpad":
+        _configure(website_docs=["another"], scratchpad_id=google.doc_id)
+    if why == "scratchpad_archive":
+        google.docs[google.doc_id].title = "NN Scratchpad Archive 2026-12"
+        keep_titles(google, {**TITLES, google.doc_id: "NN Scratchpad Archive 2026-12"})
+    unattended("left_alone", *options)
+    assert not _record(google).exists()
+
+
+def test_unattended_links_names_in_a_doc_that_is_not_the_scratchpad_or_an_archive_of_it(google, unattended) -> None:
+    _configure(website_docs=["another"], scratchpad_id="PAD")
+    title = "Notes on NN Scratchpad Archive"
+    google.add(google.text(PLAIN), title=title)
+    keep_titles(google, {**TITLES, google.doc_id: title})
+    unattended("linked")
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]", "{}", *(f'{{"website_docs": {value}}}' for value in ('"x"', "{}", "null", "[7]", '["x", null]'))])
+def test_unattended_without_a_usable_list_of_website_docs_is_an_error(google, titles, run_command, content) -> None:
+    config = _configure()
+    config.unlink() if content is None else config.write_text(content)
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    before = doc.snapshot()
+    assert run_command("link_doc_names", google.doc_id, "--unattended").state == "error" and doc.snapshot() == before
+    assert not _record(google).exists()
+
+
+def test_unattended_reads_the_list_anew_once_when_it_lacks_the_doc(google, unattended, folder, run_command) -> None:
+    google.add(google.text(PLAIN), title=OWN_TITLE).drive = {"parents": ["folder__elsewhere"]}
+    run_command("list-folder")
+    reads_for_a_list = google.lists_received
+    keep_titles(google, TITLES)
+    unattended("left_alone")
+    assert google.lists_received == 2 * reads_for_a_list
+    google.docs[google.doc_id].drive = {"parents": ["folder__below"]}
+    keep_titles(google, TITLES)
+    unattended("linked")
+    assert google.lists_received == 3 * reads_for_a_list
+    unattended("nothing_to_link")
+    assert google.lists_received == 3 * reads_for_a_list
+
+
+@pytest.mark.parametrize("failure", NO_LIST, ids=lambda failure: getattr(failure, "__name__", str(failure)))
+def test_unattended_is_an_error_when_the_list_that_lacks_the_doc_cannot_be_read_anew(google, unattended, run_command, failure) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    before = doc.snapshot()
+    keep_titles(google, TITLES)
+    google.list_failure = failure
+    assert run_command("link_doc_names", google.doc_id, "--unattended").state == "error" and doc.snapshot() == before
+
+
+def test_unattended_works_on_the_first_tab_only(google, unattended, run_command) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    google.add_tab(doc, google.text(PLAIN))
+    second = json.dumps(doc.tabs[1].tokens)
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("link_doc_names", google.doc_id, "--unattended", "--tab", "Second")
+    assert wrong_usage.value.code == 2 and google.writes_received == 0
+    unattended("linked")
+    assert doc.view() == real(LINKED) and json.dumps(doc.tabs[1].tokens) == second
+
+
+def test_a_link_that_was_taken_off_stays_off_wherever_its_title_stands(google, unattended) -> None:
+    doc = google.add(google.text(f"{PLAIN}End.\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    assert unattended("nothing_to_link", "--dry-run")["taken_off"] == ["tools__contract"]
+    for _ in range(2):
+        assert unattended("nothing_to_link")["taken_off"] == ["tools__contract"]
+    doc.someone_inserts("End.", "New tools__contract and NN Glossary. ")
+    assert unattended("linked")["taken_off"] == ["tools__contract"]
+    assert doc.view() == real(f"{PLAIN}New tools__contract and <NN Glossary>. End.\n")
+
+
+@pytest.mark.parametrize("title", ["tools__contract", "NN [old] Plan [v2]"])
+@pytest.mark.parametrize("ending", ["", "?usp=sharing", "?tab=t.0#heading=h.abc"])
+def test_a_link_that_someone_made_counts_when_it_is_taken_off(google, unattended, title, ending) -> None:
+    contract_id = next(iter(TITLES))
+    keep_titles(google, {**TITLES, contract_id: title, google.doc_id: OWN_TITLE})
+    doc = google.add(google.text(BEFORE), google.text(title, link=CONTRACT_URL + ending), google.text(f"{AFTER}\n"), title=OWN_TITLE)
+    for _ in range(3):  # runs that change nothing keep the link in the record
+        assert unattended("nothing_to_link")["taken_off"] == []
+    take_link_off(doc, title)
+    for _ in range(2):
+        assert unattended("nothing_to_link")["taken_off"] == [title]
+
+
+@pytest.mark.parametrize(
+    ("url", "style"),
+    [(OTHER, None), (address(list(TITLES)[1]), None), (CONTRACT_URL, "HEADING_2")],
+    ids=["another_address", "another_doc", "in_a_heading"],
+)
+def test_links_that_are_not_recorded_do_not_count_as_taken_off(google, unattended, url, style) -> None:
+    doc = google.add(google.text(BEFORE), google.text("tools__contract", link=url), google.text(f"{AFTER}\n", style=style), title=OWN_TITLE)
+    unattended("nothing_to_link")
+    take_link_off(doc)
+    doc.tokens[-1]["paragraph_style"] = {"namedStyleType": "NORMAL_TEXT"}
+    assert unattended("linked")["taken_off"] == []
+
+
+def test_without_a_record_nothing_counts_as_taken_off(google, unattended) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    _record(google).unlink()
+    assert unattended("linked")["taken_off"] == []
+
+
+def test_other_links_to_a_title_that_was_taken_off_stay(google, unattended) -> None:
+    doc = google.add(google.text(f"{PLAIN}Then tools__contract.\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    unattended("nothing_to_link")
+    assert doc.view() == real(f"{PLAIN}Then <tools__contract>.\n")
+
+
+def test_changes_more_than_20_characters_away_do_not_hide_that_a_link_was_taken_off(google, unattended) -> None:
+    near, far = "x" * 20, "🎉 Far"
+    doc = google.add(google.text(f"First.\n{far} {near[1:]} tools__contract {near[1:]} {far}\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    doc.someone_deletes(far)
+    doc.someone_inserts(far, "Changed ")
+    doc.someone_inserts("First.", "A new paragraph.\nMore. ")
+    assert unattended("nothing_to_link")["taken_off"] == ["tools__contract"]
+
+
+def test_a_name_beside_the_edges_of_its_paragraph_counts_when_its_link_is_taken_off(google, unattended) -> None:
+    doc = google.add(google.text("First.\ntools__contract\nLast.\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    doc.someone_deletes("First.")
+    doc.someone_deletes("Last.")
+    assert unattended("nothing_to_link")["taken_off"] == ["tools__contract"]
+
+
+def test_of_equal_lines_only_fewer_links_than_before_count_as_taken_off(google, unattended) -> None:
+    line = "Use tools__contract.\n"
+    doc = google.add(google.text(f"{line * 2}End.\n"), title=OWN_TITLE)
+    unattended("linked")
+    doc.someone_inserts("End.", line)
+    assert unattended("linked")["taken_off"] == []
+    assert doc.view() == real("Use <tools__contract>.\n" * 3 + "End.\n")
+    take_link_off(doc, which=1)
+    assert unattended("nothing_to_link")["taken_off"] == ["tools__contract"]
+
+
+def test_a_name_that_was_deleted_and_typed_again_becomes_a_link(google, unattended) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    unattended("linked")
+    doc.someone_deletes("tools__contract")
+    assert unattended("nothing_to_link")["taken_off"] == []
+    doc.someone_inserts(AFTER, "tools__contract")
+    unattended("linked")
+
+
+MONOSPACED = {"weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400}}
+
+
+@pytest.mark.parametrize("why", ["pending_deletion", "monospaced", "backticks", "heading"])
+def test_a_name_that_is_plain_for_another_reason_was_not_taken_off(google, unattended, why) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc, **({"deleted_by": ["suggest.a"]} if why == "pending_deletion" else {}))
+    if why == "pending_deletion":
+        doc.add_thread("suggestion", "suggest.a", "The user")
+    elif why == "monospaced":
+        style_words(doc, "tools__contract", **MONOSPACED)
+    elif why == "backticks":
+        doc.someone_inserts("tools__contract", "`")
+        doc.someone_inserts(AFTER, "`")
+    else:
+        doc.tokens[-1]["paragraph_style"] = {"namedStyleType": "HEADING_2"}
+    assert unattended("nothing_to_link")["taken_off"] == []
+    if why == "pending_deletion":
+        doc._settle("suggest.a", accept=False)
+    elif why == "monospaced":
+        for token in doc.tokens:
+            token.get("text_style", {}).pop("weightedFontFamily", None)
+    elif why == "backticks":
+        doc.someone_deletes("`")
+        doc.someone_deletes("`")
+    else:
+        doc.tokens[-1]["paragraph_style"] = {"namedStyleType": "NORMAL_TEXT"}
+    assert unattended("linked")["taken_off"] == []
+
+
+def test_a_title_taken_out_of_the_record_may_be_linked_again(google, unattended) -> None:
+    doc = google.add(google.text(f"{PLAIN}Then NN Glossary.\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    take_link_off(doc, "NN Glossary")
+    assert sorted(unattended("nothing_to_link")["taken_off"]) == ["NN Glossary", "tools__contract"]
+    record = json.loads(_record(google).read_text())
+    record["taken_off"].remove("tools__contract")
+    _record(google).write_text(json.dumps(record))
+    assert unattended("linked")["taken_off"] == ["NN Glossary"]
+    assert doc.view() == real(f"{LINKED}Then NN Glossary.\n")
+
+
+@pytest.mark.parametrize("how", ["dry_run", "conflict", "failed_write"])
+def test_such_a_run_leaves_the_record_as_it_was(google, unattended, run_command, how) -> None:
+    doc = google.add(google.text(f"{PLAIN}End.\n"), title=OWN_TITLE)
+    unattended("linked")
+    take_link_off(doc)
+    doc.someone_inserts("End.", "See NN Glossary. ")
+    before = _record(google).read_bytes()
+    if how == "conflict":
+        google.before_write = lambda: doc.someone_inserts("End.", "More. ")
+    elif how == "failed_write":
+        google.write_failure = 403
+    result = run_command("link_doc_names", google.doc_id, "--unattended", *(["--dry-run"] if how == "dry_run" else []))
+    assert (result.state, result.exit_code) == {"dry_run": ("ok", 0), "conflict": ("conflict", 1), "failed_write": ("error", 2)}[how], result
+    assert _record(google).read_bytes() == before
+    google.before_write = google.write_failure = None
+    assert unattended("linked")["taken_off"] == ["tools__contract"]
+
+
+def test_a_record_that_cannot_be_used_is_an_error_that_names_the_file(google, unattended, run_command) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    _record(google).parent.mkdir(parents=True)
+    _record(google).write_text("{ not JSON")
+    before = doc.snapshot()
+    result = run_command("link_doc_names", google.doc_id, "--unattended")
+    assert result.state == "error" and _record(google).name in result.reasons and doc.snapshot() == before, result
+    assert _record(google).read_text() == "{ not JSON"
+
+
+@pytest.mark.parametrize("words", [PLAIN, "Plain words.\n"], ids=["links_to_add", "nothing_to_link"])
+def test_a_record_that_cannot_be_written_is_an_error_that_says_whether_links_were_added(google, unattended, run_command, words) -> None:
+    doc = google.add(google.text(words), title=OWN_TITLE)
+    before = doc.snapshot()
+    _record(google).parent.mkdir(parents=True)
+    _record(google).parent.chmod(0o555)
+    try:
+        result = run_command("link_doc_names", google.doc_id, "--unattended")
+    finally:
+        _record(google).parent.chmod(0o755)
+    assert result.state == "error" and _record(google).name in result.reasons, result
+    says_none = re.search(r"\b(no|not|nothing|without)\b[^.]*\b(links?|added)\b|\blinks?\b[^.]*\bnot\b", result.reasons, re.IGNORECASE)
+    assert "link" in result.reasons.replace("doc_links", "") and bool(says_none) == (doc.snapshot() == before), result
+
+
+def test_link_doc_names_alone_neither_reads_nor_writes_the_record(google, unattended, run_ok) -> None:
+    doc = google.add(google.text(PLAIN), title=OWN_TITLE)
+    run_ok("link_doc_names")
+    assert not _record(google).exists()
+    unattended("nothing_to_link")
+    take_link_off(doc)
+    unattended("nothing_to_link")
+    before = _record(google).read_bytes()
+    assert run_ok("link_doc_names")["changed"] is True and doc.view() == real(LINKED)
+    assert _record(google).read_bytes() == before
+    _record(google).write_text("{ not JSON")
+    assert run_ok("link_doc_names")["changed"] is False
