@@ -303,7 +303,7 @@ def create_named_agent(
         progress.planned.append(f"export the instructions doc to {target}")
     else:
         try:
-            changed = export_instructions(progress.instructions_doc_id or "", target, lambda arguments: nn_gdocs(paths, docs_account, arguments, run))
+            changed = export_instructions(progress.instructions_doc_id or "", target, files, lambda arguments: nn_gdocs(paths, docs_account, arguments, run))
         except InstructionsExportError as error:
             raise NamedAgentCreateError(str(error)) from error
         if changed:

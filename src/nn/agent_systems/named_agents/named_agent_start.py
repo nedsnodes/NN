@@ -8,7 +8,7 @@ It checks that the agent's worktree (~/NN-worktrees/NAME), its instructions
 (~/.config/nedsnodes/GITHUB_ACCOUNT.token) exist, sets the worktree's own git
 author to GITHUB_ACCOUNT (named_agent_worktree_git_author_write.py), pre-answers
 Claude Code's start-up screens in ~/.claude.json, exports the agent's instructions doc to
-the instructions file (named_agent_instructions_export.py; if that fails, the file stays as it is and warnings says why),
+the instructions file (named_agent_instructions_export.py; if that fails, the file stays as it is and warnings says why, or, if the file lacks the shared instructions that it asks for, nothing starts),
 moves the worktree to origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
 reads the token into GH_TOKEN, sets IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-box
@@ -68,7 +68,7 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     prepare_named_agent_github_app,
     read_named_agent_github_app_identity,
 )
-from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
+from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions, lacks_shared_instructions
 from nn.agent_systems.named_agents.named_agent_session_dialog import write_previous_dialog_and_build_prompt
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
@@ -304,6 +304,13 @@ def start_named_agent(
         try:
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
         except InstructionsExportError as error:
+            if lacks_shared_instructions(paths.instructions(name).read_text(encoding="utf-8")):
+                raise NamedAgentStartError(
+                    f"{paths.instructions(name)} lacks the instructions that all named agents share, and could not be exported again: {error}. "
+                    f"{name} was not started, because it would run without those rules.",
+                    presets_written=presets_written,
+                    git_author_written=git_author_written,
+                ) from error
             warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
         if not session.is_resume:  # a resumed session remembers its files as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)

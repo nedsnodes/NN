@@ -3,7 +3,7 @@
 Every "NN NAME__instructions" doc in the NN folder is exported to ~/.config/nn-agents/NAME__instructions.md on ned-box
 (the agent's system prompt) and, for Mac agents, to the Mac's copy, which the Mac pushes to ned-box's
 ~/.local/state/nn-agents/mac-state/instructions/. For each doc this exports the accepted text (pending suggestions
-left out), strips Google's Markdown escapes as named_agent_create does, and compares it with each local copy:
+left out), strips Google's Markdown escapes and adds the shared instructions as named_agent_start does, and compares it with each local copy:
 
 - content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
@@ -55,6 +55,7 @@ run, so ned-box reports a Mac copy only when that job didn't fix it.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -71,7 +72,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_instructions_export import (
+    InstructionsExportError,
+    add_shared_instructions,
+    find_shared_instructions_doc_id,
+    read_instructions_doc,
+    strip_google_markdown_escapes,
+)
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
@@ -312,6 +319,11 @@ def _check_instructions_export_drift(
     duplicated_titles = {finding["title"] for finding in findings}
     duplicated = set(duplicated_titles)  # plus, below, the titles that map to one agent
     checked, unchecked, unmapped = [], [], []
+
+    @functools.cache
+    def read_shared_instructions() -> str:
+        return read_instructions_doc(find_shared_instructions_doc_id(files), lambda arguments: run_nn_gdocs(paths, docs_account, arguments, run))
+
     titles_by_agent: dict[str, set[str]] = {}
     for file in files:
         if is_instructions_title(file["name"]):
@@ -336,17 +348,19 @@ def _check_instructions_export_drift(
                 unmapped.append(title)
             continue
         try:
-            with tempfile.TemporaryDirectory() as folder:
-                exported = Path(folder) / "export.md"
-                run_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
-                expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
-                if title in MACHINE_FILE_COPIES:
-                    try:
-                        expected = body_below_first_rule(expected)
-                    except DriftCheckError as error:
-                        raise DriftCheckError(f"{title} ({file['id']}): {error}; its copies were left as they were") from error
-            if not expected.strip():
-                raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
+            try:
+                expected = read_instructions_doc(file["id"], lambda arguments: run_nn_gdocs(paths, docs_account, arguments, run))
+                if title not in MACHINE_FILE_COPIES:
+                    expected = add_shared_instructions(expected, read_shared_instructions)
+            except InstructionsExportError as error:
+                raise DriftCheckError(f"{title} ({file['id']}): {error}, so its copies were left as they were") from error
+            if title in MACHINE_FILE_COPIES:
+                try:
+                    expected = body_below_first_rule(expected)
+                except DriftCheckError as error:
+                    raise DriftCheckError(f"{title} ({file['id']}): {error}; its copies were left as they were") from error
+                if not expected.strip():
+                    raise DriftCheckError(f"the export of {title} ({file['id']}) is empty, so its copies were left as they were")
         except DriftCheckError as error:
             done = f"; already rewritten: {', '.join(fixed)}" if fixed else ""
             raise DriftCheckError(f"{error}{done}. Rerun once nn-gdocs works; rewriting is safe to repeat.") from error
