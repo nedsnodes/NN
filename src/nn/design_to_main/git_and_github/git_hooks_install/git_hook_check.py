@@ -187,17 +187,21 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
     return None
 
 
-def git_output_bytes(*arguments: str) -> bytes:
-    done = subprocess.run(["git", *arguments], capture_output=True, check=False)
+def show_commit(commit: str, *options: str) -> bytes:
+    """What git show prints for the commit that a push would send: not a replacement (git replace), nor less of it because of a user's setting."""
+    command = ["git", "--no-replace-objects", "-c", "core.quotePath=false", "-c", "log.showRoot=true", "-c", "log.showSignature=false", "show"]
+    done = subprocess.run([*command, *options, commit], capture_output=True, check=False)
     if done.returncode != 0:
-        raise RuntimeError(f"git {' '.join(arguments)} failed: {done.stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"git show {commit} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout
 
 
 def added_lines(commit: str) -> Iterator[tuple[str, bytes]]:
     """Each line that the commit adds, after its place, FILE:LINE. For a merge: the lines that git's own merge wouldn't have made."""
-    options = ("--format=", "--unified=0", "--text", "--diff-merges=remerge", "--no-color", "--no-ext-diff", "--no-textconv", "--dst-prefix=b/")
-    patch = git_output_bytes("-c", "core.quotePath=false", "show", *options, commit)
+    parents = show_commit(commit, "--no-patch", "--format=%P").split()
+    merge_format = "remerge" if len(parents) <= 2 else "first-parent"  # git can't remerge more, and then shows nothing
+    what = ("--format=", "--unified=0", "--inter-hunk-context=0", "--text", "--no-relative", "--submodule=short", f"--diff-merges={merge_format}")
+    patch = show_commit(commit, *what, "--no-color", "--no-ext-diff", "--no-textconv", "--dst-prefix=b/")
     file, line_number, removed_left, added_left = "", 0, 0, 0
     for line in patch.split(b"\n"):
         if removed_left and line.startswith(b"-"):
@@ -220,8 +224,8 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
         return None
     already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
     found = []
-    for commit in git_output("rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
-        message = git_output_bytes("show", "--no-patch", "--format=%B", commit)
+    for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
+        message = show_commit(commit, "--no-patch", "--format=%B")
         places = [("its commit message", line) for line in message.split(b"\n")]
         for place, line in [*places, *added_lines(commit)]:
             found += [f"  {kind} in commit {commit[:10]}, {place}" for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
@@ -245,7 +249,9 @@ def main() -> int:
             try:
                 refusal = secret_refusal(updates)
             except Exception as error:  # noqa: BLE001 - fail closed: a published secret can't be taken back
-                refusal = f"the search for secrets failed, so nothing was pushed: {error!r}. Tell git_and_github_manager."
+                refusal = (
+                    f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.35 or newer. If yours is, tell git_and_github_manager."
+                )
             refusal = refusal or push_refusal(agent_name, sys.argv[2], updates)
         else:
             refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
