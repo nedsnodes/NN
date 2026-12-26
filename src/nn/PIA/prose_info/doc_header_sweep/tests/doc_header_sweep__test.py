@@ -399,13 +399,20 @@ def test_a_subsystems_own_page_cannot_have_a_parent_inside_the_subsystem(sweep: 
     assert (entry["kind"], entry["should_be"]) == ("fix", "NN__AA")
 
 
-@pytest.mark.parametrize("folder", ["", "agents", "agents/docs", "agents/tools_manager"])
+@pytest.mark.parametrize("folder", ["", "agents", "agents/docs", "agents/tools_manager", "temp", "temp/docs", "temp/moved/deeper"])
 def test_in_a_folder_of_no_subsystem_any_parent_is_accepted_but_not_none(sweep: Sweep, folder: str) -> None:
     sweep.drive.add("b__list", page("nn-leader", parent="tools__AA"), folder)
     assert sweep.run("--field", "parent")[0] == 0
     sweep.drive.add("b__list", page("nn-leader").partition(" · ")[2], folder)
     entry = difference(sweep.run("--field", "parent")[1], "b__list", "parent")
     assert (entry["kind"], entry["best_guess"]) == ("decide", "NN__AA")
+
+
+@pytest.mark.parametrize("folder, right", [("tools/temp", "tools__AA"), ("temporary", "NN__AA")])
+def test_only_the_top_temp_folder_belongs_to_no_subsystem(sweep: Sweep, folder: str, right: str) -> None:
+    sweep.drive.add("b__list", page("nn-leader", parent="agents_roster"), folder)
+    entry = difference(sweep.run("--field", "parent")[1], "b__list", "parent")
+    assert (entry["kind"], entry["should_be"]) == ("fix", right)
 
 
 def test_a_second_page_in_the_top_folder_does_not_hide_the_first(sweep: Sweep) -> None:

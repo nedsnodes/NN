@@ -57,7 +57,7 @@ HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edi
 LEADER = "nn-leader"
 TEST_DOC_PREFIX = "NN Test —"
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
-FOLDERS_OF_NO_SYSTEM = ("", "agents")  # a doc in or below one may belong to any system
+FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
 HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
