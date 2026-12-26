@@ -172,13 +172,24 @@ class ProcessTable:
     def is_kept(self, process: Process) -> bool:
         """Never stopped, whatever started it."""
         target = find_python_target(process.argv)
-        runs_agents = target is not None and target.is_module and target.name.startswith("nn.agent_systems.named_agents")
+        runs_agents = target is not None and target.is_module and f"{target.name}.".startswith("nn.agent_systems.named_agents.")
         return runs_agents or process.pid in self.own_line or self.program(process) in SYSTEM or self.is_kept_and_reported(process)
 
     def is_kept_and_reported(self, process: Process) -> bool:
         program = self.program(process)
         named_agent = program in ("claude", APP_SESSION) and any(argument == "--name" or argument.startswith("--name=") for argument in process.argv)
         return named_agent or program in CONTAINERS | DATABASES | EDITORS or program.startswith("containerd-shim")
+
+    def is_left_alone(self, process: Process) -> bool:
+        """Kept, another user's, or a session that someone may be using."""
+        return self.is_kept(process) or process.uid != self.own_uid or self.program(process) in SESSIONS
+
+    def has_left_alone_below(self, process: Process) -> bool:
+        """Then this one is left alone too, since sudo or timeout would pass the signal on."""
+        below = [process]
+        for parent in below:
+            below += [child for child in self.children[parent.pid] if child not in below]
+        return any(self.is_left_alone(child) for child in below[1:])
 
     def is_orphaned(self, process: Process) -> bool:
         for parent in self.list_ancestors(process.pid):
@@ -272,25 +283,20 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     taken: set[int] = set()
     visited: set[int] = set()
 
-    def take_descendants(session: Process, parent: Process) -> bool:
-        """Take what the session started. True if something below parent is kept: then parent is too, since sudo or timeout would pass the signal on."""
-        keeps = False
+    def take_descendants(session: Process, parent: Process) -> None:
         for child in table.children[parent.pid]:
             if child.pid in visited:
                 continue
             visited.add(child.pid)
-            program = table.program(child)
-            if table.is_kept(child) or child.uid != table.own_uid or program in SESSIONS:
-                if table.is_kept_and_reported(child) or program in SESSIONS - {APP_SESSION}:  # an app session is judged by itself below
+            if table.is_left_alone(child):
+                if table.is_kept_and_reported(child) or table.program(child) in SESSIONS - {APP_SESSION}:  # an app session is judged by itself below
                     findings.reports.append(("kept_child", child))
-                keeps = True
-            elif take_descendants(session, child):
-                keeps = True
-            else:
+                continue
+            if not table.has_left_alone_below(child):
                 taken.add(child.pid)
                 findings.started_by[child.pid] = session.pid
                 findings.due.append(("app_session_idle", child))
-        return keeps
+            take_descendants(session, child)
 
     for process in own:
         if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process) or process.pid in taken:
@@ -307,7 +313,9 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
         elif unused is None:
             findings.reports.append(("unmatched_session", process))
     for process in own:
-        if process.pid not in taken and not table.is_kept(process) and (rule := find_single_rule(process, table)):
+        if process.pid in taken or table.is_kept(process):
+            continue
+        if (rule := find_single_rule(process, table)) and not table.has_left_alone_below(process):
             taken.add(process.pid)
             findings.due.append((rule, process))
     findings.reports = [(kind, process) for kind, process in findings.reports if process.pid not in taken]
