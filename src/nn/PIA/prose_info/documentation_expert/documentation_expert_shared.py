@@ -55,7 +55,7 @@ MODEL_PRICES_PER_MILLION = {
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
 DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
-CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_expert__system__prompt.md")
+CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_system_expert__system__prompt.md")
 DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
@@ -131,11 +131,11 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
 )
-# code_review_manager owns this reading list and the brief.
-CODE_REVIEW_EXPERT_CONFIG = SystemExpertConfig(
+# code_review_system_manager owns this reading list and the brief.
+CODE_REVIEW_SYSTEM_EXPERT_CONFIG = SystemExpertConfig(
     key="code_review",
-    name="code_review_expert",
-    manager="code_review_manager",
+    name="code_review_system_expert",
+    manager="code_review_system_manager",
     source="the code_review code and docs",
     search_yourself="Search ~/NN/src/nn/design_to_main yourself instead and carry on; a failed ask never blocks your work.",
     corpus_description="NN's code and docs on reviewing and merging pull requests, from origin/main",
@@ -149,11 +149,11 @@ CODE_REVIEW_EXPERT_CONFIG = SystemExpertConfig(
         "src/nn/common/docs/root_cause.md",
         "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md",
     ),
-    system_prompt_file=CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE,
+    system_prompt_file=CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_folders=("src/nn/design_to_main/code_review", "src/nn/design_to_main/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"),
     corpus_excluded_parts=("tests", "__init__.py"),
 )
-SYSTEM_EXPERTS = {config.key: config for config in (DOCUMENTATION_EXPERT_CONFIG, CODE_REVIEW_EXPERT_CONFIG)}
+SYSTEM_EXPERTS = {config.key: config for config in (DOCUMENTATION_EXPERT_CONFIG, CODE_REVIEW_SYSTEM_EXPERT_CONFIG)}
 
 
 @dataclass(frozen=True)

@@ -25,7 +25,7 @@ REAL_PROMPT_FILES = {
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
-    expert.CODE_REVIEW_EXPERT_SYSTEM_PROMPT_FILE: {},
+    expert.CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
     expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},

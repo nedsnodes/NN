@@ -251,7 +251,7 @@ def test_when_either_run_fails_nothing_is_posted(world, failure, which):
     world.claude = [failure, answer()] if which == 1 else [answer(), failure]
     code, result = world.run()
     assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], which)
-    assert_reasons_say(result, "run this again once", "code_review_manager")
+    assert_reasons_say(result, "run this again once", "code_review_system_manager")
 
 
 @pytest.mark.parametrize("shape", UNUSABLE_ANSWERS)

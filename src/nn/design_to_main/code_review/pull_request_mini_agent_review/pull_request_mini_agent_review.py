@@ -27,7 +27,7 @@ except the review itself:
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
-     part (code_review_manager/TASK goes to code_review_manager). Skip it when --repo-dir has the PR's branch
+     part (code_review_system_manager/TASK goes to code_review_system_manager). Skip it when --repo-dir has the PR's branch
      checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
      tool's exit code, and an entry to itself would only cost it a watcher turn. Skip it too with
      --no-scratchpad-entry, which the merge gate's launcher (nn.design_to_main.merge.merge_gate.merge_gate_launch) passes: it has no
@@ -612,7 +612,7 @@ def review_pull_request_with_mini_agent(
             result.warnings += [warning] if warning else []
             raise PullRequestMiniAgentReviewError(
                 f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {'; '.join(problems)[:500]}. "
-                f"Run this again once; if it fails the same way, tell code_review_manager on the scratchpad"
+                f"Run this again once; if it fails the same way, tell code_review_system_manager on the scratchpad"
             )
         if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
             answer["output_state"] = "request_changes"  # the prompt's rule; the findings, not the label, decide

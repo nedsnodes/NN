@@ -88,7 +88,7 @@ COLD_READ_READERS = {
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__prompt.md",
 }
 # --zero-context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
-# so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_manager owns both).
+# so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_system_manager owns both).
 COLD_READ_ZERO_CONTEXT_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__zero_context__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
@@ -503,7 +503,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
                     _write_mini_agent_file_atomically(log_file, report)
                 except OSError as exc:
                     warnings.append(
-                        f"could not save the {reader} reader's report in the log, {log_file}: {exc}; the read still counts; tell prose_review_manager"
+                        f"could not save the {reader} reader's report in the log, {log_file}: {exc}; the read still counts; tell prose_review_system_manager"
                     )
             try:
                 _write_mini_agent_file_atomically(report_file, report)
@@ -515,7 +515,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         if findings is None:
             reasons.append(
                 f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --change-list-file, "
-                "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_manager."
+                "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_system_manager."
             )
         else:
             findings_by_reader[reader] = findings
@@ -529,7 +529,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         result["change_list_file"] = str(args.change_list_file.resolve())
     if target.doc and not snapshots_dir.is_dir():
         warnings.append(
-            f"saved no snapshot of this read, because this machine has no {snapshots_dir}; nothing to do, unless this is ned-box: then tell prose_review_manager"
+            f"saved no snapshot of this read, because this machine has no {snapshots_dir}; nothing to do, unless this is ned-box: then tell prose_review_system_manager"
         )
     if warnings:
         result["warnings"] = warnings
