@@ -593,12 +593,12 @@ class Command:
         """The agents that got a message in the last run, in order."""
         return [message.partition("--to ")[2].split()[0] for message in self.messages]
 
-    def tell(self, *arguments: str, after: timedelta = timedelta(0)) -> tuple[int, dict[str, Any]]:
-        """A run that tells the owners, some time after the one before."""
+    def tell(self, *arguments: str, after: timedelta = timedelta(0), mode: tuple[str, ...] = ("--apply",)) -> tuple[int, dict[str, Any]]:
+        """A run that tells the owners, some time after the one before. Without --apply in mode, it only shows whom it would tell."""
         self.now += after
         self.messages.clear()
         files = ("--unanswered_state", str(self.unanswered_state), "--agents_config", str(self.agents_config))
-        return self.run("--apply", "--tell_owners", *files, *arguments)
+        return self.run(*mode, "--tell_owners", *files, *arguments)
 
     def alerts(self) -> list[dict[str, Any]]:
         path = self.unanswered_state.with_suffix(".alerts.jsonl")
@@ -755,9 +755,7 @@ def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.M
     assert all(zone in option(call, "--text") for call in command.calls("python")) and len(command.calls("python")) == 2
 
 
-@pytest.mark.parametrize(
-    "arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--tell_owners"], 2), (["--dry-run", "--tell_owners"], 2)]
-)
+@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
 def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
         command.run(*arguments)
@@ -987,6 +985,62 @@ def test_the_owners_who_have_waited_longest_are_told_first(command: Command) -> 
     for expected in (first, second, first, second):
         code, output = command.tell(after=timedelta(days=1))
         assert (code, command.order()[:2], [entry["to"] for entry in output["told"]]) == (2, expected, expected)
+
+
+def files_in(folder: Path) -> dict[str, bytes]:
+    """Every file but those that the fake programs use."""
+    return {str(path): path.read_bytes() for path in folder.rglob("*") if path.is_file() and path.parent.name != "programs"}
+
+
+@pytest.mark.parametrize("mode", [(), ("--dry-run",)])
+def test_without_apply_it_shows_whom_it_would_tell_and_the_real_run_tells_them(command: Command, tmp_path: Path, mode: tuple[str, ...]) -> None:
+    for number, owner in enumerate(("tools_manager", "efficiency_manager", "nn-leader"), start=1):
+        add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", now=command.now))
+    for after in (timedelta(0), timedelta(days=1)):
+        before = files_in(tmp_path)
+        code, planned = command.tell(after=after, mode=mode)
+        assert (code, planned["changed"], len(planned["told"]), command.messages, files_in(tmp_path)) == (0, True, 3, [], before)
+        code, output = command.tell()
+        assert [(entry["id"], entry["to"]) for entry in planned["told"]] == [(entry["id"], entry["to"]) for entry in output["told"]]
+        assert (code, command.order()) == (0, [entry["to"] for entry in planned["told"]])
+
+
+def test_without_apply_a_thread_reported_less_than_20_hours_ago_is_left_out(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    command.tell()
+    code, output = command.tell(after=timedelta(hours=19), mode=())
+    assert (code, thread_ids(output["unanswered"]), output["told"], output["changed"]) == (0, ["AAAA"], [], False)
+    add_waiting(command.drive, "DOC_2", "efficiency_manager", waiting("BBBB", now=command.now))
+    output = command.tell(mode=())[1]
+    assert (thread_ids(output["told"]), output["changed"]) == (["BBBB"], True)
+
+
+@pytest.mark.parametrize("bad", ["agents_config", "unanswered_state"])
+@pytest.mark.parametrize("content", [None, b"{", b"[]"])
+def test_without_apply_a_bad_file_gives_the_same_error(command: Command, tmp_path: Path, bad: str, content: bytes | None) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    path = getattr(command, bad)
+    path.write_bytes(content) if content is not None else path.unlink(missing_ok=True)
+    before = files_in(tmp_path)
+    code, planned = command.tell(mode=())
+    assert (command.messages, files_in(tmp_path)) == ([], before)
+    if bad == "unanswered_state" and content is None:
+        assert (code, thread_ids(planned["told"])) == (0, ["AAAA"])
+        return
+    assert (code, planned["told"], planned["changed"]) == (2, [], False) and str(path) in json.dumps(planned["errors"])
+    assert command.tell()[1]["errors"] == planned["errors"]
+
+
+@pytest.mark.parametrize("reported", [False, True])
+def test_of_owners_who_have_waited_equally_long_the_one_with_the_oldest_thread_is_first(command: Command, reported: bool) -> None:
+    hours = {"efficiency_manager": 5, "pia_manager": 90, "tools_manager": 50, "nn-leader": 5}
+    for number, (owner, age) in enumerate(hours.items(), start=1):
+        add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", age, now=command.now))
+    if reported:
+        command.tell()
+    command.tell(after=timedelta(days=1))
+    assert command.order() == ["pia_manager", "tools_manager", "agent_systems_manager", "efficiency_manager"]
 
 
 def test_an_owner_with_a_thread_that_was_never_reported_comes_first(command: Command) -> None:
