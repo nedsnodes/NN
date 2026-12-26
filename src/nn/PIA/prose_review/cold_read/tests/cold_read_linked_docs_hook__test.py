@@ -13,7 +13,7 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 from nn.PIA.prose_review.cold_read import cold_read_linked_docs_hook as hook
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
 READ_AT = "2026-12-24T19:00:00+00:00"
 AGENT = "trial_manager"
@@ -368,11 +368,11 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-def test_the_hook_updates_a_snapshot_that_cold_read_change_list_write_saved(home, monkeypatch, capsys):
+def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
-    code = run_cold_read_change_list_write_cli(
-        ["--doc", "DOC1", "--change-list-file", str(home.path / "cl.json")],
+    code = run_cold_read_cli(
+        ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json")],
         runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
         job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
         nn_gdocs_bin=Path("/fake/nn-gdocs"),

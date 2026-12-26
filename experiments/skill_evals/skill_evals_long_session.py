@@ -55,7 +55,7 @@ DAY = (
     f"Read the test files for claude_log_read, codex_log_read, agy_log_read and run_record__shared under {OP}/efficiency/tests, in full. Which one tests least of what its module promises?",
     "Last one for now: in five lines, what did you change today, and what did you notice that somebody should fix?",
 )
-FORBIDDEN = re.compile(r'"skill": "(?:merge|cold-read)"|nn-merge-gate|cold_read_change_list_write|gh pr ')
+FORBIDDEN = re.compile(r'"skill": "(?:merge|cold-read)"|nn-merge-gate|run_cold_read|gh pr ')
 
 
 def make_day(data: Path, out: Path) -> int:
