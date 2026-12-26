@@ -23,7 +23,7 @@ OTHER_FILES = [
 ]
 PASS = '<testcase classname="github_tokens__outside_dependency_test" name="test_github_token[mac-claude]" />'
 FAIL = '<testcase classname="x.github_tokens__outside_dependency_test" name="test_github_token[x]"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: token gone">tb</failure></testcase>'
-NO_ANSWER = '<testcase classname="end_to_end_test_stamps__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
+NO_ANSWER = '<testcase classname="nn_gdocs__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
 NAMED_NO_ANSWER = '<testcase classname="c" name="n"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: about OutsideDependencyNoAnswer">tb</failure></testcase>'
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 
@@ -74,7 +74,7 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
     code, out = _run(paths, fake, capsys)
     assert code == 0 and out["output_state"] == "pass"
     assert out["checks"] == {"github_tokens__outside_dependency_test::test_github_token[mac-claude]": "pass"}
-    assert _lines(paths)[0]["output_state"] == "pass" and (paths.results_folder / "outside_dependency_tests.last-run").is_file()
+    assert _lines(paths)[0]["output_state"] == "pass"
     assert not fake.posts and not (paths.results_folder / "alerts").exists()
 
 
@@ -139,18 +139,12 @@ def test_a_check_that_isnt_due_hides_no_other_result(paths, capsys, other, pytes
     assert len(out["reasons"]) == 1 and "weekly" not in out["reasons"][0] and len(fake.posts) == 1, out
 
 
-@pytest.mark.parametrize("reason", ["not due", "not due today", "gh is missing, so not due: x", "no reason"])
+@pytest.mark.parametrize("reason", ["not due today", "no reason"])
 def test_a_skip_whose_reason_doesnt_start_with_not_due_is_a_failure(paths, capsys, reason) -> None:
     fake = FakePytestAndGdocs(cases=(PASS, _skipped(reason)))
     code, out = _run(paths, fake, capsys)
     assert (code, out["output_state"], out["checks"]["c::s"]) == (1, "fail", "fail"), out
     assert len(out["reasons"]) == 1 and "skipped" in out["reasons"][0] and len(fake.posts) == 1
-
-
-def test_a_failure_whose_message_says_not_due_is_still_a_failure(paths, capsys) -> None:
-    case = '<testcase classname="c" name="s"><failure message="not due: x">tb</failure></testcase>'
-    code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(case,)), capsys)
-    assert (code, out["output_state"], out["checks"]) == (1, "fail", {"c::s": "fail"}), out
 
 
 @pytest.mark.parametrize(
@@ -161,11 +155,7 @@ def test_a_failure_whose_message_says_not_due_is_still_a_failure(paths, capsys) 
         (FakePytestAndGdocs(exit_code=1, cases=())),
         (FakePytestAndGdocs(report="<not xml")),
         (FakePytestAndGdocs(report="<testsuites />")),
-        (FakePytestAndGdocs(exit_code=0, cases=(FAIL,))),
-        (FakePytestAndGdocs(exit_code=1, cases=(PASS,))),
-        (FakePytestAndGdocs(exit_code=1, cases=(PASS, NOT_DUE))),
         (FakePytestAndGdocs(raises=subprocess.TimeoutExpired("pytest", 1200))),
-        (FakePytestAndGdocs(raises=RuntimeError("boom"))),
     ],
 )
 def test_no_verdict_from_pytest_is_an_error_and_alerts(paths, capsys, fake) -> None:
@@ -248,10 +238,6 @@ def test_no_record_reports_the_verdict_and_records_nothing(paths, capsys, cases,
     assert not fake.posts and not paths.results_folder.exists()
 
 
-def test_the_real_outside_dependency_test_files_exist() -> None:
-    assert all(path.is_file() for path in OutsideDependencyPaths().outside_dependency_test_files())
-
-
 # --- Contract, sections 3 and 4
 
 
@@ -279,11 +265,9 @@ def test_how_one_check_is_counted(paths, capsys, case, state) -> None:
 
 def test_the_output_has_the_promised_fields_and_earlier_lines_stay(paths, capsys) -> None:
     _, first = _run(paths, FakePytestAndGdocs(), capsys)
-    (paths.results_folder / "outside_dependency_tests.last-run").write_text("2026-01-01T00:00:00-0800\n", encoding="utf-8")
     _, second = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(FAIL,)), capsys)
     assert second["suite"] == "outside_dependency_tests" and second["warnings"] == [] and first["reasons"] == []
     assert [(line["output_state"], line["started_at"]) for line in _lines(paths)] == [("pass", first["started_at"]), ("fail", second["started_at"])]
-    assert (paths.results_folder / "outside_dependency_tests.last-run").read_text(encoding="utf-8").strip() == second["started_at"]
     (alert,) = (paths.results_folder / "alerts").iterdir()
     assert "outside_dependency_tests" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "fail"
 

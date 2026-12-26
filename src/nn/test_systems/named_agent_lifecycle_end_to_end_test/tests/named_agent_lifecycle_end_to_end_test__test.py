@@ -371,7 +371,7 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     for key in ("start_first_turn_s", "crash_first_turn_s", "late_entry_restart_s", "late_entry_first_turn_s", "resume_first_turn_s", "hand_off_first_turn_s"):
         assert key in out["timings"]
     line = json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert line["output_state"] == "pass" and (paths.results_folder / "named_agent_lifecycle.last-run").is_file()
+    assert line["output_state"] == "pass"
     assert not getattr(world, "alerts", []) and not (paths.results_folder / "alerts").exists()
     assert not world.sessions
 
@@ -1008,18 +1008,15 @@ def test_only_the_test_scratchpad_and_the_handoff_doc_are_written(paths, capsys)
     assert writes and {call[4] for call in writes} <= {"TEST-SCRATCH", "STATE"}
 
 
-def test_each_run_adds_a_line_and_the_stamp_holds_its_start(paths, capsys) -> None:
+def test_each_run_adds_a_line(paths, capsys) -> None:
     lines = []
     for faults in ({}, {"drive_down": True}):
-        if lines:
-            (paths.results_folder / "named_agent_lifecycle.last-run").write_text("2026-01-01T00:00:00-0800\n", encoding="utf-8")
         code, out = _run(paths, FakeLifecycle(**faults), capsys)
         text = (paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8")
         assert text.splitlines()[:-1] == lines
         lines = text.splitlines()
         recorded = json.loads(lines[-1])
         assert recorded["output_state"] == out["output_state"] and recorded["started_at"] == out["started_at"]
-        assert (paths.results_folder / "named_agent_lifecycle.last-run").read_text(encoding="utf-8").strip() == out["started_at"]
     (alert,) = (paths.results_folder / "alerts").iterdir()
     assert "named_agent_lifecycle" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "no_answer" and code == 2
 

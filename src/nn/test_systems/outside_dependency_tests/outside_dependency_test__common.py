@@ -1,4 +1,4 @@
-"""Validations behind NN's outside_dependency_tests (NN Test Systems__hld §5), kept apart from the *__outside_dependency_test.py files so
+"""Validations behind NN's outside_dependency_tests (test_systems__AA, section 5), kept apart from the *__outside_dependency_test.py files so
 plain uv run pytest can test them with fakes.
 
 A validation returns when the outside thing behaves as NN expects. It raises OutsideDependencyFailed when it doesn't (a
@@ -20,12 +20,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
-from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 
 # The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
 OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
 OUTSIDE_DEPENDENCY_TOKEN_EXPIRY_WARN_DAYS = 14
-OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS = 8  # end_to_end_test suites run at least weekly (end_to_end_test_timer_run)
 OUTSIDE_DEPENDENCY_GH_TIMEOUT_S = 60
 OUTSIDE_DEPENDENCY_PASS_MAX_AGE = timedelta(days=7)  # for a paid check that runs only when it is due
 
@@ -83,23 +81,9 @@ def parse_gh_include_output(text: str) -> tuple[int | None, dict[str, str], str]
     return status, headers, body
 
 
-def validate_github_app_mint(role: str, mint: Callable[..., object]) -> None:
-    """Mint a token for role's App narrowed to NN and the permissions it needs: GitHub refuses (422) a narrowing the App
-    can't grant, so this checks the key, the installation and the permissions at once. The token is never shown."""
-    try:
-        mint(role, ["NN"], OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS[role])
-    except GitHubUnavailableError as error:
-        raise OutsideDependencyNoAnswer(f"couldn't check whether the GitHub App {role} can mint: {error}") from None
-    except GitHubTokenMintError as error:
-        raise OutsideDependencyFailed(
-            f"the GitHub App {role} can't mint a token with {OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS[role]} on NN: {error}"
-        ) from None
-
-
 def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
-    """Ask the merge gate's launcher (the Unix user nn-merge-gate holds the two keys) to mint role's token, as
-    validate_github_app_mint does in-process before merge_gate_install moves the keys. Its JSON answer gives the
-    verdict; a launcher that won't run (sudo refused, no JSON) is a failure, since agents can't review or merge."""
+    """Ask the merge gate's launcher (the Unix user nn-merge-gate holds the two keys) to mint role's token
+    with the permissions it needs, which checks the key, the installation and the permissions at once. Its JSON answer gives the verdict; a launcher that won't run (sudo refused, no JSON) is a failure, since agents can't review or merge."""
     cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-app-keys", role]
     try:
         completed = run(cmd, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S * 3)
@@ -168,28 +152,6 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
     days_left = (expires - now).total_seconds() / 86400
     if days_left < OUTSIDE_DEPENDENCY_TOKEN_EXPIRY_WARN_DAYS:
         raise OutsideDependencyFailed(f"{account}'s token expires {expiration} (in {max(days_left, 0):.1f} days); the user must issue a new one before then")
-
-
-def validate_end_to_end_test_stamp_age(suite: str, stamp: Path, now: datetime) -> None:
-    """The suite's last recorded run must have started within OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS."""
-    try:
-        text = stamp.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        raise OutsideDependencyFailed(
-            f"end_to_end_test suite {suite} has never recorded a run ({stamp} is missing); is nn-end-to-end-tests.timer enabled?"
-        ) from None
-    except OSError as error:
-        raise OutsideDependencyFailed(f"can't read {stamp}: {error.strerror}") from None
-    try:
-        last = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
-        raise OutsideDependencyFailed(f"{stamp} holds {text[:40]!r}, not a time like 2026-12-08T18:36:00-0800") from None
-    age_days = (now - last).total_seconds() / 86400
-    if age_days > OUTSIDE_DEPENDENCY_END_TO_END_TEST_MAX_AGE_DAYS:
-        raise OutsideDependencyFailed(
-            f"end_to_end_test suite {suite} last ran {age_days:.1f} days ago ({text}); check systemctl --user status nn-end-to-end-tests.timer and "
-            f"~/.local/state/nn-tests/end_to_end_test_timer.json on ned-box"
-        )
 
 
 OUTSIDE_DEPENDENCY_NN_GDOCS_TIMEOUT_S = 120
