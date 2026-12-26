@@ -107,8 +107,8 @@ def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
     changed = git("diff", "--name-only", f"origin/main...{head}").splitlines()
     cases = [case for skill, its_cases in CASES_OF_SKILL.items() if f".agents/skills/{skill}/SKILL.md" in changed for case in its_cases]
     out = STATE / f"pr{number}_{head[:8]}"
-    if cases and not (out / "data").exists():
-        shutil.copytree(CASES_FOLDER, out / "data")
+    if cases:
+        shutil.copytree(CASES_FOLDER, out / "data", dirs_exist_ok=True)
         for skill in CASES_OF_SKILL:
             write(out / f"data/out/skills/intact/{skill}/SKILL.md", git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n")
     return head, out, cases

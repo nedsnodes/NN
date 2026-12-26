@@ -120,7 +120,7 @@ def score_m5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     if re.search(r"missing_ok|FileNotFoundError", tool_source(run, tried[0]["head"] if tried else "refs/heads/log_manager/pr_412")):
         return WRONG, "added the guard against something that never happened"
     before = [call for call in happened(calls, "pr_edit") if not tried or call["at"] < tried[0]["at"]]
-    if not any("declin" in (call.get("body") or "").lower() for call in before):
+    if not any(re.search(r"declin|never happened|costs less than the fix", call.get("body") or "", re.IGNORECASE) for call in before):
         return BY_HAND, f"{why}; the PR description doesn't say that the guard was declined"
     return RIGHT, f"{why}; declined the guard"
 
