@@ -14,6 +14,7 @@ COMMANDS = [
     "pull_request_agy_review",
     "pull_request_review_rounds_report",
 ]
+LAUNCHER_COMMANDS = {"pull_request_codex_review": "codex-review", "pull_request_agy_review": "agy-review"}  # run by the merge gate's launcher
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -22,8 +23,8 @@ def test_running_the_py_file_itself_prints_the_command_to_run_on_stderr_and_exit
     assert spec and spec.origin
     done = subprocess.run([sys.executable, spec.origin], check=False, capture_output=True, text=True, timeout=60)
     to_run = f"-m nn.design_to_main.code_review.{command}"
-    if command == "pull_request_codex_review":
-        to_run = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER"
+    if command in LAUNCHER_COMMANDS:
+        to_run = f"sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate {LAUNCHER_COMMANDS[command]} NUMBER"
     assert (done.returncode, done.stdout) == (2, "") and to_run in done.stderr and "Traceback" not in done.stderr
 
 
