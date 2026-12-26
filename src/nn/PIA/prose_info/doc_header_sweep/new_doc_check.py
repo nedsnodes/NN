@@ -50,7 +50,7 @@ TEMP_FOLDER = "temp"
 HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
-_MASTER_OF_RE = re.compile(r"master of[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
+_MASTER_OF_RE = re.compile(r"master of:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 
 
@@ -138,7 +138,7 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
         expected = expected_page.name if expected_page else ""
         missing = (
             f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "
-            "move the doc there, or correct the path if that is what's wrong"
+            "move the doc there, or correct the path if that is what's wrong. After a move, its Parent must be the page named next, and that page must link to it"
         )
     elif difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
         expected = difference.get("should_be") or difference["best_guess"]
@@ -177,7 +177,7 @@ def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told:
             "",
             *lines,
             "",
-            'The rule is in PIA__runbook, "What Is on a Subsystem\'s Page". If a doc is listed by mistake, tell prose_info_manager.',
+            'The rules are in PIA__runbook, "What Is on a Subsystem\'s Page", and for a doc\'s folder in directory_structure__AA, "Inside the repo". If a doc is listed by mistake, tell prose_info_manager.',
         ]
     )
 

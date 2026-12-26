@@ -9,7 +9,7 @@ Run `ask_docs "QUESTION"`, on ned-box or on the Mac. documentation-expert, a sav
 
 - Ask one question per call, as a full sentence. The expert knows nothing of your task, so name the doc, tool or agent you mean.
 - If the question has a $, a backtick or a double quote, the shell would change it. Write the question to a file and run `ask_docs - < FILE`.
-- The expert has read AGENTS.md, README.md, the merge skill (.agents/skills/merge/SKILL.md) and every doc that is exported to Git. It hasn't read code, or docs that are only in Google Drive, such as task lists and handoff docs: read those yourself.
+- The expert has read AGENTS.md, README.md, the merge skill (.agents/skills/merge/SKILL.md) and every doc that is exported to Git. It hasn't read code, the other skills, prompts, or docs that are only in Google Drive, such as task lists and handoff docs: read those yourself.
 
 The command prints one JSON object. Before you rely on its answer, open the cited doc if a mistake would be costly, if the citation has "verified": false (its quote or section wasn't found in that doc), or if stale_files lists that doc (it has changed since the expert read it). If there are no citations, look for the text yourself. Then act on output_state:
 
