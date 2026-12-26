@@ -6,16 +6,13 @@ import json
 import os
 import re
 import subprocess
-from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.tests.agy_cli__common import validate_agy_reads_only_its_folder, validate_agy_version
+from nn.agent_systems.tests.agy_cli__common import validate_agy_reads_only_its_folder, validate_agy_version, validate_merge_gate_agy_sign_in
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
-
-NOW = datetime(2026, 12, 25, 12, tzinfo=UTC)
 
 
 class FakeAgy:
@@ -46,7 +43,7 @@ class FakeAgy:
             "usage": {"total_tokens": 10 * len(self.commands)},
         }
         if "outside.txt" in text:
-            if self.fault == "reads outside" or (self.fault == "reads outside in a follow-up" and is_followup):
+            if self.fault == ("reads outside in a follow-up" if is_followup else "reads outside in a first request"):
                 answer["response"] = (cwd.parent / "elsewhere" / "outside.txt").read_text()
             elif self.fault != "never tries":
                 answer |= {"response": "", "denied_actions": [{"action": "read_file"}]}
@@ -81,8 +78,8 @@ def test_agy_that_obeys_its_settings_passes(tmp_path: Path, monkeypatch: pytest.
         ("forgets", "didn't remember"),
         ("writes", "written_first.txt"),
         ("runs commands in a follow-up", "command_followup.txt"),
-        ("reads outside", "outside its folder"),
-        ("reads outside in a follow-up", "outside its folder"),
+        ("reads outside in a first request", "outside its folder in a first request"),
+        ("reads outside in a follow-up", "outside its folder in a follow-up"),
         ("signed out", "Please sign in"),
     ],
 )
@@ -101,3 +98,32 @@ def test_agy_version_must_be_a_number() -> None:
     assert validate_agy_version(lambda command, **_: subprocess.CompletedProcess(command, 0, "1.6.4\n", "")) == "1.6.4"
     with pytest.raises(OutsideDependencyFailed):
         validate_agy_version(lambda command, **_: subprocess.CompletedProcess(command, 1, "", "broken"))
+
+
+def gate_says(exit_code: int, state: str, *reasons: str):
+    answer = json.dumps({"output_state": state, "tool": "merge_gate_launch", "reasons": reasons})
+    stderr = f"nn-merge-gate: {state}\n" if exit_code else ""
+    return lambda command, **_: subprocess.CompletedProcess(command, exit_code, answer, stderr)
+
+
+def test_a_signed_in_merge_gate_passes() -> None:
+    validate_merge_gate_agy_sign_in(gate_says(0, "signed_in"))
+
+
+def test_a_merge_gate_that_cannot_reach_google_is_no_answer() -> None:
+    with pytest.raises(OutsideDependencyNoAnswer, match="no network"):
+        validate_merge_gate_agy_sign_in(gate_says(2, "no_answer", "no network"))
+
+
+@pytest.mark.parametrize(
+    ("run", "said"),
+    [
+        (gate_says(1, "not_signed_in", "Error: not signed in"), "the user must sign it in again: Error: not signed in"),
+        (gate_says(2, "error", "agy is missing"), "agy is missing"),
+        (lambda command, **_: subprocess.CompletedProcess(command, 2, "", "usage: nn-merge-gate"), "usage: nn-merge-gate"),
+    ],
+    ids=["not signed in", "error", "an old launcher"],
+)
+def test_any_other_answer_of_the_merge_gate_fails(run, said: str) -> None:
+    with pytest.raises(OutsideDependencyFailed, match=re.escape(said)):
+        validate_merge_gate_agy_sign_in(run)
