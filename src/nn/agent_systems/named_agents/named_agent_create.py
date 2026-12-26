@@ -114,6 +114,10 @@ None yet.
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
+def local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
 @dataclass(frozen=True)
 class NamedAgentCreatePaths(NamedAgentParkPaths):
     """named_agent_park's paths plus the main NN checkout the worktree is added from."""
@@ -232,7 +236,7 @@ def create_named_agent(
     start: bool,
     dry_run: bool,
     run: Runner = subprocess.run,
-    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    now: Callable[[], datetime] = local_now,
 ) -> None:
     """Run every creation step not yet done, recording each in progress."""
 
@@ -394,7 +398,12 @@ def print_named_agent_create_output(output: dict, summary: str | None = None) ->
     return NAMED_AGENT_CREATE_EXIT_CODES.get(output["output_state"], 2)
 
 
-def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, run: Runner = subprocess.run) -> int:
+def main(
+    arguments: Sequence[str],
+    paths: NamedAgentCreatePaths | None = None,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = local_now,
+) -> int:
     paths = paths or NamedAgentCreatePaths()
     args = build_named_agent_create_parser().parse_args(arguments)
     paths = with_config(paths, args.config)
@@ -446,6 +455,7 @@ def main(arguments: Sequence[str], paths: NamedAgentCreatePaths | None = None, r
                 start=not args.no_start,
                 dry_run=args.dry_run,
                 run=run,
+                now=now,
             )
         except NamedAgentNotInRosterError as error:
             return finish("not_in_roster", [str(error)], f"not_in_roster: {error}")
