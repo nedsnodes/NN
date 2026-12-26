@@ -1577,8 +1577,9 @@ def link_names(google, run_ok):
         ("```uv sync``` and tools__contract", "```uv sync``` and <tools__contract>"),
         ("`a` tools__contract `b`", "`a` <tools__contract> `b`"),
         ("https://example.com/search?q=path: tools__contract", "https://example.com/search?q=path: <tools__contract>"),
+        ("First\x0btools__contract\x0bNN Glossary", "First\x0b<tools__contract>\x0b<NN Glossary>"),
     ],
-    ids=["alone", "emoji", "longer_titles", "other_marks", "longer_one_in_a_path", "one_line_fence", "between_two_codes", "after_an_address"],
+    ids=["alone", "emoji", "longer_titles", "other_marks", "longer_one_in_a_path", "one_line_fence", "between_two_codes", "after_an_address", "soft_breaks"],
 )
 def test_names_already_in_the_text_become_links(google, titles, link_names, line, expected) -> None:
     doc = google.add(google.text(f"{line}\nThen {CONTROL}.\n"), title=OWN_TITLE)
@@ -1614,8 +1615,10 @@ def test_names_already_in_the_text_stay_plain_where_new_ones_would(google, title
         "~~~\nuv sync\n```\ntools__contract\n~~~\n",
         "```python\ntools__contract\n```\n",
         "\ue907uv sync\nMore.\ntools__contract\nNN Glossary\n\ue907\n",
+        "```\x0btools__contract\x0b```\n",
+        "~~~\x0buv sync\x0btools__contract\x0b~~~\x0b",
     ],
-    ids=["backticks", "tildes_around_backticks", "with_a_language", "googles_own"],
+    ids=["backticks", "tildes_around_backticks", "with_a_language", "googles_own", "one_paragraph", "one_paragraph_with_the_text_after_it"],
 )
 def test_names_in_code_blocks_stay_plain_and_those_after_them_become_links(google, titles, link_names, block) -> None:
     doc = google.add(google.text(f"🎉 {CONTROL}\n{block}tools__contract and {CONTROL}.\n"), title=OWN_TITLE)
@@ -1815,6 +1818,7 @@ def test_link_doc_names_is_refused_on_a_suggest_doc(google, titles, run_command,
     before = doc.snapshot()
     result = run_command("link_doc_names", google.doc_id, *(["--tab", "Second"] if tab == "second" else []), *options)
     assert (result.state, result.exit_code) == ("refused", 1) and google.writes_received == 0 and doc.snapshot() == before, result
+    assert "edit-link" in result.reasons and google.doc_id in result.reasons, result
 
 
 def test_link_doc_names_is_refused_when_only_its_own_tab_has_the_suggest_tag(google, titles, run_command) -> None:
