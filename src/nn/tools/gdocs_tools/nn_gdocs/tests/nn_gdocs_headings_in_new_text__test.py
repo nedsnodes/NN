@@ -80,6 +80,14 @@ def test_an_entry_after_a_heading_is_normal_text_and_its_marked_lines_are_headin
     assert rest == NEW_PARAGRAPHS
 
 
+@pytest.mark.parametrize("name", ["edit-append", "entry-post"])
+def test_unmarked_lines_added_after_a_heading_are_normal_text(google, run_ok, name) -> None:
+    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
+    run_ok(name, *(["--text", "\nPlain\nMore"] if name == "edit-append" else ["--to", "agy", "Plain\nMore"]))
+    top, (kind, first), *rest = [line for line in doc.lines() if line[1]]
+    assert top == ("h1", TOP) and kind == "text" and first.endswith("Plain") and rest == [("text", "More")], doc.lines()
+
+
 # Which lines become headings.
 
 
@@ -173,6 +181,36 @@ def test_only_lines_inside_a_code_block_stay_as_typed(google, write, old, after,
     doc = google.add(google.text(old))
     write("insert", after, new)
     assert doc.lines() == lines
+
+
+@pytest.mark.parametrize("command", ["edit-replace", "suggest-replace"])
+def test_the_whole_visible_text_after_a_code_blocks_closing_edge_can_become_a_heading(google, run_ok, command) -> None:
+    doc = google.add(google.text("\ue907uv\n\ue907Text.\nEnd.\n"))
+    run_ok(command, "--find", "Text.", "--replace", "# Title")
+    assert doc.lines() == [("text", "\ue907uv"), ("h1", "\ue907Title"), ("text", "End.")]
+
+
+@pytest.mark.parametrize(
+    ("old", "after", "new", "added"),
+    [
+        ("```\nuv\n```\nEnd.\n", "uv", "\n- x\n# x", [("text", "- x"), ("text", "# x")]),
+        ("```\nuv\n", "uv", "\n- x\n```\n- y\n# Title", [("text", "- x"), ("text", "```"), ("bullet", "y"), ("h1", "Title")]),
+        ("```\n```uv sync```\nls\n```\nEnd.\n", "ls", "\n# comment\n- x", [("text", "# comment"), ("text", "- x")]),
+        (
+            "Text.\n",
+            "Text.",
+            "\n```\n```uv sync```\n# comment\n- x\n```\n# Title\n- y",
+            [("text", w) for w in ("```", "```uv sync```", "# comment", "- x", "```")] + [("h1", "Title"), ("bullet", "y")],
+        ),
+    ],
+    ids=["open_in_the_doc", "closed_by_the_new_text", "one_line_inside_in_the_doc", "one_line_inside_in_the_new_text"],
+)
+def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes_it(google, write, old, after, new, added) -> None:
+    doc = google.add(google.text(old))
+    before = doc.lines()
+    write("insert", after, new)
+    place = next(i for i, (_, words) in enumerate(before) if words == after) + 1
+    assert doc.lines() == [*before[:place], *added, *before[place:]]
 
 
 @pytest.mark.parametrize("typed", ["# Title", "- one"], ids=["heading", "bullet"])
