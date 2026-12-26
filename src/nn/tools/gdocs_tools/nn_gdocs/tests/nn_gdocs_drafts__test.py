@@ -1074,3 +1074,31 @@ def test_a_mark_has_only_its_own_suggestion_ids(google, run_mcp_tool) -> None:
     result = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     first, second = (set(change["suggestion_ids"]) for change in result["changes"])
     assert first and second and not first & second, result
+
+
+def test_two_header_values_that_read_the_same_change_together_with_the_text(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: x · #suggest · #last_fast_review: pending · #last_full_review: pending\nOne two three.\n"))
+    file = draft()
+    new = "#last_fast_review: 2026-01-05T12:00Z · #last_full_review: 2026-01-05T12:00Z"
+    _edit(file, ("#last_fast_review: pending · #last_full_review: pending", new), ("two", "2"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and new in doc.text(accepted=True), (result, doc.text(accepted=True))
+
+
+def test_a_new_code_block_keeps_its_fences_when_two_people_delete_others(google, run_command, draft) -> None:
+    block = "```\n{0} one\n{0} two\n```\n"
+    doc = google.add(google.text(HEADER + "Above.\n" + block.format("a") + "Between them.\n" + block.format("b") + "Below.\nThe end.\n"))
+    file = draft()
+    _edit(file, (block.format("b"), ""), ("The end.\n", "The end.\n" + block.format("c")))
+    doc.someone_deletes(block.format("a"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.text().endswith("Between them.\nBelow.\nThe end.\n" + block.format("c")), (result, doc.text())
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER])
+def test_a_new_mark_stays_when_the_last_line_below_it_is_deleted(google, run_command, draft, header) -> None:
+    doc = google.add(google.text(header + "Above.\nAlpha.\nBeta.\n"))
+    file = draft()
+    _edit(file, ("Alpha.\nBeta.\n", "## Alpha.\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert [line for line in doc.lines(accepted=True) if line[1]][-1] == ("h2", "Alpha."), doc.lines(accepted=True)

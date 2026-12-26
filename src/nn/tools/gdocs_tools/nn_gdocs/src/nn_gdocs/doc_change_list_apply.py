@@ -23,6 +23,7 @@ caller needs no separate verify read.
 from __future__ import annotations
 
 import bisect
+import copy
 import re
 import sys
 from collections import Counter
@@ -685,6 +686,7 @@ def _apply_in_one_mode(
     raw: dict[str, Any] | None,
     may_plan_again: bool,
     header_as_in: dict[str, Any] | None,
+    own_suggestions: Collection[str],
     mode: ChangeMode,
     header_only: bool,
     tab_id: str | None,
@@ -699,7 +701,7 @@ def _apply_in_one_mode(
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=False)
-        if header_as_in is not None and _header_changed(header_as_in, raw, changes, tab_id, tab_id_only):
+        if header_as_in is not None and _header_changed(header_as_in, raw, changes, tab_id, tab_id_only, own_suggestions):
             raise RevisionConflictError(f"The header of doc {doc_id} changed before its changes were written, so they weren't. Read it again.")
         plan = plan_doc_changes(
             raw,
@@ -826,11 +828,19 @@ def _apply_in_one_mode(
     }
 
 
-def _header_changed(before: dict[str, Any], now: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> bool:
+def _header_changed(
+    before: dict[str, Any], now: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool, own_suggestions: Collection[str]
+) -> bool:
     """Whether the doc's words or links differ down to the end of the last line that the header changes are in, without the words that are only suggested.
 
     They are compared with the words that a suggestion deletes, and without them, as the changes are placed: a new one can hide the words to change.
+    The deletions in own_suggestions, which the first of the two writes made, don't count.
     """
+
+    now = copy.deepcopy(now)
+    for paragraph in (e.get("paragraph") or {} for e in select_tab(now, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])):
+        for run in (e["textRun"] for e in paragraph.get("elements", []) if e.get("textRun")):
+            run["suggestedDeletionIds"] = [i for i in run.get("suggestedDeletionIds") or [] if i not in own_suggestions]
 
     def read(raw: dict[str, Any], without_deleted: bool) -> tuple[str, list[int], list[tuple[str, Any]]]:
         body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
@@ -902,7 +912,7 @@ def apply_doc_changes(
     def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
         return {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
 
-    def run(picked: list[int], *, header_only: bool, first: bool) -> dict[str, Any]:
+    def run(picked: list[int], *, header_only: bool, first: bool, own_suggestions: Collection[str] = ()) -> dict[str, Any]:
         return _apply_in_one_mode(
             client,
             doc_id,
@@ -910,6 +920,7 @@ def apply_doc_changes(
             raw=raw if first or dry_run else None,
             may_plan_again=read is None or not first,
             header_as_in=read if header_only and not first else None,
+            own_suggestions=own_suggestions,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,
@@ -939,7 +950,8 @@ def apply_doc_changes(
     suggested = run(rest, header_only=False, first=True)
     failure, conflict = "", False
     try:
-        edited = run(direct, header_only=True, first=False)
+        made = {sid for change in suggested["changes"] for sid in change.get("suggestion_ids") or []}
+        edited = run(direct, header_only=True, first=False, own_suggestions=made)
     except Exception as exc:
         if not suggested["changed"]:
             raise

@@ -251,10 +251,10 @@ def merge_texts(
     parts = sorted([(*p, 0) for p in find_parts(base, theirs)] + [(*p, 1) for p in find_parts(base, ours)])
     # A line that ours moved must not come back at its new place if theirs removed it, or changed it where it was.
     # Its mark may have changed too, and other lines may read the same.
-    changed = [{_words(line) for b1, b2, _, _, side in parts if side == n for line in base[b1:b2] if line.strip()} for n in (0, 1)]
-    removed = {_words(line) for b1, b2, s1, s2, _ in parts if s1 == s2 for line in base[b1:b2]}
-    fewer = {_words(line) for line in Counter(base) - Counter(theirs)}
-    gone = changed[0] & changed[1] & removed & fewer if are_lines else set()
+    changed = [{at for b1, b2, _, _, side in parts if side == n for at in range(b1, b2) if base[at].strip()} for n in (0, 1)]
+    removed = {at for b1, b2, s1, s2, _ in parts if s1 == s2 for at in range(b1, b2)}
+    fewer = Counter(base) - Counter(theirs)
+    gone = {_words(base[at]) for at in changed[0] & changed[1] & removed if base[at] in fewer} if are_lines else set()
     merged: list[str] = []
     clashes: list[tuple[list[str], list[str], list[str]]] = []
     done = 0
@@ -324,6 +324,7 @@ class _ChangeFinder:
         self.removed: set[int] = set()  # the numbers of the lines that the draft leaves out
         self.is_edit = is_edit
         self.gets_lines: set[int] = set()  # the numbers of the lines that new lines were put below, not counting removed lines between them
+        self.restyled: set[int] = set()  # the numbers of the lines that get another mark
         self.last_insert: int | None = None  # where in the text the last change was, if it only added something below or behind
         self.last_before: int | None = None  # its doc index, if it added something in front
         self.found = DraftChanges()
@@ -408,6 +409,8 @@ class _ChangeFinder:
             return
         found = _MARK_RE.match(new)
         mark = found[0] if found else ""
+        if mark != old.mark:
+            self.restyled.add(n)
         if old.mark == mark or not old.mark and (not mark or old.text.startswith(mark)):
             cut = len(old.mark)
             self.change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut:])
@@ -567,8 +570,8 @@ class _ChangeFinder:
                 following += 1
             kept = self.lines[first - 1] if first else None
             # Google keeps a doc's last line break, and with it the last line's style, so it can end the kept line only if that has the same.
-            # A suggested deletion takes the kept line's break only once it is accepted, which would give new lines there the last line's style.
-            ends_kept = self.is_edit or first - 1 not in self.gets_lines
+            # A suggested deletion takes the kept line's break only once it is accepted, which would give a new style there, or new lines, the last line's style.
+            ends_kept = self.is_edit or first - 1 not in self.gets_lines | self.restyled
             if following == len(self.lines) and ends_kept and kept and kept.newline_at is not None and kept.kind == self.lines[-1].kind:
                 self._add("replace", self.lines[n - 1].newline_at or 0, "\n" + line.words, line.text, text="")
             elif n + 1 < len(self.lines) and not self.lines[n + 1].cells:
