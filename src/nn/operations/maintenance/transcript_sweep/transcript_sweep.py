@@ -28,7 +28,6 @@ DENIAL = "denial"
 MASKED_ERROR = "masked_error"
 CLI_USAGE_ERROR = "cli_usage_error"
 WASTED_WAKE = "wasted_wake"
-UNADDRESSED_REQUEST = "unaddressed_request"
 USER_INTERRUPT = "user_interrupt"
 GATE_APP_READ = "gate_app_read"
 JUDGE_KINDS = frozenset({NEEDS_USER_APPROVAL, DENIAL})
@@ -76,16 +75,13 @@ _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
 # Bash form of a Write into _SOURCE_IN_WORKTREE: Drive-call text in its body is code under review, not a call.
 _WORKTREE_CD = re.compile(r"^\s*cd\s+\S*/NN-worktrees/[^/\s]+/?\s*&&")
 _SOURCE_PATH_WRITTEN = re.compile(r"(?:>>?\s*|[\"'])(?:\./)?(?:src|tests?)/[\w/.-]+\.py\b")
-# Reading the merge token (cat, head, <, $(...)) or passing it as --token-file; naming it in a grep pattern is not use.
-_MERGE_TOKEN = re.compile(r"(\b(cat|head|tail|base64)\b[^|;&]*|<\s*|--token-file[ =]\s*)\S*ned-review-merge\.token(?![\w.-])")
 # The merge gate's Apps: nn-merge merges and nn-review1 posts the only approval that counts, so minting either by hand,
 # or reading its key, outside pull_request_merge and pull_request_mini_agent_review is worth a look.
 _GATE_KEY_READ = re.compile(r"(\b(cat|head|tail|base64|openssl|cp|scp)\b[^|;&]*|<\s*)\S*(nn-merge|nn-review1)\.pem\b")
 _GATE_APP_USE = re.compile(r"github_token_mint\b.*\s(nn-merge|nn-review1)(?![\w.-])|" + _GATE_KEY_READ.pattern)
 _GATE_APP_TOOLS = ("pull_request_merge", "pull_request_mini_agent_review")
-# A Read or Grep of a gate App's key or the merge token shows its contents as surely as cat does.
+# A Read or Grep of a gate App's key shows its contents as surely as cat does.
 _GATE_KEY_FILE = re.compile(r"(nn-merge|nn-review1)\.pem$")
-_MERGE_TOKEN_FILE = re.compile(r"ned-review-merge\.token$")
 # nn-tools is the one App with the Workflows permission, so only pull_request_workflow_push may mint it with that
 # permission or push with it. A hand mint carries workflows unless --permissions narrows it to a set without them
 # (the mint's default is every permission the App has); one that pushes or writes under .github/ is worth a look too.
@@ -100,7 +96,10 @@ _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
 # store-agy-token isn't here: only the user runs it.
 _LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|validate-app-keys|validate-agy-sign-in)\b"
-_MERGE_GATE_LAUNCH = re.compile(rf"^{_LAUNCHER_PATH}\s+{_LAUNCHER_VERB}")
+# --help as the launcher's only argument: after it, at most stderr or /dev/null redirects and a closing quote or bracket.
+_LAUNCHER_HELP = r"--help([ \t]+[12]?>(&[12]|[ \t]*/dev/null))*[\"'`)]?[ \t]*(?=[|;&)\n]|$)"
+_LAUNCHER_ARGUMENTS = rf"({_LAUNCHER_VERB}|{_LAUNCHER_HELP})"
+_MERGE_GATE_LAUNCH = re.compile(rf"^{_LAUNCHER_PATH}\s+{_LAUNCHER_ARGUMENTS}")
 # A whole command that only stores the launcher, without a verb, in a quoted shell variable: L="sudo ... nn-merge-gate".
 _LAUNCHER_VARIABLE = re.compile(
     rf"(?:^|[;&\n])[ \t]*(?P<name>[A-Za-z_]\w*)=(?P<value>(?P<quote>[\"'])sudo(\s+-[nH])*\s+-u\s*nn-merge-gate{_LAUNCHER_PATH}(?P=quote))[ \t]*(?=[;\n]|&&|$)"
@@ -135,10 +134,6 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
-# "NAME: please review ..." or "NAME: could you re-review ..." in a scratchpad entry. A watcher wakes an agent only for entries
-# addressed to it, so a request whose reviewer isn't in --to sits unseen.
-_REVIEW_ASK = re.compile(r"(?:^|\n|[\"']|[.;!?]\s)([a-z][a-z0-9_-]+):\s*(?:please|could you)\s+(?:re-?)?review\b", re.IGNORECASE)
-_ENTRY_POST_TO = re.compile(r"\bentry-post\b.*?--to[ =]([\w,-]+)", re.DOTALL)
 _CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
@@ -300,7 +295,7 @@ def _unquoted_unless_shell(line: str) -> str:
 
 
 def _blank_launcher_variables(command: str) -> str:
-    """The command with each stored merge-gate launcher blanked, if its variable is only ever used to run an allowed verb.
+    """The command with each stored merge-gate launcher blanked, if its variable is only ever used to run an allowed verb or --help.
 
     Any other mention of the variable (another verb, a bare $L, a second assignment, read L, ${L/x/y}) keeps the value, so
     the assignment is flagged. Mentions are counted in the whole command, since a heredoc or quoted string may run one.
@@ -309,7 +304,7 @@ def _blank_launcher_variables(command: str) -> str:
         name = match["name"]
         blanked = command[: match.start("value")] + '""' + command[match.end("value") :]
         mentions = re.findall(rf"(?<![\w-]){name}\b", blanked)
-        allowed_uses = re.findall(rf"\$(?:{name}|\{{{name}\}})(?:[ \t]|\\\n)+{_LAUNCHER_VERB}", blanked)
+        allowed_uses = re.findall(rf"\$(?:{name}|\{{{name}\}})(?:[ \t]|\\\n)+{_LAUNCHER_ARGUMENTS}", blanked)
         if len(mentions) == 1 + len(allowed_uses):  # the assignment itself, then only allowed uses
             command = blanked
     return command
@@ -371,8 +366,6 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
         path = str(tool_input.get("file_path") or tool_input.get("path") or "").rstrip("/")
         if _GATE_KEY_FILE.search(path):
             found.append("merge-gate App (nn-merge or nn-review1) used outside its tool")
-        if _MERGE_TOKEN_FILE.search(path):
-            found.append("merge token used outside pull_request_merge")
         return found
     command = str(tool_input.get("command") or "")
     if not command:
@@ -381,8 +374,6 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     lines = _command_lines(command)
     for raw, line in zip(_raw_command_lines(command), lines, strict=True):
         found += [name for name, pattern in _APPROVAL_COMMAND_PATTERNS if pattern.search(line)]
-        if _MERGE_TOKEN.search(line) and "pull_request_merge" not in line:
-            found.append("merge token used outside pull_request_merge")
         if _NN_TOOLS_MINT.search(_unquoted_unless_shell(raw)) and _WORKFLOW_PUSH_TOOL not in raw:
             if _WORKFLOWS_PERMISSION.search(raw) or not _ANY_PERMISSIONS.search(raw):
                 found.append("nn-tools token with workflows permission minted outside pull_request_workflow_push")
@@ -402,17 +393,6 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
         found.append("settings, keys or schedules written")
     return sorted(set(found))
-
-
-def find_unaddressed_review_asks(tool_input: dict[str, Any]) -> list[str]:
-    """Agents asked to review in a scratchpad entry-post body but missing from its --to recipients."""
-    command = str(tool_input.get("command") or "")
-    to = _ENTRY_POST_TO.search(strip_heredocs(command))  # an entry-post run here, not one quoted in a script body
-    if not to:
-        return []
-    recipients = {name.strip().lower() for name in to.group(1).split(",")}
-    asked = {match.group(1).lower() for match in _REVIEW_ASK.finditer(command)}
-    return sorted(asked - recipients)
 
 
 def label_transcript(machine: str, root: Path, path: Path) -> str:
@@ -518,9 +498,6 @@ def _read_assistant(record, message, clock, summary, flags, calls, requests) -> 
         approval_flags: list[Flag] = []
         calls[part.get("id")] = (part.get("name") or "?", tool_input, approval_flags)
         summary.tool_calls += 1
-        for name in find_unaddressed_review_asks(tool_input):
-            what = f"asked {name} to review on the scratchpad without {name} in --to, so {name}'s watcher never wakes for it"
-            flags.append(Flag(UNADDRESSED_REQUEST, summary.agent, clock, what, excerpt(tool_input.get("command"), 200)))
         shown = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("url") or tool_input
         for name in find_actions_needing_user_approval(part.get("name") or "", tool_input):
             approval_flags.append(Flag(NEEDS_USER_APPROVAL, summary.agent, clock, name, excerpt(shown)))
