@@ -42,6 +42,12 @@ def _log_lines() -> list[dict]:
     return [json.loads(line) for line in _log().read_text().splitlines()] if _log().is_file() else []
 
 
+def _copies() -> dict[str, str]:
+    """The saved copies of trashed docs: each file's path and text."""
+    folder = Path.home() / ".local/state/NN_logs/tools/gdocs_tools/trashed_docs"
+    return {str(file): file.read_text() for file in folder.iterdir()} if folder.is_dir() else {}
+
+
 def _configure(**settings) -> None:
     config = Path.home() / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +115,7 @@ def run_junk(request, google, junk, run_command, run_mcp_tool):
     """Run trash --junk, or its MCP tool. A tool error of MCP is given in the command's form."""
 
     def run(*, dry_run: bool = False, doc: str = google.doc_id, reason: str = REASON, title: str = TITLE) -> dict:
-        before, lines = {doc_id: found.snapshot() for doc_id, found in google.docs.items()}, _log_lines()
+        before, lines, copies = {doc_id: found.snapshot() for doc_id, found in google.docs.items()}, _log_lines(), _copies()
         writes = google.writes_received
         if request.param == "command":
             out = run_command("trash", doc, "--junk", reason, "--expect-title", title, *(["--dry-run"] if dry_run else [])).out
@@ -122,6 +128,8 @@ def run_junk(request, google, junk, run_command, run_mcp_tool):
             del before[google.doc_id]
         elif not google.write_failure:
             assert google.writes_received == writes and _log_lines() == lines, out
+        if out["output_state"] == "would_trash" or out.get("changed") is False:
+            assert "copy" not in out and _copies() == copies, out
         assert {doc_id: found.snapshot() for doc_id, found in google.docs.items() if doc_id in before} == before, out
         return out
 
@@ -132,11 +140,12 @@ def run_junk(request, google, junk, run_command, run_mcp_tool):
 def passes(run_junk):
     """The doc is trashed, and a dry run says so first."""
 
-    def check() -> None:
+    def check() -> dict:
         out = run_junk(dry_run=True)
         assert (out["output_state"], out["changed"], out["dry_run"]) == ("would_trash", True, True), out
         out = run_junk()
         assert (out["output_state"], out["changed"]) == ("trashed", True), out
+        return out
 
     return check
 
@@ -167,21 +176,50 @@ def add_linker(google, junk):
     return add
 
 
-# A doc that may be trashed, and its log.
+# A doc that may be trashed, its log and its copy.
 
 
 @pytest.mark.parametrize("agent", ["tools_tester", None])
-def test_a_junk_doc_is_trashed_and_logged_first(google, junk, passes, monkeypatch, agent) -> None:
+def test_a_junk_doc_is_trashed_and_logged_first(google, junk, passes, run_command, monkeypatch, agent) -> None:
     if agent:
         monkeypatch.setenv("NN_AGENT_NAME", agent)
-    lines_at_the_write = []
-    google.before_write = lambda: lines_at_the_write.extend(_log_lines())
+    lines_at_the_write, copies_at_the_write = [], {}
+
+    def look() -> None:
+        lines_at_the_write.extend(_log_lines())
+        copies_at_the_write.update(_copies())
+
+    google.before_write = look
+    text = run_command("export", google.doc_id).out["markdown"]
     start = datetime.now(UTC) - timedelta(seconds=1)
-    passes()
+    out = passes()
     (line,) = lines_at_the_write
     assert _log_lines() == [line] and start <= datetime.fromisoformat(line.pop("time")) <= datetime.now(UTC), line
     expected = {"account": "claude", "agent": agent, "owner": "agent@example.com", "document_id": google.doc_id, "name": TITLE, "junk": REASON}
-    assert line == expected
+    path = str(Path.home() / f".local/state/NN_logs/tools/gdocs_tools/trashed_docs/Old_plan__{google.doc_id}.md")
+    assert line == expected | {"copy": path} and out["copy"] == path
+    assert "is old." in text and copies_at_the_write == _copies() == {path: text}
+
+
+def test_the_copys_name_has_one_underscore_for_each_run_of_other_characters(google, junk, run_junk) -> None:
+    junk.title = "Plan: A/B — v1.2-x_y"
+    out = run_junk(title=junk.title)
+    assert Path(out["copy"]).name == f"Plan_A_B_v1.2-x_y__{google.doc_id}.md" and list(_copies()) == [out["copy"]], out
+
+
+@pytest.mark.parametrize("title", ["NN Test — old", "trial_old", "[EXP COPY] old"])
+def test_a_throwaway_doc_gets_no_copy(junk, run_junk, title) -> None:
+    junk.title = title
+    out = run_junk(title=title)
+    (line,) = _log_lines()
+    assert out["output_state"] == "trashed" and out["copy"] is None and line["copy"] is None and not _copies(), out
+
+
+def test_when_the_text_cannot_be_saved_nothing_is_logged_or_trashed(junk, run_junk) -> None:
+    folder = Path.home() / ".local/state/NN_logs/tools/gdocs_tools/trashed_docs"
+    folder.parent.mkdir(parents=True)
+    folder.write_text("a file in the folder's place")
+    assert run_junk()["output_state"] == "error"
 
 
 def test_when_the_log_cannot_be_written_nothing_is_trashed(junk, run_junk) -> None:

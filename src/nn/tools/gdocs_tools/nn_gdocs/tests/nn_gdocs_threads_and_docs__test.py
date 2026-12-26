@@ -331,13 +331,31 @@ def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google
         monkeypatch.setenv("NN_AGENT_NAME", agent)
     own_doc.drive = {"parents": ["deep"]}
     own_doc.editors.append("user@example.com")
-    assert run_command("trash", google.doc_id, *APPROVED, "--dry-run").state == "would_trash" and not _log().exists()
-    assert run_command("trash", google.doc_id, *APPROVED).state == "trashed" and own_doc.drive["trashed"] is True
+    own_doc.tokens[-1:-1] = google.text("Kept words. ") + google.text("Only suggested.", inserted_by="suggest.a")
+    own_doc.add_thread("suggestion", "suggest.a", USER)
+    google.add_tab(own_doc, google.text("Second tab.\n"))
+    text = run_command("export", google.doc_id).out["markdown"]
+    assert "Kept words." in text and "Only suggested." not in text and "Second tab." not in text
+    copies = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/gdocs_tools/trashed_docs"
+    dry_run = run_command("trash", google.doc_id, *APPROVED, "--dry-run")
+    assert dry_run.state == "would_trash" and "copy" not in dry_run.out and not _log().exists() and not copies.exists()
+    result = run_command("trash", google.doc_id, *APPROVED)
+    assert result.state == "trashed" and own_doc.drive["trashed"] is True
+    copy = copies / f"Test_doc__{google.doc_id}.md"
+    assert result.out["copy"] == str(copy) and copy.read_text() == text
     line = json.loads(_log().read_text())
     assert datetime.now(UTC) - timedelta(minutes=1) < datetime.fromisoformat(line.pop("time")) <= datetime.now(UTC)
     expected = {"account": "claude", "agent": agent, "owner": "agent@example.com", "document_id": google.doc_id, "name": "Test doc"}
-    assert line == expected | {"approved_by_user": "Yes, trash it"}
-    assert run_command("trash", google.doc_id, *APPROVED).out["changed"] is False and len(_log().read_text().splitlines()) == 1
+    assert line == expected | {"approved_by_user": "Yes, trash it", "copy": str(copy)}
+    again = run_command("trash", google.doc_id, *APPROVED).out
+    assert again["changed"] is False and "copy" not in again and len(_log().read_text().splitlines()) == 1
+
+
+def test_an_approved_trash_stops_when_the_text_cannot_be_saved(google, run_command, own_doc) -> None:
+    folder = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/gdocs_tools/trashed_docs"
+    folder.parent.mkdir(parents=True)
+    folder.write_text("a file in the folder's place")
+    assert run_command("trash", google.doc_id, *APPROVED).state == "error" and not own_doc.drive and not _log().exists()
 
 
 def test_an_approved_trash_needs_the_exact_title_the_owner_and_the_log(google, run_command, own_doc) -> None:
