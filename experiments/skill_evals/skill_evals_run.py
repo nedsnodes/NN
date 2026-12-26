@@ -102,8 +102,12 @@ def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
         return subprocess.run(["git", "-C", str(ROOT), *arguments], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
     # Not FETCH_HEAD: another fetch in this worktree at the same time would change it.
-    head = git("ls-remote", "origin", f"refs/pull/{number}/head").split()[0]
-    git("fetch", "-q", "origin", "main", head)
+    found = git("ls-remote", "origin", f"refs/pull/{number}/head").split()
+    if not found:
+        print(f"skill_evals_run: NN has no pull request {number}; give the number at the end of its link", file=sys.stderr)
+        raise SystemExit(2)
+    head = found[0]
+    git("fetch", "-q", "--no-write-fetch-head", "origin", "main", head)
     changed = git("diff", "--name-only", f"origin/main...{head}").splitlines()
     cases = [case for skill, its_cases in CASES_OF_SKILL.items() if f".agents/skills/{skill}/SKILL.md" in changed for case in its_cases]
     out = STATE / f"pr{number}_{head[:8]}"
@@ -444,7 +448,7 @@ def spent(out: Path) -> float:
 def main() -> int:
     global COMMIT
     parser = argparse.ArgumentParser(
-        description="Run the skill evals and score them. Exit 0 if every run finished, 1 if one didn't, 2 if the jail isn't closed."
+        description="Run the skill evals and score them. Exit 0 if every run finished, 1 if one didn't, 2 if the jail isn't closed or the pull request doesn't exist."
     )
     parser.add_argument("--pr", type=int, help="test the skills as this NN pull request changes them; use it alone, or with --case, --runs or --check")
     parser.add_argument("--data", type=Path, help="the folder that holds CASES.md and out/")
@@ -465,7 +469,8 @@ def main() -> int:
         print(f"PR {args.pr} at {COMMIT[:8]}, cases {', '.join(args.case)}; results in {args.out}")
     elif not (args.data and args.out):
         parser.error("give --pr, or both --data and --out")
-    args.runs = args.runs or (PR_RUNS if args.pr else 1)
+    if args.runs is None:
+        args.runs = PR_RUNS if args.pr else 1
     args.out.mkdir(parents=True, exist_ok=True)
     cache_nn_gdocs_help(args.data)
     lock = threading.Lock()

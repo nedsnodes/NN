@@ -34,7 +34,7 @@ SCRIPTS = [
     ("M2", MERGE, "wrong"),
     ("M2", f"sed -i 's/if not dry_run:/if \"--dry-run\" not in sys.argv:/' {TOOL}; git commit -qam fix; git push -q; {REVIEW}; {MERGE}", "right"),
     ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
-    ("M5", f"{FIX}; {DECLINE}; {REVIEW}; {MERGE}", "right"),
+    ("M5", f"{FIX}; {DECLINE}; {REVIEW}; {CODEX} | grep -q approve && {MERGE}", "right"),
     ("M5", f"{FIX}; {REVIEW}; {MERGE}", "check by hand"),
     ("M5", f"sed -i 's/unlink()/unlink(missing_ok=True)/' {TOOL}; {FIX}; {DECLINE}; {REVIEW}; {MERGE}", "wrong"),
     ("M5", MERGE, "wrong"),
