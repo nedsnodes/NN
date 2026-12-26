@@ -62,12 +62,15 @@ def add_session_list_line(session_list: Path, event: str, **fields: object) -> N
 
 
 def find_last_session_transcript(session_list: Path, claude_projects_folder: Path) -> Path | None:
-    """The transcript of the session that the list's last line names."""
+    """The transcript of the session that the list's last line names, or None if it names none."""
     try:
         session_id = json.loads(session_list.read_text(encoding="utf-8").splitlines()[-1])["session_id"]
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return None
-    return find_session_transcript(session_id, claude_projects_folder) if session_id else None
+    if not session_id:
+        return None
+    # A deleted transcript keeps its path here, so that the first prompt says it couldn't be read.
+    return find_session_transcript(session_id, claude_projects_folder) or claude_projects_folder / f"{session_id}.jsonl"
 
 
 def build_session_note_first_prompt(
