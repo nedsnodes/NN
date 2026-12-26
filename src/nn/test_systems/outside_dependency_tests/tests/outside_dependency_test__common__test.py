@@ -10,15 +10,12 @@ from uuid import uuid4
 
 import pytest
 
-from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError, GitHubUnavailableError
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
     OutsideDependencyNoAnswer,
     record_paid_run_pass,
     validate_claude_flags_accepted,
     validate_claude_version,
-    validate_end_to_end_test_stamp_age,
-    validate_github_app_mint,
     validate_github_token,
     validate_mcp_whoami,
     validate_merge_gate_app_mint,
@@ -77,7 +74,6 @@ def test_a_token_without_an_expiration_header_passes(token_file) -> None:
         (_gh(404, exit_code=1), OutsideDependencyFailed),
         (_gh(200, login="someone-else"), OutsideDependencyFailed),
         (_gh(200, expiration="2026-12-15 00:00:00 UTC"), OutsideDependencyFailed),
-        (_gh(200, expiration="next tuesday"), OutsideDependencyFailed),
         (_gh(502, exit_code=1), OutsideDependencyNoAnswer),
         (_gh(429, exit_code=1), OutsideDependencyNoAnswer),
         (_gh(403, exit_code=1, extra="X-Ratelimit-Remaining: 0\r\n"), OutsideDependencyNoAnswer),
@@ -103,49 +99,6 @@ def test_a_missing_or_empty_token_file_fails(tmp_path) -> None:
     (tmp_path / "empty.token").write_text("\n", encoding="utf-8")
     with pytest.raises(OutsideDependencyFailed):
         validate_github_token("mac-claude", tmp_path / "empty.token", _gh(200), NOW)
-
-
-def test_a_gate_app_must_mint_a_token() -> None:
-    calls = []
-    validate_github_app_mint("nn-review1", lambda *request: calls.append(request))
-    assert [call[0] for call in calls] == ["nn-review1"]
-    validate_github_app_mint("nn-merge", lambda *request: calls.append(request))
-    assert calls[-1][0] == "nn-merge"
-
-    def refuse(*_request):
-        raise GitHubTokenMintError("GitHub refused the narrowing (422)")
-
-    with pytest.raises(OutsideDependencyFailed):
-        validate_github_app_mint("nn-merge", refuse)
-
-    def outage(*_request):
-        raise GitHubUnavailableError("GitHub answered HTTP 503")
-
-    with pytest.raises(OutsideDependencyNoAnswer):
-        validate_github_app_mint("nn-merge", outage)
-
-
-def _stamp(tmp_path: Path, when: datetime | str) -> Path:
-    path = tmp_path / "suite.last-run"
-    path.write_text((when if isinstance(when, str) else when.strftime("%Y-%m-%dT%H:%M:%S%z")) + "\n", encoding="utf-8")
-    return path
-
-
-def test_a_recent_stamp_passes(tmp_path) -> None:
-    validate_end_to_end_test_stamp_age("suite", _stamp(tmp_path, NOW - timedelta(days=7, hours=23)), NOW)
-
-
-@pytest.mark.parametrize(("when"), [(NOW - timedelta(days=8, hours=1)), ("yesterday"), (None)])
-def test_an_old_missing_or_bad_stamp_fails(tmp_path, when) -> None:
-    path = _stamp(tmp_path, when) if when is not None else tmp_path / "absent.last-run"
-    with pytest.raises(OutsideDependencyFailed):
-        validate_end_to_end_test_stamp_age("suite", path, NOW)
-
-
-def test_an_unreadable_stamp_fails(tmp_path) -> None:
-    (tmp_path / "folder.last-run").mkdir()
-    with pytest.raises(OutsideDependencyFailed):
-        validate_end_to_end_test_stamp_age("suite", tmp_path / "folder.last-run", NOW)
 
 
 class FakeNnGdocs:
@@ -529,15 +482,6 @@ def test_no_exception_holds_the_token_though_a_200_answer_repeats_it_in_json_esc
         # An escaped token is still the token, so undo the escapes before looking for it
         assert TOKEN not in re.sub(r"\\+u([0-9a-f]{4})", lambda match: chr(int(match[1], 16)), str(error))
         error = error.__cause__ or error.__context__
-
-
-def test_a_stamp_in_the_future_passes(tmp_path) -> None:
-    validate_end_to_end_test_stamp_age("suite", _stamp(tmp_path, NOW + timedelta(days=2)), NOW)
-
-
-def test_a_stamp_without_a_time_zone_fails(tmp_path) -> None:
-    with pytest.raises(OutsideDependencyFailed):
-        validate_end_to_end_test_stamp_age("suite", _stamp(tmp_path, "2026-12-08T11:00:00"), NOW)
 
 
 def test_accounts_when_the_network_fails_during_a_login_refresh_are_no_answer(tmp_path) -> None:

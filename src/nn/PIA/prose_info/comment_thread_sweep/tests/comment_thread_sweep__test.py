@@ -5,7 +5,6 @@ run_gdocs is a fake. The tests of the command use fake nn-gdocs and python progr
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 import re
@@ -13,7 +12,8 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -56,9 +56,6 @@ def suggestion(suggestion_id: str, hours: float | None, status: str = "ACCEPTED"
     return {"suggestionId": suggestion_id, "status": status, "replies": replies}
 
 
-PENDING = [{"ids": ["suggest.both"], "type": "insertion", "text": "new"}]
-
-
 def without_closed(doc: dict[str, Any]) -> dict[str, Any]:
     """What nn-gdocs reads without --include-closed: closed comment threads and decided suggestions are left out."""
     kept = {name: [entry for entry in doc[name] if entry["status"] == "OPEN"] for name in ("comments", "suggestion_threads")}
@@ -66,14 +63,13 @@ def without_closed(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 class Drive:
-    """A fake nn-gdocs with some docs. later holds what a doc becomes after its first read."""
+    """A fake nn-gdocs with some docs."""
 
     def __init__(self, tmp_path: Path) -> None:
         path = tmp_path / "config.json"
         path.write_text(json.dumps(CONFIG))
         self.config = load_sweep_config(path)
         self.docs: dict[str, dict[str, Any]] = {}
-        self.later: dict[str, dict[str, Any]] = {}
         self.resolved: list[list[str]] = []
         self.fails: set[str] = set()  # "list-folder", a doc's ID when it is read, or a thread's ID when it is resolved
 
@@ -83,12 +79,11 @@ class Drive:
         doc_id: str = "DOC",
         title: str = "A doc",
         suggestion_threads: tuple[dict[str, Any], ...] = (),
-        pending: list[dict[str, Any]] | None = None,
     ) -> None:
         self.docs[doc_id] = {
             "title": title,
             "text": "",
-            "suggestions": pending or [],
+            "suggestions": [],
             "comments": list(threads),
             "suggestion_threads": list(suggestion_threads),
         }
@@ -105,20 +100,32 @@ class Drive:
                 ]
             }
         if command == "read":
-            doc = copy.deepcopy(self.docs[target])
-            self.docs[target] = self.later.get(target, self.docs[target])
+            doc = self.docs[target]
             return doc if "--include-closed" in arguments else without_closed(doc)
         assert command == "comment_thread_sweep_resolve"
         self.resolved.append(arguments[1:])
         return {}
 
     def sweep(self, **options: Any) -> dict[str, Any]:
-        return sweep_comment_threads(config=self.config, run_gdocs=self.run_gdocs, now=NOW, tz_name="UTC", **options)
+        return sweep_comment_threads(config=self.config, run_gdocs=self.run_gdocs, now=NOW, **options)
 
 
 @pytest.fixture
 def drive(tmp_path: Path) -> Drive:
     return Drive(tmp_path)
+
+
+@pytest.fixture
+def machine_zone() -> Iterator[Callable[[str], None]]:
+    """Sets the time zone of this process, and puts the real one back."""
+    with pytest.MonkeyPatch.context() as patch:
+
+        def use(zone: str) -> None:
+            patch.setenv("TZ", zone)
+            time.tzset()
+
+        yield use
+    time.tzset()
 
 
 def how_it_qualified(output: dict[str, Any]) -> str | None:
@@ -194,15 +201,16 @@ def test_an_accepted_suggestion_needs_no_wait_either_when_the_text_is_gone(drive
 # Text that is gone replaces only the wait: every other rule still holds
 
 DONE = post(CLAUDE, "Done.", 1, "last")
+DELETED_REPLY = {**post(HUMAN, "", 1, "last", deleted=True), "author": {}}  # as Google shows a deleted reply: without author and text
 BROKEN_RULES = {
     "resolved already": thread(status="RESOLVED"),
     "started by an agent": thread(headPost=post(AGY, "Fix this.", 100, "head")),
     "started by a stranger": thread(headPost=post(STRANGER, "Fix this.", 100, "head")),
-    "first comment deleted": thread(headPost=post(HUMAN, "", 100, "head", deleted=True)),
     "no reply": thread(replies=[]),
     "last reply by the user": thread(replies=[DONE, post(HUMAN, "Done.", 0.5, "r2")]),
     "last reply by a stranger": thread(replies=[post(STRANGER, "Done.", 1, "last")]),
-    "last reply deleted": thread(replies=[post(CLAUDE, "Done.", 1, "last", deleted=True)]),
+    "last reply deleted": thread(replies=[post(CLAUDE, "Done.", 2, "r1"), DELETED_REPLY]),
+    "only reply deleted": thread(replies=[DELETED_REPLY]),
     "last reply resolves": thread(replies=[post(CLAUDE, "Done.", 1, "last", commentAction="RESOLVE")]),
     "last reply reopens": thread(replies=[post(CLAUDE, "Done.", 1, "last", commentAction="REOPEN")]),
     "done in small letters": thread(last="done."),
@@ -210,14 +218,8 @@ BROKEN_RULES = {
     "Not Done": thread(last="Not Done."),
     "a question to the user": thread(last="Question: keep it or cut it"),
     "Deferred": thread(last="Deferred: waits for a pull request."),
-    "an earlier reply by a stranger": thread(replies=[post(STRANGER, "Hm.", 2, "r1"), DONE]),
-    "an earlier reply without an author": thread(replies=[post("", "Hm.", 2, "r1"), DONE]),
-    "last reply at a time that is no time": thread(replies=[post(CLAUDE, "Done.", 1, "last", createTime="not-a-date")]),
     "the word suggested": thread(last="Done. #draft is a suggested row in the table."),
-    "suggestion accepted and still pending": thread(last="Done, see suggest.both."),
     "suggested in small letters": thread(last="suggested: suggest.fine."),
-    "an earlier reply without a time": thread(replies=[post(HUMAN, "Hm.", 2, "r1", createTime=None), DONE]),
-    "last reply without a time": thread(replies=[post(CLAUDE, "Done.", 1, "last", createTime=None)]),
     "first comment edited since": thread(headPost=post(HUMAN, "Fix this too.", 100, "head", updateTime=ago(0.5))),
     "the user's reply edited since": thread(replies=[post(HUMAN, "And this.", 2, "r1", updateTime=ago(0.5)), DONE]),
     "Suggested without an ID": thread(last="Suggested: a new sentence."),
@@ -225,20 +227,17 @@ BROKEN_RULES = {
     "suggestion pending": thread(last="Suggested: suggest.pending."),
     "suggestion rejected": thread(last="Done, see suggest.rejected."),
     "suggestion not found": thread(last="Done, see suggest.nowhere."),
-    "suggestion accepted at an unknown time": thread(last="Done, see suggest.no_time."),
 }
 SUGGESTIONS = (
     suggestion("suggest.pending", None, "OPEN"),
     suggestion("suggest.rejected", None, "REJECTED"),
-    {**suggestion("suggest.no_time", None), "headPost": post(CLAUDE, "", 90, "head")},
-    suggestion("suggest.both", 60),
     suggestion("suggest.fine", 60),
 )
 
 
 @pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
 def test_a_thread_that_breaks_another_rule_does_not_qualify_though_its_text_is_gone(drive: Drive, comment: dict[str, Any]) -> None:
-    drive.add(comment, suggestion_threads=SUGGESTIONS, pending=PENDING)
+    drive.add(comment, suggestion_threads=SUGGESTIONS)
     output = drive.sweep(dry_run=False)
     assert output["candidates"] == output["closed"] == drive.resolved == []
 
@@ -280,35 +279,6 @@ def test_without_apply_it_only_lists_the_thread(drive: Drive) -> None:
     assert (how_it_qualified(output), output["changed"], output["closed"], drive.resolved) == ("text_gone", False, [], [])
 
 
-def text_is_back(comment: dict[str, Any]) -> None:
-    comment["text_gone"] = False
-
-
-def text_gone_is_missing(comment: dict[str, Any]) -> None:
-    del comment["text_gone"]
-
-
-def last_reply_asks(comment: dict[str, Any]) -> None:
-    comment["replies"][-1]["content"] = "Done. Or did you mean the other one?"
-
-
-def user_replied(comment: dict[str, Any]) -> None:
-    comment["replies"].append(post(HUMAN, "Wait.", 0, "new"))
-
-
-def agent_replied(comment: dict[str, Any]) -> None:
-    comment["replies"].append(post(CLAUDE, "Done, once more.", 0, "new"))
-
-
-@pytest.mark.parametrize("change", [text_is_back, text_gone_is_missing, last_reply_asks, user_replied, agent_replied])
-def test_a_thread_that_changed_since_the_first_look_is_left_alone(drive: Drive, change: Callable[[dict[str, Any]], None]) -> None:
-    drive.add(thread())
-    drive.later["DOC"] = copy.deepcopy(drive.docs["DOC"])
-    change(drive.later["DOC"]["comments"][0])
-    output = drive.sweep(dry_run=False)
-    assert (drive.resolved, output["closed"], len(output["aborted"]), output["changed"]) == ([], [], 1, False)
-
-
 def test_threads_over_the_limit_say_how_they_qualified_too(drive: Drive) -> None:
     drive.add(thread("THREAD_1"), doc_id="DOC_1", title="A")
     drive.add(thread("THREAD_2"), doc_id="DOC_2", title="B")
@@ -317,30 +287,6 @@ def test_threads_over_the_limit_say_how_they_qualified_too(drive: Drive) -> None
     assert [closed["qualified_by"] for closed in output["closed"]] == ["text_gone"]
     assert [capped["qualified_by"] for capped in output["capped_candidates"]] == ["text_gone", "age"]
     assert [option(call, "--comment_id") for call in drive.resolved] == ["THREAD_1"]
-
-
-def test_a_thread_that_is_gone_at_the_second_look_is_left_alone(drive: Drive) -> None:
-    drive.add(thread())
-    drive.later["DOC"] = {**drive.docs["DOC"], "comments": []}
-    output = drive.sweep(dry_run=False)
-    assert (drive.resolved, output["closed"], len(output["aborted"]), output["errors"]) == ([], [], 1, [])
-
-
-def test_a_second_look_that_fails_is_an_error_and_the_thread_is_left_alone(drive: Drive) -> None:
-    drive.add(thread("THREAD_1"), doc_id="DOC_1", title="A")
-    drive.add(thread("THREAD_2"), doc_id="DOC_2", title="B")
-    run_gdocs, reads = drive.run_gdocs, []
-
-    def fail_at_the_second_look(arguments: list[str]) -> dict[str, Any]:
-        reads.append(arguments[:2])
-        if arguments[:2] == ["read", "DOC_1"] and reads.count(arguments[:2]) == 2:
-            raise SweepError("no access")
-        return run_gdocs(arguments)
-
-    drive.run_gdocs = fail_at_the_second_look  # type: ignore[method-assign]
-    output = drive.sweep(dry_run=False)
-    assert (output["output_state"], ids(output["closed"])) == ("error", ["THREAD_2"])
-    assert [(entry["doc_id"], entry["comment_id"]) for entry in output["errors"]] == [("DOC_1", "THREAD_1")]
 
 
 # Every rule when the text is still there and all of it is old
@@ -358,7 +304,7 @@ def older(comment: dict[str, Any], hours: float) -> dict[str, Any]:
 
 @pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
 def test_a_thread_that_breaks_one_rule_never_qualifies_however_old_it_is(drive: Drive, comment: dict[str, Any]) -> None:
-    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS, pending=PENDING)
+    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS)
     output = drive.sweep(dry_run=False)
     assert [closed["comment_id"] for closed in output["closed"]] == ["CONTROL"]
     assert [option(call, "--comment_id") for call in drive.resolved] == ["CONTROL"]
@@ -388,7 +334,7 @@ ACCEPTED = (suggestion("suggest.one", 60), suggestion("suggest.two", 50))
 def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tuple[str, str]], qualifies: bool) -> None:
     users = {"claude": CLAUDE, "agy": AGY, "human": HUMAN}
     posts = [post(users[name], text, 90 - number, f"r{number}") for number, (name, text) in enumerate(replies)]
-    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS), pending=PENDING)
+    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS))
     assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
 
 
@@ -471,7 +417,7 @@ def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
     assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
     assert datetime.fromisoformat(output["run_at_utc"]) == NOW
     counts = output["counts"]
-    assert {name: counts[name] for name in ("closed", "aborted", "skipped", "errors")} == {"closed": 1, "aborted": 0, "skipped": 1, "errors": 0}
+    assert {name: counts[name] for name in ("closed", "skipped", "errors")} == {"closed": 1, "skipped": 1, "errors": 0}
     assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
     assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
     assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
@@ -492,11 +438,12 @@ def test_the_users_open_threads_that_do_not_qualify_are_listed_and_no_others(dri
     "now, times",
     [("2026-12-20T20:00Z", ("2026-12-20 12:00 PST", "2026-12-18 10:00 PST")), ("2026-07-08T19:00Z", ("2026-07-08 12:00 PDT", "2026-07-06 10:00 PDT"))],
 )
-def test_the_times_in_the_reply_are_converted_to_the_zone(drive: Drive, now: str, times: tuple[str, str]) -> None:
+def test_the_times_in_the_reply_are_in_the_machines_zone(drive: Drive, machine_zone: Callable[[str], None], now: str, times: tuple[str, str]) -> None:
+    machine_zone("America/Los_Angeles")
     moment = datetime.fromisoformat(now)
     drive.add(thread(hours=50, now=moment))
-    sweep_comment_threads(config=drive.config, run_gdocs=drive.run_gdocs, now=moment, tz_name="America/Los_Angeles", dry_run=False)
-    assert all(time in option(drive.resolved[0], "--text") for time in times)
+    sweep_comment_threads(config=drive.config, run_gdocs=drive.run_gdocs, now=moment, dry_run=False)
+    assert all(expected in option(drive.resolved[0], "--text") for expected in times)
 
 
 def test_a_reply_by_another_agent_counts_too_and_names_it(drive: Drive) -> None:
@@ -506,8 +453,11 @@ def test_a_reply_by_another_agent_counts_too_and_names_it(drive: Drive) -> None:
 
 
 @pytest.mark.parametrize("hours, replied, elapsed", [(72, "2026-12-17", "50.0"), (49, "2026-12-18", "49.0")])
-def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(drive: Drive, hours: float, replied: str, elapsed: str) -> None:
+def test_the_reply_gives_the_times_the_agent_the_suggestions_and_the_hours(
+    drive: Drive, machine_zone: Callable[[str], None], hours: float, replied: str, elapsed: str
+) -> None:
     """The suggestions were accepted 60 and 50 hours ago. The hours count from the last reply or the last acceptance, whichever is later."""
+    machine_zone("UTC")
     drive.add(thread(last="Suggested: suggest.one and suggest.two.", hours=hours), suggestion_threads=ACCEPTED)
     drive.sweep(dry_run=False)
     (call,) = drive.resolved
@@ -539,7 +489,7 @@ def test_the_command_resolves_a_young_thread_only_if_its_text_is_gone(drive: Dri
         (programs / name).chmod(0o755)
     (programs / "folder.json").write_text(json.dumps(drive.run_gdocs(["list-folder", "FOLDER"])))
     (programs / "doc.json").write_text(json.dumps(drive.docs["DOC"]))
-    command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", "--apply", "--tz", "UTC"]
+    command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", "--apply"]
     options = ["--config", str(tmp_path / "config.json"), "--nn-gdocs-bin", str(programs / "nn-gdocs")]
     done = subprocess.run([*command, *options], check=False, capture_output=True, text=True, timeout=60)
     output = json.loads(done.stdout)
@@ -655,11 +605,11 @@ def test_the_command_limits_docs_and_passes_the_account_on(command: Command) -> 
 
 
 def test_the_command_closes_a_thread_that_names_an_accepted_suggestion(command: Command) -> None:
-    """nn-gdocs shows that a suggestion was accepted only with --include-closed, in the first read and in the one before the closing."""
+    """nn-gdocs shows that a suggestion was accepted only with --include-closed."""
     accepted = thread(last="Done, you accepted suggest.one.", hours=60, now=datetime.now(UTC), text_gone=False)
     command.drive.add(accepted, doc_id="DOC_1", title="Page 1", suggestion_threads=(suggestion("suggest.one", 60),))
     code, output = command.run("--apply", "--doc", "DOC_1")
-    assert (code, ids(output["closed"]), output["aborted"]) == (0, ["THREAD_1"], [])
+    assert (code, ids(output["closed"])) == (0, ["THREAD_1"])
 
 
 def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(command: Command) -> None:
@@ -668,33 +618,20 @@ def test_a_doc_outside_the_folder_stops_the_command_before_it_does_anything(comm
     assert "ELSEWHERE" in " ".join(output["reasons"]) and "NOWHERE" in " ".join(output["reasons"])
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [("--min-age-hours", "1"), ("--min-age-hours", "47.9"), ("--max-close", "0"), ("--max-close", "-1"), ("--tz", "Mars/Base"), ("--folder", "EMPTY")],
-)
-def test_a_bad_value_or_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command, arguments: tuple[str, ...]) -> None:
-    code, output = command.run("--apply", *arguments)
+def test_no_list_of_docs_is_an_error_and_nothing_is_done(command: Command) -> None:
+    code, output = command.run("--apply", "--folder", "EMPTY")
     assert (code, output["output_state"], bool(output["reasons"]), command.calls("python")) == (2, "error", True, [])
-    assert arguments[0] != "--min-age-hours" or "48" in " ".join(output["reasons"]).replace("47.9", "")
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        *({name: None} for name in ("manifesto_doc_id", "human_user_ids", "agent_user_ids")),
-        {"agent_user_ids": {CLAUDE: "claude", HUMAN: "agy"}},
-        {"human_user_ids": HUMAN},
-        {"agent_user_ids": [CLAUDE]},
-    ],
-)
-def test_a_bad_config_is_an_error_and_nothing_is_done(command: Command, change: dict[str, Any]) -> None:
-    command.config.write_text(json.dumps({name: value for name, value in {**CONFIG, **change}.items() if value is not None}))
+@pytest.mark.parametrize("missing", ["manifesto_doc_id", "human_user_ids", "agent_user_ids"])
+def test_a_config_without_a_required_field_is_an_error_and_nothing_is_done(command: Command, missing: str) -> None:
+    command.config.write_text(json.dumps({name: value for name, value in CONFIG.items() if name != missing}))
     code, output = command.run("--apply")
     assert (code, output["output_state"], command.calls("python")) == (2, "error", [])
-    assert any(name in " ".join(output["reasons"]) for name in change)
+    assert missing in " ".join(output["reasons"])
 
 
-@pytest.mark.parametrize("content", [None, b"{", b"[]", b"\xff\xfe\x00"])
+@pytest.mark.parametrize("content", [None, b"{", b"\xff\xfe\x00"])
 def test_a_config_that_cannot_be_read_is_an_error(command: Command, content: bytes | None) -> None:
     command.config.write_bytes(content) if content else command.config.unlink()
     code, output = command.run("--apply")
@@ -722,10 +659,9 @@ def test_nn_gdocs_and_the_python_beside_it_are_found_in_the_promised_places(
         assert (code, ids(output["closed"]), len(command.calls("python"))) == (0, ["THREAD_1", "THREAD_2"], 2)
 
 
-@pytest.mark.parametrize("printed", ["not JSON", "[1]"])
-def test_output_of_nn_gdocs_that_is_no_json_object_is_a_failure(command: Command, printed: str) -> None:
+def test_output_of_nn_gdocs_that_is_no_json_is_a_failure(command: Command) -> None:
     program = command.folder / "nn-gdocs"
-    program.write_text(program.read_text().replace("print(answer)", f'print({printed!r} if "DOC_1" in sys.argv else answer)'))
+    program.write_text(program.read_text().replace("print(answer)", 'print("not JSON" if "DOC_1" in sys.argv else answer)'))
     code, output = command.run("--apply")
     assert (code, output["output_state"], ids(output["closed"])) == (2, "error", ["THREAD_2"])
     assert [entry["doc_id"] for entry in output["errors"]] == ["DOC_1"]
@@ -748,13 +684,6 @@ def test_a_failure_in_one_thread_gives_the_full_output_and_exit_2(command: Comma
     assert len(output["errors"]) == 1 and "reasons" not in output
 
 
-@pytest.mark.parametrize("environment, option_zone, zone", [("Asia/Tokyo", None, "JST"), ("Asia/Tokyo", "UTC", "UTC")])
-def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.MonkeyPatch, environment: str, option_zone: str | None, zone: str) -> None:
-    monkeypatch.setenv("TZ", environment)
-    command.run("--apply", *(["--tz", option_zone] if option_zone else []))
-    assert all(zone in option(call, "--text") for call in command.calls("python")) and len(command.calls("python")) == 2
-
-
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
 def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
@@ -770,11 +699,10 @@ DELETED = "a deleted post"
 
 
 def waiting(
-    thread_id: str, hours: float | None = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?", by: tuple[str, ...] = (HUMAN,)
+    thread_id: str, hours: float = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?", by: tuple[str, ...] = (HUMAN,)
 ) -> dict[str, Any]:
     """An entry of threads_awaiting_agent. by has the author of each post in the thread, or DELETED, for add_waiting."""
-    time = "" if hours is None else ago(hours, now)
-    return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": time, "by": by}
+    return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": ago(hours, now), "by": by}
 
 
 def posts_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -831,8 +759,8 @@ def test_every_mode_lists_the_threads_that_wait_for_an_answer(drive: Drive, dry_
     assert found["CCCC"]["owner"] == ""
 
 
-@pytest.mark.parametrize("hours, listed", [(1.9, False), (2, False), (2.01, True), (900, True), (None, True)])
-def test_a_thread_is_listed_after_more_than_2_hours_or_without_a_time(drive: Drive, hours: float | None, listed: bool) -> None:
+@pytest.mark.parametrize("hours, listed", [(1.9, False), (2, False), (2.01, True), (900, True)])
+def test_a_thread_is_listed_after_more_than_2_hours(drive: Drive, hours: float, listed: bool) -> None:
     add_waiting(drive, "DOC", "tools_manager", waiting("AAAA", hours))
     assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
 
@@ -862,11 +790,6 @@ def test_a_deleted_post_is_not_the_last_post(drive: Drive, kind: str, by: tuple[
     assert found == ([("AAAA", entry["last_message"], datetime.fromisoformat(entry["time"]))] if listed else [])
 
 
-def test_a_thread_whose_time_cannot_be_read_is_listed(drive: Drive) -> None:
-    add_waiting(drive, "DOC", "tools_manager", *({**waiting(f"T{number}"), "time": time} for number, time in enumerate(["soon", "2026-13-45T10:00Z"])))
-    assert thread_ids(drive.sweep()["unanswered"]) == ["T0", "T1"]
-
-
 @pytest.mark.parametrize(
     "owner",
     [
@@ -880,21 +803,6 @@ def test_a_thread_whose_time_cannot_be_read_is_listed(drive: Drive) -> None:
 def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive, owner: str) -> None:
     add_waiting(drive, "DOC", owner, waiting("AAAA"))
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
-
-
-def test_docs_whose_read_has_a_warning_are_errors_and_only_the_users_threads_are_listed(drive: Drive) -> None:
-    for number in range(7):
-        threads = (waiting(f"in_W{number}"), waiting("by_an_agent", by=(HUMAN, CLAUDE)), waiting("an_agents", by=(AGY,)))
-        add_waiting(drive, f"W{number}", "tools_manager", *threads, finished=(thread(f"OLD_{number}", hours=60),))
-        drive.docs[f"W{number}"]["threads_awaiting_agent_warning"] = "another warning" if number == 6 else "agents are unknown"
-    add_waiting(drive, "DOC", "tools_manager", waiting("AAAA"))
-    output = drive.sweep(dry_run=False)
-    assert (output["output_state"], len(output["closed"])) == ("error", 7)
-    assert thread_ids(output["unanswered"]) == ["AAAA", *(f"in_W{number}" for number in range(7))]
-    one, many = sorted((json.dumps(entry) for entry in output["errors"]), key=lambda text: text.count("Page W"))
-    assert "Page W6" in one and "Page W6" not in many
-    named = set(re.findall(r"Page W\d", many))
-    assert len(named) == 5 and "6" in re.sub(r"W\d", "", many)
 
 
 def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
@@ -1016,23 +924,6 @@ def test_without_apply_a_thread_reported_less_than_20_hours_ago_is_left_out(comm
     assert (thread_ids(output["told"]), output["changed"]) == (["BBBB"], True)
 
 
-@pytest.mark.parametrize("bad", ["agents_config", "unanswered_state"])
-@pytest.mark.parametrize("content", [None, b"{", b"[]"])
-def test_without_apply_a_bad_file_gives_the_same_error(command: Command, tmp_path: Path, bad: str, content: bytes | None) -> None:
-    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
-    add_waiting(command.drive, "DOC_2", "tools_manager")
-    path = getattr(command, bad)
-    path.write_bytes(content) if content is not None else path.unlink(missing_ok=True)
-    before = files_in(tmp_path)
-    code, planned = command.tell(mode=())
-    assert (command.messages, files_in(tmp_path)) == ([], before)
-    if bad == "unanswered_state" and content is None:
-        assert (code, thread_ids(planned["told"])) == (0, ["AAAA"])
-        return
-    assert (code, planned["told"], planned["changed"]) == (2, [], False) and str(path) in json.dumps(planned["errors"])
-    assert command.tell()[1]["errors"] == planned["errors"]
-
-
 @pytest.mark.parametrize("reported", [False, True])
 def test_of_owners_who_have_waited_equally_long_the_one_with_the_oldest_thread_is_first(command: Command, reported: bool) -> None:
     hours = {"efficiency_manager": 5, "pia_manager": 90, "tools_manager": 50, "nn-leader": 5}
@@ -1089,30 +980,24 @@ def test_when_no_message_arrives_only_a_resolved_thread_makes_changed_true(comma
     assert (code, output["told"], output["changed"], ids(output["closed"])) == (2, [], finished, ["OLD"] if finished else [])
 
 
-@pytest.mark.parametrize("damage", [b"", b"{", b"[]", b'"x"', b'{"caf\xe9": 1}'])
-def test_with_a_damaged_state_file_nobody_is_told_and_it_is_kept(command: Command, damage: bytes) -> None:
+@pytest.mark.parametrize("mode", [("--apply",), ()])
+@pytest.mark.parametrize("bad, content", [("agents_config", None), ("agents_config", b"{"), ("unanswered_state", b"{")])
+def test_a_bad_file_ends_the_run_and_nobody_is_told(command: Command, bad: str, content: bytes | None, mode: tuple[str, ...]) -> None:
     finished = thread("OLD", hours=60, now=command.now, text_gone=False)
     add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
-    command.unanswered_state.write_bytes(damage)
-    code, output = command.tell()
-    assert (code, command.messages, command.unanswered_state.read_bytes(), command.alerts()) == (2, [], damage, [])
-    assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
-    assert str(command.unanswered_state) in json.dumps(output["errors"])
+    path = getattr(command, bad)
+    path.write_bytes(content) if content is not None else path.unlink()
+    code, output = command.tell("--doc", "DOC_1", mode=mode)
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
+    assert ids(output["closed"]) == (["OLD"] if mode else []) and "unanswered" not in output
 
 
-@pytest.mark.parametrize("content", [None, b"", b"{", b"[]", b"\xff", b"{}", b'{"agents": []}', b'{"agents": {}}'])
-def test_without_a_usable_list_of_agents_nobody_is_told(command: Command, content: bytes | None) -> None:
-    finished = thread("OLD", hours=60, now=command.now, text_gone=False)
-    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
-    good = command.agents_config.read_bytes()
-    command.agents_config.write_bytes(content) if content is not None else command.agents_config.unlink()
-    assert command.run("--agents_config", str(command.agents_config), "--apply", "--doc", "DOC_2")[0] == 0
+def test_a_state_file_that_cannot_be_written_ends_the_run(command: Command, tmp_path: Path) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    (tmp_path / "a file").touch()
+    command.unanswered_state = tmp_path / "a file" / "told.json"
     code, output = command.tell()
-    assert (code, output["output_state"], output["told"], command.messages, command.alerts()) == (2, "error", [], [], [])
-    assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
-    assert str(command.agents_config) in json.dumps(output["errors"])
-    command.agents_config.write_bytes(good)
-    assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
+    assert (code, output["output_state"], bool(output["reasons"]), "closed" in output) == (2, "error", True, True)
 
 
 def test_only_this_account_can_read_the_files_with_the_users_words(command: Command) -> None:

@@ -1,6 +1,6 @@
-"""Record an end_to_end_test or outside_dependency_test run and alert TEST_ALERT_RECIPIENT on failure (NN Test Systems__hld §4.3 and §5).
+"""Record an end_to_end_test or outside_dependency_test run and alert TEST_ALERT_RECIPIENT on failure (test_systems__contract, section 4).
 
-Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl and rewrites RESULTS_FOLDER/SUITE.last-run.
+Every run appends one results line to RESULTS_FOLDER/SUITE.jsonl.
 On fail, no_answer or error it also writes an alert file to RESULTS_FOLDER/alerts/ (so the failure is kept even
 when the message fails) and sends TEST_ALERT_RECIPIENT one message.
 """
@@ -29,17 +29,11 @@ def recorded_results_file(results_folder: Path, suite: str) -> Path:
     return results_folder / f"{suite}.jsonl"
 
 
-def recorded_last_run_stamp(results_folder: Path, suite: str) -> Path:
-    """Holds the started_at of the suite's last recorded run; the end_to_end_test stamps outside_dependency_test reads it."""
-    return results_folder / f"{suite}.last-run"
-
-
 def write_test_result(output: dict, results_folder: Path, suite: str) -> Path | None:
-    """Append the results line and rewrite the stamp; on fail, no_answer or error, write and return an alert file."""
+    """Append the results line; on fail, no_answer or error, write and return an alert file."""
     results_folder.mkdir(parents=True, exist_ok=True)
     with recorded_results_file(results_folder, suite).open("a", encoding="utf-8") as results:
         results.write(json.dumps(output) + "\n")
-    recorded_last_run_stamp(results_folder, suite).write_text(output["started_at"] + "\n", encoding="utf-8")
     if output["output_state"] not in TEST_ALERT_STATES:
         return None
     alerts = results_folder / "alerts"

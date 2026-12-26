@@ -70,18 +70,14 @@ class NedBoxProcesses:
 
 
 def send_stop_signal(process: Process) -> None:
-    """SIGTERM through a pidfd, which stays with this one process even if its PID is used again."""
-    handle = os.pidfd_open(process.pid)
+    """SIGTERM, unless the PID now belongs to another process."""
     try:
-        try:
-            start = _read_stat(process.pid)[19]
-        except FileNotFoundError as error:
-            raise ProcessLookupError(process.pid) from error
-        if start != process.start:
-            raise ProcessLookupError(process.pid)
-        signal.pidfd_send_signal(handle, signal.SIGTERM)
-    finally:
-        os.close(handle)
+        start = _read_stat(process.pid)[19]
+    except FileNotFoundError as error:
+        raise ProcessLookupError(process.pid) from error
+    if start != process.start:
+        raise ProcessLookupError(process.pid)
+    os.kill(process.pid, signal.SIGTERM)
 
 
 if __name__ == "__main__":

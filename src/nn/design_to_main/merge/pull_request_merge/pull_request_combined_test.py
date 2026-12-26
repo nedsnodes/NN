@@ -40,10 +40,6 @@ class CombinedTestNotRunError(Exception):
     """The tests couldn't run, which says nothing about whether they would pass."""
 
 
-class CombinedTestListError(Exception):
-    """The list of test commands can't be used, which running the merge again doesn't change."""
-
-
 class CombinedTestConflictError(Exception):
     """The PR and its base branch change the same lines, so only the author can combine them."""
 
@@ -52,9 +48,7 @@ class CombinedTestConflictError(Exception):
 class CombinedTestResult:
     output_state: str  # "passed", "failed", "conflict" or "not_run"
     base_sha: str | None = None
-    tree_sha: str | None = None
     reasons: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
 
 
 def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: bytes | None = None, conflict_exit: int | None = None) -> bytes:
@@ -82,25 +76,7 @@ def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> d
             text = run_step(runner, [*git, "show", f"{tree_sha}:{path}"], "read the PR's own test commands", COMBINED_TEST_GIT_TIMEOUT_S).decode()
         except CombinedTestNotRunError:
             pass  # The PR moves the list, so the running copy's stands.
-    try:
-        commands = json.loads(text)[repo]
-        pairs = [*commands["sync"], *commands["commands"]]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise CombinedTestListError(f"has no usable entry for {repo} ({type(exc).__name__}: {exc})") from None
-    if not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair) for pair in pairs):
-        raise CombinedTestListError(f"has an entry for {repo} that isn't made of [folder, command] pairs")
-    return commands
-
-
-def find_dropped_commands(repo: str, commands: dict) -> list[str]:
-    """The commands in the running code's list (main's, in the merge gate) that the PR's own list lacks."""
-    running = json.loads(COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8")).get(repo, {})
-    return [
-        f"{command} (in {folder})" if folder else command
-        for part in ("sync", "commands")
-        for folder, command in running.get(part, [])
-        if [folder, command] not in commands[part]
-    ]
+    return json.loads(text)[repo]
 
 
 def describe_failure(result: dict) -> str:
@@ -127,14 +103,13 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
                 raise CombinedTestNotRunError(f"GitHub served head {fetched[:7]}, not {head[:7]}; right after a push this clears in under a minute")
             result.base_sha = run_git([*at, "rev-parse", f"refs/heads/{base}"], f"read {base}").decode().strip()
             merge = [*at, "merge-tree", "--write-tree", "--name-only", "--no-messages", result.base_sha, head]
-            result.tree_sha = run_git(merge, f"combine the PR with {base}", conflict_exit=1).decode().strip()
-            commands = read_commands(repo, runner, ["git", *at], result.tree_sha)
-            dropped = find_dropped_commands(repo, commands)
-            if dropped:
-                result.warnings.append(f"the PR drops these from the commands that test every PR, so its description must say why: {', '.join(dropped)}")
+            tree_sha = run_git(merge, f"combine the PR with {base}", conflict_exit=1).decode().strip()
+            commands = read_commands(repo, runner, ["git", *at], tree_sha)
             if not any(folder == "" and COMBINED_TEST_REQUIRED_COMMAND.match(command) for folder, command in commands["commands"]):
-                raise CombinedTestListError(f"has no command for {repo} that starts with uv run pytest at the top of the repo, so no tests would run")
-            files = run_git([*at, "archive", "--format=tar", result.tree_sha], "pack the combined files")
+                raise CombinedTestNotRunError(
+                    f"{COMBINED_TEST_COMMANDS_PATH.name} has no command that starts with uv run pytest at the top of the repo; fix it in the PR"
+                )
+            files = run_git([*at, "archive", "--format=tar", tree_sha], "pack the combined files")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
         spec = json.dumps({"limit_s": left_s, "sync": commands["sync"], "commands": commands["commands"]})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
@@ -156,9 +131,6 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
         result.reasons = [
             f"conflicts with {base} at {result.base_sha[:7]} in {exc}: merge origin/{base} into the branch, resolve the conflict and get the new head reviewed"
         ]
-        return result
-    except CombinedTestListError as exc:
-        result.reasons = [f"the combined test didn't run: {COMBINED_TEST_COMMANDS_PATH.name} {exc}. Fix the list in the PR and get the new head reviewed"]
         return result
     except (CombinedTestNotRunError, OSError, ValueError, KeyError, IndexError) as exc:
         result.reasons = [

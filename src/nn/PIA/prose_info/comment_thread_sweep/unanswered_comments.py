@@ -34,14 +34,6 @@ SENDER = "comment_thread_sweep"
 NO_WORDS = {"comment": "(none, for example because the user reopened the thread)", "suggestion": "(none: it is a suggested edit)"}
 
 
-def is_overdue(time: str, now: datetime) -> bool:
-    """A time that can't be read counts as overdue: a needless message is better than a lost question."""
-    try:
-        return now - datetime.fromisoformat(time) > WAIT
-    except (ValueError, TypeError):
-        return True
-
-
 def find_users_last_post(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> dict[str, Any] | None:
     """The thread's last post if it is the user's, or None. threads_awaiting_agent only rules out the agents that nn-gdocs knows, and
     counts deleted posts, whose author may be empty."""
@@ -70,7 +62,7 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, hu
             "time": post.get("createTime") or "",
         }
         for thread in doc.get("threads_awaiting_agent") or []
-        if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and is_overdue(post.get("createTime") or "", now)
+        if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and now - datetime.fromisoformat(post["createTime"]) > WAIT
     ]
 
 
@@ -96,20 +88,9 @@ def tell_owners_of_unanswered_threads(
     threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess], *, dry_run: bool
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Return the threads that were reported, or in a dry run would be, each with its recipient in to, and what went wrong."""
-    try:
-        agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
-        if not agents or not isinstance(agents, dict):
-            raise ValueError("its agents field must be an object with a key for each named agent")
-    except (OSError, ValueError, KeyError, TypeError) as error:  # without the names, every thread would go to NO_OWNER_RECIPIENT
-        return [], [f"Can't read the named agents from {agents_config}: {type(error).__name__}: {error}. No owner was told. The next run tries again."]
-    try:
-        told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-        ages = {thread_id: now - datetime.fromisoformat(time) for thread_id, time in told.items()}
-    except (OSError, ValueError, TypeError, AttributeError) as error:
-        return [], [
-            f"Can't use the state file {state_path}: {error}. No owner was told. prose_info_manager: delete it; the next run then reports every thread."
-        ]
-
+    agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
+    told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    ages = {thread_id: now - datetime.fromisoformat(time) for thread_id, time in told.items()}
     told = {thread_id: time for thread_id, time in told.items() if ages[thread_id] < FORGET_AFTER}
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
@@ -140,15 +121,9 @@ def tell_owners_of_unanswered_threads(
         # The log holds the user's words, so only this account may read it.
         log_path = state_path.with_suffix(".alerts.jsonl")
         lines = "".join(json.dumps({"told_at": told_at, **thread}, ensure_ascii=False) + "\n" for thread in found)
-        try:
-            write_file_atomically(state_path, json.dumps(told, indent=1) + "\n", 0o600)
-        except OSError as error:
-            errors.append(f"Couldn't save {state_path}: {error}. The next run may repeat the message to {recipient}.")
-        try:
-            with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as log:
-                log.write(lines)
-        except OSError as error:
-            errors.append(f"Couldn't write {log_path}: {error}. {recipient} was told about {', '.join(thread['id'] for thread in found)}.")
+        write_file_atomically(state_path, json.dumps(told, indent=1) + "\n", 0o600)
+        with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as log:
+            log.write(lines)
     return reported, errors
 
 
