@@ -102,9 +102,8 @@ BRIEF_RULES_END = "Answer with exactly one JSON object"
 PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[5]
 PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
-# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. Of the setup's standing
-# docs, AGENTS.md is a gate file and the runbooks deliberately aren't: the pack always comes from origin/main, so a PR
-# can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
+# it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The setup's
+# standing docs always come from origin/main too, so a PR can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
 PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH = "src/nn"
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX = "<!-- pull_request_mini_agent_review sha="
 PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(

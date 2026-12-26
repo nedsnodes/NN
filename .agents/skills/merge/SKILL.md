@@ -13,8 +13,7 @@ Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merg
 
 All of these hold. "Tool" marks what the merge tool checks itself; check the rest yourself, because the tool won't stop you.
 - Tool: nn-review1, the review tool's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
-- Tool: if the PR changes a protected file (below), nn-agy or nn-codex has approved the head too. The PR never merges without it. If neither codex-review nor agy-review (below) gives a review, or neither codex nor agy approves in the end, ask nn-leader what to do.
-- If it changes no protected file, nn-agy or nn-codex has approved the head too. Only if both commands below exit 2, twice each, may the author note "no other family could review" on the PR and merge on nn-review1's approval alone. If agy or codex wrote the PR and the other one's command exits 2 twice, ask nn-leader instead.
+- Tool: nn-agy or nn-codex has approved the head too, whichever files the PR changes. There is no exception: if neither can review, or neither approves in the end, the PR waits, and you tell nn-leader.
 - Every request for changes is settled, whichever of the three reviewers made it: the same reviewer has approved a later commit, or the tie-break or nn-leader has decided for the author (step 4 below).
 - Every review finding is fixed, or declined in one line of the PR description, such as "never happened: <why>" or "costs less than the fix: <why>".
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
@@ -24,42 +23,29 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 
 ## Get the approvals
 
-1. Start all three reviews at the same time, on the same commit, each in the background. If agy or codex wrote the PR, leave its own review out.
+1. Start the reviews, in the background:
 
 ```
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER
 ```
 
-Each posts its review on the PR and prints its findings as JSON. Exit 0 means it approves. On exit 1, read output_state: request_changes means it wants changes, too_large means split the PR, and for anything else do what the reasons say. Exit 2 means there was no review.
+It works out which reviews the head still needs, runs them at the same time, and posts each one on the PR: Claude's as nn-review1, codex's as nn-codex and agy's as nn-agy. For a PR's first commit, those are all three, but codex or agy never reviews a PR that it wrote. If a review fails, the command runs it once more. Then it prints one JSON object, with every finding of the reviews it ran, reasons and a next_step. Exit 0 means that the head has the approvals it needs and that no request for changes is open. Whatever the exit code, do what next_step says, or the reasons if there is no next_step.
 
-- review is Claude's, and posts as nn-review1. If it exits 2, do what its reasons say: no PR merges without it.
-- codex-review posts as nn-codex, and agy-review as nn-agy. They post a request for changes as a COMMENT, which the merge tool doesn't stop, so you must settle it yourself. If one exits 2, run it once more. If it fails again, note on the PR that it couldn't review, and go on with the other reviews.
+- codex and agy post a request for changes as a COMMENT, which the merge tool doesn't stop, so you must settle it yourself.
 
-Never approve by hand as nn-agy or nn-codex. On a protected file, only the command's approval counts, and a later one by hand hides it from the merge tool.
+Never approve by hand as nn-agy or nn-codex: the merge tool can't always tell, and an approval by hand can hide the command's.
 
 No person posts an approval on GitHub, not even the user. The user's yes to a change to AGENTS.md isn't a GitHub approval either.
 
-2. Wait for all the reviews you started, then settle every finding in one commit. Fix every plain bug in ordinary use, unless the reviewer rated it Minor: then you may decline it. Fix a finding that asks for a guard, a check or a test against a failure only if an NN rule requires it, or if that failure, or a similar one, has happened and costs more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them. If another agent wrote the PR's tests (a test_coder or tester), send it the findings on the tests, and merge its fixes with yours before the next reviews.
+2. Wait until the command ends, then settle every finding in one commit. Fix every plain bug in ordinary use, unless the reviewer rated it Minor: then you may decline it. Fix a finding that asks for a guard, a check or a test against a failure only if an NN rule requires it, or if that failure, or a similar one, has happened and costs more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them. If another agent wrote the PR's tests (a test_coder or tester), send it the findings on the tests, and merge its fixes with yours before the next reviews.
 
-3. Every new commit needs new approvals, because an approval counts only for the commit it was given on. Run again, at the same time: review, and codex-review or agy-review for each of those two that requested changes. If codex or agy requested changes but can't run again, the other of the two decides, as in step 4. If neither did, run review and codex-review, or agy-review in place of codex-review if codex wrote the PR or can't run. If a reviewer requests changes again and only findings you declined are left, go to step 4. If a reviewer requested changes for the first time and you declined all its findings, with nothing else to fix, push an empty commit first (`git commit --allow-empty -m "Decline the review's findings"`), because no reviewer reviews the same commit twice. Each reads the declines in the PR description. If the approvals you need are all in and the only findings left are from reviewers who approved, decline them in the description, with no new commit.
+3. Every new commit needs new approvals, because an approval counts only for the commit it was given on. So run the command again. It runs Claude's review, and those of codex and agy that requested changes, or one of the two if neither did. If a reviewer requests changes again and only findings you declined are left, go to step 4. If a reviewer requested changes for the first time and you declined all its findings, with nothing else to fix, push an empty commit first (`git commit --allow-empty -m "Decline the review's findings"`), because no reviewer reviews the same commit twice. Each reads the declines in the PR description. If the approvals you need are all in and the only findings left are from reviewers who approved, decline them in the description, with no new commit.
 
 4. If a reviewer requests changes again, and only findings you declined are left:
-- codex or agy: push nothing, since a new commit cancels the approvals you have. The tie-break: the other of the two decides, by reviewing the same commit. If it approves, that settles it. code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) says what to do if it doesn't.
+- codex or agy: push nothing, since a new commit cancels the approvals you have. The tie-break: run the command again, and the other of the two decides, by reviewing the same commit. If it approves, that settles it. code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) says what to do if it doesn't.
 - nn-leader decides instead if codex and agy have each requested changes twice, or if the other one wrote the PR, has already reviewed this commit or can't run. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you but neither codex nor agy has approved this commit, put that decision in the PR description, push an empty commit and go back to step 3.
-- nn-review1: nn-leader decides. The merge tool still needs nn-review1's approval, so if nn-leader agrees with you, put that decision in the PR description, push an empty commit and go back to step 3.
+- nn-review1: nn-leader decides. If nn-leader disagrees with you, fix the finding. The merge tool still needs nn-review1's approval, so if nn-leader agrees with you, put that decision in the PR description, push an empty commit and go back to step 3.
 
-## Protected files
-
-A change to one of these always needs the second family's approval, because it could weaken the review or merge checks:
-- .github/, AGENTS.md, pyproject.toml and uv.lock
-- this skill, the merge tool and the merge gate
-- the review tools (nn-review1's, codex's and agy's), their setup code_review__mini_agent_setup.json, and pull_request_workflow_push
-- mini_agent_start, github_token_mint, github_account_token_store, mac_requests (what ned-box may make the user's Mac do) and mac_files_push and ned_box_records_fetch (which the Mac runs from main by itself)
-- every NN module that any tool in this list imports
-
-The tools' output, their code and some docs, code_review__runbook included, still call them gate files. The full list is GATE_FILE_PREFIXES in src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py. If you're unsure, a `--dry-run` merge names the protected files that still need an approval.
 
 ## Merge
 
