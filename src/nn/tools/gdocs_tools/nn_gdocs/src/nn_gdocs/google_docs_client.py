@@ -76,6 +76,8 @@ USERINFO_API = "https://www.googleapis.com/oauth2/v2/userinfo"
 NN_FOLDER_TRASHABLE_TITLE_PREFIXES = ("NN Test \u2014", "[EXP COPY]")
 # trash's user-approved path appends one JSON line here before each trash it makes.
 TRASH_APPROVED_BY_USER_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "trash-approved-by-user.jsonl"
+# One line for each doc that create made. Most agents share a Google account, so Drive can't say which agent made a doc.
+CREATED_DOCS_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 _MAX_FOLDER_DEPTH = 32
 # The user's list style: real bullets with half a line (6 pt) below each item.
 LIST_BULLET_PRESET = "BULLET_DISC_CIRCLE_SQUARE"
@@ -2282,6 +2284,11 @@ class GoogleDocsClient:
 
         doc_id = created["id"]
         created_url = doc_url(doc_id)
+        created_title = created.get("name", title)
+        try:
+            self._record_created_doc(doc_id, created_title)
+        except OSError as exc:
+            names.warnings.append(f"The doc was created, but {CREATED_DOCS_LOG} doesn't say who made it, because it can't be written ({exc}).")
         table_warnings: list[str] = []
         if pageless or markdown:
             try:
@@ -2315,7 +2322,7 @@ class GoogleDocsClient:
             "output_state": "ok",
             "changed": True,
             "document_id": doc_id,
-            "title": created.get("name", title),
+            "title": created_title,
             "url": created_url,
             "folder_id": metadata.get("parents", [None])[0],  # None: the account's own Drive
             "pageless": pageless,
@@ -2324,6 +2331,18 @@ class GoogleDocsClient:
         if table_warnings:
             result["table_warnings"] = table_warnings
         return result
+
+    def _record_created_doc(self, doc_id: str, title: str) -> None:
+        entry = {
+            "doc_id": doc_id,
+            "title": title,
+            "account": self.account,
+            "agent": os.environ.get("NN_AGENT_NAME") or None,  # named_agent_start sets it
+            "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        CREATED_DOCS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with CREATED_DOCS_LOG.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def _create_file(self, metadata: dict[str, Any], markdown: str | None) -> dict[str, Any]:
         """Create the Drive file, with ``markdown`` imported as its text if given."""
