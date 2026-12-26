@@ -29,13 +29,13 @@ from nn.PIA.prose_info.citation_check.citation_check__common import MAX_SPOTS, C
 from nn.PIA.prose_info.citation_check.quote_match import find_quote
 
 SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-AGENT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
 _APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
-_PASTED_RE = re.compile(r"<pasted_content\b.*?(?:</pasted_content[^>]*>|\Z)", re.DOTALL)
+_PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?(?:</pasted_content(?P=id)>|\Z)", re.DOTALL)  # a paste can hold another
 _SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
 _COMMAND_RE = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
-_MESSAGE_MARKS = ('"type":"user"', '"type":"assistant"', '"queued_command"')
+_MESSAGE_MARKS = (b'"type":"user"', b'"type":"assistant"', b'"queued_command"')
 
 
 @dataclass(frozen=True)
@@ -81,8 +81,9 @@ def list_records(source: str, folders: SessionFolders, findings: Findings) -> li
     if SESSION_ID_RE.fullmatch(source):
         wanted = {source}
     else:
+        transcripts = [path for path in transcripts if NN_PROJECT_PATTERN.fullmatch(path.parent.name)]
         for path in transcripts:  # a session gets its link, or its name in it, when the next agent starts
-            if f"__{UNNAMED}__" not in link_names.get(path.stem, f"__{UNNAMED}__") or not NN_PROJECT_PATTERN.fullmatch(path.parent.name):
+            if f"__{UNNAMED}__" not in link_names.get(path.stem, f"__{UNNAMED}__"):
                 continue
             try:
                 if name := build_transcript_link_name(path):
@@ -90,7 +91,7 @@ def list_records(source: str, folders: SessionFolders, findings: Findings) -> li
             except OSError as error:
                 findings.unread.append(f"{path}: {error.strerror}")
         names = list_former_names(source, folders.agent_renames, findings)
-        wanted = {session for session, name in link_names.items() if name.split("__")[1] in names}
+        wanted = {session for session, name in link_names.items() if name.partition("__")[2].rpartition("__")[0] in names}
     newest: dict[str, Path] = {}
     for path in [*transcripts, *(folders.links / name for session, name in link_names.items() if session in wanted)]:
         session = path.stem.rpartition("__")[2]
@@ -139,14 +140,15 @@ def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | Non
 
 def read_messages(record: Path, agent: str, findings: Findings) -> Iterator[_Message]:
     try:
-        with record.open(encoding="utf-8", errors="replace") as lines:
+        with record.open("rb") as lines:
             for number, line in enumerate(lines, 1):
-                if not any(mark in line for mark in _MESSAGE_MARKS):
+                is_whole = line.startswith(b"{") and line.rstrip().endswith(b"}")
+                if is_whole and not any(mark in line for mark in _MESSAGE_MARKS):  # reading every line as JSON would be slow
                     continue
                 try:
-                    entry = json.loads(line)
+                    entry = json.loads(line.decode())
                 except ValueError:
-                    if line.endswith("\n"):  # otherwise the session is writing it now
+                    if line.endswith(b"\n"):  # otherwise the session is writing it now
                         findings.unread.append(f"line {number} of {record}")
                     continue
                 if isinstance(entry, dict) and (message := read_message(entry, number, agent)):
@@ -164,7 +166,8 @@ def search_sessions(source: str, quote: str, since: date | None, only_user: bool
     findings = Findings(is_session=True)
     records = list_records(source, folders, findings)
     if not records:
-        raise CitationCheckError(f"there is no file {source}, and no record on this machine of a session or an agent with that name")
+        unread = "".join(f"; this couldn't be read: {part}" for part in findings.unread)
+        raise CitationCheckError(f"there is no file {source}, and no record on this machine of a session or an agent with that name{unread}")
     agent = "agent" if SESSION_ID_RE.fullmatch(source) else source
     seen: set[str] = set()  # a copy of a session repeats its messages
     for record in records:
