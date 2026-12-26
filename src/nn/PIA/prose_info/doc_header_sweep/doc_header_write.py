@@ -161,6 +161,8 @@ def hold_state_lock(state_path: Path) -> Iterator[None]:
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...], *, always_read: bool) -> DocPlan:
     """What to write in one doc. Unless always_read, it is read only if Drive says it was modified since its record, or the record's hash is an old one."""
     changes, waiting = [], ""
+    if old and "" < doc.modified_time < old["modified_time"]:  # Drive's list still lags behind what a --doc run saw
+        doc = replace(doc, modified_time=old["modified_time"])
     has_new_hash = bool(old) and old["text_sha256"].startswith(_WITHOUT_DOC_LINKS)
     if not always_read and has_new_hash and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
         record = old
