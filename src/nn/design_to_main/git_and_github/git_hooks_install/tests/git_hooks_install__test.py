@@ -58,7 +58,7 @@ class Machine:
 
     def git(self, cwd: Path, *arguments: str, agent: str | None = None, check: bool = True, **environment: str) -> subprocess.CompletedProcess:
         environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
-        done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, check=False)
+        done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, errors="replace", check=False)
         assert done.returncode == 0 or not check, done.stderr
         return done
 
@@ -554,7 +554,9 @@ SHAPES = [
     ("GitHub", "ghs_", 36, DOTTED),
     ("GitHub", "github_pat_", 60, NARROW.replace("j", "_")),
     ("Google", "AIza", 35, WIDE),
+    ("Google", "AQ.", 40, WIDE),
     ("Google", "ya29.", 30, WIDE),
+    ("Google", "ya29.", 30, DOTTED),
     ("Google", "1//0", 30, WIDE),
     ("Google", "GOCSPX-", 24, WIDE),
     ("Anthropic", "sk-ant-", 40, WIDE),
@@ -584,10 +586,25 @@ def refused_for_a_secret(done: subprocess.CompletedProcess, *named: str, secret:
     return True
 
 
+def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, first: str | None = None) -> None:
+    """Follow the refusal's commands. first is the first commit that holds a secret, if only one can be meant."""
+    tip = machine.head(machine.worktree)
+    run_step(machine, done, r"git reset --soft [0-9a-f]+\^", machine.worktree)
+    assert first is None or machine.head(machine.worktree) == machine.git(machine.worktree, "rev-parse", f"{first}^").stdout.strip()
+    assert not machine.git(machine.worktree, "diff", tip).stdout and not machine.git(machine.worktree, "diff", "--cached", tip).stdout
+    for path in machine.worktree.iterdir():
+        if path.is_file() and path.name != ".git":
+            path.write_text(path.read_text().replace(SECRET, "clean"))
+    machine.git(machine.worktree, "add", "-A")
+    machine.git(machine.worktree, "commit", "-qm", "clean", agent=ME)
+    machine.push(f"{ME}/task")
+    assert machine.remote() == machine.head(machine.worktree)
+
+
 @pytest.mark.parametrize("kind", ["GitHub", "Google", "Anthropic", "OpenAI"])
 def test_each_shape_of_key_is_found_from_its_least_length_and_named(machine, kind):
     keys = [start + characters[:least] for company, start, least, characters in SHAPES if company == kind]
-    written = [text for key in keys for text in (key, f'"{key}"', f"x={key}", f"x_{key}", key + "aaaa")]
+    written = [text for key in keys for text in (key, f'"{key}"', f"x={key}", f"x_{key}", key + "aaaa", *(f"x\\{letter}{key}" for letter in "nrt"))]
     files = {f"n{number}__txt": text + "\n" for number, text in enumerate(written)}
     commit = commit_files(machine, **files)
     done = machine.push(f"{ME}/task", check=False)
@@ -607,7 +624,7 @@ def test_what_only_looks_like_a_secret_goes_through(machine):
     lines = []
     for _, start, least, characters in SHAPES:
         key = start + characters[:least]
-        lines += [key[:-1], "x" + key, "7" + key, key[:-1] + "\n" + key[-1:], key[:-1] + "!" + key[len(start) :]]
+        lines += [key[:-1], "x" + key, "n" + key, "\\x" + key, "7" + key, key[:-1] + "\n" + key[-1:], key[:-1] + "!" + key[len(start) :]]
         if characters is NARROW and start != "ghs_":
             lines.append(start + NARROW[: least - 1] + "-" + NARROW)
     lines += [f"{DASHES}BEGIN {name}{DASHES}" for name in ("PUBLIC KEY", "CERTIFICATE", "PGP PUBLIC KEY BLOCK", "PGP MESSAGE")]
@@ -620,7 +637,9 @@ def test_what_only_looks_like_a_secret_goes_through(machine):
 def test_a_secret_in_a_name_or_a_tags_message_is_not_looked_for(machine):
     commit_files(machine, **{SECRET: "x\n"})
     machine.git(machine.worktree, "tag", "-am", SECRET, "t")
-    machine.push("t", f"HEAD:refs/heads/{ME}/{SECRET}")
+    (machine.worktree / "loose").write_text(SECRET)
+    machine.git(machine.worktree, "tag", "file", machine.git(machine.worktree, "hash-object", "-w", "loose").stdout.strip())
+    machine.push("t", "file", f"HEAD:refs/heads/{ME}/{SECRET}")
     assert machine.remote("t") and machine.remote(f"{ME}/{SECRET}")
 
 
@@ -640,6 +659,26 @@ def test_the_refusal_names_the_line_in_the_file(machine):
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done, commit[:7], "moved.txt", "plus.txt", "a b.txt")
     assert all(re.search(rf"\b{number}\b", done.stderr) for number in (417, 523, 631)), done.stderr
+
+
+def test_a_file_is_named_whatever_its_name_holds(machine):
+    names = ['quo"te.txt', "back\\slash.txt", "caf\u00e9.txt", "a -> b.txt"]
+    commit_files(machine, **dict.fromkeys(names, SECRET), **{f"{SECRET}.txt": SECRET})
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, "<secret>.txt")
+    for name in names:
+        quoted = name.replace("\\", "\\\\").replace('"', '\\"')  # as git writes it
+        assert name in done.stderr or quoted in done.stderr
+
+
+def test_a_branch_name_that_cannot_be_decoded_does_not_hide_a_secret(machine):
+    branch = f"{ME}/caf\udce9"
+    machine.push(f"HEAD:refs/heads/{branch}")
+    commit = commit_files(machine, a=SECRET)
+    for refs in ([f"HEAD:refs/heads/{branch}"], [f"HEAD:refs/heads/{branch}_2"], [f"main:refs/heads/{branch}_2", f"{ME}/task"]):
+        assert refused_for_a_secret(machine.push(*refs, check=False), commit[:7])
+    machine.git(machine.worktree, "branch", "-m", branch)
+    assert refused_for_a_secret(machine.push(branch, check=False), commit[:7])
 
 
 @pytest.mark.parametrize(
@@ -669,21 +708,36 @@ def test_every_kind_of_file_is_read_whatever_the_git_settings(machine, setting):
 def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine):
     commit = commit_files(machine, f"subject\n\nbody\n{SECRET}", a="x\n")
     done = machine.push(f"{ME}/task", check=False)
-    assert refused_for_a_secret(done, commit[:7], "commit message", "amend", "rebase", "two strings")
-    machine.git(machine.worktree, "commit", "-q", "--amend", "-m", "clean", agent=ME)
-    machine.push(f"{ME}/task")
-    assert machine.remote() == machine.head(machine.worktree)
+    assert refused_for_a_secret(done, commit[:7], "commit message", "two strings")
+    take_out_the_secret(machine, done, commit)
 
 
-def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_rebased_out(machine):
+@pytest.mark.parametrize("pushed_before", [False, True])
+def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_taken_out_of_every_commit(machine, pushed_before):
+    commit_files(machine, clean="1\n")
+    if pushed_before:
+        machine.push(f"{ME}/task")
+    commit_files(machine, clean="2\n")
     first = commit_files(machine, a=SECRET)
     second = commit_files(machine, a="x\n", b=SECRET)
-    commit_files(machine, b="x\n")
-    assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), first[:7], second[:7])
-    machine.git(machine.worktree, "reset", "-q", "--soft", "main")
-    machine.git(machine.worktree, "commit", "-qm", "clean", agent=ME)
-    machine.push(f"{ME}/task")
-    assert machine.remote() == machine.head(machine.worktree)
+    commit_files(machine, b="x\n", c="x\n")
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, first[:7], second[:7])
+    take_out_the_secret(machine, done, first)
+
+
+@pytest.mark.parametrize("pushed_before", [False, True])
+def test_a_secret_on_a_merged_side_branch_can_be_taken_out_as_the_refusal_says(machine, pushed_before):
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/side")
+    commit = commit_files(machine, a=SECRET)
+    machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
+    commit_files(machine, mine="x\n")
+    if pushed_before:
+        machine.push(f"{ME}/task")
+    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side", agent=ME)
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, commit[:7], "a")
+    take_out_the_secret(machine, done)
 
 
 def test_every_push_that_would_publish_a_secret_is_refused_whole_and_changes_nothing(machine):
@@ -797,10 +851,10 @@ def test_when_the_search_for_secrets_fails_the_push_is_refused(machine):
     blob = machine.git(machine.worktree, "rev-parse", "HEAD:a").stdout.strip()
     (machine.nn / ".git/objects" / blob[:2] / blob[2:]).unlink()
     done = machine.push(f"{ME}/task", check=False)
-    assert refused(done, "pre-push") and "2.35" in done.stderr
+    assert refused(done, "pre-push") and "2.36" in done.stderr
 
 
-def test_with_a_git_older_than_2_35_only_pushes_without_new_commits_go_through(machine, tmp_path):
+def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(machine, tmp_path):
     """The hook finds git in git's own program folder before PATH, so the old git goes there."""
     real = Path(machine.git(tmp_path, "--exec-path").stdout.strip())
     programs = tmp_path / "programs"
@@ -811,8 +865,8 @@ def test_with_a_git_older_than_2_35_only_pushes_without_new_commits_go_through(m
     (programs / "git").write_text(
         "#!/bin/sh\n"
         'for argument; do case "$argument" in\n'
-        "version|--version|-v) echo git version 2.34.1; exit;;\n"
-        '*remerge*|--diff-merges=r) echo "fatal: unrecognized argument: $argument" >&2; exit 128;;\n'
+        "version|--version|-v) echo git version 2.35.1; exit;;\n"
+        '--diff-merges=remerge|--diff-merges=r) echo "fatal: unrecognized argument: $argument" >&2; exit 128;;\n'
         f'esac; done\nexec {shutil.which("git")} "$@"\n'
     )
     (programs / "git").chmod(0o755)
@@ -820,7 +874,7 @@ def test_with_a_git_older_than_2_35_only_pushes_without_new_commits_go_through(m
     commit_files(machine, a="harmless\n")
     old = {"agent": ME, "check": False, "GIT_EXEC_PATH": str(programs)}
     done = machine.git(machine.worktree, "push", "origin", f"{ME}/task", **old)
-    assert refused(done, "pre-push") and "2.35" in done.stderr and not machine.remote()
+    assert refused(done, "pre-push") and "2.36" in done.stderr and not machine.remote()
     assert not refused(machine.git(machine.worktree, "push", "origin", "--delete", f"{ME}/old", **old), "pre-push")
 
 
