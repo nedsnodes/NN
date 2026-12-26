@@ -53,8 +53,7 @@ person = {
     "sameAs": ["https://www.mobygames.com/person/1507/edward-lerner/", "https://www.linkedin.com/in/nedlerner/"],
 }
 for name in ALLOWED:
-    src = SOURCE / ("sources_lines.html" if name == "sources.html" else name)
-    dst = PUBLIC / name
+    src, dst = SOURCE / name, PUBLIC / name
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.suffix == ".html":
         text = src.read_text()
