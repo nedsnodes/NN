@@ -32,6 +32,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 SUGGESTION_KEYS = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")  # where a token holds the IDs of suggestions
+PICTURE_ID = "kix.picture"
 Token = dict[str, Any]
 
 
@@ -110,6 +111,10 @@ def horizontal_line(*, inserted_by: str | None = None) -> list[Token]:
     return [{"kind": "line"} | ({"inserted_by": [inserted_by]} if inserted_by else {}), *text("\n", inserted_by=inserted_by)]
 
 
+def picture() -> list[Token]:
+    return [{"kind": "picture"}]
+
+
 def chip(kind: str, words: str) -> list[Token]:
     """A smart chip: a person, a link to a file (richLink) or a date (dateElement), which shows ``words``."""
     properties = {
@@ -136,6 +141,12 @@ def _fields(arguments: dict[str, Any]) -> set[str]:
     if not arguments.get("fields"):
         raise BadRequest("At least one field must be listed in 'fields'. (Use '*' to indicate all fields.)")
     return {name.split(".")[0] for name in arguments["fields"].split(",")}
+
+
+def _pending_style(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """A suggested text style as Google gives it: only the fields that it changes, and which ones those are."""
+    changed = [name for name in sorted({*old, *new}) if old.get(name) != new.get(name)]
+    return {"textStyle": copy.deepcopy({n: new[n] for n in changed if n in new}), "textStyleSuggestionState": {f"{n}Suggested": True for n in changed}}
 
 
 def _part_end(tokens: list[Token], start: int) -> int:
@@ -196,7 +207,7 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "chip", "table"):
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table"):
             read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
             element, position = read(position)
             elements.append(element)
@@ -210,6 +221,9 @@ class FakeTab:
             if token["kind"] == "line":
                 elements.append({"startIndex": position, "endIndex": position + 1, "horizontalRule": {"textStyle": {}} | self._pending(position)})
                 last_format = None
+            elif token["kind"] == "picture":
+                elements.append({"startIndex": position, "endIndex": position + 1, "inlineObjectElement": {"inlineObjectId": PICTURE_ID, "textStyle": {}}})
+                last_format = None
             elif token["kind"] == "chip":
                 elements.append({"startIndex": position, "endIndex": position + 1} | copy.deepcopy(token["element"]))
                 last_format = None
@@ -221,7 +235,8 @@ class FakeTab:
                         if token[key]:
                             run[name] = list(token[key])
                     if token["style_changes"]:
-                        run["suggestedTextStyleChanges"] = copy.deepcopy(token["style_changes"])
+                        changes = token["style_changes"].items()
+                        run["suggestedTextStyleChanges"] = {suggestion: _pending_style(token["text_style"], new) for suggestion, new in changes}
                     elements.append({"startIndex": position, "endIndex": position, "textRun": run})
                     last_format = run_format
                 elements[-1]["textRun"]["units"].append(token["unit"])
@@ -633,6 +648,8 @@ class FakeDoc:
             level = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}]}}
             body = {"body": {"content": tab.content()}, "documentStyle": copy.deepcopy(tab.document_style), "lists": {"kix.list": level}}
             body |= tab.segments_as_json()
+            if any(token["kind"] == "picture" for token in tab.tokens):
+                body["inlineObjects"] = {PICTURE_ID: {"objectId": PICTURE_ID, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}}}
             if parameters.get("commentsViewMode"):
                 body["commentAnchors"] = self._comment_anchors(tab)
             tabs.append({"tabProperties": {"tabId": tab.tab_id, "title": tab.title, "index": index}, "documentTab": body})
@@ -669,7 +686,7 @@ class FakeGoogle:
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
-    chip = staticmethod(chip)
+    chip, picture = staticmethod(chip), staticmethod(picture)
 
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
