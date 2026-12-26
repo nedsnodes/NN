@@ -212,6 +212,17 @@ def test_an_unreadable_record_of_a_running_claude_starts_nothing(leader_mac: Lea
     assert_starts_nothing(leader_mac)
 
 
+@pytest.mark.parametrize("sign", ["its name", "another record", "tmux"])
+def test_an_unreadable_record_comes_before_a_sign_that_it_is_open(leader_mac: LeaderMac, sign: str) -> None:
+    leader_mac.add_session(102, cwd=None, name="nn-leader" if sign == "its name" else None)
+    if sign == "another record":
+        leader_mac.add_session(101, bridgeSessionId=SESSION)
+        leader_mac.add_session(103, bridgeSessionId=SESSION)
+    elif sign == "tmux":
+        leader_mac.tmux_sessions.add("nn-leader")
+    assert_starts_nothing(leader_mac)
+
+
 @pytest.mark.parametrize("kind", UNREADABLE)
 def test_an_unreadable_record_of_an_ended_process_is_ignored(leader_mac: LeaderMac, kind: str) -> None:
     add_unreadable(leader_mac, kind, command=None)
@@ -344,6 +355,28 @@ def test_a_start_without_a_record_in_time_is_not_opened(leader_mac: LeaderMac, r
     code, answer = leader_mac.job()
     assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
     assert timedelta(seconds=35) <= leader_mac.time - NOON <= timedelta(seconds=50)
+
+
+def test_a_start_that_only_made_its_tmux_session_is_not_opened_but_open_for_the_next_request(leader_mac: LeaderMac) -> None:
+    leader_mac.on_start = lambda: leader_mac.tmux_sessions.add("nn-leader")
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], len(leader_mac.starts)) == (0, "already_open", 1)
+
+
+@pytest.mark.parametrize("what", [*UNREADABLE, "ps is missing", "ps takes too long"])
+def test_a_new_record_that_cannot_be_told_is_no_record(leader_mac: LeaderMac, what: str) -> None:
+    def start() -> None:
+        if what in UNREADABLE:
+            add_unreadable(leader_mac, what)
+        else:
+            leader_mac.add_session(STARTED, bridgeSessionId=SESSION)
+            leader_mac.failures["ps"] = FileNotFoundError("ps") if what == "ps is missing" else subprocess.TimeoutExpired(["ps"], 5)
+
+    leader_mac.on_start = start
+    code, answer = leader_mac.job()
+    assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
 
 
 @pytest.mark.parametrize("failure", [FileNotFoundError("tmux"), subprocess.TimeoutExpired(["tmux"], 5)], ids=["missing", "timeout"])

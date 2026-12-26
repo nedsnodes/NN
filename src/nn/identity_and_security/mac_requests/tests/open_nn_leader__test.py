@@ -168,6 +168,16 @@ def test_a_request_for_the_leader_that_cannot_be_logged_starts_nothing(mac: Mac)
     assert (result.returncode, result.stdout, mac.launchctl_calls()) == (3, "", [])
 
 
+@pytest.mark.parametrize(("opens", "exit_code"), [(True, 0), (False, 8)])
+def test_a_second_log_line_that_fails_keeps_the_exit_and_is_reported(mac: Mac, opens: bool, exit_code: int) -> None:
+    mac.leader_answers.parent.mkdir(parents=True)
+    then = f"printf '%s\\n' {shlex.quote(answer())} >> {shlex.quote(str(mac.leader_answers))}" if opens else "exit 1"
+    mac.launchctl_with(f"rm '{mac.log}'; mkdir '{mac.log}'; {then}")
+    result = mac.run(REQUEST)
+    assert result.returncode == exit_code
+    assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test
+
+
 def test_the_hourly_limit_of_docs_does_not_stop_the_leader(mac: Mac) -> None:
     mac.write_log(f"{log_time(minutes=10)} accepted 'open {DOC_ID}'\n" * 10)
     mac.answer_leader(answer())
