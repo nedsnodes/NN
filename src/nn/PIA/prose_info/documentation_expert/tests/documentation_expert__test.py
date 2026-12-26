@@ -33,7 +33,7 @@ OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
 CODE = "src/nn/design_to_main"
 CODE_FILES = {
     ".agents/skills/merge/SKILL.md": "# Merge skill\n",
-    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\n",
+    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\nprint(args, 2 ** 3)\n",
     f"{CODE}/merge/docs/merge.md": "# Merging\n",
     "src/nn/agent_systems/mini_agents/mini_agent_start/start.py": "START = 1\n",
 }
@@ -586,7 +586,7 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
     assert advice in reasons
-    assert words in reasons and "CUT OFF" not in reasons
+    assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
 @pytest.mark.parametrize("kind, code, state", [("answered", 0, "answered"), ("not-in-docs", 1, "not_in_docs"), ("docs-conflict", 1, "docs_conflict")])
@@ -623,6 +623,10 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(quote='no TOOL uses   a code\nabove 2, and it says "why".'), None),
         (cite(section="Nowhere", quote="Every tool"), "does not contain the quote"),
         (cite(quote="Every tool uses a code above 2"), "does not contain the quote"),
+        (cite(quote="...tool uses a code above..."), None),
+        (cite(quote="\u00a0...\ttool uses a code above\t...\u00a0"), None),
+        (cite(quote="No tool uses a cod"), "does not contain the quote"),
+        (cite(quote="o tool uses a code..."), "does not contain the quote"),
         (cite(), None),
         (cite("./docs/rules.md"), None),
         (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
@@ -657,7 +661,7 @@ def test_changed_files_are_named_and_one_refresh_starts_behind_the_answer(expert
     code, output = expert.ask("q")
     assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], True)
     (warning,) = output["warnings"]
-    assert "3" in warning and "changed since" in warning
+    assert re.search(r"(?<!\w)3(?!\w)", warning) and "changed since" in warning  # a 3 in a commit's hash doesn't count
     (command,) = expert.spawned
     assert "documentation_expert_refresh" in " ".join(command)
     code, output = expert.ask("--no-refresh", "q")
@@ -823,6 +827,12 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     (warning,) = output["warnings"]
     assert "unverified citation" in warning and "no quote to check" in warning
     assert output["passed_on"] is True and "code_review_system_manager" in world.spawned[0][1:]
+    others = [
+        cite(quoted["doc"], "MAX_ROUNDS", quote=quote)
+        for quote in ("max_rounds = 3", "`MAX_ROUNDS` = 3", "MAX_ROUNDS = 3.", "*args", "`args`", "**", "...\targs\u00a0...")
+    ]
+    world.answer = answer("answered", *others)
+    assert [citation["verified"] for citation in world.ask("q")[1]["citations"]] == [False, False, True, False, False, True, True]
     world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
     assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
     world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})

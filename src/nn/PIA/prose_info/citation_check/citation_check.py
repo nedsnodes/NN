@@ -12,6 +12,7 @@ The promises are in prose_info__contract, section 12. Design: citation_check__HL
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import subprocess
@@ -33,15 +34,14 @@ from nn.PIA.prose_info.citation_check.citation_check__common import (
     refuse_empty_quote,
     run_reader,
 )
-from nn.PIA.prose_info.citation_check.quote_match import find_quote
+from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_links_as_text
 from nn.PIA.prose_info.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
-from nn.PIA.prose_info.docs_export.docs_export import resolve_nn_gdocs_bin
+from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
 
 CITATION_CHECK_TOOL_NAME = "citation_check"
 CITATION_CHECK_COMMAND = "uv run --project ~/NN python -m nn.PIA.prose_info.citation_check"
 CITATION_CHECK_EXIT_CODES = {"found": 0, "not_found": 1, "error": 2}
 
-_GOOGLE_DOC_RE = re.compile(r"https?://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
 _NOT_BUILT_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/(?:pull|issues|commit)/")
 _HEADING_RE = re.compile(r"^#{1,6} +(\S.*)$", re.MULTILINE)
 _FENCED_CODE_RE = re.compile(r"^ {0,3}(```+|~~~+).*?(?:^ {0,3}\1[`~]*\s*?$|\Z)", re.MULTILINE | re.DOTALL)
@@ -54,7 +54,7 @@ _MARKER_PATTERNS = {"insertion": r"\[\+SUGGESTED_INS:", "deletion": r"\[-SUGGEST
 def find_heading(text: str, position: int, code_blocks: Sequence[Sequence[int]]) -> str | None:
     """The last heading that starts at or before position. A # line in a code block is a comment."""
     headings = [m for m in _HEADING_RE.finditer(text) if m.start() <= position and not any(start <= m.start() < end for start, end in code_blocks)]
-    return re.sub(r"[*`\\]", "", headings[-1][1]).strip() if headings else None
+    return re.sub(r"[*`\\]", "", show_links_as_text(headings[-1][1])).strip() if headings else None
 
 
 # --- Files ---
@@ -141,7 +141,7 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
         kind, words = entry["type"], entry["text"].removesuffix("\n")
         following = suggestions[index + 1] if index + 1 < len(suggestions) else {}
         is_deleted_insertion = kind == "insertion" and following.get("type") == "deletion" and following.get("start") == entry.get("start")
-        if not words or is_deleted_insertion:  # such an entry has no marker of its own
+        if not words or is_deleted_insertion or (kind == "style" and not words.strip()):  # such an entry has no marker of its own
             continue
         pattern = build_marker_pattern(kind, words)
         patterns[pattern] += 1
@@ -196,7 +196,7 @@ def search_comments(doc: dict[str, Any], quote: str, link: str) -> list[Spot]:
                     "comment_id": thread.get("commentId") or thread.get("suggestionId"),
                     "author": (post.get("author") or {}).get("displayName"),
                     "time": post.get("createTime"),
-                    "attached_to": thread.get("plainTextQuote") or thread.get("summaryText"),
+                    "attached_to": html.unescape(thread.get("plainTextQuote") or thread.get("summaryText") or "") or None,  # Google gives it as HTML
                 }
                 spots.append({**spot, **describe_spot(content, start, end)})
     return spots
@@ -248,9 +248,9 @@ class SearchOptions:
     only_user: bool = False  # for sessions
 
 
-def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: list[str], folders: SessionFolders, run: Runner) -> Findings:
+def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Sequence[str] | None, folders: SessionFolders, run: Runner) -> Findings:
     path = Path(source).expanduser()
-    google_doc = _GOOGLE_DOC_RE.match(source)
+    google_doc = DOC_URL_RE.match(source)
     is_file = not google_doc and (options.commit is not None or path.is_file())
     is_session = not google_doc and not is_file and (SESSION_ID_RE.fullmatch(source) or AGENT_NAME_RE.fullmatch(source))
     if options.commit is not None and google_doc:
@@ -258,7 +258,7 @@ def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: lis
     if (options.since or options.only_user) and not is_session:
         raise CitationCheckError("--since and --only_user work only with a session ID or an agent's name; leave them out")
     if google_doc:
-        return search_google_doc(google_doc[1], quote, nn_gdocs, run)
+        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", "claude"]), run)
     if is_file:
         return search_file(path, quote, options.commit, run)
     if is_session:
@@ -287,8 +287,7 @@ def check_citation(
     output: dict[str, Any] = {"output_state": "error", "source": source, "quote": quote, "spots": [], "more_spots": 0, "reasons": [], "warnings": []}
     try:
         options = SearchOptions(commit, since, only_user)
-        nn_gdocs_command = list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", "claude"]) if _GOOGLE_DOC_RE.match(source) else []
-        findings = search_source(source, quote, options, nn_gdocs_command, session_folders or SessionFolders(), run)
+        findings = search_source(source, quote, options, nn_gdocs, session_folders or SessionFolders(), run)
     except Exception as error:  # noqa: BLE001 - an error must never look like a no
         output["reasons"].append(" ".join(str(error).split()) or type(error).__name__)
         return output
@@ -303,6 +302,8 @@ def check_citation(
     else:
         output["output_state"] = "not_found"
         output["reasons"].append("The source doesn't contain these words now. Look at it yourself before you rely on the citation.")
+        if DOC_URL_RE.match(source):
+            output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
@@ -337,20 +338,27 @@ def run_citation_check_cli(
     run: Runner = subprocess.run,
 ) -> int:
     args = build_citation_check_parser().parse_args(argv)
-    quote = sys.stdin.read() if args.quote == "-" else args.quote
-    output = check_citation(
-        args.source,
-        quote,
-        commit=args.commit,
-        since=args.since,
-        only_user=args.only_user,
-        nn_gdocs=nn_gdocs,
-        session_folders=session_folders,
-        run=run,
-    )
+    try:
+        quote = sys.stdin.read() if args.quote == "-" else args.quote
+        output = check_citation(
+            args.source,
+            quote,
+            commit=args.commit,
+            since=args.since,
+            only_user=args.only_user,
+            nn_gdocs=nn_gdocs,
+            session_folders=session_folders,
+            run=run,
+        )
+        text = json.dumps(output, indent=1, ensure_ascii=False)
+        text.encode()
+    except Exception as error:  # noqa: BLE001 - a crash would exit 1, which means not_found
+        reason = "the quote isn't UTF-8 text" if isinstance(error, UnicodeError) else " ".join(str(error).split()) or type(error).__name__
+        output = {"output_state": "error", "source": args.source, "quote": None, "spots": [], "more_spots": 0, "reasons": [reason], "warnings": []}
+        text = json.dumps(output, indent=1)
     if output["output_state"] == "error":
         print(f"{CITATION_CHECK_TOOL_NAME}: {'; '.join(output['reasons'])}", file=sys.stderr)
-    print(json.dumps(output, indent=1, ensure_ascii=False))
+    print(text)
     return CITATION_CHECK_EXIT_CODES[output["output_state"]]
 
 
