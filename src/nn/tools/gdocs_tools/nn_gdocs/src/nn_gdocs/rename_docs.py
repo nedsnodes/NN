@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from nn_gdocs.change_list_apply import plan_doc_changes
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, _flatten_tabs, resolve_write_mode, select_tab, text_snippet
 from nn_gdocs.google_docs_client import doc_url, extract_doc_id
@@ -112,7 +114,7 @@ def _fix_links(client: GoogleDocsClient, titles: dict[str, _Titles], folder: str
     def needs_a_read(file: dict[str, Any]) -> bool:
         try:
             return _may_show_old_title(client.export_html(file["id"]), titles)
-        except RuntimeError:  # Drive doesn't export a doc with big pictures
+        except (RuntimeError, httpx.HTTPError):  # Drive doesn't export a doc with big pictures
             return True
 
     docs = [file for file in docs_to_search(client, folder) if not file["name"].startswith(SCRATCHPAD_ARCHIVE_TITLE)]
@@ -137,7 +139,7 @@ def _rename_and_fix(
         old = item.get("expect_title")
         try:
             result = client.rename_doc(doc_id, title=item["title"], expect_title=old, dry_run=dry_run)
-        except (RenameRefusedError, RuntimeError, ValueError) as exc:
+        except (RenameRefusedError, RuntimeError, ValueError, httpx.HTTPError) as exc:
             if raises:
                 raise
             state = "refused" if isinstance(exc, RenameRefusedError) else "not_found" if isinstance(exc, ApiNotFoundError) else "error"
@@ -154,7 +156,7 @@ def _rename_and_fix(
         return results, _LinkReport(), [], ["No NN folder is set, so links that show an old title weren't looked for."]
     try:
         report = _fix_links(client, titles, folder, dry_run=dry_run)
-    except RuntimeError as exc:
+    except (RuntimeError, httpx.HTTPError) as exc:
         return results, _LinkReport(), [f"The docs that may show an old title couldn't be listed: {_why(exc)}"], []
     return results, report, [f"{doc['doc_title']} ({doc['document_id']}): {doc['why']}" for doc in report.failed], []
 
@@ -166,9 +168,7 @@ def rename_doc_and_links(client: GoogleDocsClient, doc: str, *, title: str, expe
     )
     if unfinished:
         old = result["old_title"] if result["changed"] else expect_title
-        unfinished.append(
-            f"The title is right, but links in these docs may still show the old one. To finish them, run this rename again with --expect-title {old!r}."
-        )
+        unfinished.append(f"Links in these docs may still show the old title. To finish them, run this rename again with --expect-title {old!r}.")
         result = {**result, "output_state": "unfinished"}
     return {**result, **report.fields(), "reasons": unfinished, "warnings": warnings}
 
@@ -199,7 +199,7 @@ def rename_docs(client: GoogleDocsClient, renames: Any, *, dry_run: bool = False
         state = "would_rename" if dry_run else "renamed"
     if unfinished:
         unfinished.append(
-            "The titles are right, but links in these docs may still show an old one. To finish them, run the same list again, with each doc's old title as its expect_title."
+            "Links in these docs may still show an old title. To finish them, run the same list again, with each doc's old title as its expect_title."
         )
     changed = [result["changed"] for result in results]
     return {
