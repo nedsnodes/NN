@@ -663,10 +663,9 @@ def sweep_comment_threads(
             continue
 
         docs_scanned += 1
-        if warning := doc.get("threads_awaiting_agent_warning"):  # it can't tell agents from the user, so its list may be wrong
+        if warning := doc.get("threads_awaiting_agent_warning"):  # it doesn't know every agent; each thread's author is checked anyway
             unanswered_warnings.setdefault(str(warning), []).append(effective_title)
-        else:
-            unanswered += find_unanswered_threads(doc, doc_id, effective_title, config.human_user_ids, run_now)
+        unanswered += find_unanswered_threads(doc, doc_id, effective_title, config.human_user_ids, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
@@ -777,7 +776,9 @@ def sweep_comment_threads(
             closed.append(re_record)
 
     errors += [
-        {"error": f"Unanswered threads weren't looked for in {len(titles)} docs ({', '.join(titles[:5])}{', ...' if len(titles) > 5 else ''}): {warning}"}
+        {
+            "error": f"nn-gdocs may not know every agent account; the threads in {len(titles)} docs were still checked by their last author ({', '.join(titles[:5])}{', ...' if len(titles) > 5 else ''}): {warning}"
+        }
         for warning, titles in unanswered_warnings.items()
     ]
     output_state = "error" if errors else "swept"

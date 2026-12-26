@@ -27,6 +27,7 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import LEADER, normaliz
 WAIT = timedelta(hours=2)
 # The job runs daily, but not at exactly the same second: a full day here would skip every other run.
 REPEAT_AFTER = timedelta(hours=20)
+FORGET_AFTER = timedelta(days=30)
 NO_OWNER_RECIPIENT = "pia_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 SENDER = "comment_thread_sweep"
@@ -41,14 +42,16 @@ def is_overdue(time: str, now: datetime) -> bool:
         return True
 
 
-def is_last_post_by_user(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> bool:
-    """threads_awaiting_agent only rules out the agents that nn-gdocs knows, so the last post could be a stranger's."""
+def find_users_last_post(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> dict[str, Any] | None:
+    """The thread's last post if it is the user's, or None. threads_awaiting_agent only rules out the agents that nn-gdocs knows, and
+    counts deleted posts, whose author may be empty."""
     key, id_key = ("comments", "commentId") if thread["kind"] == "comment" else ("suggestion_threads", "suggestionId")
     for found in doc.get(key) or []:
         if found.get(id_key) == thread["id"]:
-            last = (found.get("replies") or [found.get("headPost") or {}])[-1]
-            return (last.get("author") or {}).get("user") in human_user_ids
-    return False
+            posts = [post for post in (found.get("headPost") or {}, *(found.get("replies") or [])) if post.get("deleted") is not True]
+            if posts and (posts[-1].get("author") or {}).get("user") in human_user_ids:
+                return posts[-1]
+    return None
 
 
 def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, human_user_ids: frozenset[str], now: datetime) -> list[dict[str, str]]:
@@ -62,10 +65,12 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, hu
             "doc_id": doc_id,
             "doc_title": doc_title,
             "owner": header.owner,
-            **{key: thread[key] for key in ("kind", "id", "on", "last_message", "time")},
+            **{key: thread[key] for key in ("kind", "id", "on")},
+            "last_message": post.get("content") or "",
+            "time": post.get("createTime") or "",
         }
         for thread in doc.get("threads_awaiting_agent") or []
-        if is_overdue(thread["time"], now) and is_last_post_by_user(thread, doc, human_user_ids)
+        if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and is_overdue(post.get("createTime") or "", now)
     ]
 
 
@@ -99,34 +104,37 @@ def tell_owners_of_unanswered_threads(
         return [], [f"Can't read the named agents from {agents_config}: {type(error).__name__}: {error}. No owner was told. The next run tries again."]
     try:
         told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-        recent = {thread_id: time for thread_id, time in told.items() if now - datetime.fromisoformat(time) < REPEAT_AFTER}
+        ages = {thread_id: now - datetime.fromisoformat(time) for thread_id, time in told.items()}
     except (OSError, ValueError, TypeError, AttributeError) as error:
         return [], [
             f"Can't use the state file {state_path}: {error}. No owner was told. prose_info_manager: delete it; the next run then reports every thread."
         ]
 
+    told = {thread_id: time for thread_id, time in told.items() if ages[thread_id] < FORGET_AFTER}
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
-        if thread["id"] not in recent:
+        if ages.get(thread["id"], REPEAT_AFTER) >= REPEAT_AFTER:
             owner = normalize_agent_name(thread["owner"])
             recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
 
     reported, errors = [], []
     told_at = now.astimezone(UTC).isoformat()
-    for recipient, found in sorted(by_recipient.items()):
+    # Only a few parked agents can be started at once, so the ones who have waited longest for a message come first.
+    last_told = {recipient: min(told.get(thread["id"], "") for thread in found) for recipient, found in by_recipient.items()}
+    for recipient, found in sorted(by_recipient.items(), key=lambda item: (last_told[item[0]], item[0])):
         outcome = run_send_named_agent_message(SENDER, recipient, build_unanswered_message(found), run)
         if not outcome.reached:
             errors.append(f"{recipient} may not have been told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
             continue
         reported += found
-        recent |= {thread["id"]: told_at for thread in found}
+        told |= {thread["id"]: told_at for thread in found}
         # After each message: starting several parked owners can take longer than the job may run.
         # The log holds the user's words, so only this account may read it.
         log_path = state_path.with_suffix(".alerts.jsonl")
         lines = "".join(json.dumps({"told_at": told_at, **thread}, ensure_ascii=False) + "\n" for thread in found)
         try:
-            write_file_atomically(state_path, json.dumps(recent, indent=1) + "\n", 0o600)
+            write_file_atomically(state_path, json.dumps(told, indent=1) + "\n", 0o600)
         except OSError as error:
             errors.append(f"Couldn't save {state_path}: {error}. The next run may repeat the message to {recipient}.")
         try:
