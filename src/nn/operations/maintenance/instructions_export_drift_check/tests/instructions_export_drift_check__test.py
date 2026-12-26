@@ -613,6 +613,7 @@ def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, ca
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and [f["kind"] for f in out["findings"]] == ["worktree_behind_main"]
     assert "detached: merge origin/main" in out["reasons"][0] and detached.read_text() == "rule v1\n"
+    assert "if the branch's pull request is approved, merge that first" in out["reasons"][0]
     assert any("not-a-repo" in item for item in out["unchecked"])
 
 
