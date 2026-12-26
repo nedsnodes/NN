@@ -20,7 +20,7 @@ Once per session, when an agent first changes a script (.py, .sh or .mjs) in an 
 tool_and_meta_tool_writing__AA, unless the session has already read it. Claude Code and Codex get the text beside the call's result.
 Antigravity can't add text to a call that goes ahead, so there the first such call is refused once. For shell commands, what changes a
 script is a rough match, because a reminder too many costs one line. The sessions it has dealt with are in
-~/.local/state/nn-agents/agent_tool_call_check_reminded/.
+~/.local/state/agent_tool_call_check/.
 
 It stops slips that agents have really made, not every way to write a command: add a form only when an agent has run it.
 
@@ -54,7 +54,7 @@ TOOL_WRITING_PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
 TOOL_WRITING_REMINDER = f"If you are writing or changing a tool or a script, first read {TOOL_WRITING_PAGE}. Reviews send back many PRs for rules on that page."
 SCRIPT_PATH = r"[\w./~+-]+\.(?:py|sh|mjs)\b"
 WRITES_NAMED_SCRIPT = re.compile(rf"(?:>\s*|\btee\s+(?:-a\s+)?)[\"']?({SCRIPT_PATH})")  # a redirect or tee, straight into the script
-WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-[a-zA-Z]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
+WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-(?![MmI])[a-zA-Z0-9]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
 
 
 class Checkouts:
@@ -315,7 +315,7 @@ def has_read_page(transcript: str | None, page: Path) -> bool:
 def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | None:
     """The reminder for a session's first change to a script, or None; records the session. A subagent counts as a session of its own."""
     session = "__".join(filter(None, (call.get("session_id") or call.get("conversationId"), call.get("agent_id"))))
-    marker = home / ".local" / "state" / "nn-agents" / "agent_tool_call_check_reminded" / session
+    marker = home / ".local" / "state" / "agent_tool_call_check" / session
     if not session or marker.exists() or not changes_script(call, home, hook_folder):
         return None
     # In Claude Code, a subagent's input names its parent's transcript, which doesn't show what the subagent has read.
