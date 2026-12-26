@@ -1,4 +1,4 @@
-"""tools__contract, sections 2 to 4: which lines of new text become headings, and the style of lines added beside a heading."""
+"""tools__contract, sections 2 to 4 and 8: which new lines become headings, the style of lines beside a heading or a list, and how read shows them."""
 
 from __future__ import annotations
 
@@ -85,12 +85,12 @@ def test_an_entry_after_a_heading_is_normal_text_and_its_marked_lines_are_headin
     assert rest == NEW_PARAGRAPHS
 
 
-@pytest.mark.parametrize(("fence", "inside"), [("```", "# run"), ("~~~", "ls")], ids=["backticks", "tildes"])
-def test_a_fence_that_starts_an_entry_has_its_own_line_and_leaves_later_entries_alone(google, run_ok, fence, inside) -> None:
+@pytest.mark.parametrize("fence", ["```", "~~~"], ids=["backticks", "tildes"])
+def test_a_fence_that_starts_an_entry_has_its_own_line_and_leaves_later_entries_alone(google, run_ok, fence) -> None:
     doc = google.add(google.text("Text.\n"))
-    run_ok("entry-post", "--to", "agy", f"{fence}\n{inside}\n{fence}")
+    run_ok("entry-post", "--to", "agy", f"{fence}\n# run\n{fence}")
     _, (kind, header), *block = [line for line in doc.lines() if line[1]]
-    assert kind == "text" and header.rstrip().endswith("→ agy]") and block == [("text", words) for words in (fence, inside, fence)], doc.lines()
+    assert kind == "text" and header.endswith("→ agy]") and block == [("text", words) for words in (fence, "# run", fence)], doc.lines()
     run_ok("entry-post", "--to", "agy", "Hi" + NEW_LINES)
     assert doc.lines()[-3:] == NEW_PARAGRAPHS
 
@@ -217,8 +217,24 @@ def test_the_whole_visible_text_after_a_code_blocks_closing_edge_can_become_a_he
             "\n```\n```uv sync```\n# comment\n- x\n```\n# Title\n- y",
             [("text", w) for w in ("```", "```uv sync```", "# comment", "- x", "```")] + [("h1", "Title"), ("bullet", "y")],
         ),
+        ("~~~\nuv\n~~~\nEnd.\n", "uv", "\n```\n- x\n# x", [("text", "```"), ("text", "- x"), ("text", "# x")]),
+        (
+            "Text.\n",
+            "Text.",
+            "\n~~~\n```\n# comment\n- x\n~~~\n# Title\n- y",
+            [("text", w) for w in ("~~~", "```", "# comment", "- x", "~~~")] + [("h1", "Title"), ("bullet", "y")],
+        ),
+        ("```\nuv\n", "uv", "\n~~~\n# x\n```\n# Title", [("text", "~~~"), ("text", "# x"), ("text", "```"), ("h1", "Title")]),
     ],
-    ids=["open_in_the_doc", "closed_by_the_new_text", "one_line_inside_in_the_doc", "one_line_inside_in_the_new_text"],
+    ids=[
+        "open_in_the_doc",
+        "closed_by_the_new_text",
+        "one_line_inside_in_the_doc",
+        "one_line_inside_in_the_new_text",
+        "tildes_in_the_doc",
+        "tildes_in_the_new_text",
+        "tildes_inside_backticks",
+    ],
 )
 def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes_it(google, write, old, after, new, added) -> None:
     doc = google.add(google.text(old))
@@ -230,14 +246,18 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
 
 @pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
 @pytest.mark.parametrize("typed", ["# a", "- a"], ids=["heading", "bullet"])
-@pytest.mark.parametrize(("end", "new_line"), [("", "\n"), ("\n", "")], ids=["on_a_new_line", "in_an_empty_last_line"])
-def test_marks_appended_to_a_doc_that_ends_in_an_open_code_block_stay_as_typed(google, run_ok, apply, end, new_line, typed, in_a_list) -> None:
+@pytest.mark.parametrize(
+    ("end", "new_line", "joined"),
+    [("", "\n", ""), ("ls\n", "", "ls"), ("\n", "", "")],
+    ids=["on_a_new_line", "in_the_last_line", "in_an_empty_last_line"],
+)
+def test_marks_appended_to_a_doc_that_ends_in_an_open_code_block_stay_as_typed(google, run_ok, apply, end, new_line, joined, typed, in_a_list) -> None:
     doc = google.add(google.text("```\nuv\n" + end))
     if in_a_list:
         apply({"op": "append", "text": new_line + typed})
     else:
         run_ok("edit-append", "--text", new_line + typed)
-    assert doc.lines() == [("text", "```"), ("text", "uv"), ("text", typed)]
+    assert doc.lines() == [("text", "```"), ("text", "uv"), ("text", joined + typed)]
 
 
 @pytest.mark.parametrize("typed", ["# Title", "- one"], ids=["heading", "bullet"])
@@ -365,6 +385,22 @@ def test_a_plain_line_after_a_heading_that_is_also_a_list_item_is_normal_text(go
     assert doc.lines() == [("h2 bullet", "Top"), ("text", "Plain"), ("text", "End.")] and doc.indented_lines() == ["Top"]
 
 
+@pytest.mark.parametrize(
+    ("op", "find", "new", "words"),
+    [
+        ("insert", "two", "\nNew\nMore", ["one", "two", "New", "More", "three"]),
+        ("replace", "two", "New\nMore", ["one", "New", "More", "three"]),
+        ("replace", "two\n", "New\nMore\n", ["one", "New", "More", "three"]),
+        ("replace", "one\ntwo", "New\nMid\nMore", ["New", "Mid", "More", "three"]),
+    ],
+    ids=["insert", "replace", "replace_whole_line", "replace_two_items"],
+)
+def test_unmarked_lines_in_a_list_continue_it(google, write, op, find, new, words) -> None:
+    doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
+    write(op, find, new)
+    assert doc.lines() == [*(("bullet", w) for w in words), ("text", "End.")] and doc.indented_lines() == words
+
+
 def test_lines_that_take_a_list_items_place_lose_its_bullet_and_indent(google, write) -> None:
     doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
     write("replace", "two", "# Title\nPlain")
@@ -406,3 +442,23 @@ def test_typed_marks_replaced_with_themselves_are_a_change_only_if_they_make_a_h
         out = run_ok("edit-replace", "--find", "# Title", "--replace", "# Title")
     assert out["changed"] is is_written and google.writes_received == int(is_written), out
     assert doc.lines() == [("text", "Above."), ("h1", "Title") if is_written else ("text", line), ("text", "Below.")]
+
+
+# Section 8: how read shows headings and list items.
+
+
+def test_read_shows_the_marks_of_headings_and_bullets_that_a_command_wrote(google, run_ok) -> None:
+    google.add(google.text("Text.\n"))
+    marked = "".join(f"\n{'#' * level} Title {level}" for level in range(1, 7)) + "\n- one"
+    run_ok("edit-append", "--text", marked)
+    assert run_ok("read")["text"].rstrip("\n") == "Text." + marked
+
+
+def test_read_marks_a_title_but_not_an_empty_heading_or_what_is_in_a_table(google, run_ok) -> None:
+    cells = google.table(["Head", "item"])
+    ends = [token for token in cells if token.get("unit") == "\n"]
+    ends[0]["paragraph_style"], ends[1]["bullet"] = {"namedStyleType": "HEADING_2"}, True
+    google.add(google.text("Name\n", style="TITLE"), google.text("\n", style="HEADING_1"), cells, google.text("End.\n"))
+    shown = run_ok("read")["text"]
+    assert shown.startswith("# Name\n") and "Head" in shown and "item" in shown
+    assert shown.count("#") == 1 and "- item" not in shown, shown
