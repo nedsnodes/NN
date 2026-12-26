@@ -236,13 +236,9 @@ def set_named_agent_handoff_doc_active(name: str, paths: NamedAgentParkPaths, do
 
 
 def append_to_named_agent_park_log(name: str, line: str, paths: NamedAgentParkPaths) -> None:
-    """Add line to NAME's park log; a log that can't be written never stops a park."""
-    try:
-        paths.state_folder.mkdir(parents=True, exist_ok=True)
-        with paths.log(name).open("a", encoding="utf-8") as log_file:
-            log_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
-    except OSError as error:
-        print(f"{NAMED_AGENT_PARK_TOOL_NAME}: can't write {paths.log(name)}: {error}", file=sys.stderr)
+    paths.state_folder.mkdir(parents=True, exist_ok=True)
+    with paths.log(name).open("a", encoding="utf-8") as log_file:
+        log_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
 
 
 def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
@@ -683,7 +679,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         output["changed"] = True
         if checks.warnings:  # so that the warnings can be counted later
             append_to_named_agent_park_log(args.name, f"{NAMED_AGENT_PARK_TOOL_NAME}: warned: {checks.warnings[0]}", paths)
-        output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
+        output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s, shorten_first=bool(checks.warnings))
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)], warnings=[])
@@ -698,7 +694,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         return print_named_agent_park_output(output, f"error: unexpected {type(error).__name__}: {error}")
 
 
-def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s: int) -> str:
+def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s: int, shorten_first: bool = False) -> str:
     """What the agent must do once its park or hand-off has started."""
     helper = f"{name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX if quiet_wait_s else NAMED_AGENT_PARK_HELPER_SUFFIX}"
     ends = (
@@ -707,7 +703,7 @@ def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s:
         else f"once your turn is over, in {NAMED_AGENT_PARK_HELPER_DELAY_S} seconds or more"
     )
     text = (
-        f"end your turn now with one line; this session ends {ends}. If a message has just "
+        f"{'first shorten your handoff doc, as warnings says; then end your turn' if shorten_first else 'end your turn now'} with one line; this session ends {ends}. If a message has just "
         "arrived, act on it, commit and push, and update your handoff doc before you end your turn. If it needs more than that turn, such as background work, first cancel the "
         f"park (tmux kill-session -t ={helper}) and set your handoff doc's Status to active. "
         f"When the work is done, {'hand off' if hand_off else 'park'} again with the same command"
