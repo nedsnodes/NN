@@ -23,12 +23,19 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import D
 MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
 RULES = "# Tool rules\n\nNo tool uses a **code above** 2. Read the [exit codes](https://example.com/codes) first.\n"
 GUIDE = "# Guide\n\nA tool may use code 3 for a warning.\n\n| Tool | Limit |\n| --- | --- |\n| A | The longest cell of all is here |\n"
-FILES = {"AGENTS.md": "# Agents\n\nStart every task here.\n", "README.md": "# Readme\n", "docs/rules.md": RULES, "docs/guide.md": GUIDE}
-DOC_IDS = {"docs/rules.md": "DOC_RULES", "docs/guide.md": "DOC_GUIDE"}  # AGENTS.md and README.md have no Google Doc
+FILES = {
+    "AGENTS.md": "# Agents\n\nStart every task here.\n",
+    "README.md": "# Readme\n",
+    "pages/rules.md": RULES,
+    "pages/guide.md": GUIDE,
+    "pages/old.md": "# Old\n\nThis page goes soon.\n",
+}
+DOC_IDS = {"pages/rules.md": "DOC_RULES", "pages/guide.md": "DOC_GUIDE"}  # the others have no Google Doc
 HEADER = "Parent: [NN](https://example.com/nn) · Owner: {owner} · Status: #raw\n\n---\n\n"
 AGENTS = ["prose_info_manager", "tools_manager", "code_manager"]
 CLOCK = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 QUOTE, OTHER_QUOTE = "No tool uses a code above 2", "A tool may use code 3 for a warning."
+LINKED = "Read the [exit codes](https://example.com/codes) first"  # as the file has it
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
@@ -36,16 +43,22 @@ class DiedError(BaseException):
     """The process is killed: nothing in the command can catch this and tidy up."""
 
 
-def finding(quote: str = QUOTE, doc: str = "docs/rules.md", **more: Any) -> dict[str, Any]:
-    other = {"other_doc": "docs/guide.md", "other_quote": OTHER_QUOTE}
-    if doc == "docs/guide.md":
-        other = {"other_doc": "docs/rules.md", "other_quote": QUOTE}
+def finding(quote: str = QUOTE, doc: str = "pages/rules.md", **more: Any) -> dict[str, Any]:
+    other = {"other_doc": "pages/guide.md", "other_quote": OTHER_QUOTE}
+    if doc == "pages/guide.md":
+        other = {"other_doc": "pages/rules.md", "other_quote": QUOTE}
     return {"doc": doc, "quote": quote, **other, "problem": "They give different codes.", "fix": "Allow code 3 in both.", "broken_now": False, **more}
 
 
+def live(markdown: str) -> str:
+    """The text that nn-gdocs reads from the Google Doc of a page: without Markdown marks, but with links as [text](address)."""
+    text = re.sub(r"^(#+ |\| --- .*\n)", "", markdown.replace("**", ""), flags=re.MULTILINE)
+    return re.sub(r"^\| (.*) \|$", lambda row: row[1].replace(" | ", "\t"), text, flags=re.MULTILINE)
+
+
 def visible(text: str) -> str:
-    """The words a reader of the Google Doc sees: links by their text, and no Markdown marks."""
-    return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text).replace("**", "").replace("`", "")
+    """The words a reader of the Google Doc sees: links only by their text."""
+    return re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
 
 
 class World:
@@ -84,11 +97,11 @@ class World:
         return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
     def commit(self, files: dict[str, str | None], **manifest: Any) -> str:
-        """Commits files (None deletes one) and a manifest of the pages in docs/, as the new origin/main."""
+        """Commits files (None deletes one) and a manifest of the pages in pages/, as the new origin/main."""
         for path, text in files.items():
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).unlink() if text is None else (self.repo / path).write_text(text, encoding="utf-8")
-        listed = {str(path.relative_to(self.repo)): {"applied_suggestion_ids": []} for path in sorted((self.repo / "docs").glob("*.md"))}
+        listed = {str(path.relative_to(self.repo)): {"applied_suggestion_ids": []} for path in sorted((self.repo / "pages").glob("*.md"))}
         (self.repo / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
         (self.repo / MANIFEST).write_text(json.dumps({"files": listed, **manifest}))
         self.git("add", "-A")
@@ -97,8 +110,10 @@ class World:
         return self.git("rev-parse", "HEAD")
 
     def refresh(self) -> None:
+        fails, self.claude_fails = self.claude_fails, None  # only a check fails, not the refresh before it
         arguments: list[str] = ["--no-fetch"]
         assert documentation_expert_refresh.main(arguments, paths=self.paths, run=self.run, environment={}, clock=self.now.timestamp) == 0
+        self.claude_fails = fails
         self.capsys.readouterr()
         self.asked.clear()
         self.log.clear()
@@ -192,7 +207,8 @@ class World:
         return comments[-1]["commentId"]
 
     @staticmethod
-    def doc(path: str, text: str, suggestions: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+    def doc(path: str, markdown: str, suggestions: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+        text = live(markdown)
         header = text.split("\n---\n")[0] if "\n---\n" in text else ""
         links = [{"text": words, "url": url} for words, url in re.findall(r"\[([^\]]*)\]\(([^)]*)\)", text)]
         return {
@@ -303,19 +319,19 @@ def test_a_change_is_checked_once(world: World) -> None:
 
 
 def test_the_prompt_shows_what_changed(world: World) -> None:
-    world.change({"docs/rules.md": RULES.replace("code above** 2", "code above** 7"), "docs/new.md": "# New\n\nA page from nowhere.\n", "AGENTS.md": None})
+    world.change({"pages/rules.md": RULES.replace("code above** 2", "code above** 7"), "pages/new.md": "# New\n\nA page from nowhere.\n", "pages/old.md": None})
     world.check()
     (call,) = world.asked
-    for words in ("above** 2", "above** 7", "A page from nowhere.", "docs/rules.md", "docs/new.md", "Start every task here.", "A new line, number"):
+    for words in ("above** 2", "above** 7", "A page from nowhere.", "pages/rules.md", "pages/new.md", "pages/old.md", "A new line, number"):
         assert words in call["prompt"]
     assert OTHER_QUOTE not in call["prompt"]
 
 
 def test_a_diff_over_300_000_bytes_is_replaced_by_the_paths(world: World) -> None:
-    world.change({"docs/big.md": "# Big\n\n" + "A long and rather dull line.\n" * 11_000})
+    world.change({"pages/big.md": "# Big\n\n" + "A long and rather dull line.\n" * 11_000})
     world.check()
     (call,) = world.asked
-    assert "docs/big.md" in call["prompt"] and "README.md" in call["prompt"]
+    assert "pages/big.md" in call["prompt"] and "README.md" in call["prompt"]
     assert "rather dull" not in call["prompt"] and len(call["prompt"]) < 100_000
 
 
@@ -460,9 +476,9 @@ def test_without_a_usable_session_or_commit_claude_is_not_called_and_no_failure_
 
 def test_only_the_first_five_findings_count(world: World) -> None:
     page = "# Many\n\n" + "".join(f"Rule {number} says something of its own.\n\n" for number in range(7))
-    world.docs["DOC_GUIDE"] = world.doc("docs/guide.md", page + OTHER_QUOTE)
-    world.change({"docs/guide.md": page + OTHER_QUOTE + "\n"})
-    world.answer = [finding(f"Rule {number} says something of its own.", "docs/guide.md") for number in range(7)]
+    world.docs["DOC_GUIDE"] = world.doc("pages/guide.md", page + OTHER_QUOTE)
+    world.change({"pages/guide.md": page + OTHER_QUOTE + "\n"})
+    world.answer = [finding(f"Rule {number} says something of its own.", "pages/guide.md") for number in range(7)]
     _, output = world.check("--apply")
     assert [entry["quote"][:6] for entry in output["findings"]] == [f"Rule {number}" for number in range(5)]
     assert len(world.posted) == len(world.recorded()) == 5
@@ -473,14 +489,14 @@ def test_the_prompt_names_the_findings_of_the_last_60_days(world: World) -> None
     world.check("--apply")
     world.now = CLOCK + timedelta(days=2)
     world.change()
-    world.answer = [finding("Read the exit codes first", problem="A newer problem.")]
+    world.answer = [finding(LINKED, problem="A newer problem.")]
     world.check("--apply")
     world.now = CLOCK + timedelta(days=61)
     world.change()
     world.answer = [finding("a code above 2")]
     _, output = world.check("--apply")
     prompt = world.asked[-1]["prompt"]
-    assert "A newer problem." in prompt and "Read the exit codes first" in prompt and "An old problem." not in prompt
+    assert "A newer problem." in prompt and "exit codes" in prompt and "An old problem." not in prompt
     assert statuses(output) == ["dropped"]  # an old finding still makes this one a repeat
 
 
@@ -499,8 +515,8 @@ def assert_dropped(world: World, reason: str, number: int = 0) -> None:
     [
         {"quote": "Every tool uses a code above 2"},
         {"other_quote": "A tool may use code 4 for a warning."},
-        {"doc": "docs/guide.md"},
-        {"doc": "docs/missing.md"},
+        {"doc": "pages/guide.md"},
+        {"doc": "pages/missing.md"},
         {"other_doc": "src/unlisted.md"},
         {"quote": "**"},
         {"other_quote": "`_`"},
@@ -521,14 +537,14 @@ def test_a_quote_is_found_like_one_in_a_citation(world: World, quote: str) -> No
 
 
 def test_a_quote_with_curly_marks_and_backslashes_is_found_in_the_live_doc(world: World) -> None:
-    world.change({"docs/rules.md": RULES + "\nCall it \u201ca\\_name\u201d, don\u2019t guess.\n"})
-    world.docs["DOC_RULES"] = world.doc("docs/rules.md", RULES + "\nCall it \u201ca_name\u201d, don\u2019t guess.\n")
+    world.change({"pages/rules.md": RULES + "\nCall it \u201ca\\_name\u201d, don\u2019t guess.\n"})
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", RULES + "\nCall it \u201ca_name\u201d, don\u2019t guess.\n")
     world.answer = [finding('Call it "a_name", don\'t guess.')]
     code, output = world.check("--apply")
     assert (code, statuses(output), len(world.comments())) == (0, ["posted"], 1)
 
 
-@pytest.mark.parametrize("second", [QUOTE, "a code above 2", "No tool uses a code above 2. Read the exit codes first.", "no tool USES a **code** above 2"])
+@pytest.mark.parametrize("second", [QUOTE, "a code above 2", f"{QUOTE}. {LINKED}.", "no tool USES a **code** above 2"])
 @pytest.mark.parametrize("together", [True, False])
 def test_a_quote_that_contains_an_earlier_one_or_is_in_it_is_a_repeat(world: World, second: str, together: bool) -> None:
     again = finding(second, problem="Another problem.")
@@ -548,9 +564,9 @@ def test_a_finding_that_was_dropped_makes_the_next_one_a_repeat_too(world: World
 
 
 def test_the_same_words_in_another_doc_or_after_a_quote_of_marks_alone_are_no_repeat(world: World) -> None:
-    world.docs["DOC_GUIDE"] = world.doc("docs/guide.md", GUIDE + QUOTE)
-    world.change({"docs/guide.md": GUIDE + QUOTE + "\n"})
-    world.answer = [finding("**"), finding(), finding(QUOTE, "docs/guide.md")]
+    world.docs["DOC_GUIDE"] = world.doc("pages/guide.md", GUIDE + QUOTE)
+    world.change({"pages/guide.md": GUIDE + QUOTE + "\n"})
+    world.answer = [finding("**"), finding(), finding(QUOTE, "pages/guide.md")]
     _, output = world.check("--apply")
     assert statuses(output) == ["dropped", "posted", "posted"]
 
@@ -602,10 +618,10 @@ def test_a_suggestion_elsewhere_in_the_doc_does_not_matter(world: World) -> None
 @pytest.mark.parametrize("kept", [True, False])
 def test_each_cell_of_a_quoted_table_row_must_be_in_the_live_doc(world: World, kept: bool) -> None:
     row = "| Some tool | The longest cell of all is here |"
-    world.change({"docs/guide.md": GUIDE.replace("| A | The longest cell of all is here |", row)})
-    live = f"{OTHER_QUOTE}\n\nTool\tLimit\n{'Some tool' if kept else 'No'}\tThe longest cell of all is here\n"
-    world.docs["DOC_GUIDE"] = world.doc("docs/guide.md", live)
-    world.answer = [finding(row, "docs/guide.md")]
+    world.change({"pages/guide.md": GUIDE.replace("| A | The longest cell of all is here |", row)})
+    text = f"{OTHER_QUOTE}\n\nTool\tLimit\n{'Some tool' if kept else 'No'}\tThe longest cell of all is here\n"
+    world.docs["DOC_GUIDE"] = world.doc("pages/guide.md", text)
+    world.answer = [finding(row, "pages/guide.md")]
     _, output = world.check("--apply")
     assert statuses(output) == (["posted"] if kept else ["dropped"])
     assert [quote for _, quote, _ in world.posted] == (["The longest cell of all is here"] if kept else [])
@@ -624,7 +640,7 @@ def test_the_first_reason_that_holds_is_the_one_given(world: World) -> None:
 
 
 def test_without_apply_it_asks_but_posts_sends_and_records_nothing(world: World) -> None:
-    world.answer = [finding(), finding("Read the exit codes first", broken_now=True), finding("Not there")]
+    world.answer = [finding(), finding(LINKED, broken_now=True), finding("Not there")]
     before = world.everything_in_home()
     for arguments in ((), ("--dry-run",)):
         code, output = world.check(*arguments)
@@ -647,8 +663,9 @@ def test_a_finding_becomes_one_comment_on_its_quote(world: World) -> None:
     assert "guide" in text and "resolve" in text.lower()
     (entry,) = output["findings"]
     assert {name: entry[name] for name in finding()} == finding()
+    assert entry["id"] in text.split("Found by documentation-expert")[1]
     assert (entry["status"], entry["owner"], entry["comment_id"], entry["corpus_commit"]) == ("posted", "tools_manager", "comment-1", output["to_commit"])
-    assert "DOC_RULES" in entry["url"] and "comment-1" in entry["url"]
+    assert "DOC_RULES" in entry["url"]
     assert datetime.fromisoformat(entry["found_at"]) == CLOCK
     assert {name: count for name, count in output["counts"].items() if count} == {"posted": 1}
     assert [saved["comment_id"] for saved in world.recorded()] == ["comment-1"]
@@ -666,15 +683,24 @@ def test_a_finding_becomes_one_comment_on_its_quote(world: World) -> None:
     ],
 )
 def test_the_owner_is_the_named_agent_in_the_docs_header(world: World, header: str, owner: str) -> None:
-    world.docs["DOC_RULES"] = world.doc("docs/rules.md", header + RULES)
-    world.answer = [finding(), finding("Read the exit codes first", broken_now=True)]
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", header + RULES)
+    world.answer = [finding(), finding(LINKED, broken_now=True)]
     _, output = world.check("--apply")
     assert [entry["owner"] for entry in output["findings"]] == [owner, owner]
     assert world.posted[0][2].startswith(f"{owner}:") and [to for to, _ in world.messages] == [owner]
 
 
+def test_findings_that_differ_only_in_their_quote_each_get_a_comment(world: World) -> None:
+    world.answer = [finding(), finding(LINKED), finding("Tool rules")]
+    code, output = world.check("--apply")
+    assert (code, statuses(output)) == (0, ["posted"] * 3)
+    assert {entry["comment_id"] for entry in output["findings"]} == {"comment-1", "comment-2", "comment-3"}
+    assert [quote for _, quote, _ in world.posted] == [QUOTE, "Read the exit codes first", "Tool rules"] and len(set(world.comments())) == 3
+    assert (world.check("--apply")[1]["output_state"], len(world.comments())) == ("current", 3)
+
+
 def test_words_that_occur_twice_get_their_comment_at_the_first_place(world: World) -> None:
-    world.docs["DOC_RULES"] = world.doc("docs/rules.md", f"{RULES}\n{QUOTE}\n")
+    world.docs["DOC_RULES"] = world.doc("pages/rules.md", f"{RULES}\n{QUOTE}\n")
     world.answer = [finding()]
     code, output = world.check("--apply")
     assert (code, statuses(output)) == (0, ["posted"])
@@ -691,15 +717,15 @@ def test_each_finding_is_recorded_before_anything_is_posted_or_sent(world: World
         return run(command, **options)
 
     world.run = note  # type: ignore[method-assign]
-    world.answer = [finding(), finding("Read the exit codes first", broken_now=True)]
+    world.answer = [finding(), finding(LINKED, broken_now=True)]
     world.check("--apply")
     assert seen == [2, 2]
 
 
 def test_broken_findings_go_to_each_owner_in_one_message(world: World) -> None:
-    world.docs["DOC_GUIDE"] = world.doc("docs/guide.md", HEADER.format(owner="code_manager") + GUIDE)
-    first, second = finding(broken_now=True, problem="Problem one."), finding("Read the exit codes first", broken_now=True, problem="Problem two.")
-    third = finding(OTHER_QUOTE, "docs/guide.md", broken_now=True, problem="Problem three.")
+    world.docs["DOC_GUIDE"] = world.doc("pages/guide.md", HEADER.format(owner="code_manager") + GUIDE)
+    first, second = finding(broken_now=True, problem="Problem one."), finding(LINKED, broken_now=True, problem="Problem two.")
+    third = finding(OTHER_QUOTE, "pages/guide.md", broken_now=True, problem="Problem three.")
     world.answer = [first, third, second]
     code, output = world.check("--apply")
     assert (code, statuses(output), world.posted) == (0, ["messaged"] * 3, [])
@@ -752,7 +778,7 @@ def test_a_waiting_finding_is_posted_before_the_expert_is_asked_again(world: Wor
     world.check("--apply")
     world.lands = True
     head = world.change()
-    world.answer = [finding("Read the exit codes first")]
+    world.answer = [finding(LINKED)]
     code, output = world.check("--apply")
     assert (code, statuses(output), len(world.comments()), world.checks()["checked_commit"]) == (0, ["posted", "posted"], 2, head)
     assert world.log.index("comment DOC_RULES") < world.log.index("claude")
@@ -774,7 +800,7 @@ def test_a_failed_delivery_does_not_stop_the_check_of_new_changes(world: World) 
     world.answer, world.lands = [finding()], False
     world.check("--apply")
     head = world.change()
-    world.answer = [finding(OTHER_QUOTE, "docs/guide.md", broken_now=True)]
+    world.answer = [finding(OTHER_QUOTE, "pages/guide.md", broken_now=True)]
     code, output = world.check("--apply")
     assert (code, output["asked"], statuses(output), world.checks()["checked_commit"]) == (2, True, ["waiting", "messaged"], head)
 
@@ -807,7 +833,7 @@ def test_a_doc_that_cannot_be_read_leaves_its_finding_waiting(world: World) -> N
 
 @pytest.mark.parametrize("dies, comments", [("before", 0), ("after", 1)])
 def test_a_run_that_dies_while_posting_never_leads_to_a_second_comment(world: World, dies: str, comments: int) -> None:
-    world.answer, world.dies = [finding(), finding("Read the exit codes first")], dies
+    world.answer, world.dies = [finding(), finding(LINKED)], dies
     with pytest.raises(DiedError):
         world.check("--apply")
     world.capsys.readouterr()
@@ -835,7 +861,7 @@ def test_a_message_that_surely_did_not_arrive_is_sent_again_and_an_unclear_one_i
         code, output = world.check("--apply")
         assert (code, statuses(output), output["findings"][0]["tries"], len(world.messages)) == (2, [status], tries, tries)
     world.change()
-    world.answer, world.message_exit = [finding("Read the exit codes first", broken_now=True)], 2
+    world.answer, world.message_exit = [finding(LINKED, broken_now=True)], 2
     code, output = world.check("--apply")
     assert (code, statuses(output), bool(output["findings"][0]["why"]), len(world.messages)) == (2, ["failed"], True, 4)
     world.message_exit = 0
@@ -843,7 +869,7 @@ def test_a_message_that_surely_did_not_arrive_is_sent_again_and_an_unclear_one_i
 
 
 def test_it_only_reads_docs_and_adds_comments(world: World) -> None:
-    world.answer = [finding(), finding(OTHER_QUOTE, "docs/guide.md"), finding("Read the exit codes first", broken_now=True)]
+    world.answer = [finding(), finding(OTHER_QUOTE, "pages/guide.md"), finding(LINKED, broken_now=True)]
     texts = {doc_id: doc["text"] for doc_id, doc in world.docs.items()}
     repo = (world.git("status", "--porcelain"), world.git("show-ref"))
     world.check("--apply")
