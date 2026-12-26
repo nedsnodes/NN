@@ -297,30 +297,22 @@ def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
 
 
 def test_file_that_grows_while_it_is_packed_is_no_error_and_is_whole_in_the_next_pack(records: Records) -> None:
-    start = os.urandom(20_000_000)
+    start = os.urandom(3_000_000)
     growing = records.write(f"{SESSIONS}/growing.jsonl", start)
-    sizes = records.programs / "sizes"  # before and after tar
+    grow = records.programs / "grow"
+    grow.write_text(f"#!/bin/sh\nprintf more >>'{growing}'\n")
+    grow.chmod(0o755)
+    # tar itself runs grow after each 100 records (1 MB), and waits for it, so the file always grows while it is packed.
     records.replace_tar(f"""[ "$PWD" = '{records.box / SESSIONS}' ] || exec TAR "$@"
-i=0
-while [ $((i += 1)) -lt 5000000 ]; do printf more; done >>'{growing}' &
-while [ "$(stat -c %s '{growing}')" -eq {len(start)} ]; do :; done
-before=$(stat -c %s '{growing}')
-TAR "$@"
-code=$?
-echo "$before $(stat -c %s '{growing}')" >>'{sizes}'
-kill $!
-wait
-exit $code
+exec TAR --checkpoint=100 --checkpoint-action='exec={grow}' "$@"
 """)
     cut = records.set_clock_an_hour_ahead()
     time.sleep(max(0, cut + 0.05 - time.time()))
     records.fetch()
     saved = records.unpack(SESSIONS, _pack_name(records.clock))
     assert saved.keys() == records.on_box(SESSIONS).keys()
-    packed = saved["growing.jsonl"][2]
-    assert packed.startswith(start)
-    before, after = map(int, sizes.read_text().split())
-    assert before < len(packed) < after, "the file didn't grow while tar packed it"
+    assert saved["growing.jsonl"][2] == start
+    assert growing.stat().st_size > len(start), "the file didn't grow while tar packed it"
 
     (records.programs / "tar").unlink()
     records.clock += timedelta(days=1)
