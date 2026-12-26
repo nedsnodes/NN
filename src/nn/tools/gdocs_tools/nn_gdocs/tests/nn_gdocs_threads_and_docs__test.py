@@ -90,7 +90,11 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
-@pytest.mark.parametrize("content", ["not JSON", "[]"], ids=["not_json", "not_an_object"])
+@pytest.mark.parametrize(
+    "content",
+    ["not JSON", "[]", '{"ignore_display_names": "Agent"}', '{"ignore_display_names": ["Agent"], "ignore_emails": ["agent@example.com", 5]}'],
+    ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list"],
+)
 def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
     _watch_file().write_text(content)
     before = doc.snapshot()

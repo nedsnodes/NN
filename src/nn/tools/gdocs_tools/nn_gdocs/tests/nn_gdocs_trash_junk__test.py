@@ -532,6 +532,13 @@ def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, conte
     stops("error")
 
 
+@pytest.mark.parametrize("value", [AGENT, [AGENT, 5]], ids=["a_string", "a_number_in_the_list"])
+@pytest.mark.parametrize("name", ["ignore_display_names", "ignore_emails", "ignore_user_ids", "ignore_permission_ids", "ignore_accounts"])
+def test_when_a_list_of_agent_accounts_is_not_a_list_of_strings_it_is_an_error(stops, name, value) -> None:
+    _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT]} | {name: value}))
+    stops("error")
+
+
 @pytest.fixture
 def no_agent_list(google, junk, monkeypatch) -> None:
     """No list of agent accounts, and token files for two accounts, whose names Drive must then give: the caller's and Codex's."""
