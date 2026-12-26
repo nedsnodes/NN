@@ -1,0 +1,181 @@
+"""Search the messages of Claude Code sessions: what the user, the agent and other agents said.
+
+Not a tool: run citation_check instead.
+
+Claude Code writes the records and can change their form. What this module reads was checked on 2026-12-26 on all 1,402 records of NN
+sessions, from versions 2.1.337 to 2.1.358:
+- A message that starts a turn is a line of type "user". One that arrived during a turn is an "attachment" of type "queued_command".
+- origin.kind says who wrote it: "human", "peer" (another agent) or "task-notification". A line without an origin, such as a tool's
+  result or a reminder, is nobody's message. "queue-operation" lines repeat messages without an origin.
+- named_agent_start's launch text has the origin "human", like the user's own words.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
+from nn.agent_systems.named_agents.named_agent_transcript_links import NN_PROJECT_PATTERN, build_transcript_link_name
+from nn.PIA.prose_info.citation_check.citation_check__common import MAX_SPOTS, CitationCheckError, Findings, Spot, describe_spot, refuse_empty_quote
+from nn.PIA.prose_info.citation_check.quote_match import find_quote
+
+SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+AGENT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+_LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
+_APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
+_PASTED_RE = re.compile(r"<pasted_content\b.*?(?:</pasted_content[^>]*>|\Z)", re.DOTALL)
+_SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
+_MESSAGE_MARKS = ('"type":"user"', '"type":"assistant"', '"queued_command"')
+
+
+@dataclass(frozen=True)
+class SessionFolders:
+    """Where the session records are. links has them by start time, agent and session ID; the others are what Claude Code wrote."""
+
+    projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+    mac_transcripts: Path = field(default_factory=lambda: Path.home() / ".local/state/nn-agents/mac-transcripts")
+    links: Path = field(default_factory=lambda: Path.home() / ".local/state/NN_logs/agent_systems/session_records")
+    agent_renames: Path = field(default_factory=lambda: Path.home() / ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt")
+
+
+class _Message(NamedTuple):
+    line: int
+    uuid: str | None
+    speaker: str
+    time: str
+    text: str
+
+
+# --- Which records ---
+
+
+def list_former_names(agent: str, agent_renames: Path) -> set[str]:
+    """The agent's name and those it had before. Each line of the file is DATE OLD NEW."""
+    names = {agent}
+    lines = [line.split() for line in agent_renames.read_text(encoding="utf-8").splitlines()] if agent_renames.is_file() else []
+    for _ in lines:
+        names |= {fields[1] for fields in lines if len(fields) == 3 and fields[2] in names}
+    return names
+
+
+def list_records(source: str, folders: SessionFolders) -> list[Path]:
+    """The record of a session ID, or those of an agent, oldest first.
+
+    A session can have several files: a link can lead to an older copy of one of the Mac's. The one changed last counts.
+    """
+    transcripts = [path for folder in (folders.projects, folders.mac_transcripts) for path in folder.glob("*/*.jsonl")]
+    link_names = {link.stem.rpartition("__")[2]: link.name for link in folders.links.glob("*__*.jsonl")}
+    if SESSION_ID_RE.fullmatch(source):
+        wanted = {source}
+    else:
+        for path in transcripts:  # a session gets its link when the next agent starts
+            if path.stem not in link_names and NN_PROJECT_PATTERN.fullmatch(path.parent.name) and (name := build_transcript_link_name(path)):
+                link_names[path.stem] = name
+        names = list_former_names(source, folders.agent_renames)
+        wanted = {session for session, name in link_names.items() if name.split("__")[1] in names}
+    newest: dict[str, Path] = {}
+    for path in [*transcripts, *(folders.links / name for session, name in link_names.items() if session in wanted)]:
+        session = path.stem.rpartition("__")[2]
+        if session in wanted and path.is_file() and (session not in newest or path.stat().st_mtime_ns > newest[session].stat().st_mtime_ns):
+            newest[session] = path
+    return [newest[session] for session in sorted(newest, key=lambda session: link_names.get(session, ""))]
+
+
+# --- What was said ---
+
+
+def join_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(block.get("text", "")) for block in content or [] if isinstance(block, dict) and block.get("type") == "text")
+
+
+def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | None:
+    """The message in one line of a record, or None if the line has none."""
+    attachment = entry.get("attachment") or {}
+    if entry.get("isSidechain"):
+        return None
+    if entry.get("type") == "assistant":
+        text, origin = join_text((entry.get("message") or {}).get("content")), agent
+    elif entry.get("type") == "user":
+        text, origin = join_text((entry.get("message") or {}).get("content")), (entry.get("origin") or {}).get("kind")
+    elif entry.get("type") == "attachment" and attachment.get("type") == "queued_command":
+        text, origin = join_text(attachment.get("prompt")), (attachment.get("origin") or {}).get("kind")
+    else:
+        return None
+    if origin == "human":
+        while reminder := _APP_REMINDER_RE.match(text):  # the app puts these before the user's words
+            text = text[reminder.end() :]
+        speaker = "named_agent_start" if _LAUNCH_TEXT_RE.match(text) else "user"
+    elif origin == "peer":
+        sender = _SENDER_RE.search(text)
+        speaker = sender[1] if sender else "another agent"
+    elif entry.get("type") == "assistant":
+        speaker = agent
+    else:
+        return None
+    return _Message(line, entry.get("uuid"), speaker, str(entry.get("timestamp") or ""), text)
+
+
+def read_messages(record: Path, agent: str, findings: Findings) -> Iterator[_Message]:
+    with record.open(encoding="utf-8", errors="replace") as lines:
+        for number, line in enumerate(lines, 1):
+            if not any(mark in line for mark in _MESSAGE_MARKS):
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                if line.endswith("\n"):  # otherwise the session is writing it now
+                    findings.unread.append(f"line {number} of {record}")
+                continue
+            if isinstance(entry, dict) and (message := read_message(entry, number, agent)):
+                yield message
+
+
+def is_before(time: str, since: date) -> bool:
+    return datetime.fromisoformat(time).astimezone(PACIFIC).date() < since
+
+
+def search_sessions(source: str, quote: str, since: date | None, only_user: bool, folders: SessionFolders) -> Findings:
+    refuse_empty_quote(quote, is_prose=True)
+    records = list_records(source, folders)
+    if not records:
+        raise CitationCheckError(f"there is no file {source}, and no record on this machine of a session or an agent with that name")
+    agent = "agent" if SESSION_ID_RE.fullmatch(source) else source
+    findings = Findings()
+    seen: set[str] = set()  # a copy of a session repeats its messages
+    for record in records:
+        if since and datetime.fromtimestamp(record.stat().st_mtime, PACIFIC).date() < since:
+            continue
+        for message in read_messages(record, agent, findings):
+            if (only_user and message.speaker != "user") or (since and message.time and is_before(message.time, since)) or message.uuid in seen:
+                continue
+            if message.uuid:
+                seen.add(message.uuid)
+            matches = find_quote(quote, message.text, is_prose=True)
+            pasted = [m.span() for m in _PASTED_RE.finditer(message.text)] if matches and message.speaker == "user" else []
+            findings.count += len(matches)
+            for start, end in matches[: MAX_SPOTS - len(findings.spots)]:
+                spot: Spot = {
+                    "session": record.stem.rpartition("__")[2],
+                    "transcript": str(record),
+                    "line": message.line,
+                    "speaker": message.speaker,
+                    "time": message.time,
+                }
+                if any(a < end and start < b for a, b in pasted):
+                    spot["pasted"] = True
+                findings.spots.append({**spot, **describe_spot(message.text, start, end)})
+    return findings
+
+
+if __name__ == "__main__":
+    print("session_search is not a tool; run uv run --project ~/NN python -m nn.PIA.prose_info.citation_check instead", file=sys.stderr)
+    sys.exit(2)
