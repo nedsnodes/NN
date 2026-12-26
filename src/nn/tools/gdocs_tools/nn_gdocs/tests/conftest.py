@@ -602,9 +602,8 @@ class FakeDoc:
         new = [{"kind": "row", **by}]
         for column in range(len(tokens[start]["columns"])):
             held = [t for t in tokens[cells[column] : _part_end(tokens, cells[column])] if t["kind"] == "char"]
-            words = [t for t in held if t["unit"] != "\n"] or held
-            # A new cell takes the text style, but no link, of the one in the row beside it.
-            style = {name: value for name, value in words[-1]["text_style"].items() if name != "link"}
+            # A new cell takes the text style, but no link, of the first character of the cell beside it.
+            style = {name: value for name, value in held[0]["text_style"].items() if name != "link"}
             new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 

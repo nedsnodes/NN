@@ -36,11 +36,6 @@ def _look(style: dict) -> str | None:
     return "green" if is_green else "other"
 
 
-def shown_after_replace_all(doc) -> str:
-    """shown(), but the tab's last line break may have the look of a term right before it, as section 2 allows after edit-replace-all."""
-    return re.sub(r"\n\}$", "}\n", shown(doc))
-
-
 def shown(doc, *, tab: int = 0, accepted: bool = True, breaks_count: bool = True) -> str:
     """The words of a tab with their looks, with suggestions accepted or rejected. The looks of line breaks can be left out."""
     units, last = [], None
@@ -71,13 +66,10 @@ def nothing_else_changes_its_look(google, monkeypatch) -> None:
     """
     kind_of_doc = type(google.add(google.text("x\n")))
     google.docs.clear()
-    google.replaces_all = False
     write = kind_of_doc.batch_update
 
     def checked(doc, body):
         old = [(token, copy.deepcopy(token)) for tab in doc.tabs for token in tab.tokens if token["kind"] == "char"]
-        if google.replaces_all:  # the tab's last line break may get the look of a term right before it
-            old = [(token, before) for token, before in old if token is not doc.tokens[-1]]
         answer = write(doc, body)
         for token, before in old:
             now = [_without_link(style) for style in (token["text_style"], *token["style_changes"].values())]
@@ -212,11 +204,9 @@ def test_terms_in_new_text_become_green(google, terms, write, name, header, rest
         pytest.skip("refused on a #suggest doc")
     old = f"{header}🎉 Start old{rest}\nNext.\n"
     doc = google.add(google.text(old))
-    google.replaces_all = name == "edit-replace-all"
     out = write(name)
     expected = {"edit-append": f"{old[:-1]} {SHOWN}\n", "edit-replace-all": f"{SHOWN}\n"}.get(name) or f"{header}{COMMANDS[name][1]}{rest}\nNext.\n"
-    look = shown_after_replace_all if google.replaces_all else shown
-    assert out.get("output_state") == "ok" and look(doc) == expected and out["warnings"] == [], out
+    assert out.get("output_state") == "ok" and shown(doc) == expected and out["warnings"] == [], out
     if header or name.startswith("suggest"):
         assert out["write_mode"] == "SUGGEST" and shown(doc, accepted=False) == old
 
@@ -533,9 +523,8 @@ HEADER = "\nParent: tester\nIndex: tester\n\nOwner: tester\nExports To: tester\n
 def test_header_lines_in_the_text_of_edit_replace_all_stay_plain(google, terms, run_ok, above) -> None:
     kept = [google.text(f"{above}\n"), google.horizontal_line()] if above else []
     doc = google.add(*kept, google.text("Old.\n"))
-    google.replaces_all = True
     run_ok("edit-replace-all", "--text", f"{HEADER}A tester\nOwner: tester", "--expected-revision-id", "rev-1")
-    assert shown_after_replace_all(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
+    assert shown(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
 
 
 # Docs and commands that are left out.
@@ -691,21 +680,21 @@ def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> Non
 @pytest.mark.parametrize(
     ("above", "new", "expected"),
     [
-        (["tester", 0], "runner", "{runner}"),
-        (["tester", 0], "a runner", "a runner"),
-        (["tester", 0], "a tester", "a {tester}"),
-        (["tester", 0], "tools__contract", LINKS["tools__contract"]),
-        (["uv run x", 0], "a tester", "{a tester}"),
-        (["my tester", 3], "runner", "runner"),
+        ("{tester}", "runner", "{runner}"),
+        ("{tester}", "a runner", "a runner"),
+        ("{tester}", "a tester", "a {tester}"),
+        ("{tester}", "tools__contract", LINKS["tools__contract"]),
+        ("{uv run x}", "a tester", "{a tester}"),
+        ("my {tester}", "runner", "runner"),
+        ("{tester} my", "runner", "runner"),
     ],
-    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "not_only_a_term"],
+    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "term_last", "term_first"],
 )
 def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above, new, expected) -> None:
-    words, green_from = above
+    words = above.replace("{", "").replace("}", "")
     doc = google.add(google.text(header), google.table(["Term", "Meaning"], [words, "first"]), google.text("End.\n"))
-    units = [token.get("unit", "") for token in doc.tokens]
-    start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
-    for token in doc.tokens[start + green_from : start + len(words)]:
+    start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + len(words)]) == words)
+    for token in doc.tokens[start + above.index("{") : start + above.index("}") - 1]:
         token["text_style"] = copy.deepcopy(google.code_style)
     old = shown(doc)
     apply({"op": "table_row_insert", "find": "first", "cells": [new, "second"]})
@@ -715,9 +704,8 @@ def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above,
 
 def test_edit_replace_all_never_takes_over_the_old_look(google, terms, run_ok) -> None:
     doc = google.add(green(google, "uv run x"), google.text(" and more", font="Courier New"), google.text("\n"))
-    google.replaces_all = True
     run_ok("edit-replace-all", "--text", "A runner\nand tools__contract, tester", "--expected-revision-id", "rev-1")
-    assert shown_after_replace_all(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
+    assert shown(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
 
 
 # Where the terms come from.

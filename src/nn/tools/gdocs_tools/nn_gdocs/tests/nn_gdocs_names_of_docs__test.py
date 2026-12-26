@@ -1015,8 +1015,8 @@ def test_a_name_inside_other_words_in_double_brackets_stays_plain_in_create(goog
     ("line", "expected"),
     [
         ("See [[tools__contract]] here", "See <tools__contract> here"),
-        ("See `cat [[tools__contract]]`", None),
-        ("```\n[[tools__contract]]\n```", None),
+        ("See `cat [[tools__contract]]`", "See cat [[tools__contract]]"),
+        ("```\n[[tools__contract]]\n```", "\ue907[[tools__contract]]\n\ue907"),
         ("~~~\n[[tools__contract]]\n~~~", None),
         ("See [[Meeting notes]]", None),
     ],
