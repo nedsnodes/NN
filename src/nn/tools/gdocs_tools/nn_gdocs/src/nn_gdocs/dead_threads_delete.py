@@ -1,7 +1,7 @@
 """Delete dead threads for good: closed comment threads, comments whose text is gone, and records of decided suggestions.
 
 Google keeps no copy, so each thread is read again just before its deletion. It goes only if it is dead, the calling
-account started it, and an agent has the last word in it (in an open thread, a Done). Google itself also lets only a thread's author delete it.
+account started it, and an agent has the last word in it (in an open thread, a Done), later edits included. Google itself also lets only a thread's author delete it.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any, Protocol
 
 from nn_gdocs.comment_text_gone import comments_with_text_gone
@@ -23,7 +24,7 @@ class DeadThreadsClient(Protocol):
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> Any: ...
 
 
-def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, Any]], bool]) -> str | None:
+def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, Any]], bool], not_newer_than: datetime | None) -> str | None:
     """Why this thread may not be deleted, or None."""
     status = thread.get("status")
     if status not in _CLOSED[kind] and not (kind == "comment" and status == "OPEN" and thread.get("text_gone") is True):
@@ -32,11 +33,23 @@ def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, An
     head = thread.get("headPost") or {}
     if (head.get("author") or {}).get("me") is not True:
         return f"{_name(head)} started it, not the calling account"
-    posts = [head, *sorted(thread.get("replies") or [], key=lambda post: str(post.get("createTime") or ""))]
+    posts = [head, *(thread.get("replies") or [])]
+    try:
+        written = {id(post): datetime.fromisoformat(post["createTime"]) for post in posts}
+        # Google also moves the first post's updateTime to the time of each new reply.
+        edited = {id(post): datetime.fromisoformat(post["updateTime"]) for post in posts if post.get("updateTime")}
+        posts[1:] = sorted(posts[1:], key=lambda post: written[id(post)])
+        if not_newer_than and max(*written.values(), *edited.values(), not_newer_than) > not_newer_than:
+            return f"something in it was written or edited after {not_newer_than.isoformat()}"
+    except (KeyError, TypeError, ValueError):
+        return "a post in it has no readable time"
     # An accept, a reject or a bare resolve is a post without text, so it doesn't count as a last word.
     worded = [post for post in posts if _text(post)]
     if worded and not is_agent(worded[-1].get("author") or {}):
         return f"the last message in it is from {_name(worded[-1])}, not from an agent account"
+    for post in worded:
+        if not is_agent(post.get("author") or {}) and edited.get(id(post), written[id(post)]) > written[id(worded[-1])]:
+            return f"{_name(post)} edited a message in it after the last message from an agent"
     if status == "OPEN":
         # Its last post must say that the comment was handled: a bare reopen after that, or a question in it, still waits for an answer.
         last = _text(posts[-1])
@@ -65,9 +78,13 @@ def delete_dead_threads(
     is_agent: Callable[[dict[str, Any]], bool],
     comment_ids: Sequence[str] = (),
     suggestion_ids: Sequence[str] = (),
+    not_newer_than: datetime | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Delete these threads of one doc, one at a time, and say what happened to each; stop at the first call Google fails."""
+    """Delete these threads of one doc, one at a time, and say what happened to each; stop at the first call Google fails.
+
+    ``not_newer_than`` refuses a thread in which anything was written or edited later, such as after the caller saved its copy.
+    """
     wanted = [("comment", i) for i in dict.fromkeys(comment_ids)] + [("suggestion", i) for i in dict.fromkeys(suggestion_ids)]
     found = _threads_by_id(client.get_raw_doc(doc, include_comments=True)) if dry_run else {}
     threads: list[dict[str, Any]] = []
@@ -84,7 +101,7 @@ def delete_dead_threads(
             thread = found.get((kind, thread_id))
             if thread is None:
                 result.update(status="not_found", reason=f"the doc has no {kind} thread with this ID; it may have been deleted before")
-            elif refusal := _refusal(thread, kind, is_agent):
+            elif refusal := _refusal(thread, kind, is_agent, not_newer_than):
                 result.update(status="refused", reason=refusal)
             elif dry_run:
                 result["status"] = "would_delete"

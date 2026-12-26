@@ -384,6 +384,16 @@ def _run_entry_post(args: argparse.Namespace) -> int:
     return 0
 
 
+def _time_with_zone(value: str) -> dt.datetime:
+    try:
+        time = dt.datetime.fromisoformat(value)
+    except ValueError:
+        time = None
+    if time is None or time.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
+    return time
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nn-gdocs",
@@ -1098,13 +1108,19 @@ def build_parser() -> argparse.ArgumentParser:
             "Delete dead threads from one doc: closed comment threads, and open ones whose text_gone is true (see read) and whose last post is an "
             "agent's Done, each with every reply in it, and the records of accepted or rejected suggestions. "
             "The doc's text stays as it is. Google keeps no copy, so save one first. Reads each thread again just before its deletion and "
-            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account. "
+            "refuses one that isn't dead, that another account started, or whose last message isn't from an agent account or was followed by someone else's edit. "
             "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
         ),
     )
     ddt.add_argument("doc", help="Document ID or URL.")
     ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
     ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
+    ddt.add_argument(
+        "--not-newer-than",
+        type=_time_with_zone,
+        metavar="TIME",
+        help="Refuse a thread in which anything was written or edited after TIME (ISO 8601 with a time zone), such as the newest time in your saved copy.",
+    )
     ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
 
     return parser
@@ -1357,6 +1373,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 is_agent=agent_account_matcher().matches,
                 comment_ids=args.comment_ids,
                 suggestion_ids=args.suggestion_ids,
+                not_newer_than=args.not_newer_than,
                 dry_run=args.dry_run,
             )
             _print_json(report)
