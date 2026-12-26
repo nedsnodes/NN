@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -380,6 +382,20 @@ def test_a_link_that_is_only_a_pending_suggestion_does_not_count(google, passes,
     passes()
 
 
+@pytest.mark.parametrize("form", ["typed", "suggested_text", "suggested_link"])
+def test_in_a_doc_too_large_to_export_the_id_counts_wherever_it_stands(google, stops, add_linker, form) -> None:
+    linker = add_linker(google.text(f"See {_url(google.doc_id)}" if form == "typed" else "Words."))
+    if form != "typed":
+        words = google.text("new", link=_url(google.doc_id), inserted_by="suggest.1")
+        if form == "suggested_link":
+            words = google.text("words")
+            for token in words:
+                token["style_changes"] = {"suggest.1": {"link": {"url": _url(google.doc_id)}}}
+        _suggest(linker, words)
+    google.drive_failures[LINKER_ID, "export"] = 403
+    stops("refused", LINKER_TITLE)
+
+
 def test_an_address_that_is_only_typed_does_not_count(google, passes, add_linker) -> None:
     add_linker(google.text(f"See {_url(google.doc_id)}"))
     passes()
@@ -513,6 +529,36 @@ def test_all_the_reasons_come_at_once(google, junk, stops, add_linker) -> None:
 @pytest.mark.parametrize("content", ["{", "[]"])
 def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, content) -> None:
     _watch_file().write_text(content)
+    stops("error")
+
+
+@pytest.fixture
+def no_agent_list(google, junk, monkeypatch) -> None:
+    """No list of agent accounts, and token files for two accounts, whose names Drive must then give: the caller's and Codex's."""
+    _watch_file().unlink()
+    junk.revisions = [revision for revision in junk.revisions if revision["lastModifyingUser"]["displayName"] == AGENT]
+    junk.comments.clear()
+    tokens = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
+    (tokens / "codex.json").write_text(json.dumps(json.loads((tokens / "claude.json").read_text()) | {"token": "made-up-codex-token"}))
+    google.users = {
+        "made-up-token": {"displayName": AGENT, "emailAddress": "agent@example.com", "permissionId": "1"},
+        "made-up-codex-token": {"displayName": "Codex", "emailAddress": "Codex@example.com", "permissionId": "2"},
+    }
+    monkeypatch.setattr("nn_gdocs.google_docs_client.GoogleDocsClient", sys.modules["nn_gdocs.nn_gdocs__cli"].GoogleDocsClient)
+
+
+@pytest.mark.parametrize("kind", RECENT_KINDS)
+def test_without_a_list_of_agents_the_accounts_with_a_token_file_are_agents(junk, no_agent_list, passes, stops, kind) -> None:
+    _recent(junk, kind, USER, timedelta(minutes=1))
+    stops("refused", "7 days|last week")
+    junk.revisions, junk.comments = junk.revisions[:1], []
+    _recent(junk, kind, "Codex", timedelta(minutes=1))
+    passes()
+
+
+@pytest.mark.parametrize("known", ["neither", "only_the_caller"])
+def test_when_google_does_not_say_who_the_agents_are_it_is_an_error(google, no_agent_list, stops, known) -> None:
+    google.users = {"made-up-token": google.users["made-up-token"]} if known == "only_the_caller" else {"another-token": {}}
     stops("error")
 
 

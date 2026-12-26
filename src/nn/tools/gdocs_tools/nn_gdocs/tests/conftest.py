@@ -873,6 +873,7 @@ class FakeGoogle:
         self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
         # A doc's ID and what is asked of Drive about it (file, export, revisions or comments) -> how that alone fails.
         self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
+        self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
         self.folder_names: dict[str, str] = {}  # a folder's ID -> its name, when that isn't its ID
         self.page_limit = 1000  # Drive may put fewer items on a page than were asked for
 
@@ -960,6 +961,9 @@ class FakeGoogle:
             return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
+        if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:
+            user = self.users.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
+            return httpx.Response(200, json={"user": user}) if user else _error(401, "Invalid Credentials", "UNAUTHENTICATED")
         if host == "www.googleapis.com" and path == "/drive/v3/files":
             self.lists_received += 1
             if self.list_failure:
