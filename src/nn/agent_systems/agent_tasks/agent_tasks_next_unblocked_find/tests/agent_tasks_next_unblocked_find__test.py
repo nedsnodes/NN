@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 
@@ -336,8 +335,8 @@ def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):
 
 
 def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):
-    """HOME is a temporary folder in tests."""
-    usual = Path.home() / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # so that no run can ever touch the real nn-gdocs
+    usual = tmp_path / "home" / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
     given, in_environment, on_path = (tmp_path / place / "nn-gdocs" for place in ("given", "environment", "path"))
     for program in (given, in_environment, usual, on_path):
         program.parent.mkdir(parents=True, exist_ok=True)

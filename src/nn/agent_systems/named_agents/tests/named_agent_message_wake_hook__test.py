@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -330,9 +331,9 @@ def test_the_request_of_wake_names_the_sender_given_or_unknown(sender, command, 
     programs.mkdir()
     (programs / "tmux").write_text(
         f"""#!/bin/sh
-for request in '{sender.requests}'/*.request.json; do
+for request in {shlex.quote(str(sender.requests))}/*.request.json; do
     [ -e "$request" ] || continue
-    cp "$request" '{seen}'
+    cp "$request" {shlex.quote(str(seen))}
     echo '{{"reason": "no"}}' > "${{request%.request.json}}.reply.json"
 done
 exit 1
