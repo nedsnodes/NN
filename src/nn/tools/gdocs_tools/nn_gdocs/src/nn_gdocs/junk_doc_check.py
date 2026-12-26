@@ -19,7 +19,16 @@ if TYPE_CHECKING:
 
 QUIET_DAYS = 7  # a person's edit or comment within this time means that they may still want the doc
 ARCHIVE_FOLDER = "archived"
-_EXPORTS_AT_ONCE = 8
+EXPORTS_AT_ONCE = 8
+
+
+def docs_to_search(client: GoogleDocsClient, folder_id: str) -> list[dict[str, Any]]:
+    """The folder's docs in which a link to another doc counts: not the scratchpad, or what is in a folder named archived."""
+    return [
+        file
+        for file in client.list_folder(folder_id)
+        if file["mimeType"] == "application/vnd.google-apps.document" and file["id"] != scratchpad_id() and ARCHIVE_FOLDER not in file["folder"].split("/")
+    ]
 
 
 def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: str) -> list[str]:
@@ -30,12 +39,7 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
     Leaves out the scratchpad and what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
     """
     in_address = re.compile(rf'href="[^"]*{re.escape(doc_id)}')  # an export also holds the text of open comments, which don't count
-    left_out = {doc_id, scratchpad_id()}
-    docs = [
-        file
-        for file in client.list_folder(folder_id)
-        if file["mimeType"] == "application/vnd.google-apps.document" and file["id"] not in left_out and ARCHIVE_FOLDER not in file["folder"].split("/")
-    ]
+    docs = [file for file in docs_to_search(client, folder_id) if file["id"] != doc_id]
 
     def links_to_it(file: dict[str, Any]) -> bool:
         try:
@@ -47,7 +51,7 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
         except RuntimeError as exc:  # not as it is: a 404 would read as if the junk doc were missing
             raise RuntimeError(f"Nothing was trashed: couldn't look for links in {file['name']!r} ({file['id']}): {exc}") from exc
 
-    with ThreadPoolExecutor(_EXPORTS_AT_ONCE) as pool:
+    with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
         return [file["name"] for file, found in zip(docs, pool.map(links_to_it, docs), strict=True) if found]
 
 

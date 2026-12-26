@@ -67,6 +67,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
 
@@ -1076,18 +1077,25 @@ def build_parser() -> argparse.ArgumentParser:
     # rename
     rn = sub.add_parser(
         "rename",
-        help="Rename a doc in Drive (its title only).",
+        help="Rename a doc, and give the links to it in other NN docs the new title.",
         description=(
-            "Rename one Drive file; the doc's body is untouched. With --expect-title, refuses unless the current "
-            "title is exactly OLD. A doc already titled NEW reports renamed with changed false. Refuses a trashed "
-            "file or one Drive says you cannot rename. "
-            "Exit 0 if renamed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
+            "Rename one Drive file, or with --changes many. Then, in the other NN docs, change the words of each link to it "
+            "that are exactly the old title: everywhere in #edit docs, and in the header of #suggest docs. links_changed counts them; links_left "
+            "lists those in the text of #suggest docs, for you to suggest; docs_failed names the docs that couldn't be read or written. This takes about half "
+            "a minute. With --expect-title, refuses unless the current title is exactly OLD. For a doc already titled NEW, changed is false, and with "
+            "--expect-title OLD links that still show OLD are changed, so the same command finishes an interrupted run. Refuses a trashed file or one Drive "
+            "says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), 1 if refused, not found or unfinished (some doc or link failed), 2 on error."
         ),
     )
-    rn.add_argument("doc", help="Document ID or URL.")
-    rn.add_argument("--title", required=True, metavar="NEW", help="The new title.")
+    rn.add_argument("doc", nargs="?", help="Document ID or URL; leave it out with --changes.")
+    rn.add_argument("--title", metavar="NEW", help="The new title; required without --changes.")
     rn.add_argument("--expect-title", metavar="OLD", help="The doc's exact current title; refuse if it differs.")
-    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without renaming.")
+    rn.add_argument(
+        "--changes",
+        metavar="FILE",
+        help='Rename many docs, looking through the NN docs only once: a JSON list of {"doc": ID, "title": NEW, "expect_title": OLD}, expect_title optional; - reads stdin.',
+    )
+    rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without changing anything.")
 
     # trash
     tr = sub.add_parser(
@@ -1183,6 +1191,15 @@ def build_parser() -> argparse.ArgumentParser:
     ddt.add_argument("--dry-run", action="store_true", help="List what would be deleted or refused, and delete nothing.")
 
     return parser
+
+
+def _load_json_list(file: str) -> Any:
+    """What --changes FILE holds; - reads stdin."""
+    raw_json = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    try:
+        return json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -1341,11 +1358,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "change-list-apply":
-            raw_json = sys.stdin.read() if args.changes == "-" else Path(args.changes).read_text(encoding="utf-8")
-            try:
-                changes = json.loads(raw_json)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"--changes is not valid JSON ({exc.msg} at line {exc.lineno}); pass a JSON list of change objects.") from exc
+            changes = _load_json_list(args.changes)
             out = apply_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
@@ -1407,7 +1420,18 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "rename":
-            _print_json(client.rename_doc(args.doc, title=args.title, expect_title=args.expect_title, dry_run=args.dry_run))
+            if args.changes is not None:
+                if args.doc or args.title is not None or args.expect_title is not None:
+                    parser.error("--changes can't go with DOC, --title or --expect-title.")
+                report = rename_docs(client, _load_json_list(args.changes), dry_run=args.dry_run)
+            elif args.doc and args.title is not None:
+                report = rename_doc_and_links(client, args.doc, title=args.title, expect_title=args.expect_title, dry_run=args.dry_run)
+            else:
+                parser.error("rename needs DOC and --title NEW, or --changes FILE.")
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
+            return {"renamed": 0, "would_rename": 0, "error": 2}.get(report["output_state"], 1)
         elif args.command == "archive-entries":
             folder = _default_folder(args.folder)
             if not folder:
