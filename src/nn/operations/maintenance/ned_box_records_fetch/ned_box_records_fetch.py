@@ -99,45 +99,44 @@ def find_new_old_logs(folder: str, target: Path, run: Runner) -> list[str]:
     return [name for name in names if name not in OLD_LOG_FOLDERS[folder] and not (target / f"{name}.tar.zst").exists()]
 
 
-def list_new_records(target: Path, run: Runner) -> list[str]:
-    """What a run with --apply would save."""
-    planned = []
-    for folder in CHANGING_FOLDERS:
-        count = int(run_on_ned_box(f"{build_find_command(folder, target / folder)} -printf x | wc -c", run))
-        if count:
-            planned.append(f"save a pack of {count} files of {folder}")
-    for folder in OLD_LOG_FOLDERS:
-        planned += [f"save a pack of {folder}/{item}" for item in find_new_old_logs(folder, target / folder, run)]
-    return planned
-
-
 def run_ned_box_records_fetch(home: Path, run: Runner, now: datetime, apply: bool) -> dict[str, Any]:
     target = home / "NN_records_from_ned-box"
     result: dict[str, Any] = {"output_state": "fetched", "dry_run": not apply, "time": now.isoformat(timespec="seconds")}
-    if not apply:
-        planned = list_new_records(target, run)
-        return result | {"changed": bool(planned), "planned_actions": planned}
     saved: Counter[str] = Counter()
-    reasons = []
+    planned: list[str] = []
+    reasons: list[str] = []
 
     def attempt(folder: str, what: str, save: Callable[[], int]) -> None:
         try:
             size = save()  # not in the next line: save may itself add to the folder's total
             saved[folder] += size
         except (OSError, subprocess.TimeoutExpired) as error:  # the rest doesn't depend on it
-            reasons.append(f"couldn't save {NED_BOX}:{what} ({type(error).__name__}: {error}); the next run tries again")
+            reasons.append(f"couldn't {'save' if apply else 'list'} {NED_BOX}:{what} ({type(error).__name__}: {error}); the next run tries again")
 
-    def save_old_logs(folder: str) -> int:
-        for item in find_new_old_logs(folder, target / folder, run):
+    def list_changed_files(folder: str) -> int:
+        count = int(run_on_ned_box(f"{build_find_command(folder, target / folder)} -printf x | wc -c", run))
+        if count:
+            planned.append(f"save a pack of {count} files of {folder}")
+        return 0
+
+    def handle_old_logs(folder: str) -> int:
+        items = find_new_old_logs(folder, target / folder, run)
+        if not apply:
+            planned.extend(f"save a pack of {folder}/{item}" for item in items)
+            return 0
+        for item in items:
             script = f"set -o pipefail; cd {folder} && nice {TAR} -cf - --exclude={SIGN_IN_FILE} -- {shlex.quote(item)} | {COMPRESS}"
             attempt(folder, f"{folder}/{item}", lambda script=script, item=item: save_pack(script, target / folder / f"{item}.tar.zst", run))
         return 0
 
     for folder in CHANGING_FOLDERS:
-        attempt(folder, folder, lambda folder=folder: save_changed_files(folder, target / folder, run, now))
+        attempt(folder, folder, lambda folder=folder: save_changed_files(folder, target / folder, run, now) if apply else list_changed_files(folder))
     for folder in OLD_LOG_FOLDERS:
-        attempt(folder, folder, lambda folder=folder: save_old_logs(folder))
-    result |= {"changed": any(saved.values()), "saved_mb": {folder: round(size / 1e6, 1) for folder, size in saved.items()}}
+        attempt(folder, folder, lambda folder=folder: handle_old_logs(folder))
+    if apply:
+        result |= {"changed": any(saved.values()), "saved_mb": {folder: round(size / 1e6, 1) for folder, size in saved.items()}}
+    else:
+        result |= {"changed": bool(planned), "planned_actions": planned}
     if reasons:
         result |= {"output_state": "error", "reasons": reasons}
     return result
