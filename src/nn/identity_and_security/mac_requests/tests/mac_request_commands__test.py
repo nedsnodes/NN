@@ -82,6 +82,19 @@ def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox) -> None:
     assert (code, result["output_state"]) == (0, "opened")
 
 
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(f"echo '{OPEN_ACKNOWLEDGEMENT}'; printf '\\377\\n' >&2", (0, "opened"), id="an acknowledged open"),
+        pytest.param(f"printf '{REFUSAL_START}\\377\\n' >&2; exit 2", (1, "refused"), id="a refusal"),
+    ],
+)
+def test_a_byte_that_is_not_text_does_not_change_the_result(ned_box: NedBox, script: str, expected: tuple[int, str]) -> None:
+    ned_box.answer_with(script)
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == expected
+
+
 # Both ends together
 
 
