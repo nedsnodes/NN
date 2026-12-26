@@ -637,7 +637,7 @@ def reasons(out: dict) -> str:
     return out["raised"] if "raised" in out else "\n".join(out["reasons"])
 
 
-@pytest.mark.parametrize("words", ["no__page", "NN No page", TWIN, "see tools__contract"])
+@pytest.mark.parametrize("words", ["no__page", "NN No page", TWIN, "see tools__contract", "see `no__page`"])
 def test_a_short_link_to_no_doc_or_to_two_is_an_error_and_nothing_is_written(google, folder, write, words) -> None:
     for doc_id in [doc_id for doc_id, title in TITLES.items() if title == TWIN]:
         _add_file(google, doc_id, TWIN, google.nn_folder_id)
@@ -665,12 +665,13 @@ def test_in_a_doc_change_list_only_the_change_with_a_short_link_to_no_doc_is_inv
     assert doc.view() == real(f"Start old end. See <{CONTROL}>.\n")
 
 
-def test_a_short_link_to_a_doc_that_the_kept_list_lacks_becomes_a_link(google, folder, write) -> None:
-    kept = keep_titles(google, {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": "other__page"})
+@pytest.mark.parametrize("old", ["other__page", "tools__contract"], ids=["lacks_it", "has_two"])
+def test_a_short_link_becomes_a_link_when_the_kept_list_is_out_of_date(google, folder, write, old) -> None:
+    kept = keep_titles(google, {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": old, "IdOlder_0123456789-abcdefghijklmnopqrstuvwxy": old})
     doc = google.add(google.text("🎉 Start old end.\n"), title=PROMPT)
     out = write("edit-append", SHORT)
     assert out.get("output_state") == "ok" and out["warnings"] == [] and doc.view() == real(COMMANDS["edit-append"][1]), out
-    assert "tools__contract" in json.loads(kept.read_text())["docs"].values()
+    assert list(json.loads(kept.read_text())["docs"].values()).count("tools__contract") == 1
 
 
 def test_double_brackets_that_are_in_the_text_to_find_too_stay_with_a_warning(google, titles, replace) -> None:
@@ -717,6 +718,34 @@ def test_double_brackets_in_code_stay_with_a_warning(google, titles, run_ok, cod
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
     out = run_ok("edit-append", "--text", f" See {code}")
     assert doc.view() == f"Text. See {code}\n" and "no__page" in with_warnings(out), out
+
+
+def test_a_replacement_across_the_end_of_a_code_block_puts_no_brackets_in_place_of_a_link(google, titles, run_command) -> None:
+    link = address("IdGone_0123456789-abcdefghijklmnopqrstuvwxyz")
+    doc = google.add(google.text("```\nrun old\n```\nSee "), google.text("gone__page", link=link), google.text(" now.\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    result = run_command("edit-replace", google.doc_id, "--find", "old\n```\nSee gone__page", "--replace", "new\n```\nSee [[gone__page]]")
+    assert result.state == "error" and "gone__page" in result.reasons and doc.snapshot() == before and google.writes_received == 0, result
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"op": "insert_after", "find": "old", "text": " [[no__page]]"}, "run old [[no__page]] now"),
+        ({"op": "replace", "find": "old", "text": "[[no__page]]"}, "run [[no__page]] now"),
+    ],
+    ids=["insert_after", "replace"],
+)
+def test_double_brackets_that_land_in_a_code_block_stay_with_a_warning(google, titles, apply, change, expected) -> None:
+    doc = google.add(google.text("```\nrun old now\n```\nEnd.\n"), title=OWN_TITLE)
+    out = apply(change)
+    assert doc.view() == f"```\n{expected}\n```\nEnd.\n" and "no__page" in with_warnings(out), out
+
+
+def test_double_brackets_appended_to_an_open_code_block_stay_with_a_warning(google, titles, run_ok) -> None:
+    doc = google.add(google.text("Text.\n```\nrun\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", "\n[[no__page]]")
+    assert doc.view() == "Text.\n```\nrun\n[[no__page]]\n" and "no__page" in with_warnings(out), out
 
 
 @pytest.mark.parametrize("name", ["edit-append"])
