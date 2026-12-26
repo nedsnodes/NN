@@ -206,7 +206,7 @@ PRICE = ("NN_savings", "NN_cost")
     [
         (["Owner"], {"owner": ""}),
         *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
-        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
+        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("the-task", "fine; user")),
         *((["NN_savings"], {"savings": savings}) for savings in ("lots", "1,000", "-1", "$5", "about $5")),
         *((["NN_cost"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1", "$5", "about $5")),
         *((PRICE, {"savings": "", "cost": "", "state": state}) for state in PRICED_STATES),
@@ -273,6 +273,26 @@ def test_one_open_blocker_or_the_user_or_an_event_is_enough_and_the_reason_names
     answer = find(text, "--owner", "codex")
     assert answer.code == 1 and "waiting-5" in answer.reason and re.search(rf"\b{waits_on}\b", answer.reason)
     assert "closed-7" not in answer.reason
+
+
+@pytest.mark.parametrize(
+    ("blocked_by", "shown"),
+    [("gone-3", ["gone-3"]), ("#gone-3", ["gone-3"]), ("closed-7, gone-3", ["closed-7", "gone-3"]), ("gone-3, gone-4", ["gone-3", "gone-4"])],
+)
+def test_an_id_that_is_not_in_the_table_blocks_nothing_and_a_warning_names_it_and_the_task(find, blocked_by, shown):
+    answer = find(header() + row("freed-5", blocked_by=blocked_by) + row("closed-7", state="$agent_task_done") + row("gone-30", savings="1"))
+    assert answer.code == 0 and answer.ids == ["freed-5", "gone-30"] and answer.output["tasks"][0]["blocked_by"] == shown
+    for gone in set(shown) - {"closed-7"}:
+        assert any(re.search(rf"\b{gone}\b", warning) and "freed-5" in warning for warning in answer.output["warnings"])
+    assert "closed-7" not in " ".join(answer.output["warnings"])
+
+
+@pytest.mark.parametrize("waits_on", ["user", "event", "open-9"])
+def test_beside_an_id_that_is_not_in_the_table_the_other_blockers_still_block(find, waits_on):
+    text = header() + row("open-9") + row("waiting-5", blocked_by=f"gone-3, {waits_on}", owner="codex")
+    answer = find(text, "--owner", "codex")
+    assert answer.code == 1 and re.search(rf"\b{waits_on}\b", answer.reason) and "gone-3" not in answer.reason
+    assert any("gone-3" in warning and "waiting-5" in warning for warning in answer.output["warnings"])
 
 
 @pytest.mark.parametrize("word", ["user", "event"])
