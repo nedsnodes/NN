@@ -89,7 +89,7 @@ def test_later_calls_of_zero_leaves_only_the_tokens_spent():
     "worse, better",
     [
         (run("worse", status="error"), run("better", quality=None, end=9000)),
-        (run("worse", quality=None, end=1000), run("better", quality=0.1, end=9000)),
+        (run("worse", quality=None, end=1000), run("better", quality=0, end=9000)),
         (run("worse", quality=0.6, end=1000), run("better", quality=0.9, end=9000)),
         (run("worse", end=9000), run("better", end=1500)),
         (run("worse", quality=None, end=9000), run("better", quality=None, end=1500)),
@@ -98,6 +98,17 @@ def test_later_calls_of_zero_leaves_only_the_tokens_spent():
 )
 def test_each_ordering_rule(worse, better):
     assert names([worse, better]) == names([better, worse]) == ["better", "worse"]
+
+
+def test_later_calls_can_change_which_variant_costs_less():
+    frugal, small_context = run("frugal", end=9000), run("small context", end=1500, tokens={"output": 5000})
+    assert names([small_context, frugal], 0) == ["frugal", "small context"]
+    assert names([frugal, small_context], 10) == ["small context", "frugal"]
+
+
+def test_context_growth_is_negative_when_the_context_shrank():
+    (s,) = summarize_variants([run(end=400)], 10)
+    assert s.context_growth_mean == -600
 
 
 def test_ties_keep_the_order_of_first_appearance():
@@ -228,7 +239,7 @@ def test_exit_0_when_every_run_failed(report):
     assert report([run(status="error")])
 
 
-@pytest.mark.parametrize("content", [None, "", "\n", "{bad\n", '{"harness": "codex"}\n'])
+@pytest.mark.parametrize("content", [None, "", "\n", "{bad\n", '{"harness": "codex"}\n', json.dumps(BASE) + "\n" + json.dumps(BASE)[:-9]])
 @pytest.mark.parametrize("options", [[], ["--json"]])
 def test_exit_2_for_a_missing_empty_or_bad_file(tmp_path, capsys, content, options):
     path = tmp_path / "runs.jsonl"
