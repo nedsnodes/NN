@@ -237,12 +237,17 @@ def run_needed_reviews(repo: str, number: int, gh: GhRunner, *, dry_run: bool = 
             result.still_running.append(name)
         elif said == "error":
             result.couldnt_review.append({"reviewer": name, "reasons": answer.get("reasons") or []})
+            result.reasons.append(f"{name} couldn't review: {'; '.join(answer.get('reasons') or ['no reason given'])}")
         elif said not in VERDICTS:
             result.reasons += [f"{name}: {reason}" for reason in answer.get("reasons") or [said]]
         result.changed = result.changed or bool(answer.get("changed"))
         result.findings += [{"reviewer": name, **finding} for finding in answer.get("findings") or []]
 
     pr, reviews = read_pull_request(gh, repo, number)
+    if pr.get("state") != "open":
+        result.output_state = "not_open"
+        result.reasons.append(f"PR {number} became {pr.get('state')} during the reviews")
+        return result
     if pr["head"]["sha"] != head:
         result.output_state = "incomplete"
         result.reasons.append(f"the head moved from {head[:7]} to {pr['head']['sha'][:7]} during the reviews")
