@@ -18,7 +18,7 @@ URL = "https://example.com/"
 
 
 def _apply(run_mcp_tool, google, *changes):
-    return run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
+    return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
 
 
 # Section 4: a replacement that is the same as the text it replaces.
@@ -30,13 +30,13 @@ def _apply(run_mcp_tool, google, *changes):
     ["beta", "Owner: x", "- one", "linked", "More.\nA beta.", "A beta.\n- one"],
     ids=["text", "header", "bullet", "link", "two_lines", "a_line_and_a_bullet"],
 )
-@pytest.mark.parametrize("form", ["edit-replace", "suggest-replace", "dry_run", "mcp", "change_list"])
+@pytest.mark.parametrize("form", ["edit-replace", "suggest-replace", "dry_run", "mcp", "doc_change_list"])
 def test_a_replacement_with_the_same_text_changes_nothing(google, run_command, run_mcp_tool, header, words, form) -> None:
     doc = google.add(google.text(header + "More.\nA beta.\n"), google.text("one\n", bullet=True), google.text("linked", link=URL), google.text(" end.\n"))
     before = doc.snapshot()
     if form == "mcp":
         out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find=words, replace=words)
-    elif form == "change_list":
+    elif form == "doc_change_list":
         out = _apply(run_mcp_tool, google, {"op": "replace", "find": words, "text": words})
     else:
         options = ["--dry-run"] if form == "dry_run" else []
@@ -60,7 +60,7 @@ def test_a_replacement_that_changes_only_the_link_or_the_case_is_made(google, ru
     assert result.state == "ok" and result.out["changed"] is True and doc.view() == "Owner: x · #edit\n" + expected, (result, doc.view())
 
 
-def test_a_change_list_still_makes_its_other_changes(google, run_mcp_tool) -> None:
+def test_a_doc_change_list_still_makes_its_other_changes(google, run_mcp_tool) -> None:
     doc = google.add(google.text("Owner: x · #edit\nA beta.\nThe end.\n"))
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": "beta", "text": "beta"}, {"op": "replace", "find": "end", "text": "start"})
     assert (out["output_state"], out["changed"]) == ("applied", True) and doc.view() == "Owner: x · #edit\nA beta.\nThe start.\n", out
@@ -92,7 +92,7 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.snapshot()
     change = {"op": "replace", "find": "one more two", "text": new}
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
     assert [c["status"] for c in out["changes"]] == ["overlaps_pending_suggestion"] and out["output_state"] == "refused", out
     assert google.writes_received == 0 and doc.snapshot() == before
 
@@ -101,7 +101,7 @@ def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_too
     doc = google.add(google.text(SUGGEST_HEADER + "one "), google.text("more words ", inserted_by="suggest.a"), google.text("two three.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.snapshot()
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "more", "text": " new"}])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "more", "text": " new"}])
     assert [c["status"] for c in out["changes"]] == ["overlaps_pending_suggestion"] and doc.snapshot() == before, out
 
 
@@ -118,7 +118,7 @@ def test_a_replacement_with_the_same_text_gives_its_paragraph_and_never_sets_the
     assert out["changed"] is bool(other) and ("#last_edit: 2020-01-01\n" not in doc.text()) == sets_the_time, (out, doc.text())
 
 
-@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
 @pytest.mark.parametrize(("line", "is_written"), [("well - one", False), ("- one", True)], ids=["middle_of_a_line", "start_of_a_paragraph"])
 def test_a_typed_hyphen_replaced_with_itself_becomes_a_bullet_only_at_the_start(google, run_command, run_mcp_tool, line, is_written, in_a_list) -> None:
     doc = google.add(google.text(f"{HEADER}Above.\n{line}\nBelow.\n"))
@@ -185,7 +185,7 @@ def test_an_empty_reply_to_a_comment_is_an_error(google, run_command, run_mcp_to
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
-def test_an_empty_reply_to_a_suggestion_or_in_a_change_list_is_not_sent(google, run_command, run_mcp_tool) -> None:
+def test_an_empty_reply_to_a_suggestion_or_in_a_doc_change_list_is_not_sent(google, run_command, run_mcp_tool) -> None:
     doc = google.add(google.text("Text"), google.text(" more", inserted_by="suggest.a"), google.text(".\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     result = run_command("reply", google.doc_id, "--suggestion-id", "suggest.a", "--text", "")

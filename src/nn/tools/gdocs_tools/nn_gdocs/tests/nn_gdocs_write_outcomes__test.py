@@ -130,19 +130,19 @@ def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_lande
 
 
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_a_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
+def test_a_doc_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
     google.write_failure = failure
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error", out
     assert MAY_HAVE_LANDED.search(json.dumps(out)) and re.search(r"\bread\b", json.dumps(out), re.IGNORECASE), out
     assert _names_the_cause(json.dumps(out), failure), out
 
 
 @pytest.mark.parametrize("status", [400, 403])
-def test_a_change_list_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_mcp_tool, doc, status) -> None:
+def test_a_doc_change_list_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_mcp_tool, doc, status) -> None:
     google.write_failure = status
     before = doc.snapshot()
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
     assert doc.snapshot() == before
 
@@ -295,7 +295,7 @@ def test_a_change_that_only_moved_is_applied(google, run_mcp_tool, op, move, hea
     change, new_text = CHANGES_TO_CHECK[op]
     doc = google.add(google.text(header), google.text(BODY))
     google.after_write = lambda: move(doc)
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
     assert new_text in doc.view()
 
@@ -305,7 +305,7 @@ def test_a_change_that_only_moved_is_applied(google, run_mcp_tool, op, move, hea
 def test_a_change_that_only_moved_is_applied_when_an_older_copy_exists(google, run_mcp_tool, move, header) -> None:
     doc = google.add(google.text(header), google.text(BODY + "An old NEW.\n"))
     google.after_write = lambda: move(doc)
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
 
 
@@ -329,7 +329,7 @@ def test_an_older_copy_of_the_text_does_not_count_as_the_change(google, run_comm
     google.after_write = someone_removes_the_change
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([change]))
-    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert old_copy in doc.view() and doc.view().count("NEW") == 1, doc.view()
     assert (result.state, result.exit_code) == ("partly_applied", 1), result
     assert result.out["changes"][0]["status"] == "unverified", result
@@ -338,7 +338,7 @@ def test_an_older_copy_of_the_text_does_not_count_as_the_change(google, run_comm
 def test_a_change_is_unverified_when_the_doc_can_not_be_read_again(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.text(BODY))
     google.read_failure_after_write = 503
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
     assert "A NEW here." in doc.view()
 
@@ -348,7 +348,7 @@ def test_a_change_is_unverified_when_the_doc_can_not_be_read_again(google, run_m
 def test_clearing_a_paragraph_that_then_moved_is_applied(google, run_mcp_tool, move, header) -> None:
     doc = google.add(google.text(header + "First words.\nOnly text.\nLast words.\n"))
     google.after_write = lambda: move(doc)
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
     assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
     assert "\n\nLast words." in doc.view()
 
@@ -362,7 +362,7 @@ def test_clearing_a_paragraph_whose_text_is_still_there_after_a_move_is_unverifi
         move(doc)
 
     google.after_write = someone_puts_the_text_back
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "Only text.", "text": ""}])
     assert "\nOnly text.\nLast words." in doc.view()
     assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
 
@@ -422,7 +422,7 @@ CHANGES_ABOVE_A_NEW_PARAGRAPH = {
 def test_a_new_paragraph_is_applied_when_the_one_above_it_changes(google, run_mcp_tool, change, someone_changes, end, header) -> None:
     doc = google.add(google.text(header + BODY))
     google.after_write = lambda: someone_changes(doc)
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert doc.view().endswith(end), doc.view()
     assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
 
@@ -438,7 +438,7 @@ def test_text_that_ends_a_paragraph_is_applied_when_it_moves_and_the_one_below_c
 
     google.after_write = someone_changes_both
     change = {"op": "insert_after", "find": "A ", "text": "NEW\n"}
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert doc.view().endswith("\nA NEW\nbetter beta here.\nLast words.\n"), doc.view()
     assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
 
@@ -465,7 +465,7 @@ def test_a_new_paragraph_that_is_gone_or_changed_is_unverified(google, run_mcp_t
             doc.someone_inserts(neighbor, "very ")
 
     google.after_write = someone_changes_the_new_paragraph
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert "NEW" not in doc.view()
     assert out["output_state"] == "partly_applied" and out["changes"][0]["status"] == "unverified", out
 
@@ -486,13 +486,13 @@ def test_a_read_that_fails_is_an_error_that_claims_no_change(google, run_command
 
 
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_a_change_list_whose_read_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, tmp_path, failure) -> None:
+def test_a_doc_change_list_whose_read_fails_is_an_error_that_claims_no_change(google, run_command, run_mcp_tool, doc, tmp_path, failure) -> None:
     google.read_failure = failure
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps(CHANGES))
-    result = run_command("change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
     assert google.writes_received == 0
 
@@ -522,7 +522,7 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
             doc.someone_deletes("First")
 
     google.after_write = someone_changes_the_doc
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "First", "text": text}])
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "First", "text": text}])
     left = text.replace("\n\n", "\n") if blank_line_goes else text
     assert doc.view() == f"{header}{above}{left}\nLast\n", doc.view()
     assert out["changes"][0]["status"] == status, out

@@ -16,8 +16,8 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.coordination_doc_entry_post import post_entry
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
 from nn_gdocs.nn_agents_config import nn_folder
@@ -299,7 +299,7 @@ def gdocs_suggest_insert(
 
 
 @_tool
-def gdocs_change_list_apply(
+def gdocs_doc_change_list_apply(
     changes: list[dict[str, Any]],
     doc_id_or_url: str | None = None,
     mode: Literal["auto", "edit", "suggest"] = "auto",
@@ -323,7 +323,7 @@ def gdocs_change_list_apply(
     On a #suggest doc, pass mode "edit" only for PAC (NN_glossary).
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
-    A change list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
+    A doc_change_list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
     output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
@@ -333,7 +333,7 @@ def gdocs_change_list_apply(
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
-        return apply_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
+        return apply_doc_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
 
 
 @_tool
@@ -456,10 +456,10 @@ def gdocs_replace_all(
     mode: str | None = None,
     dry_run: bool | None = None,
 ) -> dict[str, Any]:
-    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_change_list_apply."""
+    """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_doc_change_list_apply."""
     reason = (
         "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
-        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_change_list_apply for more than one change."
+        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_doc_change_list_apply for more than one change."
     )
     return {"output_state": "refused", "reasons": [reason]}
 

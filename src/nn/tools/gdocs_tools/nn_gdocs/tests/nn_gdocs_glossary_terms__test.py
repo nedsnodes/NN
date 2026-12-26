@@ -142,10 +142,10 @@ def run_ok(google, run_command):
 
 @pytest.fixture
 def apply(google, run_mcp_tool):
-    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+    """Apply a doc_change_list to the doc, and check that every change was found in the doc afterwards."""
 
     def run(*changes: dict, **options) -> dict:
-        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
         assert out.get("output_state") == "applied", out
         return out
 
@@ -202,7 +202,7 @@ CHANGES = [
 
 
 @pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
-def test_terms_in_a_change_list_become_green(google, terms, apply, header) -> None:
+def test_terms_in_a_doc_change_list_become_green(google, terms, apply, header) -> None:
     doc = google.add(google.text(header + "🎉 Start old\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"))
     before = expected = shown(doc)
     for _, old, new in CHANGES:
@@ -327,7 +327,7 @@ def _append_to_both(google, run_mcp_tool) -> str:
     """Append a term to the doc and to one elsewhere, and give the doc as shown."""
     doc, other = google.docs[google.doc_id], google.add(google.text("Text.\n"), doc_id=ELSEWHERE, title="Elsewhere")
     changes = [{"op": "append", "text": " tester"}, {"op": "append", "doc": ELSEWHERE, "text": " tester"}]
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     assert out.get("output_state") == "applied" and all(result["warnings"] == [] for result in out["docs"]), out
     return shown(doc) + shown(other)
 

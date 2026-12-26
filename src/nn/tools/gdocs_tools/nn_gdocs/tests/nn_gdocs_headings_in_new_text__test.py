@@ -17,10 +17,10 @@ def paragraph(google, kind: str, words: str) -> list[dict]:
 
 @pytest.fixture
 def apply(google, run_mcp_tool):
-    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+    """Apply a doc_change_list to the doc, and check that every change was found in the doc afterwards."""
 
     def run(*changes: dict) -> dict:
-        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes))
         assert out["output_state"] == "applied", out
         return out
 
@@ -65,7 +65,7 @@ def test_new_lines_after_a_heading_are_what_their_marks_say(google, run_ok, name
     [{"op": "replace", "find": TOP, "text": TOP + NEW_LINES}, {"op": "insert_after", "find": TOP, "text": NEW_LINES}, {"op": "append", "text": NEW_LINES}],
     ids=lambda change: change["op"],
 )
-def test_new_lines_in_a_change_list_are_what_their_marks_say(google, apply, change) -> None:
+def test_new_lines_in_a_doc_change_list_are_what_their_marks_say(google, apply, change) -> None:
     doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
     apply(change)
     assert doc.lines() == [("h1", TOP), *NEW_PARAGRAPHS]
@@ -244,7 +244,7 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
     assert doc.lines() == [*before[:place], *added, *before[place:]]
 
 
-@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
 @pytest.mark.parametrize("typed", ["# a", "- a"], ids=["heading", "bullet"])
 @pytest.mark.parametrize(
     ("end", "new_line", "joined"),
@@ -301,12 +301,12 @@ def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> 
         assert doc.lines(accepted=False) == [("bullet", "one"), ("bullet", "two"), ("bullet", "three")]
 
 
-@pytest.fixture(params=["edit", "suggest", "change_list"])
+@pytest.fixture(params=["edit", "suggest", "doc_change_list"])
 def write(request, run_ok, apply):
-    """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a change list."""
+    """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a doc_change_list."""
 
     def run(op: str, find: str, new: str) -> None:
-        if request.param == "change_list":
+        if request.param == "doc_change_list":
             apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
         elif op == "insert":
             run_ok(f"{request.param}-insert", "--after", find, "--text", new)
@@ -449,7 +449,7 @@ def test_a_change_that_makes_a_heading_in_the_header_of_a_suggest_doc_is_a_sugge
 # Section 4: typed marks replaced with the same text.
 
 
-@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
 @pytest.mark.parametrize(
     ("line", "title", "is_written"),
     [("# Title", "Test doc", True), ("See # Title", "Test doc", False), ("# Title", "NN review__prompt", False)],

@@ -69,10 +69,10 @@ def run_ok(google, run_command):
 
 @pytest.fixture
 def apply(google, run_mcp_tool):
-    """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
+    """Apply a doc_change_list to the doc, and check that every change was found in the doc afterwards."""
 
     def run(*changes: dict, **options) -> dict:
-        out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), **options)
         assert out.get("output_state") == "applied", out
         return out
 
@@ -157,7 +157,7 @@ CHANGES = {
 
 @pytest.mark.parametrize("header", ["Owner: x · #edit\n", "Owner: x · #suggest\n"], ids=["edit_doc", "suggest_doc"])
 @pytest.mark.parametrize("ops", [["insert_after"], list(CHANGES)], ids=["insert_after", "all"])
-def test_names_in_a_change_list_become_links(google, titles, apply, ops, header) -> None:
+def test_names_in_a_doc_change_list_become_links(google, titles, apply, ops, header) -> None:
     doc = google.add(google.text(header + "🎉 Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=OWN_TITLE)
     before = expected = doc.view()
     for op in ops if ops != list(CHANGES) else ["replace", "append", "table_row_insert", "table_cell_set"]:  # a second change of the same words overlaps
@@ -312,7 +312,7 @@ def test_no_names_are_linked_in_a_doc_with_such_a_title(google, titles, run_mcp_
     left_out = google.add(google.text("Text.\n"), title=f"some{ending}")
     other = google.add(google.text("Text.\n"), doc_id="Other_0123456789-abcdefghijklmnopqrstuvwxyz", title=f"some{ending}_notes")
     changes = [{"op": "append", "text": f" {NEW}"}, {"op": "append", "doc": other.doc_id, "text": f" {NEW}"}]
-    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
     assert out.get("output_state") == "applied" and left_out.view() == f"Text. {NEW}\n", out
     assert other.view() == real("Text. <tools__contract>, or <NN Glossary>.\n")
 
@@ -389,12 +389,12 @@ def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> N
 # Section 4: the link of the replaced text, and a replacement with the same text.
 
 
-@pytest.fixture(params=["edit-replace", "change_list"])
+@pytest.fixture(params=["edit-replace", "doc_change_list"])
 def replace(request, google, run_ok, apply):
     """Replace text in the doc, by each of the three ways."""
 
     def run(find: str, new: str, *, preserve_link: bool = True) -> dict:
-        if request.param == "change_list":
+        if request.param == "doc_change_list":
             return apply({"op": "replace", "find": find, "text": new, "preserve_link": preserve_link})
         return run_ok(request.param, "--find", find, "--replace", new, *([] if preserve_link else ["--no-preserve-link"]))
 
@@ -566,7 +566,7 @@ def test_short_links_in_new_text_become_links(google, titles, write, name) -> No
 
 
 @pytest.mark.parametrize("op", CHANGES)
-def test_short_links_in_a_change_list_become_links(google, titles, apply, op) -> None:
+def test_short_links_in_a_doc_change_list_become_links(google, titles, apply, op) -> None:
     doc = google.add(
         google.text("Owner: x · #edit\n" + "🎉 Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=PROMPT
     )
