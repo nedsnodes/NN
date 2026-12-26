@@ -618,8 +618,8 @@ def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure)
         [ROLE, "--"],
         [ROLE, "gh"],
         [ROLE, "--bogus"],
-        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN")),
-        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read")),
+        *([ROLE, "--repos", value] for value in ("", "nedsnodes/NN", "N\nN", "N N")),
+        *([ROLE, "--permissions", value] for value in ("", "contents", "contents=none", "Contents=read", "contents\n=read", "contents= read")),
     ],
     ids=repr,
 )
@@ -630,6 +630,11 @@ def test_bad_arguments_print_the_usage_and_ask_github_nothing(mint, capsys, argu
     assert (exited.value.code, result) == (2, None)
     assert "usage" in stderr.lower()
     assert mint.github.requests == []
+
+
+def test_spaces_and_line_breaks_around_a_whole_name_or_pair_are_ignored(mint):
+    assert mint.cli(ROLE, "--repos", " NN , x\n", "--permissions", "\ncontents=read ,\n issues=write ") == 0
+    assert json.loads(mint.github.requests[1].data) == {"repositories": ["NN", "x"], "permissions": {"contents": "read", "issues": "write"}}
 
 
 def test_help_exits_0(mint, capsys):

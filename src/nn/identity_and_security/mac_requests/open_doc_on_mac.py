@@ -60,7 +60,12 @@ def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
         dry_run=dry_run,
     )
     if result["output_state"] == "not_opened":
-        result["reasons"] = [*result["reasons"], "Nothing retries this: give the user the link instead."]
+        result["reasons"] = [
+            *result["reasons"],
+            "Nothing retries this: give the user the link instead. If these reasons name something to fix, tell nn-leader.",
+        ]
+    elif result["output_state"] == "error":
+        result["reasons"] = [*result["reasons"], "Tell nn-leader."]
     return result
 
 
