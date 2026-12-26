@@ -183,7 +183,7 @@ def test_an_agent_that_is_not_ready_is_not_parked(ready, park, change, options):
 
 def test_every_failed_check_is_listed_together(ready, park):
     ready.token.unlink()
-    ready.instructions.unlink()
+    ready.tmux.add(PARK)
     (ready.worktree / "new").write_text("new")
     code, output = park()
     assert code == 1 and len(output["reasons"]) == 3
