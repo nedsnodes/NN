@@ -183,8 +183,9 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
 def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, capsys) -> None:
     runner = FakeRunner(stdout=_claude_out('{"output_state": "approve", "findings": []}'))
     code, out = _run(tmp_path, runner, capsys)
-    assert code == 0 and out["output_state"] == "answered" and out["answer"]["output_state"] == "approve"
+    assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
+    assert (saved["state"], saved["output_state"]) == ("pass", "answered")
     assert saved["pack_sha256"] == out["pack_sha256"] and saved["cache_read_input_tokens"] == 900
     cmd, kwargs = runner.calls[0]
     assert kwargs["input"].startswith("Review this.")
@@ -200,28 +201,29 @@ def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, cap
     assert out["result"] == reply and saved["result"] == reply
 
 
-def test_unparsed_answer_exits_1_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
+def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
     code, out = _run(tmp_path, FakeRunner(stdout=_claude_out("Looks fine to me.")), capsys)
-    assert code == 1 and out["output_state"] == "unparsed_answer" and out["result"] == "Looks fine to me."
+    assert (code, out["state"], out["output_state"]) == (2, "no_answer", "unparsed_answer") and out["result"] == "Looks fine to me."
     assert "tighten the brief" in out["reasons"][0]
     assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ")
 
 
 @pytest.mark.parametrize(
-    ("runner", "needle"),
+    ("runner", "state", "needle"),
     [
-        (FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)), "timed out after 60s"),
-        (FakeRunner(raises=FileNotFoundError("claude")), "could not start claude"),
-        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "without JSON output: last line"),
-        (FakeRunner(stdout=_claude_out("API down", is_error=True, subtype="error_during_execution"), returncode=1), "claude reported an error"),
-        (FakeRunner(stdout="[1, 2]", stderr="odd"), "JSON that is not an object (list): odd"),
-        (FakeRunner(stdout='"just a string"'), "JSON that is not an object (str)"),
+        (FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)), "timed_out", "timed out after 60s"),
+        (FakeRunner(raises=FileNotFoundError("claude")), "no_answer", "could not start claude"),
+        (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "no_answer", "without JSON output: last line"),
+        (FakeRunner(stdout=_claude_out("API down", is_error=True, subtype="error_during_execution"), returncode=1), "no_answer", "claude reported an error"),
+        (FakeRunner(stdout="[1, 2]", stderr="odd"), "no_answer", "JSON that is not an object (list): odd"),
+        (FakeRunner(stdout='"just a string"'), "no_answer", "JSON that is not an object (str)"),
     ],
 )
-def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, capsys, runner: FakeRunner, needle: str) -> None:
+def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, capsys, runner: FakeRunner, state: str, needle: str) -> None:
     code, out = _run(tmp_path, runner, capsys)
-    assert code == 2 and out["output_state"] == "error" and needle in out["reasons"][0]
-    assert json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))["output_state"] == "error"
+    assert (code, out["state"], out["output_state"]) == (2, state, "error") and needle in out["reasons"][0]
+    saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
+    assert (saved["state"], saved["output_state"]) == (state, "error")
     assert out["_stderr"].startswith("mini_agent_start: ")
 
 
@@ -239,7 +241,7 @@ def test_bad_inputs_exit_2_without_running_claude(tmp_path: Path, capsys) -> Non
 def test_claude_json_with_bad_usage_and_result_types_does_not_crash(tmp_path: Path, capsys) -> None:
     out_text = json.dumps({"result": 5, "usage": "n/a", "is_error": False})
     code, out = _run(tmp_path, FakeRunner(stdout=out_text), capsys)
-    assert code == 1 and out["output_state"] == "unparsed_answer" and out["input_tokens"] is None
+    assert (code, out["state"], out["output_state"]) == (2, "no_answer", "unparsed_answer") and out["input_tokens"] is None
 
 
 def test_symlink_out_of_base_dir_is_refused(tmp_path: Path, capsys) -> None:
@@ -375,7 +377,7 @@ def test_answer_file_write_failure_keeps_the_answer_and_posts_truthfully(tmp_pat
     monkeypatch.setattr(mas, "_write_mini_agent_file_atomically", fail)
     runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'), post_returncode=2)
     code, out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "agy")
-    assert code == 2 and out["output_state"] == "error" and out["job_output_state"] == "answered"
+    assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and out["job_output_state"] == "answered"
     assert out["answer"] == {"output_state": "approve"} and out["cost_usd"] == 0.02 and "answer_file" not in out
     assert "could not write answer file" in out["reasons"][0] and "save it from here" in out["reasons"][0]
     assert "could not be written" in runner.calls[1][0][-1]

@@ -394,7 +394,12 @@ def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pa
         return first
     problems = validate_pull_request_mini_agent_review_answer(first["answer"])
     if problems:
-        return {**{k: v for k, v in first.items() if k != "answer"}, "output_state": "error", "reasons": [f"first pass: {p}" for p in problems]}
+        return {
+            **{k: v for k, v in first.items() if k != "answer"},
+            "output_state": "error",
+            "state": "no_answer",
+            "reasons": [f"first pass: {p}" for p in problems],
+        }
     candidates = first["answer"]["findings"]
     role = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH)
     second = run_job(pack, build_check_brief(brief, candidates, role))
