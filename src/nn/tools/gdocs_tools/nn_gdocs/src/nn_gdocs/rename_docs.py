@@ -1,8 +1,8 @@
 """Rename docs, then give the links to them in the other NN docs the new title as their words.
 
 Only words that are exactly the old title change. Each doc is read once and written once, tied to that read, so a doc that
-changes in between stays as it is and is named in the result. Running the same renames again,
-each with its old title as expect_title, finishes what is left.
+changes in between stays as it is and is named in the result. Running the same renames again, each with its old title as
+expect_title, finishes what is left.
 """
 
 from __future__ import annotations
@@ -78,15 +78,16 @@ def _old_title_links(text: str, link_of_char: list[dict[str, Any] | None], title
     return found
 
 
-def _spans_with_pending_format(node: Any) -> list[tuple[int, int]]:
-    """The doc's index spans whose format or link a pending suggestion changes. New words there would delete that suggestion."""
+def _spans_with_suggestion(node: Any, field_name: str) -> list[tuple[int, int, str]]:
+    """The start, end and link address of each run of the doc's text that has a pending suggestion in this field."""
     if isinstance(node, list):
-        return [span for item in node for span in _spans_with_pending_format(item)]
+        return [span for item in node for span in _spans_with_suggestion(item, field_name)]
     if not isinstance(node, dict):
         return []
-    if (node.get("textRun") or {}).get("suggestedTextStyleChanges"):
-        return [(node["startIndex"], node["endIndex"])]
-    return _spans_with_pending_format(list(node.values()))
+    run = node.get("textRun") or {}
+    if run.get(field_name):
+        return [(node["startIndex"], node["endIndex"], (run.get("textStyle", {}).get("link") or {}).get("url") or "")]
+    return _spans_with_suggestion(list(node.values()), field_name)
 
 
 def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _Titles], report: _LinkReport, *, dry_run: bool) -> None:
@@ -100,11 +101,17 @@ def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _
         tab_id = tab["tabProperties"]["tabId"]
         body = select_tab(raw, tab_id=tab_id, id_only=True)[0].get("body", {}).get("content", [])
         text, starts, ends, *_, link_of_char = _build_char_index_map_with_links(body, skip_suggested_insertions=True)
-        links = _old_title_links(text, link_of_char, titles)
+        # A link that loses words to a pending deletion shows a title only until someone rejects it, so it is left out.
+        deleted = _spans_with_suggestion(body, "suggestedDeletionIds")
+        links = [
+            (pos, t)
+            for pos, t in _old_title_links(text, link_of_char, titles)
+            if not any(url == link_of_char[pos]["url"] and a <= ends[pos + len(t.old) - 1] and starts[pos] <= b for a, b, url in deleted)
+        ]
         if not links:
             continue
-        pending = _spans_with_pending_format(body)
-        kept = [(pos, t) for pos, t in links if any(a < ends[pos + len(t.old) - 1] and starts[pos] < b for a, b in pending)]
+        pending = _spans_with_suggestion(body, "suggestedTextStyleChanges")
+        kept = [(pos, t) for pos, t in links if any(a < ends[pos + len(t.old) - 1] and starts[pos] < b for a, b, _ in pending)]
         links = [link for link in links if link not in kept]
         why = "a pending suggestion changes its format or address"
         left += [{**about_doc, "words": t.old, "new_title": t.new, "context": text_snippet(text, pos, len(t.old)), "why": why} for pos, t in kept]
