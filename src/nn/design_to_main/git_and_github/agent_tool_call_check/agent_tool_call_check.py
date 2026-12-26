@@ -51,7 +51,7 @@ CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "patch", "rm", "rmdir", "tee", "to
 CHANGES_LAST_PATH = {"cp", "install", "ln", "rsync"}
 TAKES_TARGET_FOLDER = {"cp", "install", "ln", "mv"}  # with -t FOLDER
 TARGET_FOLDER_OPTION = re.compile(r"--target-directory(?:=(.*))?|-[^-Sgmot]*t(.*)", re.DOTALL)  # -S, -g, -m and -o take the rest of the word
-ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.))")  # what follows $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
+ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.|$))")  # the literal text after $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 GIT_CHANGES_SHARED_CHECKOUT = {"add", "am", "apply", "cherry-pick", "commit", "merge", "mv", "rebase", "revert", "rm"}
 GIT_CHANGES_WORKTREE = GIT_CHANGES_SHARED_CHECKOUT | {"checkout", "clean", "pull", "push", "reset", "restore", "stash", "switch"}
@@ -218,8 +218,7 @@ class ShellCheck:
                 name = first["Param"]["Value"]
                 return (
                     f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
-                    f'Write "${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*, or write the folder\'s full path.\n'
-                    "Small files in your own scratch folder can stay: a job deletes them after your session closes."
+                    f'Write "${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*, or write the folder\'s full path.'
                 )
         return None
 
