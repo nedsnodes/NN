@@ -6,9 +6,11 @@ The files of the temporary repository have made-up names, because a real file th
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -148,6 +150,22 @@ class FakeRun:
         return subprocess.CompletedProcess(command, outcome)
 
 
+class SlowRun(FakeRun):
+    """A FakeRun with a clock of its own: each pytest run takes the seconds given for it, and each git command 1000."""
+
+    def __init__(self, seconds: dict[str, float], **outcomes: int | Exception):
+        super().__init__(**outcomes)
+        self.seconds = seconds
+        self.now = 5000.0
+
+    def __call__(self, command, **kwargs):
+        if "pytest" in command:
+            self.now += self.seconds["gdocs" if command[0] == "uv" else "nn"]
+        else:
+            self.now += 1000
+        return super().__call__(command, **kwargs)
+
+
 @pytest.fixture(scope="session")
 def first_repo(tmp_path_factory) -> Path:
     repo = Repo(tmp_path_factory.mktemp("first") / "repo")
@@ -171,6 +189,7 @@ def start(repo: Repo, capsys):
         exit_code = main(list(arguments), folder=folder or repo.top, code=code or repo.top / CODE, run=fake or FakeRun())
         captured = capsys.readouterr()
         out = json.loads(captured.out)
+        assert ("warnings" in out) == ("results" in out), out
         states = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1, "error": 2}
         assert exit_code == states[out["output_state"]], out
         if exit_code:
@@ -420,6 +439,32 @@ def test_after_an_error_reasons_name_the_error_and_then_each_cause(repo, start):
     error, *rest = out["reasons"]
     assert not any(name in error for name in causes)
     assert all(name in str(rest) for name in causes)
+
+
+@pytest.mark.parametrize(
+    ("changed", "seconds", "outcomes", "state", "warned"),
+    [
+        (BOTH, {"nn": 60, "gdocs": 60}, {}, "passed", False),
+        (BOTH, {"nn": 60, "gdocs": 60.5}, {}, "passed", True),
+        (BOTH, {"nn": 700, "gdocs": 800}, {"nn": 1}, "failed", True),
+        (ZOO + "zoo_whole.py", {"nn": 300}, {}, "passed", True),
+        (GDOCS + "pyproject.toml", {"gdocs": 300}, {"gdocs": 1}, "failed", True),
+        (BOTH, {"nn": 300}, {"nn": 5}, "error", False),
+        (BOTH, {"nn": 300, "gdocs": 1200}, {"gdocs": SLOW}, "error", False),
+    ],
+)
+def test_a_warning_only_when_the_pytest_runs_together_took_over_120_seconds(repo, start, monkeypatch, changed, seconds, outcomes, state, warned):
+    repo.write(changed)
+    fake = SlowRun(seconds, **outcomes)
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "monotonic", lambda: fake.now)
+        _, out = start(fake=fake)
+    assert out["output_state"] == state
+    assert len(out["warnings"]) == warned, out
+    if warned:
+        [warning] = out["warnings"]
+        assert "test_systems_manager" in warning
+        assert any(abs(float(number) - sum(seconds.values())) <= 1 for number in re.findall(r"\d+(?:\.\d+)?", warning)), warning
 
 
 def test_pytests_own_output_goes_to_stderr(repo, capfd):
