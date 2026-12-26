@@ -260,7 +260,7 @@ def why_dropped(check: _Check, finding: Finding, commit: str, corpus_files: set[
     quote = normalize_for_match(finding["quote"])
     for other in earlier:
         other_quote = normalize_for_match(other["quote"])
-        if other["doc"] == finding["doc"] and (quote in other_quote or other_quote in quote):
+        if other["doc"] == finding["doc"] and other_quote and (quote in other_quote or other_quote in quote):
             return "repeat"
     return None
 
@@ -332,8 +332,10 @@ def check_live_docs(check: _Check, finding: Finding) -> str | None:
 
 
 def find_posted_comment(doc: dict[str, Any], text: str) -> str | None:
+    """The ID of this account's open comment with exactly this text."""
     for comment in doc.get("comments") or []:
-        if str((comment.get("headPost") or {}).get("content") or "").strip() == text.strip():
+        post = comment.get("headPost") or {}
+        if (post.get("author") or {}).get("me") is True and str(post.get("content") or "").strip() == text.strip():
             return comment.get("commentId")
     return None
 
@@ -421,6 +423,8 @@ def check_documentation(check: _Check, since: str | None) -> str:
     try:
         find_new_findings(check, state, old, new, changed)
     except _FailedCheckError as error:
+        if not check.apply:
+            raise
         tries = int(record.get("failed_tries") or 0) + 1
         if tries < MAX_TRIES:
             save_record(failed_tries=tries)
