@@ -26,26 +26,12 @@ RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\na
 FILES = {
     "AGENTS.md": "# Agents\n",
     "README.md": "# Readme\n",
+    ".agents/skills/merge/SKILL.md": "# Merge skill\n",
     "docs/rules.md": RULES,
     "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
 }
 OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
-CODE = "src/nn/design_to_main"
-CODE_FILES = {
-    ".agents/skills/merge/SKILL.md": "# Merge skill\n",
-    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\nprint(args, 2 ** 3)\n",
-    f"{CODE}/merge/docs/merge.md": "# Merging\n",
-    "src/nn/agent_systems/mini_agents/mini_agent_start/start.py": "START = 1\n",
-}
-CODE_LEFT_OUT = {
-    f"{CODE}/merge/__init__.py": "LEFT_OUT = 1\n",
-    f"{CODE}/merge/tests/merge__test.py": "LEFT_OUT = 2\n",
-    f"{CODE}/other/other.py": "LEFT_OUT = 3\n",
-}
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
-NN_FILES = [
-    str(path.relative_to(REPO)) for top in ("src/nn", ".agents") for path in (REPO / top).rglob("*") if path.is_file() and "__pycache__" not in path.parts
-]
 CLOCK = 1_800_000_000.0
 STDERR = "START" + "." * 473 + "claude is out of paper"  # exactly 500 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
@@ -83,7 +69,6 @@ class World:
         self.compact: str | None = None  # "build" or "copy"
         self.fails: str | None = None  # "build", "copy", or a program's name, which is then missing
         self.slow = False
-        self.expert = "documentation"
         self.during_build: Callable[[], None] | None = None
 
     def build_repos(self) -> None:
@@ -101,20 +86,11 @@ class World:
         config.write_text(config.read_text().replace(str(built.origin), str(self.origin)))
         self.files = dict(built.files)
 
-    def git(self, *arguments: str, text: str = "") -> str:
-        return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, input=text, capture_output=True, text=True).stdout.strip()
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
-    def commit(self, files: dict[str, str | None], stubs: bool = False) -> str:
-        """Commits files (None deletes one) and a manifest of every page in docs/, and puts it all on origin/main.
-
-        stubs adds an empty file for each other file of NN, because the contract doesn't name every file that code_review reads.
-        They are only in git, not on disk, because they are hundreds.
-        """
-        if stubs:
-            empty = self.git("hash-object", "-w", "--stdin")
-            paths = [path for path in NN_FILES if path not in self.files and path not in files and path != MANIFEST]
-            self.git("update-index", "--index-info", text="".join(f"100644 {empty}\t{path}\n" for path in paths))
-            self.git("update-index", "--skip-worktree", "--stdin", text="\n".join(paths))
+    def commit(self, files: dict[str, str | None]) -> str:
+        """Commits files (None deletes one) and a manifest of every file in docs/, and puts it all on origin/main."""
         for path, text in files.items():
             if text is None:
                 (self.repo / path).unlink()
@@ -182,14 +158,14 @@ class World:
         return code, output
 
     def refresh(self, *arguments: str) -> tuple[int, dict[str, Any]]:
-        code = documentation_expert_refresh.main(["--expert", self.expert, *arguments], paths=self.paths, run=self.run, environment={}, clock=lambda: CLOCK)
+        code = documentation_expert_refresh.main(list(arguments), paths=self.paths, run=self.run, environment={}, clock=lambda: CLOCK)
         return self.output(code)
 
     def ask(self, *arguments: str, stdin: str = "") -> tuple[int, dict[str, Any]]:
         config = self.folder / "agents.json"
         config.write_text(json.dumps({"agents": {name: {} for name in self.agents}}))
         code = documentation_expert_ask.main(
-            ["--expert", self.expert, *arguments],
+            list(arguments),
             paths=self.paths,
             run=self.run,
             environment={"TMUX_PANE": "%1"} if self.asker else {},
@@ -561,7 +537,6 @@ def failed_git(world: World) -> None:
     world.git("update-ref", "-d", "refs/remotes/origin/main")
 
 
-@pytest.mark.parametrize("expert_name, advice", [("documentation", "Search the docs yourself"), ("code_review", "Search ~/NN/src/nn/design_to_main yourself")])
 @pytest.mark.parametrize(
     "cause, words",
     [
@@ -577,15 +552,13 @@ def failed_git(world: World) -> None:
         (failed_git, ""),
     ],
 )
-def test_every_error_says_why_and_to_search_the_files(world: World, cause: Callable[[World], None], words: str, expert_name: str, advice: str) -> None:
-    if expert_name == "code_review":
-        world.commit(CODE_FILES, stubs=True)
-    world.expert, world.asker = expert_name, "tools_manager"
+def test_every_error_says_why_and_to_search_the_files(world: World, cause: Callable[[World], None], words: str) -> None:
+    world.asker = "tools_manager"
     cause(world)
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
-    assert advice in reasons
+    assert "Search the docs yourself" in reasons
     assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
@@ -648,6 +621,20 @@ def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, 
     else:
         (warning,) = output["warnings"]
         assert all(words in warning for words in ("unverified citation", citation["doc"], why_not))
+
+
+def test_a_citation_of_a_file_that_is_no_md_file_needs_its_exact_words(expert: World) -> None:
+    code_file = "docs/review.py"
+    expert.commit({code_file: "# MAX_ROUNDS\nMAX_ROUNDS = 3\nprint(args, 2 ** 3)\n"})
+    expert.refresh()
+    verified = {"MAX_ROUNDS = 3": True, "MAX_ROUNDS = 3.": True, "**": True, "...\targs\u00a0...": True}
+    verified |= dict.fromkeys(("max_rounds = 3", "`MAX_ROUNDS` = 3", "*args", "`args`"), False)
+    expert.answer = answer("answered", *(cite(code_file, "MAX_ROUNDS", quote=quote) for quote in verified))
+    assert {citation["quote"]: citation["verified"] for citation in expert.ask("q")[1]["citations"]} == verified
+    expert.answer = answer("answered", cite(code_file, "MAX_ROUNDS"))
+    output = expert.ask("q")[1]
+    (warning,) = output["warnings"]
+    assert output["citations"][0]["verified"] is False and "unverified citation" in warning and "no quote to check" in warning
 
 
 def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_text(expert: World) -> None:
@@ -810,53 +797,13 @@ def test_ask_changes_nothing_in_the_repo(expert: World) -> None:
     assert (expert.git("status", "--porcelain", "--ignored"), expert.git("show-ref")) == before
 
 
-# The code_review expert
-
-
-def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(world: World) -> None:
-    world.commit({**CODE_FILES, **CODE_LEFT_OUT}, stubs=True)
-    world.expert = "code_review"
-    world.refresh()
-    (prompt,) = world.prompts
-    assert all(text in prompt for text in (*CODE_FILES.values(), FILES["AGENTS.md"])) and "LEFT_OUT" not in prompt and "Glossary" not in prompt
-    quoted = cite(f"{CODE}/code_review/review.py", "MAX_ROUNDS", quote="MAX_ROUNDS = 3")
-    unquoted = cite(f"{CODE}/code_review/review.py", "MAX_ROUNDS")
-    world.answer, world.asker = answer("not-in-docs", quoted, unquoted), "prose_info_manager"
-    _, output = world.ask("q")
-    assert [citation["verified"] for citation in output["citations"]] == [True, False]
-    (warning,) = output["warnings"]
-    assert "unverified citation" in warning and "no quote to check" in warning
-    assert output["passed_on"] is True and "code_review_system_manager" in world.spawned[0][1:]
-    others = [
-        cite(quoted["doc"], "MAX_ROUNDS", quote=quote)
-        for quote in ("max_rounds = 3", "`MAX_ROUNDS` = 3", "MAX_ROUNDS = 3.", "*args", "`args`", "**", "...\targs\u00a0...")
-    ]
-    world.answer = answer("answered", *others)
-    assert [citation["verified"] for citation in world.ask("q")[1]["citations"]] == [False, False, True, False, False, True, True]
-    world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
-    assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
-    world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})
-    world.spawned.clear()
-    world.answer = answer()
-    assert sorted(world.ask("q")[1]["stale_files"]) == [f"{CODE}/code_review/review.py", f"{CODE}/merge/new.py"]
-    (command,) = world.spawned
-    assert command[command.index("--expert") + 1] == "code_review"
-    assert sorted(world.refresh()[1]["changed_files"]) == [f"A {CODE}/merge/new.py", f"D {CODE}/code_review/review.py"]
-    world.commit({f"{CODE}/merge/new.py": None})
-    assert world.refresh()[1]["changed_files"] == [f"D {CODE}/merge/new.py"]
-
-
-def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -> None:
-    folders = [f"{CODE}/code_review", f"{CODE}/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"]
-    assert all((REPO / path).is_dir() for path in folders)
-    assert all((REPO / path).is_file() for path in ("AGENTS.md", ".agents/skills/merge/SKILL.md"))
-
-
 # The commands' arguments, and as real processes with the default paths
 
 
 @pytest.mark.parametrize("module, question", [(documentation_expert_ask, ["q"]), (documentation_expert_refresh, [])])
-@pytest.mark.parametrize("arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "nobody"], 2, "nobody")])
+@pytest.mark.parametrize(
+    "arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "documentation"], 2, "--expert")]
+)
 def test_help_exits_0_and_a_bad_argument_2_with_no_json(
     module: Any,
     question: list[str],
@@ -890,10 +837,8 @@ print(json.dumps({{"session_id": session, "is_error": False, "duration_ms": 1, "
 """
 
 
-@pytest.mark.parametrize("expert_name, folder", [("documentation", "documentation-expert"), ("code_review", "code_review_system_expert")])
-def test_the_commands_as_real_processes_use_the_promised_places(world: World, tmp_path: Path, expert_name: str, folder: str) -> None:
-    if expert_name == "code_review":
-        world.commit(CODE_FILES, stubs=True)
+def test_the_commands_as_real_processes_use_the_promised_places(world: World, tmp_path: Path) -> None:
+    expert_home = tmp_path / "user/.local/state/nn-agents/documentation-expert"
     home, programs = tmp_path / "user", tmp_path / "programs"
     home.mkdir()
     programs.mkdir()
@@ -905,13 +850,16 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
     outputs = []
     for command in (["refresh"], ["ask", "--no-refresh", "q"]):
         module = f"nn.PIA.prose_info.documentation_expert.documentation_expert_{command[0]}"
-        chosen = [] if expert_name == "documentation" else ["--expert", expert_name]  # documentation is the default
-        call = [sys.executable, "-m", module, *chosen, *command[1:]]
+        call = [sys.executable, "-m", module, *command[1:]]
         done = subprocess.run(call, check=False, cwd=REPO, env=environment, capture_output=True, text=True, timeout=60)
         assert done.returncode == 0
         outputs.append(json.loads(done.stdout))
-        assert (home / ".local/state/nn-agents" / folder / "state.json").exists()
+        assert (expert_home / "state.json").exists()
     assert [output["output_state"] for output in outputs] == ["refreshed", "answered"]
     assert outputs[1]["warnings"] == []  # it built no second session
     (log,) = (home / ".local/state/nn-agents").rglob("asks.jsonl")
-    assert log.parent == home / ".local/state/nn-agents" / folder
+    assert log.parent == expert_home
+
+
+def test_the_files_that_the_expert_reads_by_name_are_in_the_repo() -> None:
+    assert all((REPO / path).is_file() for path in ("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md", MANIFEST))

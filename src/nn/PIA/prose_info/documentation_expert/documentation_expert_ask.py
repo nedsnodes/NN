@@ -2,11 +2,10 @@
 
 Usage (on ned-box; from the Mac, through ssh ned-box):
     uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "QUESTION"
-        [--expert documentation|code_review] [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
+        [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 
-The expert is a warm Claude session that has read AGENTS.md, README.md and every exported doc on origin/main. With --expert
-code_review, it is one that has read the code and docs on reviewing and merging pull requests instead. Each ask
+The expert is a warm Claude session that has read AGENTS.md, README.md, the merge skill and every exported doc on origin/main. Each ask
 runs in a discarded fork of it (design: NN Documentation Expert__hld), so asks never wait for each other. The tool
 checks every citation against the expert's copy of the corpus, notes the docs changed since that copy, and starts a
 refresh in the background when there are any.
@@ -42,8 +41,8 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_ASK_COMMAND,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
+    DOCUMENTATION_EXPERT_REFRESH_COMMAND,
     EXPERT_ENVIRONMENT,
-    SYSTEM_EXPERTS,
     DocumentationExpertError,
     DocumentationExpertPaths,
     Runner,
@@ -177,7 +176,7 @@ def ensure_warm_session(
     output["warnings"].append(f"built a new warm session first ({refresh_output.get('why')})")
     new_state = read_state(paths, config)
     if new_state is None:
-        raise DocumentationExpertError(f"the build wrote no {paths.state_file}; run {config.refresh_command} --rebuild and read its output")
+        raise DocumentationExpertError(f"the build wrote no {paths.state_file}; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild and read its output")
     return new_state
 
 
@@ -202,9 +201,13 @@ def ask_documentation_expert(
         raise DocumentationExpertError(config.corpus_too_big)
     source = paths.transcript(state["warm_session_id"])
     if source.is_file() and has_compact_boundary(source):
-        raise DocumentationExpertError(f"Claude Code compacted the warm session, so it holds only a summary of {config.source}; run {config.refresh_command}.")
+        raise DocumentationExpertError(
+            f"Claude Code compacted the warm session, so it holds only a summary of {config.source}; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}."
+        )
     if not source.is_file():
-        raise DocumentationExpertError(f"the warm session's transcript {source} is missing; run {config.refresh_command} --rebuild, then ask again.")
+        raise DocumentationExpertError(
+            f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild, then ask again."
+        )
     output.update(corpus_commit=state["corpus_commit"], model=state["model"], context_tokens=state.get("context_tokens"))
     fork_output: dict = {"warnings": [], "reasons": []}
     try:
@@ -276,7 +279,6 @@ def ask_documentation_expert(
                     "python",
                     "-m",
                     "nn.PIA.prose_info.documentation_expert.documentation_expert_refresh",
-                    *config.options,
                     *(["--home", str(paths.home)] if paths.home != config.home else []),
                 ],
                 paths.refresh_log,
@@ -297,7 +299,7 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if NN's docs answer the question, 1 if they don't or they contradict themselves, 2 if the expert could not answer. "
-            "Asks one question of documentation-expert, which has read every NN doc on origin/main, or of another system's expert (--expert)."
+            "Asks one question of documentation-expert, which has read every NN doc on origin/main."
         ),
     )
     parser.add_argument("question", help="one question about NN's docs; '-' reads it from stdin")
@@ -305,12 +307,6 @@ def build_documentation_expert_ask_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-refresh", action="store_true", help="don't start a background refresh when the docs changed since the expert read them")
     parser.add_argument("--no-pass-on", action="store_true", help="don't pass the question on when the docs don't settle it, as for a test question")
     parser.add_argument("--keep-transcript", action="store_true", help="keep the fork's transcript (it is deleted by default)")
-    parser.add_argument(
-        "--expert",
-        choices=sorted(SYSTEM_EXPERTS),
-        default=DOCUMENTATION_EXPERT_CONFIG.key,
-        help=f"which expert to ask (default {DOCUMENTATION_EXPERT_CONFIG.key}); code_review knows the code and docs on reviewing and merging pull requests",
-    )
     parser.add_argument("--home", type=Path, help="the expert's home folder (default: its own, in ~/.local/state/nn-agents)")
     return parser
 
@@ -335,7 +331,7 @@ def main(
 ) -> int:
     args = build_documentation_expert_ask_parser().parse_args(arguments)
     environment = {**environment, **EXPERT_ENVIRONMENT}
-    config = SYSTEM_EXPERTS[args.expert]
+    config = DOCUMENTATION_EXPERT_CONFIG
     paths = paths or DocumentationExpertPaths(home=args.home or config.home)
     output: dict = {"output_state": "error", "passed_on": False, "refresh_started": False, "reasons": [], "warnings": []}
     started = time.monotonic()

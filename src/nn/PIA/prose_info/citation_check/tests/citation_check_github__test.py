@@ -27,12 +27,12 @@ def at(hour: int) -> str:
     return f"2026-12-20T{hour:02d}:00:00Z"
 
 
-def post(number: int, body: str | None, hour: int = 10, *, kind: str = "issuecomment-", user: str | None = "ned", of: int = 12) -> Json:
-    """A comment on item number `of`. It was edited later than it was posted."""
+def post(number: int, body: str | None, hour: int = 10, *, kind: str = "issuecomment-", user: str | None = "ned", of: int = 12, page: str = PULL) -> Json:
+    """A comment on item number `of`, whose web address is page. It was edited later than it was posted."""
     return {
         "id": number,
         "body": body,
-        "html_url": f"{PULL}#{kind}{number}",
+        "html_url": f"{page}#{kind}{number}",
         "user": user and {"login": user},
         "created_at": at(hour),
         "updated_at": at(23),
@@ -190,10 +190,13 @@ def test_every_part_of_a_pull_request_is_searched_in_order(source: str) -> None:
 
 @pytest.mark.parametrize("source", [PULL, ISSUE])
 def test_an_issue_has_no_reviews_and_that_is_no_problem(source: str) -> None:
-    issue = GitHub("No tool", "None", comments=(post(1, "No tool."),), is_pull=False, user=None)
+    issue = GitHub("No tool", "None", comments=(post(1, "No tool.", page=ISSUE),), is_pull=False, user=None)
     output = issue.check("No tool", source)
-    assert [(spot["part"], spot["author"]) for spot in output["spots"]] == [("title", None), ("comment", "ned")]
-    assert output["spots"][0]["link"] == ISSUE and output["warnings"] == []
+    comment = ("comment", "ned", f"{ISSUE}#issuecomment-1")
+    assert [(spot["part"], spot["author"], spot["link"]) for spot in output["spots"]] == [("title", None, ISSUE), comment]
+    assert output["warnings"] == []
+    (spot,) = issue.check("No tool", f"{source}#issuecomment-1")["spots"]
+    assert (spot["part"], spot["author"], spot["link"]) == comment
     assert issue.state("Every tool", source) == "not_found"
 
 
@@ -224,8 +227,20 @@ def test_empty_texts_are_no_error() -> None:
 @pytest.mark.parametrize("ending", ["pull/12", "issues/12", "pull/12#issuecomment-1", f"commit/{HASH}"])
 def test_a_no_says_that_changed_files_and_commit_messages_of_a_pull_request_are_not_searched(ending: str) -> None:
     output = GitHub(comments=(post(1, "Yes."),), commits=(commit("Yes."),)).check("No tool", f"{REPO}/{ending}")
-    reasons = " ".join(output["reasons"])
-    assert output["output_state"] == "not_found" and "changed files" in reasons and re.search("commit.*message|message.*commit", reasons), reasons
+    left_out = [re.split(r"\b(?:not|neither)\b|n't\b", reason, maxsplit=1)[-1] for reason in output["reasons"]]  # what follows the no
+    assert output["output_state"] == "not_found"
+    assert any("changed files" in words and re.search("commit.*message|message.*commit", words) for words in left_out), output["reasons"]
+
+
+@pytest.mark.parametrize("source", [PULL, ISSUE])
+def test_words_only_in_a_changed_file_or_a_commit_message_are_not_in_the_pull_request(source: str) -> None:
+    """The fake would give both lists, so a tool that searched them would find the words."""
+    github = GitHub(commits=(commit("No tool uses it."),))
+    github.lists |= {"pulls/12/files": ({"filename": "a.py", "patch": "+Every tool uses it."},), "pulls/12/commits": github.commits}
+    for quote in ("Every tool uses it", "No tool uses it"):
+        assert github.state(quote, source) == "not_found", quote
+    for link in (f"{REPO}/commit/{HASH}", f"{PULL}/commits/{HASH}"):
+        assert [spot["part"] for spot in github.check("No tool uses it", link)["spots"]] == ["commit message"]
 
 
 def test_a_review_that_is_not_submitted_yet_is_searched() -> None:
