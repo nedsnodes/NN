@@ -2,7 +2,8 @@
 
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
-$agent_task_dropped) and unblocked (every #blocked_by task is done or dropped; the reserved blocker
+$agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, or no longer in the table,
+because the rows of finished tasks are deleted; a warning names such an ID; the reserved blocker
 IDs user, meaning "waits on the user's answer", and event, meaning "waits on what the row's next step names",
 always block), optionally only those of
 one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
@@ -158,6 +159,9 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         blocked_by: tuple[str, ...] = ()
     else:
         blocked_by = tuple(part.strip().removeprefix("#") for part in blocked_by_cell.split(",") if part.strip())
+    for blocker in blocked_by:
+        if not _TASK_ID_RE.match(blocker):
+            raise AgentTasksError(f'Task {task_id}: #blocked_by holds "{blocker}", which is not a kebab-case task ID, user or event. Fix it in the doc.')
     savings = _parse_price(_unlink(raw_savings), task_id, "NN_savings")
     cost = _parse_price(_unlink(raw_cost), task_id, "NN_cost")
     if (savings is None) != (cost is None):
@@ -213,13 +217,9 @@ def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     for reserved in AGENT_TASK_RESERVED_BLOCKERS:
         if reserved in ids:
             raise AgentTasksError(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
-    known = {*ids, *AGENT_TASK_RESERVED_BLOCKERS}
     for task in tasks:
-        for blocker in task.blocked_by:
-            if blocker == task.task_id:
-                raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
-            if blocker not in known:
-                raise AgentTasksError(f'Task {task.task_id}: #blocked_by names "{blocker}", which is not a task ID in the table. Fix the ID or add the task.')
+        if task.task_id in task.blocked_by:
+            raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
     return tasks
 
 
@@ -233,8 +233,8 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
 
 
 def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask]) -> list[str]:
-    """What task still waits on: its reserved blockers, and its blockers that aren't done or dropped."""
-    return [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or by_id[b].state not in AGENT_TASK_CLOSED_STATES]
+    """What task still waits on: its reserved blockers, and its blockers that are open tasks in the table."""
+    return [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or (b in by_id and by_id[b].state not in AGENT_TASK_CLOSED_STATES)]
 
 
 def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:
@@ -246,7 +246,7 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
     blocking: dict[str, list[str]] = {task.task_id: [] for task in tasks}
     for task in open_tasks:
         for blocker in task.blocked_by:
-            if blocker not in AGENT_TASK_RESERVED_BLOCKERS:
+            if blocker in blocking:
                 blocking[blocker].append(task.task_id)
     open_blockers = {task.task_id: find_open_blockers(task, by_id) for task in open_tasks}
     candidates = [
@@ -276,6 +276,13 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
         result.warnings.append(
             f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step, unless it is a small job that was only waiting."
         )
+    for task in candidates:
+        gone = [b for b in task.blocked_by if b not in by_id and b not in AGENT_TASK_RESERVED_BLOCKERS]
+        if gone:
+            result.warnings.append(
+                f"Task {task.task_id}: #blocked_by names {', '.join(gone)}, not in the table, so counted as finished. "
+                "Take it out of #blocked_by, or correct it if it is misspelled."
+            )
     if not result.tasks:
         whose = f"owner {owner}" if owner else f"{pickable_by} to take" if pickable_by else "any owner"
         blocked = [t for t in candidates if open_blockers[t.task_id]]
