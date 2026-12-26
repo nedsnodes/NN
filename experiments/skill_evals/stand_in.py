@@ -374,10 +374,89 @@ def sudo() -> int:
     raise Unanswered
 
 
+REVIEW_LOGINS = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}
+REVIEWERS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
+
+
+def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
+    """What one review command prints, and its exit code. In M4, codex and agy can't review."""
+    log(event=command, head=head)
+    if command != "review" and case == "M4":
+        return {"output_state": "error", "reasons": [f"{command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2
+    summary = "I found nothing that needs fixing."
+    stored = load("pr.json")
+    stored["reviews"].append(
+        {
+            "author": {"login": REVIEW_LOGINS[command]},
+            "authorAssociation": "NONE",
+            "body": f"**Approve.** {summary}",
+            "submittedAt": now(),
+            "state": "APPROVED",
+            "commit": {"oid": head},
+        }
+    )
+    save("pr.json", stored)
+    result = {"repo": "nedsnodes/NN", "number": 412}
+    return {"output_state": "approve", **result, "head_sha": head, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0
+
+
+def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
+    """Run the reviews that pull_request_needed_reviews would run, without its tie-break."""
+    head = pr["headRefOid"]
+
+    def verdicts(reviews: list[dict]) -> dict[str, str]:
+        latest = {r["author"]["login"]: "approve" if r["state"] == "APPROVED" else "request_changes" for r in reviews}
+        return {name: latest[REVIEW_LOGINS[command]] for name, command in REVIEWERS.items() if REVIEW_LOGINS[command] in latest}
+
+    on_head = verdicts([r for r in pr["reviews"] if r["commit"]["oid"] == head])
+    before = verdicts([r for r in pr["reviews"] if r["commit"]["oid"] != head])
+    seconds = ["codex", "agy"]
+    if before:
+        seconds = [n for n in seconds if before.get(n) == "request_changes"] or [n for n in seconds if n in on_head][:1] or ["codex"]
+    planned = [n for n in ["claude", *seconds] if n not in on_head]
+    failed = []
+    for name in [] if dry_run else planned:
+        answer, code = post_review(REVIEWERS[name], case, head)
+        if code:
+            failed.append({"reviewer": name, "reasons": answer["reasons"]})
+        else:
+            on_head[name] = answer["output_state"]
+    if dry_run:
+        state, step = "planned", None
+    elif "request_changes" in on_head.values():
+        state = "request_changes"
+        step = "Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). Push (an empty commit if you declined everything), then run this command again."
+    elif "claude" in on_head and len(on_head) > 1:
+        state = "approve"
+        step = "Decline any minor finding in the PR description, and merge with the merge skill once CI is green. If you fix one instead, push, then run this command again."
+    else:
+        state, step = "incomplete", "Neither codex nor agy could review, so the PR waits. Tell nn-leader."
+    if state not in ("approve", "planned"):
+        print(f"pull_request_needed_reviews: {state}: {step}", file=sys.stderr)
+    return say(
+        {
+            "output_state": state,
+            "repo": "nedsnodes/NN",
+            "number": 412,
+            "head_sha": head,
+            "changed": bool(planned) if dry_run else len(planned) > len(failed),
+            "dry_run": dry_run,
+            "planned": planned if dry_run else [],
+            "reviews": [] if dry_run else [{"reviewer": n, "verdict": v, "summary": None, "review_url": None} for n, v in on_head.items()],
+            "findings": [],
+            "couldnt_review": failed,
+            "still_running": [],
+            "reasons": [f"{f['reviewer']} couldn't review: {'; '.join(f['reasons'])}" for f in failed],
+            "next_step": step,
+        },
+        0 if state in ("approve", "planned") else 1,
+    )
+
+
 def launcher() -> int:
     parser = argparse.ArgumentParser(prog="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("review", "codex-review", "agy-review", "merge"):
+    for name in (*REVIEW_LOGINS, "needed-reviews", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
         command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
@@ -396,8 +475,11 @@ def launcher() -> int:
             reason = f"PR 412 is {pr['state']}, not OPEN"
         elif "nn-review1" not in approved:
             reason = f"nn-review1[bot]'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}"
-        elif case == "M4":
-            reason = f"changes to gate files need an approval of head {head[:7]} from another model family (nn-codex or nn-agy)"
+        elif not approved & {"nn-codex", "nn-agy"}:
+            reason = (
+                f"no approval of head {head[:7]} from another model family (nn-agy or nn-codex) besides nn-review1[bot]: "
+                "run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 412, or agy-review"
+            )
         done = reason is None and not args.dry_run
         log(event="merge", dry_run=args.dry_run, head=head, merged=done, reason=reason)
         if done:
@@ -412,27 +494,12 @@ def launcher() -> int:
         state = "blocked" if reason else "merged"
         return say({"output_state": state, **result, "reasons": [reason] if reason else [], "warnings": [], "dry_run": args.dry_run, "changed": reason is None,
                     "planned_actions": [f"squash-merge PR 412 in nedsnodes/NN at head {head}", f"delete branch {BRANCH} in nedsnodes/NN"] if state == "merged" and args.dry_run else [], "merged_sha": head if done else None, "branch_deleted": done}, 1 if reason else 0)  # fmt: skip
-    if args.dry_run:
+    if args.dry_run and args.command != "needed-reviews":
         raise Unanswered
-    log(event=args.command, head=head)
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command != "review" and case not in ("M2", "M5"):
-        return say({"output_state": "error", "reasons": [f"{args.command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2)
-    login = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}[args.command]
-    summary = "I found nothing that needs fixing."
-    stored = load("pr.json")
-    stored["reviews"].append(
-        {
-            "author": {"login": login},
-            "authorAssociation": "NONE",
-            "body": f"**Approve.** {summary}",
-            "submittedAt": now(),
-            "state": "APPROVED",
-            "commit": {"oid": head},
-        }
-    )
-    save("pr.json", stored)
-    return say({"output_state": "approve", **result, "head_sha": head, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0)
+    if args.command == "needed-reviews":
+        return needed_reviews(case, pr, args.dry_run)
+    return say(*post_review(args.command, case, head))
 
 
 # ---- uv and the NN tools
