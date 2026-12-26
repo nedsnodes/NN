@@ -32,6 +32,7 @@ class Findings:
     spots: list[Spot] = field(default_factory=list)  # the first MAX_SPOTS, or a few more
     unread: list[str] = field(default_factory=list)  # each part of the source that couldn't be read, and why
     if_accepted: list[Spot] = field(default_factory=list)  # suggestions that would bring the quote in
+    is_session: bool = False
 
 
 def cut_words(text: str) -> str:

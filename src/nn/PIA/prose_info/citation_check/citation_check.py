@@ -306,6 +306,8 @@ def check_citation(
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
         if GITHUB_URL_RE.match(source):
             output["reasons"].append("On GitHub the tool searches titles, descriptions, comments, reviews and commit messages, not the changed files.")
+        if findings.is_session:
+            output["reasons"].append("The tool doesn't search messages that a session received but never read.")
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
