@@ -58,11 +58,18 @@ def _holds_pending_suggestion(node: Any) -> bool:
     return isinstance(node, list) and any(map(_holds_pending_suggestion, node))
 
 
-def _times_of_people(client: GoogleDocsClient, doc_id: str, agents: IgnoredAccounts) -> Iterator[datetime]:
-    """When anyone but an agent edited the doc or commented on it, resolved threads included."""
-    posts = [(rev.get("lastModifyingUser"), rev["modifiedTime"]) for rev in client.list_revisions(doc_id)]
+def _times_of_people(client: GoogleDocsClient, doc_id: str, suggestion_threads: list[dict[str, Any]], agents: IgnoredAccounts) -> Iterator[datetime]:
+    """When anyone but an agent edited the doc, suggested something or posted a comment or a reply, in settled threads too."""
+    revisions = client.list_revisions(doc_id)
+    if not revisions:
+        raise RuntimeError(f"Nothing was trashed: Drive gives no history for {doc_id}, so nobody can tell who edited it.")
+    posts = [(rev.get("lastModifyingUser"), rev["modifiedTime"]) for rev in revisions]
     for comment in client.list_comments_since(doc_id):
-        posts += [(post.get("author"), post["createdTime"]) for post in (comment, *(comment.get("replies") or []))]
+        posts.append((comment.get("author"), comment["createdTime"]))  # its modifiedTime also moves when someone else replies
+        for reply in comment.get("replies") or []:
+            posts += [(reply.get("author"), time) for time in (reply["createdTime"], reply.get("modifiedTime")) if time]
+    for thread in suggestion_threads:  # Drive's comments leave these out
+        posts += [(post.get("author"), post["createTime"]) for post in (thread["headPost"], *(thread.get("replies") or []))]
     return (datetime.fromisoformat(time) for author, time in posts if not agents.matches(author))
 
 
@@ -77,10 +84,11 @@ def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents:
     raw = client.get_raw_doc(doc_id, include_comments=True)
     if waiting := threads_awaiting_agent({"comments": raw.get("comments")}, agents.matches):
         reasons.append(f"{len(waiting)} open comment thread(s) have no agent's answer yet, so answer them first.")
-    if _holds_pending_suggestion(raw.get("tabs")):
+    suggestion_threads = raw.get("suggestions") or []
+    if _holds_pending_suggestion(raw.get("tabs")) or any(thread.get("status", "OPEN") == "OPEN" for thread in suggestion_threads):
         reasons.append("It has a pending suggestion, which must be accepted or rejected first.")
     since = datetime.now(UTC) - timedelta(days=QUIET_DAYS)
-    if times := [time for time in _times_of_people(client, doc_id, agents) if time >= since]:
+    if times := [time for time in _times_of_people(client, doc_id, suggestion_threads, agents) if time >= since]:
         reasons.append(f"A person edited or commented on it in the last {QUIET_DAYS} days, last at {max(times):%Y-%m-%dT%H:%MZ}, so ask the user.")
     return reasons
 

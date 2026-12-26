@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shlex
 import ssl
 import sys
 import uuid
@@ -3019,7 +3020,8 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
                 + " or ".join(repr(p) for p in NN_FOLDER_TRASHABLE_TITLE_PREFIXES)
-                + ". If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON with --expect-title TITLE."
+                + ". If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON --expect-title "
+                + f"{shlex.quote(str(name))} (MCP: junk and expect_title)."
             )
         result = self._trash_result(doc_id, meta, dry_run=dry_run)
         if meta.get("trashed"):
@@ -3061,11 +3063,7 @@ class GoogleDocsClient:
         folder = nn_folder()
         if not folder or not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
             raise SoleEditorRefusedError(f"{refusing}: --junk is only for docs in the NN folder.")
-        try:
-            is_published = doc_id in website_docs()
-        except ValueError as exc:
-            raise SoleEditorRefusedError(f"{refusing}: it can't tell whether the doc is published on a website, because {exc}.") from exc
-        if is_published:
+        if doc_id in website_docs():
             raise SoleEditorRefusedError(f"{refusing}: it is published on a website.")
         if reasons := junk_refusals(self, doc_id, folder, agent_account_matcher()):
             raise SoleEditorRefusedError(f"{refusing}: {' '.join(reasons)}")
