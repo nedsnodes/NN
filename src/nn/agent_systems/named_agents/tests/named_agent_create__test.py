@@ -170,7 +170,7 @@ def test_name_without_roster_row_is_refused_before_any_write(paths, capsys):
     assert world.writes() == []
 
 
-@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"])])
+@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"]), ("docs-coder", [])])
 def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, *extra, name=name)
@@ -187,6 +187,13 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
         "tools_expert_2",
         "tools_tester",
         "code_review_tester_2",
+        "tools_coder",
+        "tools_coder_2",
+        "tools_test_coder",
+        "tools_test_coder_2",
+        "tools_test_manager",
+        "docs-expert",
+        "docs-tester",
         "nn-leader",
     ],
 )
@@ -194,7 +201,21 @@ def test_system_agent_names_are_accepted(name):
     check_named_agent_name(name, trial=False)
 
 
-@pytest.mark.parametrize("name", ["tools", "tools-agent", "Tools_manager", "tools__manager", "tools_manager-2"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tools",
+        "tools-agent",
+        "Tools_manager",
+        "tools__manager",
+        "tools_manager-2",
+        "tools-coder",
+        "tools-test-coder",
+        "tools_coder-2",
+        "tools_coders",
+        "Tools_coder",
+    ],
+)
 def test_other_agent_names_are_refused(name):
     with pytest.raises(ValueError, match="SYSTEM_manager"):
         check_named_agent_name(name, trial=False)
@@ -556,3 +577,16 @@ def test_a_new_handoff_doc_says_in_utc_when_it_was_created(paths, capsys):
     assert code == 0
     header = next(line for line in world.doc(HANDOFF_TITLE).splitlines() if line.strip())
     assert "#last_edit: 2026-12-25T07:59Z" in header
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize(("name", "agents"), [("docs_coder", {}), ("docs_test_coder_2", {}), ("docs_manager", {"docs_manager": {"github_account": "mac-claude", "session_note": True}})])  # fmt: skip
+def test_an_agent_with_session_notes_gets_no_handoff_doc_and_needs_no_folder_for_one(paths, capsys, name, agents, extra):
+    config = {key: value for key, value in CONFIG.items() if key != "handoffs_folder_id"}
+    paths.config.write_text(json.dumps(config | {"agents": agents}))
+    (paths.config.parent / "instructions.md").write_text("You are NAME.\n")
+    world = FakeWorld(paths)
+    world.files["ROSTER"] = ("agents_roster", ROSTER.replace("docs-manager", name))
+    code, output = run_main(capsys, paths, world, *extra, name=name)
+    assert (code, output["reasons"]) == (0, [])
+    assert world.created == ({} if extra else {f"{name}__instructions": "INSTRUCTIONS"})

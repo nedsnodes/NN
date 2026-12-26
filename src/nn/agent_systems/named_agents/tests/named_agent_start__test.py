@@ -194,11 +194,11 @@ def start(box, capsys):
     """Runs the command and returns its exit code, its JSON object and its stderr."""
 
     def run_main(*options):
-        code = main([NAME, ACCOUNT, *options], box.start_paths, run=box.run)
+        code = main([box.name, ACCOUNT, *options], box.start_paths, run=box.run)
         printed = capsys.readouterr()
         output = json.loads(printed.out)
         assert FIELDS <= output.keys()
-        assert (output["name"], output["account"], output["worktree"]) == (NAME, ACCOUNT, str(box.worktree))
+        assert (output["name"], output["account"], output["worktree"]) == (box.name, ACCOUNT, str(box.worktree))
         assert output["dry_run"] is ("--dry-run" in options)
         assert TOKEN not in printed.out + printed.err
         return code, output, printed.err
@@ -1184,7 +1184,7 @@ def test_after_a_hand_off_a_prompt_that_could_not_be_built_still_names_the_previ
     build_fails(box, is_gdocs)
     without_hand_off = prompt().splitlines()
     text = prompt(session=SessionPlan(NEW_ID, previous_transcript=write_dialog_transcript(box)))
-    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    dialog_file = box.start_paths.state_folder / f"{box.name}_previous_dialog.md"
     assert "THE USER SPOKE" in dialog_file.read_text()
     lines = text.splitlines()
     assert lines[0] == without_hand_off[0] and lines[-1] == without_hand_off[-1]
@@ -1264,7 +1264,7 @@ def write_dialog_transcript(box):
 
 
 def test_after_a_hand_off_the_previous_dialog_is_in_a_file_that_the_prompt_names(box, prompt):
-    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    dialog_file = box.start_paths.state_folder / f"{box.name}_previous_dialog.md"
     dialog_file.write_text("AN OLDER DIALOG")
     text = prompt(session=SessionPlan(NEW_ID, previous_transcript=write_dialog_transcript(box)))
     assert text.startswith("Start up as trial.") and str(dialog_file) in text and "launch command" in text.splitlines()[-1]
@@ -1299,7 +1299,7 @@ def read_prompt(box, monkeypatch):
             patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
             main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
         exec_named_agent_claude(
-            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
+            box.name, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
         )
         [(_, command, _)] = launched
         return command[-1]
@@ -1330,7 +1330,7 @@ def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialo
     monkeypatch.chdir(box.folder)
     output, text = start_and_read_prompt("--previous_transcript", str(moved.relative_to(box.folder) if is_relative else moved))
     assert output["resumed"] is False and output["session_id"] != OLD_ID and box.git("rev-parse", "HEAD") == newest
-    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    dialog_file = box.start_paths.state_folder / f"{box.name}_previous_dialog.md"
     assert text.startswith("Start up as trial.") and str(dialog_file) in text and "launch command" in text.splitlines()[-1]
     dialog = dialog_file.read_text()
     assert "THE USER SPOKE" in dialog and "TRIAL SPOKE" in dialog and "A TOOL CALL" not in dialog and "A TOOL RESULT" not in dialog
@@ -1629,7 +1629,15 @@ def close(noted):
     def run_helper(session_id, *, hand_off=False):
         noted.start_session(sessionId=session_id)
         code = run_named_agent_park_helper(
-            NAME, ACCOUNT, hand_off=hand_off, cursor="", docs_account="claude", paths=noted.park_paths, run=noted.run, sleep=noted.sleep, log=lambda line: None
+            noted.name,
+            ACCOUNT,
+            hand_off=hand_off,
+            cursor="",
+            docs_account="claude",
+            paths=noted.park_paths,
+            run=noted.run,
+            sleep=noted.sleep,
+            log=lambda line: None,
         )
         assert (code, noted.alerts) == (0, [])
 
@@ -1646,7 +1654,7 @@ def parked(noted, start, close):
 
 
 def assert_holds_the_last_session(box, text):
-    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    dialog_file = box.start_paths.state_folder / f"{box.name}_previous_dialog.md"
     assert NOTE in text and str(dialog_file) in text and "AN EARLIER MESSAGE" not in text
     dialog = dialog_file.read_text()
     assert all(said in dialog for said in ("THE USER SPOKE", "AN EARLIER MESSAGE", NOTE)) and "A TOOL CALL" not in dialog
@@ -1874,3 +1882,139 @@ def test_any_other_value_of_session_note_means_the_handoff_doc_and_the_scratchpa
     _, text = start_and_read_prompt()
     assert box.docs[HANDOFF_ID].strip() in text and all(entry in text for entry in NEW)
     assert not [command for command in box.commands if is_pr_list(command) or is_tasks_read(command)]
+
+
+# --- a coder, which always has session notes, and whose parked session is opened again
+
+
+CODER = "trial_coder"
+CODERS = pytest.mark.parametrize("agent_name", [CODER, "trial_test_coder", "trial_coder_2"])
+A_CODER = pytest.mark.parametrize("agent_name", [CODER])
+WITH_ROOM = says([{"type": "text", "text": NOTE}])
+WITH_ROOM["message"]["usage"] = {"input_tokens": 10, "cache_read_input_tokens": 100_000, "cache_creation_input_tokens": 20, "output_tokens": 5}
+
+
+def park_with_room(box):
+    """The record and the transcript that a coder's park leaves when its context has room."""
+    box.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": None, "parked": True}))
+    return write_noted_transcript(box, OLD_ID)
+
+
+def assert_says_reopened(text):
+    assert not text.startswith("Start up as") and "launch command" in text.splitlines()[-1]
+    assert re.search(r"\bparked\b", text) and re.search(r"\breopened\b", text) and not re.search(r"\brestarted\b", text)
+
+
+@CODERS
+def test_a_coders_parked_session_is_opened_again_on_the_newest_main_every_time(noted, start, close, start_and_read_prompt):
+    """Three sessions in a row that end at once: after a crash, the third would be a new session."""
+    (noted.worktree / "untracked_file").unlink()
+    first = start()[1]["session_id"]
+    for _ in range(2):
+        write_noted_transcript(noted, first, after=[WITH_ROOM])
+        close(first)
+        assert json.loads(noted.record.read_text()) == {"session_id": first, "resumed_at": None, "parked": True}
+        output, text = start_and_read_prompt()
+        assert (output["resumed"], output["session_id"]) == (True, first)
+        assert_says_reopened(text)
+        record = json.loads(noted.record.read_text())
+        assert record["session_id"] == first and record["resumed_at"] > 1_700_000_000 and "parked" not in record
+        assert_start_line(noted.session_list()[-1], first, resumed=True)
+
+
+@A_CODER
+def test_a_reopened_session_moves_to_the_newest_main_from_a_branch_that_was_merged(box, start):
+    park_with_room(box)
+    box.git("switch", "-q", "-c", f"{CODER}/task")
+    box.pull_requests[box.commit("local")] = [MERGED]
+    newest = box.move_main()
+    assert start()[1]["resumed"] is True
+    assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
+
+
+@A_CODER
+@pytest.mark.parametrize(
+    "change", [lambda box: box.commit("local"), lambda box: (box.worktree / "untracked").write_text("new")], ids=["own commit", "untracked"]
+)
+def test_a_reopened_session_with_unmerged_work_keeps_its_worktree(box, start, change):
+    park_with_room(box)
+    change(box)
+    box.move_main()
+    before = box.git("rev-parse", "HEAD"), box.git("status", "--porcelain")
+    assert start()[1]["resumed"] is True
+    assert (box.git("rev-parse", "HEAD"), box.git("status", "--porcelain")) == before
+
+
+@A_CODER
+def test_a_reopened_session_is_told_so_and_gets_no_reads(noted, start_and_read_prompt):
+    park_with_room(noted)
+    _, text = start_and_read_prompt()
+    assert_says_reopened(text)
+    assert re.search(r"\bworktree\b", text) and re.search(r"\bmain\b", text)
+    assert "scratch folder" in text and "90 minutes" in text and re.search(rf"~/\.local/state/nn-agents/{CODER}(?![\w-])", text)
+    assert "gh api user" not in text and "auth status" not in text and NOTE not in text
+    assert not any(entry in text for entry in (*NEW, *OLD_OR_FOR_OTHERS))
+
+
+@A_CODER
+@pytest.mark.parametrize("case", ["--fresh", "--previous_transcript", "no transcript", "empty transcript"])
+def test_a_coders_parked_session_is_not_opened_again_with(noted, start, start_and_read_prompt, case):
+    transcript = park_with_room(noted)
+    options = {"--fresh": ["--fresh"], "--previous_transcript": ["--previous_transcript", str(transcript)]}.get(case, [])
+    if case == "no transcript":
+        transcript.unlink()
+    if case == "empty transcript":
+        transcript.write_text("")
+    output, text = start_and_read_prompt(*options)
+    assert output["resumed"] is False and output["session_id"] != OLD_ID and text.startswith(f"Start up as {CODER}.")
+    assert json.loads(noted.record.read_text()) == {"session_id": output["session_id"], "resumed_at": None}
+
+
+@A_CODER
+def test_a_dry_run_after_a_coders_park_changes_nothing(box, start):
+    park_with_room(box)
+    box.move_main()
+    before = box.files_and_contents()
+    code, output, _ = start("--dry-run")
+    assert (code, output["resumed"], output["session_id"]) == (0, True, OLD_ID) and box.files_and_contents() == before
+
+
+@A_CODER
+def test_a_reopening_that_fails_in_tmux_can_be_run_again(box, start_and_read_prompt, start):
+    park_with_room(box)
+    box.answers.append(answer(is_new_session))
+    assert start()[0] == 2
+    box.answers.clear()
+    output, text = start_and_read_prompt()
+    assert (output["resumed"], output["session_id"]) == (True, OLD_ID)
+    assert_says_reopened(text)
+
+
+@A_CODER
+@pytest.mark.parametrize(("lived", "resumed"), [(599, False), (600, True)])
+def test_a_coder_that_crashed_is_treated_as_any_agent(noted, start_and_read_prompt, lived, resumed):
+    transcript = write_noted_transcript(noted, OLD_ID)
+    noted.record.write_text(json.dumps({"session_id": OLD_ID, "resumed_at": 10_000}))
+    os.utime(transcript, (10_000 + lived, 10_000 + lived))
+    (noted.worktree / "untracked_file").unlink()
+    head, newest = noted.git("rev-parse", "HEAD"), noted.move_main()
+    output, text = start_and_read_prompt()
+    assert output["resumed"] is resumed and noted.git("rev-parse", "HEAD") == (head if resumed else newest)
+    assert "reopened" not in text and ("crash" in text and "restarted" in text) is resumed
+
+
+@CODERS
+@pytest.mark.parametrize("agents", [{}, None, "session_note false"])
+def test_a_coder_has_session_notes_whatever_the_config_says(noted, start_and_read_prompt, agent_name, agents):
+    if agents == "session_note false":
+        agents = {agent_name: {"github_account": ACCOUNT, "session_note": False}}
+    noted.write_config(agents=agents, agent_tasks_id="TASKS")
+    _, text = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(noted, OLD_ID)))
+    assert text.startswith(f"Start up as {agent_name}.")
+    assert_holds_the_last_session(noted, text)
+
+
+@pytest.mark.parametrize("agent_name", ["trial_coders", "trialcoder", "trial_coder_x", "coder_manager"])
+def test_an_agent_whose_name_only_resembles_a_coders_has_no_session_notes(box, start_and_read_prompt):
+    _, text = start_and_read_prompt()
+    assert box.docs[HANDOFF_ID].strip() in text
