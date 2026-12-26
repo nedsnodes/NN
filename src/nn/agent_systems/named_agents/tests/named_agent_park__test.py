@@ -1064,6 +1064,15 @@ def said(tokens, **fields):
 
 USER = {"type": "user", "message": {"role": "user", "content": "Go on."}}
 WITH_ROOM, FULL = said(499_999), said(500_000)
+API_ERROR = {  # Claude Code writes this entry itself when a request fails
+    "type": "assistant",
+    "message": {
+        "model": "<synthetic>",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "API Error"}],
+        "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0},
+    },
+}
 
 
 def write_entries(box, *entries, session_id=OLD_ID):
@@ -1104,12 +1113,25 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
     [
         ([WITH_ROOM, said(900_000, isSidechain=True), USER], True),
         ([FULL, said(20_000, isSidechain=True), USER], False),
+        ([WITH_ROOM, API_ERROR], True),
+        ([FULL, API_ERROR], False),
+        ([API_ERROR], False),
         ([said(20_000, isSidechain=True)], False),
         ([USER], False),
         ([], False),
         (None, False),
     ],
-    ids=["a full subagent", "a subagent with room", "only a subagent", "no assistant entry", "an empty transcript", "no transcript"],
+    ids=[
+        "a full subagent",
+        "a subagent with room",
+        "room, then an API error",
+        "full, then an API error",
+        "only an API error",
+        "only a subagent",
+        "no assistant entry",
+        "an empty transcript",
+        "no transcript",
+    ],
 )
 def test_only_the_coders_own_last_entry_says_how_full_its_context_is(ready, close_session, entries, stays):
     if entries is None:
