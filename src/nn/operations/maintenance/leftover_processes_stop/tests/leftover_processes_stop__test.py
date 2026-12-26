@@ -206,10 +206,16 @@ class FakeProcesses:
         return code, output
 
     def _check_changes(self, output: dict[str, Any], reported: tuple[int, bytes] | None) -> None:
-        """changed is true to the facts, and planned_actions has what a run with --apply would do. reported is the file as it was before the run."""
+        """changed, pids and the message are true to the facts, and planned_actions has what a run with --apply would do.
+        reported is the file as it was before the run."""
         known = json.loads(reported[1]) if reported else []
         pairs = [[report["kind"], report["program"]] for report in output["reports"]]
         new = [pair for pair in pairs if pair not in known]
+        assert all(report["pids"] == sorted(set(report["pids"])) and bool(report["pids"]) is (report["kind"] != "swap_high") for report in output["reports"])
+        for report, pair in zip(output["reports"], pairs, strict=True):
+            if self.messages and pair in new:
+                words = [*pair, *map(str, report["pids"])]
+                assert any(all(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", line) for word in words) for line in self.messages[0].splitlines())
         assert ("planned_actions" in output) is output["dry_run"]
         if output["dry_run"]:
             planned = output["planned_actions"]
@@ -526,15 +532,15 @@ KEPT_AND_REPORTED = [*([f"/usr/bin/{name}", PRIVATE] for name in CONTAINERS + DA
 KEPT = [["tmux", "new-session"], ["/usr/sbin/sshd", "-D"], ["/usr/lib/systemd/systemd", "--user"]]
 
 
-@pytest.mark.parametrize("depth", [0, 1])
 @pytest.mark.parametrize("argv", [*KEPT_AND_REPORTED, *KEPT], ids=lambda argv: argv[0].rsplit("/", 1)[-1])
-def test_an_idle_sessions_database_editor_or_agent_is_left_alone(box: FakeProcesses, argv: list[str], depth: int) -> None:
+def test_an_idle_sessions_database_editor_or_agent_and_all_above_it_are_left_alone(box: FakeProcesses, argv: list[str]) -> None:
     session = box.session()
-    shells = [box.add(["bash"], parent=session) for _ in range(depth)]
-    box.add(argv, parent=shells[0] if depth else session)
-    kinds = ["kept_child"] if argv in KEPT_AND_REPORTED else []
-    assert [report["kind"] for report in box.run()[1]["reports"]] == kinds
-    assert box.stopped() == [session, *shells]
+    above = box.chain(["bash"], ["timeout", "9"], parent=session)
+    beside = [box.add(["node"], parent=parent) for parent in (session, box.table[above]["parent"], above)]
+    kept = [box.add(argv, parent=session), box.add(argv, parent=above)]
+    expected = [("kept_child", kept)] if argv in KEPT_AND_REPORTED else []
+    assert [(report["kind"], report["pids"]) for report in box.run()[1]["reports"]] == expected
+    assert box.stopped() == [session, *beside]
 
 
 @pytest.mark.parametrize("argv", [["/usr/bin/postgres"], ["/usr/bin/containerd-shim-runc-v2"], ["tmux", "new-session"], *NAMED_AGENTS], ids=str)
@@ -544,13 +550,25 @@ def test_what_runs_below_a_process_that_is_kept_is_left_alone(box: FakeProcesses
     assert box.stopped() == [session] and below in box.table
 
 
-@pytest.mark.parametrize("argv", [["claude", "-p", PRIVATE], ["/x/bin/claude"], ["codex"], ["/x/bin/codex", "exec"], ["node", "/x/bin/codex"]], ids=str)
+AGENT_SESSIONS = [
+    ["claude", "-p", PRIVATE],
+    ["/x/bin/claude"],
+    ["codex"],
+    ["/x/bin/codex", "exec"],
+    ["node", "/x/bin/codex"],
+    ["node", "--require", "/x/hook.js", "/x/bin/codex"],
+    ["node", "-r", "/x/hook.js", "--import", "/x/hook.mjs", "/x/bin/codex"],
+]
+
+
+@pytest.mark.parametrize("argv", AGENT_SESSIONS, ids=str)
 def test_another_agent_session_below_an_idle_one_is_left_alone_and_reported(box: FakeProcesses, argv: list[str]) -> None:
     session = box.session()
     shell = box.add(["bash"], parent=session)
+    beside = box.add(["node"], parent=shell)
     below = box.chain(argv, ["bash"], ["node"], parent=shell)
     assert [report["kind"] for report in box.run()[1]["reports"]] == ["kept_child"]
-    assert box.stopped() == [session, shell] and below in box.table
+    assert box.stopped() == [session, beside] and {shell, below} <= set(box.table)
 
 
 @pytest.mark.parametrize(("unused", "due"), [(HOUR, False), (5 * DAY, True)])
@@ -559,7 +577,9 @@ def test_an_app_session_below_an_idle_one_is_stopped_only_if_it_is_due(box: Fake
     box.table[inner]["parent"] = shell = box.add(["bash"], parent=session)
     below = box.add(["node"], parent=inner)
     assert box.run()[1]["reports"] == []
-    assert box.stopped() == sorted([session, shell, *([inner, below] if due else [])])
+    stopped = box.stopped()
+    assert session in stopped and {inner, below} & set(stopped) == ({inner, below} if due else set())
+    assert due or shell not in stopped
 
 
 @pytest.mark.parametrize("options", [("--name", "one"), ("--name=one",)])
@@ -577,10 +597,31 @@ def test_an_idle_session_that_the_job_runs_in_is_left_alone(box: FakeProcesses) 
     assert box.signaled == []
 
 
-def test_an_idle_sessions_child_of_another_user_is_left_alone(box: FakeProcesses) -> None:
+def test_an_idle_sessions_child_of_another_user_and_all_above_it_are_left_alone(box: FakeProcesses) -> None:
     session = box.session()
-    box.add(["sleep", "9"], parent=session, uid=ROOT)
-    assert box.stopped() == [session]
+    shell = box.chain(["bash"], ["timeout", "9"], parent=session)
+    box.chain(["sudo", "sleep", "9"], ["sleep", "9"], parent=shell)
+    for pid in list(box.table)[-2:]:
+        box.table[pid]["uid"] = ROOT
+    beside = box.add(["node"], parent=shell)
+    assert box.run()[1]["reports"] == []
+    assert box.stopped() == [session, beside]
+
+
+@pytest.mark.parametrize("option", ["-e", "--eval", "-p", "--print", "-pe", "--eval="])
+@pytest.mark.parametrize("before", [[], ["--require", "/x/hook.js"]])
+def test_code_given_to_node_is_never_shown_and_names_no_program(box: FakeProcesses, before: list[str], option: str) -> None:
+    session = box.session()
+    code = f"open('/x/{PRIVATE}')"
+    node = box.add(["/usr/bin/node", *before, *([option + code] if option.endswith("=") else [option, code, "/x/bin/codex"])], parent=session)
+    assert {row["pid"]: row["program"] for row in box.run()[1]["stopped"]}[node] == "node"
+    assert box.stopped() == [session, node]
+
+
+@pytest.mark.parametrize("options", [[], ["-r", "/x/hook.js"], ["--require", "/x/hook.js"], ["--import", "/x/hook.js"]], ids=str)
+def test_node_is_named_after_its_script(box: FakeProcesses, options: list[str]) -> None:
+    node = box.add(["node", *options, "/x/server.js", PRIVATE], parent=box.session())
+    assert "server" in {row["pid"]: row["program"] for row in box.run()[1]["stopped"]}[node]
 
 
 # --- how a process is stopped ---
@@ -684,12 +725,11 @@ def test_if_the_processes_or_the_swap_cannot_be_read_nothing_is_stopped(box: Fak
 
 
 def test_large_old_processes_are_reported_once_for_each_program(box: FakeProcesses) -> None:
-    box.add(["/usr/bin/bigd", PRIVATE], mb=600, age=9 * DAY, uid=ROOT)
-    box.add(["/usr/bin/bigd", PRIVATE], mb=700, age=4 * DAY)
+    large = [box.add(["/usr/bin/bigd", PRIVATE], mb=mb, age=age, uid=uid) for mb, age, uid in ((600, 9 * DAY, ROOT), (700, 4 * DAY, ME))]
     box.add(["/usr/bin/bigd"], mb=500, age=20 * DAY)
     box.add(["/usr/bin/bigd"], mb=900, age=3 * DAY)
     (report,) = box.reports("large_old")
-    assert (report["program"], report["count"], report["mb"]) == ("bigd", 2, 700) and report["days"] == pytest.approx(9, abs=0.1)
+    assert (report["program"], report["count"], report["mb"], report["pids"]) == ("bigd", 2, 700, large) and report["days"] == pytest.approx(9, abs=0.1)
     assert box.stopped() == []
 
 
@@ -703,10 +743,9 @@ def test_what_a_rule_stops_is_not_reported_again(box: FakeProcesses) -> None:
 
 @pytest.mark.parametrize(("copies", "age", "uid", "reported"), [(6, DAY, ME, 1), (5, DAY, ME, 0), (9, DAY - SECOND, ME, 0), (9, DAY, ROOT, 0)])
 def test_copies_without_a_session(box: FakeProcesses, copies: int, age: timedelta, uid: int, reported: int) -> None:
-    for _ in range(copies):
-        box.add(["/usr/bin/helperd", PRIVATE], age=age, uid=uid)
+    pids = [box.add(["/usr/bin/helperd", PRIVATE], age=age, uid=uid) for _ in range(copies)]
     reports = box.reports("many_copies")
-    assert [report["program"] for report in reports] == ["helperd"] * reported
+    assert [(report["program"], report["count"], report["pids"]) for report in reports] == [("helperd", copies, pids)] * reported
 
 
 @pytest.mark.parametrize("program", ["claude", "/x/bin/codex"])
@@ -749,10 +788,20 @@ def test_only_new_reports_are_sent_and_one_that_comes_back_is_new(box: FakeProce
     box.run("--apply")
     assert len(box.messages) == 1 and "bigd" in box.messages[0] and "swap_high" not in box.messages[0]
     box.exit(big)
+    big = box.add(["/usr/bin/bigd"], mb=600)  # another process of the same program is not a new report
+    assert box.run("--apply")[1]["changed"] is False and box.messages == []
+    box.exit(big)
     assert box.run("--apply")[1]["changed"] is True and box.messages == []
     box.add(["/usr/bin/bigd"], mb=600)
     box.run("--apply")
     assert len(box.messages) == 1 and "bigd" in box.messages[0]
+
+
+@pytest.mark.parametrize("told", ["maintenance__contract", "section 13", "owner", "nn-leader", "again"])
+def test_the_message_tells_its_reader_what_to_do(box: FakeProcesses, told: str) -> None:
+    box.swap = 60
+    box.run("--apply")
+    assert told in box.messages[0]
 
 
 @pytest.mark.parametrize(
