@@ -564,3 +564,45 @@ def test_a_header_link_that_someone_changes_between_the_two_writes_stays(google,
     google.after_write = change_link
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "partly_applied" and "Jane" not in doc.text() and "https://example.com/b" in doc.view(accepted=False), (result, doc.view())
+
+
+def test_a_line_below_a_suggested_paragraph_can_be_deleted(google, run_command, draft) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "Above.\n"), google.text("Maybe this.\n", inserted_by="suggest.a"), google.text("Old line.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Old line.\n", ""))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "Old line." not in doc.text(accepted=True) and "Maybe this." in doc.text(accepted=True), doc.text(accepted=True)
+
+
+def test_a_typed_mark_can_be_taken_off_where_it_stands(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("\ue907# run the tests first\nmake test\n\ue907Below.\n"))
+    file = draft()
+    _edit(file, ("# run the tests first", "run the tests first"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "\ue907run the tests first\nmake test\n" in doc.text(), (result, doc.text())
+
+
+def test_words_in_two_paragraphs_of_a_cell_can_be_changed(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["foo\nbar", "c"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| foo bar |", "| qux quux |"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "qux\nquux\n" in doc.text(), (result, doc.text())
+
+
+def test_a_table_and_the_last_line_below_it_are_deleted_as_far_as_possible(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.table(["a", "b"], ["1", "2"]), google.text("The last line.\n"))
+    file = draft()
+    _edit(file, ("| a | b |\n| --- | --- |\n| 1 | 2 |\nThe last line.\n", ""))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "The last line." not in doc.text() and "a\nb\n1\n2\n" in doc.text(), (result, doc.text())
+
+
+def test_a_heading_with_a_picture_keeps_its_style_when_the_last_lines_are_deleted(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("Heading", style="HEADING_2"), google.picture(), google.text("\n", style="HEADING_2"))
+    doc.tokens.extend(google.text("The last line.\n"))
+    file = draft()
+    _edit(file, ("## Heading\nThe last line.\n", ""))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "The last line." not in doc.text(), (result, doc.text())
+    assert ("h2", "Heading") in doc.lines(), doc.lines()

@@ -115,6 +115,8 @@ def _paragraph_lines(content: list[dict[str, Any]], lists: dict[str, Any], is_sh
         if not isinstance(paragraph, dict):
             continue
         shown = [e for e in paragraph.get("elements", []) if e.get("textRun") and not e["textRun"].get("suggestedInsertionIds")]
+        if not runs and not shown and all(e.get("textRun") for e in paragraph.get("elements", [])):
+            continue  # all of it is only suggested
         runs += shown
         holds_more |= len(shown) < len(paragraph.get("elements", []))
         if not runs or not runs[-1]["textRun"].get("content", "").endswith("\n"):
@@ -169,19 +171,19 @@ def _likeness(old: str, new: str) -> float:
     return match.ratio() if match.real_quick_ratio() >= _LEAST_LIKENESS and match.quick_ratio() >= _LEAST_LIKENESS else 0.0
 
 
-def _pair_lines(old: Sequence[str], new: Sequence[str], *, in_place: bool) -> list[tuple[int, int]]:
+def _pair_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool]) -> list[tuple[int, int]]:
     """Say which old line became which new one: the pairs, in the order of both, that are the most alike taken together.
 
-    With in_place, a heading or list item doesn't become plain text, because its paragraph can't: it is removed, and the text added.
+    A heading or list item, which marked is true for, doesn't become plain text, because its paragraph can't: it is removed, and the text added.
     """
 
-    def likeness(before: str, after: str) -> float:
-        if not before.strip() or not after.strip() or _is_row(before) != _is_row(after) or (in_place and _MARK_RE.match(before) and not _MARK_RE.match(after)):
+    def likeness(before: str, after: str, is_marked: bool) -> float:
+        if not before.strip() or not after.strip() or _is_row(before) != _is_row(after) or (is_marked and not _MARK_RE.match(after)):
             return 0.0
         alike = _likeness(before, after)
         return alike if alike >= _LEAST_LIKENESS or len(old) != 1 or len(new) != 1 else _LEAST_LIKENESS
 
-    scores = [[likeness(before, after) for after in new] for before in old]
+    scores = [[likeness(before, after, is_marked) for after in new] for before, is_marked in zip(old, marked, strict=True)]
     best = [[0.0] * (len(new) + 1) for _ in range(len(old) + 1)]  # best[i][j] is for the lines from old i and new j on
     for i in reversed(range(len(old))):
         for j in reversed(range(len(new))):
@@ -200,11 +202,12 @@ def _pair_lines(old: Sequence[str], new: Sequence[str], *, in_place: bool) -> li
     return pairs
 
 
-def _changed_lines(old: Sequence[str], new: Sequence[str], *, in_place: bool = False) -> list[tuple[int, int, int, int]]:
+def _changed_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool] = ()) -> list[tuple[int, int, int, int]]:
     """The changed parts, with each changed line on its own: one line that became another, one that was removed, or lines that were added."""
+    marked = marked or [False] * len(old)
     parts: list[tuple[int, int, int, int]] = []
     for a1, a2, b1, b2 in _changed_parts(old, new):
-        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2], in_place=in_place)}
+        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2], marked[a1:a2])}
         taken = b1
         for n in range(a1, a2):
             if n not in became:
@@ -334,8 +337,9 @@ class _ChangeFinder:
         new_tokens = _TOKEN_RE.findall(new)
         parts: list[list[int]] = []
         for part in _changed_parts(tokens, new_tokens):
-            between = tokens[parts[-1][1] : part[0]] if parts else []
-            if parts and not any(char.isalnum() for char in "".join(between)):  # only spaces or punctuation between them
+            between = slice(offsets[parts[-1][1]], offsets[part[0]]) if parts else slice(0)
+            # Only spaces or punctuation are between them, and not the break between two paragraphs of a table cell.
+            if parts and not any(char.isalnum() for char in old.text[between]) and _NO_MARK not in old.at[between]:
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
@@ -355,8 +359,6 @@ class _ChangeFinder:
             return
         if old.cells or _is_row(new) and not old.at:
             self._change_row(n, new)
-            return
-        if _RULE_ROW_RE.fullmatch(old.text):
             return
         found = _MARK_RE.match(new)
         mark = found[0] if found else ""
@@ -413,6 +415,7 @@ class _ChangeFinder:
             newline = bisect.bisect_left(self.starts, anchor.newline_at or 0)
             end = newline + above - last
             is_text_to_the_end = bool(anchor.words) and newline > 0 and self.starts[newline - 1] + utf16_len(self.text[newline - 1]) == anchor.newline_at
+            is_text_to_the_end &= self.text[newline - 1] != "\n"  # a suggested line break
             if is_text_to_the_end and self.text[newline:end] == "\n" * (above - last):
                 start = end
                 while start > max(self.text.rfind("\n", 0, newline) + 1, end - _ANCHOR_LENGTH) and (
@@ -477,6 +480,9 @@ class _ChangeFinder:
                     break
             self._add("table_row_insert", cell.start, words, row, cells=cells)
 
+    def _can_be_deleted(self, n: int) -> bool:
+        return n in self.removed and self.lines[n].newline_at is not None and not self.lines[n].holds_more
+
     def remove_line(self, n: int) -> None:
         line = self.lines[n]
         if line.cells:
@@ -488,9 +494,9 @@ class _ChangeFinder:
             self.not_made(line.text, why)
         elif line.newline_at is not None:
             first, following = n, n + 1
-            while first - 1 in self.removed:
+            while self._can_be_deleted(first - 1):
                 first -= 1
-            while following in self.removed:
+            while self._can_be_deleted(following):
                 following += 1
             kept = self.lines[first - 1] if first else None
             # Google keeps a doc's last line break, and with it the last line's style, so it can end the kept line only if that has the same.
@@ -527,7 +533,7 @@ def find_draft_changes(
     old = [line.text for line in lines]
     new = _without_added_blank_lines(old, new)
     stretches: list[list[tuple[int, int, int, int]]] = []  # parts with no unchanged line between them
-    for part in _changed_lines(old, new, in_place=True):
+    for part in _changed_lines(old, new, [bool(line.mark) for line in lines]):
         if stretches and stretches[-1][-1][1::2] == part[::2]:
             stretches[-1].append(part)
         else:
