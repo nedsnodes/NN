@@ -11,8 +11,9 @@ Claude Code's start-up screens in ~/.claude.json, exports the agent's instructio
 the instructions file (named_agent_instructions_export.py; if that fails, the file stays as it is and warnings says why),
 moves the worktree to origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
-reads the token into GH_TOKEN, sets IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-box
-keeps /tmp in memory), and replaces itself with
+leaves GitHub to gh's saved sign-in if that is GITHUB_ACCOUNT's, and otherwise reads the token into GH_TOKEN, sets
+IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces
+itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file INSTRUCTIONS --session-id ID "FIRST PROMPT"
@@ -79,6 +80,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
 NAMED_AGENT_START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
@@ -92,6 +94,7 @@ NAMED_AGENT_FIRST_PROMPT_WITHOUT_PRELOAD_FILE = Path(__file__).with_name("named_
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
+GH_CONFIG_TIMEOUT_S = 10
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
 
@@ -373,6 +376,15 @@ def set_claude_temporary_folder(environment: dict[str, str], folder: Path) -> No
     environment["CLAUDE_CODE_TMPDIR"] = str(folder)
 
 
+def is_gh_signed_in_as(account: str, environment: Mapping[str, str], run: Callable[..., subprocess.CompletedProcess]) -> bool:
+    """Whether account is the active one in gh's saved sign-in; False if gh can't tell. environment must hold no GitHub token."""
+    try:
+        done = run(["gh", "config", "get", "--host", "github.com", "user"], capture_output=True, text=True, timeout=GH_CONFIG_TIMEOUT_S, env=environment)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and done.stdout.strip() == account
+
+
 def exec_named_agent_claude(
     name: str,
     account: str,
@@ -382,7 +394,7 @@ def exec_named_agent_claude(
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     session: SessionPlan | None = None,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
+    """Inside the tmux session: set GH_TOKEN if gh isn't signed in as account, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
     start-up reads into the first prompt (named_agent_start_context; the prompt without preloaded reads if that fails), then become claude."""
     try:
         role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
@@ -395,8 +407,9 @@ def exec_named_agent_claude(
     else:
         if role:
             print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
-        child_environment = dict(environment)
-        child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
+        child_environment = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+        if not is_gh_signed_in_as(account, child_environment, run):
+            child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     child_environment["NN_AGENT_NAME"] = name  # most agents share one Google account, so tools record the agent from this
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
     set_claude_temporary_folder(child_environment, paths.claude_temporary_folder(name))
