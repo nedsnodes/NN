@@ -42,7 +42,7 @@ _TERM_NOT_BEFORE = r"(?![\w/\-]|\.\w)"
 _TERM_NOT_AFTER_IN_MARKDOWN = _TERM_NOT_AFTER + r"(?<![`\\])(?<!\w\*)(?<!\w\*\*)(?<!\w\*\*\*)"
 _TERM_NOT_BEFORE_IN_MARKDOWN = r"(?!`|\*+\w|\\?[\w/\-]|\\?\.\w)"
 _MARKDOWN_HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$|^[^\n]*\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
-_BARE_URL_RE = re.compile(r"https?://[^\s|<>]+")
+_BARE_URL_RE = re.compile(r"https?://[^\s|<>]+", re.IGNORECASE)
 _BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
 # In Markdown: [words], with the (address) or [reference] after them, and <address> or an HTML tag.
 _MARKDOWN_BRACKETS_RE = re.compile(

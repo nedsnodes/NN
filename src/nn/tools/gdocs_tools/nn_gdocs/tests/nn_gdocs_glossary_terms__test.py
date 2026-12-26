@@ -379,6 +379,8 @@ def test_text_already_in_the_doc_counts(google, terms, insert, run_ok, old, afte
         ("~~~\ntest plan\n~~~", None),
         ("`a` test plan `b`", "`a` {test plan} `b`"),
         ("https://example.com/?q=(tester)", None),
+        ("HTTPS://example.com/?q=tester, Http://example.com/?q=tester", None),
+        ("HTTPS://example.com/?q=path:tools__contract", None),
         ("https://example.com/?q= tester", "https://example.com/?q= {tester}"),
         ("[[test plan]] [[see tester now]]", None),
         ("NN Glossary", LINKS["NN Glossary"]),
@@ -464,6 +466,7 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("NN Glossary, tools\\_\\_contract", f"{LINKS['NN Glossary']}, {LINKS['tools__contract']}"),
         ("[[test plan]] https://example.com/?q=(tester)", "[[test plan]] https://example.com/?q=(tester)"),
         ("Testers, src/tester.md", "Testers, src/tester.md"),
+        ("HTTPS://example.com/?q=tester or Http://example.com/?q=tester", "HTTPS://example.com/?q=tester or Http://example.com/?q=tester"),
     ],
     ids=[
         "terms",
@@ -480,6 +483,7 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         "names",
         "brackets_and_address",
         "other_words",
+        "address_in_capitals",
     ],
 )
 def test_create_colors_terms_by_the_same_rules(google, terms, create, line, expected) -> None:
@@ -1150,6 +1154,62 @@ def test_a_cell_over_or_below_a_green_term_that_is_bold_in_part(google, terms, a
         apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
     rows = f"one\n{expected}\n" if way == "over_it" else f"one\n{{tester}}\ntwo\n{expected}\n"
     assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\n{rows}End.\n"
+
+
+# A pending deletion at a green term. What counts is the text as it reads with all suggestions accepted.
+
+IN_CONTRACT = f" in {LINKS['tools__contract']}"
+
+
+@pytest.mark.parametrize(
+    ("new", "look"),
+    [("test plan", "{test plan}"), ("#edit, work", "{#edit, work}"), ("test plan, #edit", "{test plan}, {#edit}")],
+    ids=["term", "list_of_single_words", "two_terms"],
+)
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+def test_text_put_after_a_suggested_replacement_of_a_green_term_is_ordinary(google, terms, replace, insert, new, look, after) -> None:
+    doc = google.add(google.text(f"{SUGGEST}A "), green(google, "tester"), google.text(f"{after}\nNext.\n"))
+    replace("tester", new)
+    insert(new, " in tools__contract")
+    assert shown(doc) == f"{SUGGEST}A {look}{IN_CONTRACT}{after}\nNext.\n"
+    assert shown(doc, accepted=False) == f"{SUGGEST}A {{tester}}{after}\nNext.\n"
+
+
+def test_an_append_after_a_suggested_replacement_of_a_green_term_is_ordinary(google, terms, replace, append) -> None:
+    doc = google.add(google.text(f"{SUGGEST}A "), green(google, "tester"), google.text("\n"))
+    replace("tester", "test plan")
+    append(" in tools__contract")
+    assert shown(doc) == f"{SUGGEST}A {{test plan}}{IN_CONTRACT}\n"
+    assert shown(doc, accepted=False) == f"{SUGGEST}A {{tester}}\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "kept", "after", "is_term"),
+    [
+        ("", "tester", ", #edit", True),
+        ("tester, ", "#edit", "", True),
+        ("", "test plan", " row", True),
+        ("a ", "tester", "", True),
+        ("", "tester", "s", True),
+        ("", "test", " plan", False),
+        ("tester, ", "#new_word", "", False),
+    ],
+    ids=["end_of_a_list", "start_of_a_list", "longer_term", "code_before_a_term", "code_after_a_term", "no_term_left", "no_term_left_of_a_list"],
+)
+@pytest.mark.parametrize("way", ["insert", "replace"])
+def test_text_at_green_words_that_are_partly_pending_deletion(google, terms, insert, replace, way, before, kept, after, is_term) -> None:
+    doc = google.add(google.text(f"{SUGGEST}A "), green(google, before + kept + after), google.text(" now\n"))
+    start = len(f"{SUGGEST}A ") + 1
+    for token in [*doc.tokens[start : start + len(before)], *doc.tokens[start + len(before + kept) :][: len(after)]]:
+        token["deleted_by"] = ["suggest.old"]
+    assert shown(doc) == f"{SUGGEST}A {{{kept}}} now\n"
+    if way == "insert":
+        insert(kept, " in tools__contract")
+        expected = f"{{{kept}}}{IN_CONTRACT}" if is_term else f"{{{kept} in tools__contract}}"
+    else:
+        replace(kept, "one in tools__contract")
+        expected = f"one{IN_CONTRACT}" if is_term else "{one in tools__contract}"
+    assert shown(doc) == f"{SUGGEST}A {expected} now\n"
 
 
 # An empty paragraph whose line break is green, as Google leaves it in an empty cell below a green one.
