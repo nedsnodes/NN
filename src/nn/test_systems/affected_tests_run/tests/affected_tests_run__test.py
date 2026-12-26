@@ -19,12 +19,13 @@ CODE = "src/nn/test_systems/affected_tests_run/affected_tests_run.py"
 ZOO = "src/nn/zoo/"
 TESTS = "src/nn/zoo/tests/"
 FAR = "src/nn/zoo_far/"
+START = "src/nn/zoo_start/"
 GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
 BOTH = GDOCS + "zoo_gdocs.py"  # NN's named__test.py names it, so a change to it starts both pytest runs.
 
 TEST_FILES = {
     TESTS + "whole__test.py": "import nn.zoo.zoo_whole\n",
-    TESTS + "from_package__test.py": "from nn.zoo import (\n    zoo_from_package as other,\n)\n",
+    TESTS + "from_package__test.py": "from nn.zoo import (\n    zoo_first,  # the old one (see notes)\n    zoo_from_package as other,\n)\n",
     TESTS + "from_module__test.py": "from nn.zoo.zoo_from_module import x\n",
     TESTS + "inside__test.py": "def test_x():\n    from nn.zoo import zoo_inside\n",
     TESTS + "relative__test.py": "from nn.zoo import zoo_relative\n",
@@ -34,6 +35,10 @@ TEST_FILES = {
     TESTS + "space__test.py": 'NAME = "zoo list.json"\n',
     TESTS + "prompt__test.py": "from nn.zoo import zoo_reader\n",
     TESTS + "circle__test.py": "from nn.zoo import zoo_left\n",
+    TESTS + "brace__test.py": 'def test_x():\n    name = f"nn.zoo_start.zoo_pre_{1}"\n',
+    TESTS + "dot__test.py": "from nn.zoo.tests import zoo_helper\n",
+    TESTS + "outside__test.py": "from nn.zoo import zoo_outside\n",
+    START + "tests/other__test.py": "def test_x():\n    pass\n",
     "src/nn/zoo_den/tests/den__test.py": "def test_x():\n    pass\n",
 }
 OTHER_FILES = {
@@ -47,7 +52,13 @@ OTHER_FILES = {
     CODE: "",
     ZOO + "__init__.py": "",
     ZOO + "zoo_whole.py": "x = 1\n",
+    ZOO + "zoo_first.py": "",
     ZOO + "zoo_from_package.py": "",
+    ZOO + "zoo_outside.py": 'START = "nn.zoo_start."\n',  # Not in a tests/ directory, so this start of a name is no link.
+    TESTS + "zoo_helper.py": 'START = "nn.zoo_start."\n',
+    START + "zoo_pre_one.py": "",
+    START + "zoo_two.py": "",
+    START + "zoo_sub/zoo_pre_three.py": "",
     ZOO + "zoo_from_module.py": "x = 1\n",
     ZOO + "zoo_inside.py": "",
     ZOO + "zoo_relative.py": "from . import zoo_sibling\nfrom .zoo_cousin import x\n",
@@ -274,6 +285,10 @@ def test_only_the_branchs_own_changes_count(repo, plan):
         ("src/nn/zoo_den/conftest.py", ["src/nn/zoo_den/tests/den__test.py"]),
         (ZOO + "zoo_fixture.py", ["src/nn/zoo_den/tests/den__test.py"]),
         (TESTS + "whole__test.py", _names("whole")),
+        (START + "zoo_pre_one.py", _names("brace", "dot")),
+        (START + "zoo_two.py", _names("dot")),
+        (START + "zoo_sub/zoo_pre_three.py", _names("dot")),
+        (START + "tests/other__test.py", [START + "tests/other__test.py"]),
     ],
 )
 def test_a_link_leads_to_exactly_the_right_tests(repo, plan, changed, tests):
@@ -334,6 +349,7 @@ def test_how_both_pytests_are_started(repo, start):
     fake = FakeRun()
     _, out = start("--", "--tb=line", "-x", fake=fake, folder=repo.top / TESTS)
     assert (out["output_state"], out["test_files"], out["nn_gdocs_tests"]) == ("passed", _names("named", "whole"), True)
+    assert out["results"] == {"nn": "passed", "nn_gdocs": "passed"}
     assert fake.started == ["nn", "gdocs"]
     assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "2", "--tb=line", "-x", *_names("named", "whole")]
     assert fake.commands["gdocs"] == ["uv", "run", "--frozen", "pytest", "-q", "--tb=line", "-x"]
@@ -346,8 +362,9 @@ def test_how_both_pytests_are_started(repo, start):
 def test_all_tests_run_without_naming_files_on_at_most_six_processes(repo, start):
     repo.write("uv.lock")
     fake = FakeRun()
-    start(fake=fake)
+    _, out = start(fake=fake)
     assert fake.started == ["nn"]
+    assert out["results"] == {"nn": "passed"}
     assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6"]
 
 
@@ -357,30 +374,35 @@ def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
     _, out = start(fake=fake)
     assert (out["output_state"], out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == ("passed", [], False, True)
     assert fake.started == ["gdocs"]
+    assert out["results"] == {"nn_gdocs": "passed"}
 
 
 SLOW = subprocess.TimeoutExpired("pytest", 1200)
 
 
 @pytest.mark.parametrize(
-    ("nn", "gdocs", "state", "started"),
+    ("nn", "gdocs", "state", "results"),
     [
-        (1, 0, "failed", ["nn", "gdocs"]),
-        (0, 1, "failed", ["nn", "gdocs"]),
-        (5, 0, "error", ["nn"]),
-        (SLOW, 0, "error", ["nn"]),
-        (FileNotFoundError("zoo"), 0, "error", ["nn"]),
-        (-9, 0, "error", ["nn"]),
-        (1, 5, "error", ["nn", "gdocs"]),
-        (0, SLOW, "error", ["nn", "gdocs"]),
-        (0, FileNotFoundError("uv"), "error", ["nn", "gdocs"]),
+        (1, 0, "failed", ("failed", "passed")),
+        (0, 1, "failed", ("passed", "failed")),
+        (2, 0, "failed", ("failed", "passed")),
+        (0, 2, "failed", ("passed", "failed")),
+        (5, 0, "error", ("error", "not_run")),
+        (SLOW, 0, "error", ("error", "not_run")),
+        (FileNotFoundError("zoo"), 0, "error", ("error", "not_run")),
+        (-9, 0, "error", ("error", "not_run")),
+        (1, 5, "error", ("failed", "error")),
+        (0, SLOW, "error", ("passed", "error")),
+        (0, FileNotFoundError("uv"), "error", ("passed", "error")),
     ],
 )
-def test_the_result_of_two_pytest_runs(repo, start, nn, gdocs, state, started):
+def test_the_result_of_two_pytest_runs(repo, start, nn, gdocs, state, results):
     repo.write(BOTH)
     fake = FakeRun(nn, gdocs)
     _, out = start(fake=fake)
-    assert (out["output_state"], fake.started) == (state, started)
+    assert (out["output_state"], out["results"]) == (state, dict(zip(("nn", "nn_gdocs"), results, strict=True)))
+    assert fake.started == (["nn"] if "not_run" in results else ["nn", "gdocs"])
+    assert (out["test_files"], out["nn_gdocs_tests"], out["changed_file_count"]) == (_names("named"), True, 1)
     assert not any(path.exists() for path in fake.temporary.values())
 
 
