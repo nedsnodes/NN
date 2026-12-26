@@ -841,11 +841,13 @@ def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, la
     promised = {
         **given,
         "GH_TOKEN": TOKEN,
+        "NN_AGENT_NAME": NAME,
         "IS_DEMO": "1",
         "NN_GDOCS_DEFAULT_FOLDER": "FOLDER",
         "CLAUDE_CODE_TMPDIR": str(box.start_paths.state_folder / "claude_tmp" / NAME),
     }
     assert launch(environment=given)[1] == promised
+    assert launch(environment={**given, "NN_AGENT_NAME": "another_agent"})[1] == promised
     folder = box.start_paths.nn_gdocs_bin_folder
     folder.mkdir()
     assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}

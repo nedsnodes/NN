@@ -371,7 +371,7 @@ def exec_named_agent_claude(
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     session: SessionPlan | None = None,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
+    """Inside the tmux session: set GH_TOKEN, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
     start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
     try:
         role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
@@ -386,6 +386,7 @@ def exec_named_agent_claude(
             print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
         child_environment = dict(environment)
         child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
+    child_environment["NN_AGENT_NAME"] = name  # most agents share one Google account, so tools record the agent from this
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
     set_claude_temporary_folder(child_environment, paths.claude_temporary_folder(name))
     if paths.nn_gdocs_bin_folder.is_dir():  # so instructions can say plain `nn-gdocs`; the CLI lives in its own venv
