@@ -92,8 +92,8 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
 OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
 EDIT_MODE_HELP = (
     "auto (default): a direct edit, except on a doc whose header carries #suggest: there, only a change wholly inside one header line is "
-    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; only for a direct edit "
-    "the user approved on a #suggest doc."
+    "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; on a #suggest doc, "
+    "only for PAC (NN_glossary)."
 )
 
 
@@ -875,7 +875,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; only for a direct edit the user approved on a #suggest doc.",
+        help="auto (default): a Suggested Edit if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ap.add_argument(
         "--dry-run",
@@ -916,7 +916,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
+        help="auto (default): refused if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ra.add_argument(
         "--dry-run",
@@ -949,7 +949,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "auto (default): direct edits, except on a doc whose header carries #suggest: there, a change wholly inside one header line "
             "is direct, unless it touches the #edit or #suggest tag, and every other change is a Suggested Edit. A list with both kinds "
-            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change.'
+            'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change. '
+            "edit: always direct; on a #suggest doc, only for PAC (NN_glossary). suggest: every text change is a Suggested Edit."
         ),
     )
     ca.add_argument("--tab", help="Optional tab ID or title.")
@@ -1017,7 +1018,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("auto", "edit"),
         default="auto",
-        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. edit: always direct; only for an edit the user approved on a #suggest doc.",
+        help="auto (default): a change is refused if the doc's header carries #suggest, else a direct edit. edit: always direct; on a #suggest doc, only for PAC (NN_glossary).",
     )
     ft.add_argument(
         "--max-width",

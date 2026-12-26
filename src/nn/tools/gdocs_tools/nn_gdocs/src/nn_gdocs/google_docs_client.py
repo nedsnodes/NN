@@ -260,7 +260,7 @@ def _refuse_direct_on_suggest(raw: dict[str, Any], requested: DirectWriteMode, a
     if _pick_write_mode(raw, requested, tab_id, tab_id_only)[0] == "SUGGEST":
         raise SuggestTagRefusedError(
             f"Refusing to {action}: the doc's header carries #suggest, and this can't be made as a suggestion. Suggest targeted changes "
-            'or comment instead; pass mode "edit" only for a direct edit the user approved on this doc.'
+            'or comment instead; pass mode "edit" only if all of it is PAC (NN_glossary).'
         )
 
 
@@ -1827,7 +1827,7 @@ def how_to_change(*, is_suggest: bool) -> str:
     """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
     tag = (
         "#suggest doc: the edit commands and change-list-apply turn a change into a suggestion by themselves, except one inside a header line. "
-        "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for a direct edit that the user approved."
+        "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for PAC (NN_glossary); a change that alters a rule is PAC there only if the user approved it."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
@@ -3116,7 +3116,7 @@ class GoogleDocsClient:
     ) -> WriteResult:
         """Replace a working doc/tab body in one live edit (writeMode=EDIT).
 
-        Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit the user approved.
+        Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit that is all PAC.
 
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
@@ -3404,7 +3404,7 @@ class GoogleDocsClient:
         header row get identical widths.
         Empty columns, jagged rows, and nested tables produce warnings and are never deleted.
         Skips writing when Pageless mode and all column widths already match. A change to a #suggest doc is refused
-        (``SuggestTagRefusedError``) unless write_mode is EDIT, for one the user approved; so is its dry run.
+        (``SuggestTagRefusedError``) unless write_mode is EDIT, for a change that is PAC; so is its dry run.
         """
         if max_width_pt is not None:
             _validate_positive_pt("max_width_pt", max_width_pt)

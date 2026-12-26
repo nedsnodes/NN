@@ -157,7 +157,7 @@ RULES_FOR_EVERY_DOC = [
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
 ]
-RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
+RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "pac", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
 RULES_FOR_AN_EDIT_DOC = [("edit-replace-all", "no one else", "edits", "comments")]
 
 
