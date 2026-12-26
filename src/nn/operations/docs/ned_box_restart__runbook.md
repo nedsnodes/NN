@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T12:06Z · #last\_full\_review: 2026-12-26T06:41Z
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:58Z · #last\_fast\_review: 2026-12-26T12:06Z · #last\_full\_review: 2026-12-26T06:41Z
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [setup\_\_AA](../setup/setup__AA.md)
 
@@ -22,7 +22,7 @@ Never restart while a session holds unsaved work, unless it is the user's own an
 
 ## Before the Restart
 
-Run the commands on ned-box. First run `export XDG_RUNTIME_DIR=/run/user/$(id -u)` in the same shell call as any `systemctl --user` command, because an agent's shell doesn't have it set and the command fails without it.
+Run the commands on ned-box. First run `export XDG_RUNTIME_DIR=/run/user/$(id -u)` in the same shell call as any `systemctl --user` command, because the command fails without it. A SessionStart hook sets it for named agents, but other shells may not have it.
 
 1. Look for work that isn't a named agent's.
    - The user's own sessions in the Claude desktop app or codex: `pgrep -af 'remote/ccd-cli|bin/codex'`. Leave out lines with `codex exec` or `codex-code-mode-host`: those are NN's jobs, which step 6 covers. For each process ID, `readlink /proc/PID/cwd` gives its folder, and `ps -o lstart= -p PID` its start. The user's shells over ssh: `pgrep -af 'sshd-session: .*@pts'` names each one's terminals, and `ps -t pts/N` shows what runs in one. A tmux attach only shows an agent's session, so it can end. If you find a desktop or codex session of the user's, even an idle one, or a shell in which something else runs, ask nn-leader to ask the user to close it, or to say that the restart may end it. If the user hasn't answered by the time you agree on in step 2, agree on a later one.
@@ -32,7 +32,7 @@ Run the commands on ned-box. First run `export XDG_RUNTIME_DIR=/run/user/$(id -u
 5. When `tmux ls` shows only your own session and fleet-anchor, stop new work from starting: `systemctl --user stop nn-named-agent-resume-daemon nn-doc-change-watcher 'nn-*.timer'`. From now on, a message to a parked agent is refused.
 6. Check that nothing is still running. If something is, wait for it. Never kill it. If it hasn't ended after an hour, call the restart off (below).
    - `systemctl --user list-units 'nn-*.service' --state=running,activating` lists nothing.
-   - `ps -u nn-merge-gate -o pid,lstart,args` lists no review or merge.
+   - ps -u nn-merge-gate -o pid,lstart,args lists no review or merge, and pgrep -af '^timeshift' lists no snapshot. The daily snapshot can start right after an hourly one, and the two together can take over 90 minutes.
    - `pgrep -af 'pytest|codex exec|claude -p'` lists no test run, review or other job. It may list old shells whose command line only mentions one.
    - `tmux ls` still shows only your own session and fleet-anchor, and the check in step 1 finds no new session of the user's.
 7. Push your own work. Then write in your handoff doc: that a restart is under way, who has work to go on with, and what had already failed. Leave the doc's Status: active and don't park, so that your next start resumes this session.
@@ -54,7 +54,7 @@ To call the restart off, first undo step 5: `systemctl --user start nn-named-age
    - `systemctl --user is-active nn-named-agent-resume-daemon nn-doc-change-watcher` prints active twice, and `systemctl --user list-timers 'nn-*'` lists every timer that `systemctl --user list-unit-files 'nn-*.timer' --state=enabled` names.
    - `systemctl --failed` and `systemctl --user --failed` show nothing new.
 3. Message each agent that has work to go on with. The message starts it.
-4. Find agents that the restart cut off: each has a file `~/.local/state/nn-agents/AGENT-NAME-session.json`, which parking deletes, but no tmux session. After a planned restart there are none. Start each one with `uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start AGENT-NAME GITHUB-ACCOUNT`, which resumes its session. Its account is in `~/.config/nn-agents/nn-agents.json`.
+4. Find agents that the restart cut off: each has a file `~/.local/state/nn-agents/`AGENT-NAME-session.json without "parked": true in it, but no tmux session. (Parking deletes the file, or marks it "parked": true for a coder or test\_coder; leave those closed.) After a planned restart there are none. Start each one with `uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start AGENT-NAME GITHUB-ACCOUNT`, which resumes its session. Its account is in `~/.config/nn-agents/nn-agents.json`.
 5. Check that the agents can be reached: `uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control` exits 0.
 6. Tell nn-leader that ned-box is back, what didn't come back, and to check that the Mac's mount of ned-box works.
 

@@ -195,17 +195,17 @@ def test_an_empty_reply_to_a_suggestion_or_in_a_doc_change_list_is_not_sent(goog
     assert google.writes_received == 0
 
 
-# Section 4: a full scratchpad.
+# Section 4: a full doc.
 
 
-def test_the_message_of_a_full_scratchpad_names_the_module_that_archives_it(google, run_command) -> None:
+def test_the_message_of_a_full_doc_says_to_move_old_text_out(google, run_command) -> None:
     config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": google.doc_id}))
     google.add(google.text("Owner: x · #edit\n"), google.text("x") * 1_050_000, google.text("\n"))
     google.write_failure = "FULL"
     result = run_command("edit-append", google.doc_id, "--text", "NEW")
-    assert result.state == "error" and "nn.operations.maintenance.scratchpad_entries_archive" in result.reasons, result
+    assert result.state == "error" and "move old text to another doc" in result.reasons, result
 
 
 # Section 8: the tag #writers_own_notes, and Google's own code blocks.

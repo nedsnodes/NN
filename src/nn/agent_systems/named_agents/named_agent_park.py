@@ -32,7 +32,8 @@ often comes within minutes and would cost a new start:
 A hand-off has no quiet wait: its helper is called NAME-park from the start, and waits at least 20 seconds for the turn to end. The same goes for a park whose config
 says "park_quiet_wait_s": 0, as the end_to_end_test's does.
 
-To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash, kills tmux session NAME, waits for it to be gone, and then
+To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash (when a coder parks
+with its context under its hand-off line, the helper marks the record as parked instead, so that the next start reopens the session), kills tmux session NAME, waits for it to be gone, and then
   - with --hand-off, starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the
     new session can read what was said (named_agent_session_dialog.py);
   - without it, rereads the scratchpad (twice if a read fails) and starts NAME again if an entry addressed to it arrived after
@@ -65,6 +66,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
+    CONTEXT_WINDOW_TOKENS,
+    context_tokens_or_none,
+    handoff_threshold,
+    is_coder,
+)
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import find_live_session
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # noqa: F401 - re-exported for named_agent_create and the lifecycle end_to_end_test
     HANDOFF_DOC_CURSOR_PATTERN,
@@ -82,7 +89,7 @@ from nn.agent_systems.named_agents.named_agent_scratchpad_entries import (  # no
     is_scratchpad_cursor_usable,
 )
 from nn.agent_systems.named_agents.named_agent_session_note import add_session_list_line, does_agent_use_session_notes
-from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
+from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -389,7 +396,11 @@ def run_named_agent_park_helper(
     ending_transcript = find_ending_session_transcript(name, paths, log)
     previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
-    paths.session_record(name).unlink(missing_ok=True)  # before the kill: if this helper dies between them, the next start is fresh
+    # Before the kill: if this helper dies between them, the next start doesn't take this for a crash.
+    if not hand_off and ending_transcript and can_session_be_reopened(name, ending_transcript):
+        write_parked_session_record(paths.session_record(name), ending_transcript.stem)
+    else:
+        paths.session_record(name).unlink(missing_ok=True)
     session_id = ending_transcript.stem if ending_transcript else None
     add_session_list_line(paths.session_list(name), "end", session_id=session_id, reason="handed off" if hand_off else "parked")
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
@@ -511,6 +522,14 @@ def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: C
     if transcript is None:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't read {name}'s old dialog: {problem}")
     return transcript
+
+
+def can_session_be_reopened(name: str, transcript: Path) -> bool:
+    """Whether the next start should go on with this parked session: a coder's, if its context is under its hand-off line."""
+    if not is_coder(name):
+        return False
+    tokens = context_tokens_or_none(transcript)
+    return tokens is not None and tokens / CONTEXT_WINDOW_TOKENS < handoff_threshold(name)
 
 
 def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:

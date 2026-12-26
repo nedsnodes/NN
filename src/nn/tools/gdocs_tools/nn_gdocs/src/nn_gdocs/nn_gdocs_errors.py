@@ -46,10 +46,6 @@ class DocFullError(RuntimeError):
     """Google refused an append to a doc that is at its size limit (exit 2)."""
 
 
-class EntriesArchiveError(RuntimeError):
-    """Archiving a coordination doc's entries stopped before it finished; a rerun resumes it (exit 2)."""
-
-
 class RevisionConflictError(ValueError):
     """The doc changed after it was read, so a write tied to that read wasn't made (exit 1)."""
 
@@ -64,6 +60,10 @@ class SuggestionAcceptRefusedError(PermissionError):
 
 class ThreadSettleRefusedError(PermissionError):
     """Resolving a comment thread or rejecting a suggestion was refused: no agent account is known to have started it (exit 1)."""
+
+
+class ReplyRefusedError(PermissionError):
+    """A reply in a person's thread was refused: it names no suggestion, or no place where the work is tracked (exit 1)."""
 
 
 class SuggestTagRefusedError(PermissionError):

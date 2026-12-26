@@ -8,7 +8,8 @@ start fetches origin, makes AGENT/TASK from origin/main, runs uv sync, and lists
 whether someone is already on it. On AGENT/TASK already, it only runs uv sync and lists them. Uncommitted changes come along from a detached HEAD, and block the start on a branch.
 It also warns if ~/NN is off main or has changed files.
 open pushes the branch, never by force, and opens its pull request as the agent's own GitHub account, or reports the
-one it already has. --base names the branch a stacked pull request builds on. It refuses if the branch conflicts with main, has nothing to merge, or gh is signed in as another
+one it already has. --base names the branch a stacked pull request builds on. It refuses if the branch conflicts with main, has nothing to merge (with --draft, an empty
+first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
 
@@ -165,7 +166,7 @@ class Task:
             )
         if merge.returncode != 0:
             raise CommandFailed(f"git merge-tree failed: {merge.stderr.strip()}")
-        if merge.stdout.split()[0] == self.git("rev-parse", f"origin/{base}^{{tree}}"):  # already squash-merged
+        if not draft and merge.stdout.split()[0] == self.git("rev-parse", f"origin/{base}^{{tree}}"):  # already squash-merged; a coder's draft starts empty
             raise Blocked(f"{base} already has everything {self.branch} changes, so there is nothing to merge. For new work: start TASK.")
         remote = f"origin/{self.branch}"
         on_github = self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}")
@@ -211,7 +212,7 @@ def run_task_to_pull_request_cli(
     open_.add_argument("--title", required=True)
     open_.add_argument("--body-file", type=Path, required=True, help="a file with the description, outside the worktree")
     open_.add_argument("--base", default="main", help="the branch a stacked pull request builds on (default main)")
-    open_.add_argument("--draft", action="store_true", help="for work that waits on the user's ruling")
+    open_.add_argument("--draft", action="store_true", help="for work that waits on the user's decision, or a job that starts with an empty first commit")
     for command in (start, open_):
         command.add_argument("--dry-run", action="store_true", help="check everything and change nothing (it still fetches)")
     args = parser.parse_args(argv)

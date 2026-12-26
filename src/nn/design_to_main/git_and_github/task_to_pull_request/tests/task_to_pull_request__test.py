@@ -447,6 +447,19 @@ def test_open_is_blocked_when_github_has_no_such_base(started):
 def test_open_is_blocked_without_a_commit_that_the_base_lacks(machine):
     machine.tool("start", "fix")
     assert_open_blocked(machine)
+    assert_open_blocked(machine, "--draft")
+
+
+def test_open_takes_a_branch_with_only_an_empty_commit_as_a_draft(machine):
+    machine.tool("start", "fix")
+    machine.git(machine.worktree, "commit", "-q", "--allow-empty", "-m", "start")
+    assert_open_blocked(machine)
+    assert machine.open("--draft", "--dry-run")[1]["output_state"] == "opened"
+    code, result = machine.open("--draft")
+    assert (code, result["output_state"], result["pushed"], result["url"]) == (0, "opened", True, URL)
+    assert machine.github()[f"{ME}/fix"] == machine.git(machine.worktree, "rev-parse", "HEAD")
+    [create] = machine.called(CREATE)
+    assert "--draft" in create
 
 
 def test_open_is_blocked_by_a_conflict_with_githubs_newest_base(started):

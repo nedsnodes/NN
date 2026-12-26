@@ -1,6 +1,7 @@
 """Session notes: what a named agent's next session gets instead of a handoff doc.
 
-An agent uses them if ~/.config/nn-agents/nn-agents.json has "session_note": true in its entry under "agents". Then:
+An agent uses them if ~/.config/nn-agents/nn-agents.json has "session_note": true in its entry under "agents". Coders and
+test_coders always use them. Then:
   - named_agent_park reads and changes no handoff doc and doesn't read the scratchpad, and tells the agent to end with its
     session note: the last message of the session, so nothing has to store it;
   - the first prompt of its next new session holds that note, the path of the old session's dialog, and what this module
@@ -26,6 +27,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     parse_agent_tasks_table,
     read_agent_tasks_doc_id,
 )
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
@@ -42,6 +44,7 @@ from nn.common.prompt_file__common import read_prompt_file
 
 SESSION_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session_note__prompt.md")
 SESSION_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_note__previous_dialog__prompt.md")
+SESSION_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_note__reopened__prompt.md")
 # Four such sections fit in the 48,000 bytes that a first prompt may have.
 SESSION_NOTE_SECTION_MAX_BYTES = 10_000
 SESSION_NOTE_REPOSITORIES = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
@@ -49,6 +52,8 @@ SESSION_NOTE_NO_SCRATCHPAD = "Not read: coordination_manager sends you agy's ent
 
 
 def does_agent_use_session_notes(name: str, config: Path) -> bool:
+    if is_coder(name):
+        return True
     try:
         return json.loads(config.read_text(encoding="utf-8"))["agents"][name].get("session_note") is True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the callers report an unusable config themselves
@@ -89,6 +94,8 @@ def build_session_note_first_prompt(
     run: Runner,
 ) -> str:
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
+    if session.was_parked:
+        return "\n\n".join([read_prompt_file(SESSION_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
     if session.is_resume:
         resumed = read_prompt_file(NAMED_AGENT_START_CONTEXT_RESUMED_FILE, name=name, snapshot=snapshot)
         return add_scratchpad_entries([resumed], None, SESSION_NOTE_NO_SCRATCHPAD, provenance)
@@ -119,6 +126,10 @@ def build_session_note_first_prompt(
 
 def build_session_note_fallback_prompt(session: SessionPlan, opening: str, provenance: str) -> str:
     """The first prompt when build_session_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
+    if session.was_parked:
+        return (
+            f"You had parked, and named_agent_start reopened your session. Check what changed on main meanwhile, then do what the messages ask.\n\n{provenance}"
+        )
     if session.is_resume:
         return f"Your session ended without parking or handing off, and named_agent_start resumed it. Check what was done, then carry on.\n\n{provenance}"
     reads = (

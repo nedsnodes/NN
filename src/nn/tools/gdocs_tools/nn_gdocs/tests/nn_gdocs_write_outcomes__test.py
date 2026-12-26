@@ -170,47 +170,6 @@ def test_create_that_google_clearly_refuses_does_not_say_that_it_may_have_landed
     assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
 
 
-OLD_ENTRIES = "[2026-01-05 09:00 PST — agy → claude] First.\n[2026-01-06 09:00 PST — claude → agy] Second.\n[2026-01-07 09:00 PST — agy → claude] Third.\n"
-
-
-def _archive(google, run_command):
-    options = ["--archive-title-prefix", "NN Test — archive", "--folder", google.nn_folder_id, "--apply"]
-    return run_command("archive-entries", google.doc_id, *options)
-
-
-def test_archive_entries_moves_the_old_entries_when_google_answers(google, run_command) -> None:
-    doc = google.add(google.text(HEADER), google.text(OLD_ENTRIES))
-    assert _archive(google, run_command).state == "ok"
-    assert "First." not in doc.text() and "Third." in doc.text()
-
-
-@pytest.mark.parametrize("writes_before", [0, 1, 2, 3], ids=["first_write", "second_write", "third_write", "fourth_write"])
-@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
-def test_archive_entries_with_no_clear_answer_says_only_to_run_it_again(google, run_command, failure, writes_before) -> None:
-    google.add(google.text(HEADER), google.text(OLD_ENTRIES))
-
-    def fail_from_that_write_on() -> None:
-        if google.writes_received > writes_before:
-            google.write_failure = failure
-
-    google.before_write = fail_from_that_write_on
-    result = _archive(google, run_command)
-    assert google.writes_received > writes_before, "this run makes fewer writes, so nothing failed"
-    assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
-    assert re.search(r"\brun\b.*\bagain\b", result.reasons, re.IGNORECASE), result.reasons
-    assert _names_the_cause(result.reasons, failure), result.reasons
-    # Running it again is safe, so the advice for other commands would only mislead.
-    assert not re.search(r"\bread(ing)? the doc\b|\blook for\b", result.reasons, re.IGNORECASE), result.reasons
-
-
-@pytest.mark.parametrize("status", [400, 403])
-def test_archive_entries_that_google_clearly_refuses_does_not_say_that_it_may_have_landed(google, run_command, status) -> None:
-    google.add(google.text(HEADER), google.text(OLD_ENTRIES))
-    google.write_failure = status
-    result = _archive(google, run_command)
-    assert result.exit_code != 0 and not MAY_HAVE_LANDED.search(result.reasons), result
-
-
 def _sweep(google, run_sweep_resolve):
     thread = ["--comment_id", "comment.a", "--last_reply_post_id", "post.a", "--text", "Auto-resolved by comment-thread-sweep: settled."]
     return run_sweep_resolve(google.doc_id, *thread)

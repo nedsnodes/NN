@@ -26,6 +26,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -65,6 +66,7 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
             RenameRefusedError,
             SuggestionAcceptRefusedError,
             SuggestTagRefusedError,
+            ReplyRefusedError,
             ThreadSettleRefusedError,
             ExportTargetExistsError,
         ),
@@ -317,6 +319,8 @@ def gdocs_doc_change_list_apply(
     {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
+    Each change made as a suggestion returns its ``suggestion_ids``. In a person's thread, a reply that starts with Suggested must
+    name them, so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked.
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
     unless it touches the #edit or #suggest tag, and the rest are Suggested Edits. A list with both kinds takes two
     writes, and the result has write_mode "MIXED" plus a write_mode on each change.
@@ -525,6 +529,8 @@ def gdocs_reply(
     """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
     resolve is refused, and nothing is posted, unless an agent account started the thread: reply without it instead.
+    In a person's thread, a reply that starts with Suggested must name each suggestion's ID, and one that starts with Deferred must link
+    the agent_tasks__list row or GitHub issue that tracks the work; otherwise it is refused.
     """
     with _client() as client:
         return client.reply(
@@ -571,7 +577,8 @@ def gdocs_trash(
     Refused unless the calling account owns it, every Drive revision is its own, and it is
     in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
     "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
-    (its exact title) and are logged first. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
+    (its exact title), are logged first, and save the text of the doc's first tab in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless the title
+    starts with one of those three. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
     published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
     suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
     approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.

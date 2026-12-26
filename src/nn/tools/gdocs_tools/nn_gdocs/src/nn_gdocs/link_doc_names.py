@@ -34,7 +34,7 @@ from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
-SCRATCHPAD_ARCHIVE_TITLE = "NN Scratchpad Archive"  # scratchpad_entries_archive titles its docs so
+SCRATCHPAD_ARCHIVE_TITLE = "NN Scratchpad Archive"
 
 
 @dataclass(frozen=True)

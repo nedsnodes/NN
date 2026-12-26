@@ -21,6 +21,7 @@ TOOL_NAME = "doc_change_watcher"
 MESSAGES_RECIPIENT = "tools_manager"
 HEADER_CHECK = "doc_header_sweep"
 LINK_CHECK = "link_doc_names"
+COMMENT_CHECK = "comment_thread_sweep"
 QUIET_TIME = timedelta(minutes=2)
 TIME_BETWEEN_RUNS = timedelta(minutes=1)
 MAX_DOCS_PER_RUN = 20  # doc_header_sweep writes no more docs than this in one call
@@ -117,6 +118,7 @@ class DocChangeWatcher:
     def __init__(
         self,
         nn_gdocs: list[str],
+        account: str,
         state_path: Path,
         *,
         run_command: CommandRunner,
@@ -127,6 +129,7 @@ class DocChangeWatcher:
     ) -> None:
         """In a dry run, the checks write nothing, the state isn't saved and no message is sent."""
         self._nn_gdocs = nn_gdocs  # the command with its account
+        self._account = account
         self._state_path = state_path
         self._run_command = run_command
         self._now = now
@@ -247,6 +250,10 @@ class DocChangeWatcher:
                 failed |= link.failed
                 changed_meanwhile |= link.changed_meanwhile
                 results.append(link)
+            if doc_id not in failed | changed_meanwhile:
+                comments = self._close_finished_threads(doc_id)
+                failed |= comments.failed
+                results.append(comments)
         for doc_id in docs:
             if doc_id in failed:
                 self._note_failure(doc_id)
@@ -301,6 +308,21 @@ class DocChangeWatcher:
             changed_meanwhile={doc_id} if output.get("output_state") == "conflict" else set(),
             reasons=output.get("reasons") or [],
         )
+
+    def _close_finished_threads(self, doc_id: str) -> CheckResult:
+        command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", *([] if self._dry_run else ["--apply"])]
+        command += ["--account", self._account, "--doc", doc_id]
+        try:
+            result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
+            output = _read_json(result)
+            reasons = [*(output.get("reasons") or []), *(error["error"] for error in output.get("errors") or [])]
+        except subprocess.TimeoutExpired:
+            return CheckResult(COMMENT_CHECK, None, failed={doc_id}, reasons=[f"stopped after {CHECK_TIMEOUT_S:.0f} seconds"])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return CheckResult(COMMENT_CHECK, 2, failed={doc_id}, reasons=[f"no usable output ({type(error).__name__}: {error})"])
+        would_write = output.get("candidates") if self._dry_run else output.get("closed")
+        failed = set() if result.returncode in (0, 1) else {doc_id}
+        return CheckResult(COMMENT_CHECK, result.returncode, [doc_id] if would_write else [], failed, reasons=reasons)
 
     def _note_unreachable(self, why: str) -> None:
         now = self._now()

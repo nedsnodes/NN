@@ -8,6 +8,8 @@ OnFailure=nn-job-failure-alert@%N.service
 Type=oneshot
 # User units get a minimal PATH without uv or claude.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# After a restart, a missed run starts before the network is up: wait up to a minute for it, then run anyway.
+ExecStartPre=-/usr/bin/timeout 60 /bin/sh -c 'until getent hosts api.github.com >/dev/null; do sleep 1; done'
 ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.disk_space_check
 ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.agent_temp_files_delete
 # From disk_space_check, exit 1 means a disk is nearly full: a normal result, not a failed run.

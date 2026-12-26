@@ -87,6 +87,12 @@ class Sessions:
             path.mkdir(parents=True)
         self.folders.agent_renames.write_text("")
         self.uuids = 0
+        self.calls: list[list[str]] = []
+
+    def run(self, command: list[str], **_: Any) -> Any:
+        """Stand in for subprocess.run. A search of sessions needs no other program, but the tool may catch an assertion, so check looks at the calls."""
+        self.calls.append(command)
+        return no_program(command)
 
     def add(self, session: str, *lines: Line | str, folder: str = NN_FOLDER, on_mac: bool = False, end: str = "\n", ascii_only: bool = True) -> Path:
         """Write a record. Each message gets a uuid of its own unless it has one. A line given as text is written as it is, with \\udcff for the byte ff."""
@@ -103,7 +109,8 @@ class Sessions:
         (self.folders.links / f"{start}__{name}__{record.name}").hardlink_to(record)
 
     def check(self, quote: str, source: str = ONE, **more: Any) -> dict[str, Any]:
-        output = check_citation(source, quote, session_folders=self.folders, nn_gdocs=["no-nn-gdocs"], run=no_program, **more)
+        output = check_citation(source, quote, session_folders=self.folders, nn_gdocs=["no-nn-gdocs"], run=self.run, **more)
+        assert self.calls == []
         assert output.keys() >= {"output_state", "source", "quote", "spots", "more_spots", "reasons", "warnings"}
         assert (output["output_state"] == "found") == bool(output["spots"])
         assert output["output_state"] != "error" or output["reasons"]
@@ -209,7 +216,7 @@ def test_words_that_the_user_pasted_are_marked(sessions: Sessions, build: Any) -
     for only_user in (False, True):
         output = sessions.check("No tool", only_user=only_user)
         (spot,) = output["spots"]
-        assert (spot["speaker"], spot["pasted"], bool(output["warnings"])) == ("user", True, True)
+        assert (spot["speaker"], spot["pasted"]) == ("user", True) and "someone else" in " ".join(output["warnings"])
         for quote in ("I read this", "But I doubt it"):
             output = sessions.check(quote, only_user=only_user)
             assert not output["spots"][0].get("pasted") and output["warnings"] == []
@@ -221,6 +228,21 @@ def test_a_paste_in_a_paste_does_not_end_the_outer_one(sessions: Sessions) -> No
     for quote, is_pasted in {"Mine before": False, "Said first": True, "Said within": True, "No tool uses it": True, "Mine after": False}.items():
         output = sessions.check(quote, only_user=True)
         assert (bool(output["spots"][0].get("pasted")), bool(output["warnings"])) == (is_pasted, is_pasted), quote
+
+
+@pytest.mark.parametrize("rest", ["", '</pasted_content id="cd34">', "</pasted_content>"], ids=["no closing tag", "another's closing tag", "one without an id"])
+def test_an_opening_tag_without_its_own_closing_tag_is_ordinary_text(sessions: Sessions, rest: str) -> None:
+    sessions.add(ONE, user(f'I saw <pasted_content id="ef56"> there. No tool.{rest}\n{pasted("Every tool.")}'))
+    output = sessions.check("there. No tool", only_user=True)
+    assert not output["spots"][0].get("pasted") and output["warnings"] == []
+    assert sessions.spot("Every tool")["pasted"] is True
+
+
+@pytest.mark.parametrize("name, speaker", [("codex", "codex"), (None, "another agent")])
+def test_the_sender_is_named_by_the_messages_own_tag_only(sessions: Sessions, name: str | None, speaker: str) -> None:
+    sessions.add(ONE, user(peer(f"No tool. I got this:\n{peer('Every tool.', 'agy')}\nDone.", name), "peer"))
+    for quote in ("No tool", "Every tool", "Done"):
+        assert sessions.spot(quote)["speaker"] == speaker
 
 
 # What is searched (12.4)
@@ -257,11 +279,24 @@ def test_what_nobody_wrote_in_the_conversation_is_left_out(sessions: Sessions, l
 
 
 @pytest.mark.parametrize("source", [ONE, AGENT])
-def test_a_no_names_the_four_things_that_are_not_searched(sessions: Sessions, source: str) -> None:
+def test_a_no_names_what_is_not_searched(sessions: Sessions, source: str) -> None:
     sessions.add(ONE, named(), user("Every tool."))
     reasons = " ".join(sessions.check("No tool", source)["reasons"])
-    for named_words in ("question", "reject", "SendMessage", "never read"):
+    for named_words in ("question", "reject", "SendMessage", "never read", "slash command"):
         assert named_words in reasons, named_words
+
+
+@pytest.mark.parametrize("source", [ONE, AGENT])
+def test_a_no_says_what_the_options_left_out(sessions: Sessions, source: str) -> None:
+    sessions.add(ONE, named(), user("Every tool."))
+
+    def reasons(**more: Any) -> str:
+        return " ".join(sessions.check("No tool", source, **more)["reasons"])
+
+    day = date(2026, 12, 1)
+    without, since, only_user, both = reasons(), reasons(since=day), reasons(only_user=True), reasons(since=day, only_user=True)
+    for words, has_day, has_user in ((since, True, False), (only_user, False, True), (both, True, True)):
+        assert (str(day) in words, words.count("the user") > without.count("the user")) == (has_day, has_user), words
 
 
 NOTICE_BEFORE = "Another Claude session sent a message:"
@@ -377,7 +412,15 @@ def test_the_options_for_sessions_are_an_error_with_another_source(sessions: Ses
 
 def test_a_commit_with_a_session_is_an_error(sessions: Sessions) -> None:
     sessions.add(ONE, named(), user("No tool."))
-    assert [sessions.state("No tool", source, commit="abc1234") for source in (ONE, AGENT)] == ["error", "error"]
+
+    def git(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        assert command[0] == "git"
+        return subprocess.CompletedProcess(command, 128, b"", b"fatal: path 'x' does not exist in 'abc1234'\n")
+
+    for source in (ONE, AGENT):
+        output = check_citation(source, "No tool", commit="abc1234", session_folders=sessions.folders, nn_gdocs=["no-nn-gdocs"], run=git)
+        reasons = " ".join(output["reasons"])
+        assert output["output_state"] == "error" and "abc1234" in reasons and source in reasons, reasons
 
 
 # Which records

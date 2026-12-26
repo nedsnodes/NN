@@ -92,6 +92,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
+        ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews 149 --repo nedsnodes/NN --dry-run"}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay 118 --head " + "a" * 40}, []),
         ("Bash", {"command": "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 149 --repo nedsnodes/NN > out.json 2>&1"}, []),
         (
@@ -538,6 +539,15 @@ def test_sweep_transcript_denial_text_in_successful_result_is_not_a_denial(tmp_p
     records = [
         _assistant("m1", content=[_tool_use("c1", "Read", {"file_path": "x.md"})]),
         _result("c1", "Permission for this action was denied (quoted in a doc)"),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
+def test_sweep_transcript_denial_text_in_a_failed_commands_output_is_not_a_denial(tmp_path):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": "grep x log"})]),
+        _result("c1", "Exit code 1\nPermission for this action was denied (quoted in a log)", is_error=True),
     ]
     _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
     assert flags == []
@@ -1118,6 +1128,8 @@ def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
         ("-NN", "s.jsonl", "NN"),
         ("-NN-worktrees-tools-manager", "s.jsonl", "tools_manager"),
         ("-NN-worktrees-documentation-expert", "s.jsonl", "documentation_expert"),
+        ("-NN-worktrees-tools-coder", "s.jsonl", "tools_coder"),
+        ("-NN-worktrees-tools-test-coder-2", "s.jsonl", "tools_test_coder_2"),
         ("-NN-worktrees-nn-docs-expert", "s.jsonl", "nn-docs-expert"),
         ("-NN-worktrees-my-task", "s.jsonl", "my-task"),
         ("-NN-worktrees-tools-manager", "s/subagents/agent-abcdef1234.jsonl", "tools_manager subagent abc"),

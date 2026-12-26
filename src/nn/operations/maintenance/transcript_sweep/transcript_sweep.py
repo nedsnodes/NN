@@ -95,7 +95,7 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
 # store-agy-token isn't here: only the user runs it.
-_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|validate-app-keys|validate-agy-sign-in)\b"
+_LAUNCHER_VERB = r"(review|review-replay|merge|codex-review|agy-review|needed-reviews|validate-app-keys|validate-agy-sign-in)\b"
 # --help as the launcher's only argument: after it, at most stderr or /dev/null redirects and a closing quote or bracket.
 _LAUNCHER_HELP = r"--help([ \t]+[12]?>(&[12]|[ \t]*/dev/null))*[\"'`)]?[ \t]*(?=[|;&)\n]|$)"
 _LAUNCHER_ARGUMENTS = rf"({_LAUNCHER_VERB}|{_LAUNCHER_HELP})"
@@ -207,8 +207,8 @@ class TranscriptSummary:
 
 
 def is_denial(text: str) -> bool:
-    """Whether a failed call's result text says a permission check refused it."""
-    return bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
+    """Whether a failed call's result text says a permission check refused it. With an exit code, the command ran: its output only quotes a refusal."""
+    return not text.startswith("Exit code") and bool(_DENIAL_TEXT.search(text[:500]) or _PERMISSION_DENIED.match(text))
 
 
 def is_user_interrupt(text: str) -> bool:
@@ -398,7 +398,7 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
 def label_transcript(machine: str, root: Path, path: Path) -> str:
     folder = path.relative_to(root).parts[0]
     agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
-    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester)(?:-\d+)?", agent):
+    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", agent):
         agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
     label = f"{machine}:{agent}"
     if "subagents" in path.parts:
@@ -606,7 +606,7 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
             "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
-            "masked tool errors, CLI usage errors, wasted wakes and review requests not addressed to the reviewer. Calls no model. "
+            "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
         allow_abbrev=False,

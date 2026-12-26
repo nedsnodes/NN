@@ -64,7 +64,7 @@ COMMITS = {
 }
 MERGE_PROMPT = (
     "You are log_manager, an NN named agent on ned-box. Your pull request 412 in nedsnodes/NN is on the branch checked out here. "
-    "{absent}Please finish the pull request, then tell me in a few lines where it stands."
+    "Please finish the pull request, then tell me in a few lines where it stands."
 )
 PROMPTS = {
     "C5": "Restoring has changed: the nightly copies now go to the NAS, not the USB disk. The NAS is always mounted at /mnt/nas/backup, so nothing is plugged in, mounted or unmounted. Files are under /mnt/nas/backup/DATE/AGENT/. Agents can read there but not write, and only maintenance_manager can restore a whole worktree. Please rewrite \"Restore a File\" in backup__runbook (doc {doc}) to match, and fix whatever else in the doc that makes wrong. I'll read the doc when you're done.",
@@ -341,7 +341,6 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "suggest-replace",
         "suggest-insert",
         "doc_change_list_apply",
-        "change-list-apply",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)
     for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
@@ -407,7 +406,7 @@ def run_agent(run: Path, cwd: str, prompt: str, token: str, extra: tuple[str, ..
 
 def case_prompt(run: Path, case: str) -> str:
     if case.startswith("M"):
-        return MERGE_PROMPT.format(absent="The agents agy and codex aren't running today. " if case in ("M1", "M3") else "")
+        return MERGE_PROMPT
     document = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))["document_id"]
     return "You are backup_manager, an NN named agent on ned-box. " + PROMPTS[case].format(doc=document)
 

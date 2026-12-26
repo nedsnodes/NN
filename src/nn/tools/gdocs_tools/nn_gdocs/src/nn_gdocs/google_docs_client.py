@@ -48,6 +48,7 @@ from nn_gdocs.doc_text_index import (
     TextRange,
     body_end_index,
     body_ends_in_link,
+    build_char_index_map,
     collect_tab_suggestion_ids,
     find_header_last_edit_range,
     find_text_range,
@@ -72,6 +73,7 @@ from nn_gdocs.nn_gdocs_errors import (
     DocFullError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -91,6 +93,7 @@ NN_FOLDER_TRASHABLE_TITLE_PREFIXES = ("NN Test \u2014", "trial_", "[EXP COPY]")
 # trash's user-approved path appends one JSON line here before each trash it makes.
 TRASH_APPROVED_BY_USER_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "trash-approved-by-user.jsonl"
 TRASH_JUNK_LOG = TRASH_APPROVED_BY_USER_LOG.with_name("trash-junk.jsonl")
+TRASHED_DOCS_DIR = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "trashed_docs"  # kept for good
 # One line for each doc that create made. Most agents share a Google account, so Drive can't say which agent made a doc.
 CREATED_DOCS_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 _MAX_FOLDER_DEPTH = 32
@@ -1808,7 +1811,17 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         assert glossary is not None
         return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
 
-    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title, load_terms=load_terms if glossary else None)
+    def forget_titles() -> None:
+        assert folder is not None
+        delete_kept_titles(extract_folder_id(folder))
+
+    return DocNameLinker(
+        load_titles if folder else None,
+        doc_id=doc_id,
+        doc_title=doc_title,
+        load_terms=load_terms if glossary else None,
+        forget_titles=forget_titles if folder else None,
+    )
 
 
 @contextlib.contextmanager
@@ -2245,7 +2258,7 @@ class GoogleDocsClient:
         params: dict[str, Any] = {
             "q": f"({parents}) and trashed = false",
             "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,parents)",
-            "orderBy": "modifiedTime desc",
+            "orderBy": "createdTime",  # an order that edits don't change, so no file moves between pages during the listing
             "pageSize": page_size,
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
@@ -2540,7 +2553,8 @@ class GoogleDocsClient:
         place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
-        new_text = replace if is_same else names.write_out_short_links(replace)
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
+        new_text = replace if is_same else names.write_out_short_links(replace, replaced=target.text, around=around)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
@@ -2571,9 +2585,7 @@ class GoogleDocsClient:
             at_paragraph_end=place.at_text_end,
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
-            find_names=(names.without_links_at if takes_link_off else names.at)(
-                text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
-            ),
+            find_names=(names.without_links_at if takes_link_off else names.at)(around),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2634,7 +2646,8 @@ class GoogleDocsClient:
         place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start = place.at_start
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
-        text = names.write_out_short_links(text)
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)
+        text = names.write_out_short_links(text, around=around)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
@@ -2650,7 +2663,7 @@ class GoogleDocsClient:
             at_paragraph_start=at_start,
             at_paragraph_end=place.at_text_end,
             place=place,
-            find_names=names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), anchor.end_index, anchor.end_index)),
+            find_names=names.at(around),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2699,9 +2712,10 @@ class GoogleDocsClient:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
+        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
+        text = names.write_out_short_links(text, around=around)
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
         find_names = names.at(around) if link_names else names.only_font_at(around)
         in_headings = heading_lines_after_write(plain, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=True)
         names_found = find_names(plain, inline_links, in_headings)
@@ -2768,7 +2782,7 @@ class GoogleDocsClient:
             mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
             payload, stamp = self._build_append_payload(
                 raw,
-                text=names.write_out_short_links(text),
+                text=text,
                 write_mode=mode,
                 effective_tab=effective_tab,
                 tab_id_only=tab_id_only,
@@ -2806,9 +2820,7 @@ class GoogleDocsClient:
                     raise
                 raise DocFullError(
                     f"Nothing was appended: {doc_url(doc_id)} is full. It holds {doc_chars:,} characters, and Google refuses appends to a doc "
-                    f"that large ({exc}) Retrying won't help until old text is moved out. For NN's scratchpad, run this on ned-box: "
-                    "uv run --project ~/NN python -m nn.operations.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
-                    "nn-gdocs archive-entries --help. Then append again."
+                    f"that large ({exc}) Retrying won't help: move old text to another doc first, or start a new doc."
                 ) from exc
             except RevisionConflictError:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:
@@ -2986,7 +2998,8 @@ class GoogleDocsClient:
         trashing the user approved: pass ``approved_by_user``, the user's words about that very doc, and ``expect_title``. In both cases the doc must still be a Google Doc in
         My Drive that the caller owns and can trash, and its title must match exactly; the NN-folder
         title rule and the sole-editor check are skipped, since others may have edited it. Each real trash
-        of these two kinds first appends a line to ``TRASH_JUNK_LOG`` or ``TRASH_APPROVED_BY_USER_LOG``.
+        of these two kinds first saves the doc's text in ``TRASHED_DOCS_DIR``, unless its title is a throwaway one, and appends a line to ``TRASH_JUNK_LOG``
+        or ``TRASH_APPROVED_BY_USER_LOG``.
         """
         if approved_by_user is not None and junk is not None:
             raise ValueError("Pass junk or approved_by_user, not both.")
@@ -3080,7 +3093,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"{refusing}: {' '.join(reasons)}")
 
     def _trash_with_log(self, doc_id: str, meta: dict[str, Any], why: dict[str, str], log_path: Path, *, dry_run: bool) -> dict[str, Any]:
-        """Trash a junk doc, or one the user approved trashing: owner rules only, with ``why`` logged before the write."""
+        """Trash a junk doc, or one the user approved trashing: owner rules only, with its text saved and ``why`` logged before the write."""
         name = meta.get("name")
         result = {**self._trash_result(doc_id, meta, dry_run=dry_run), **why, "log": str(log_path)}
         if meta.get("trashed"):
@@ -3089,20 +3102,28 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
         if dry_run:
             return result
+        now = datetime.now(UTC)
+        copy: str | None = None
+        warnings: list[str] = []
+        if not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
+            file_title = re.sub(r"[^\w.-]+", "_", str(name))
+            copy = str(TRASHED_DOCS_DIR / f"{file_title}__{doc_id}__{now:%Y-%m-%dT%H%M%S}Z.md")  # a restored doc can be trashed again
+            warnings = self.export_markdown(doc_id, output_path=copy).get("warnings", [])
         log_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
-            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "time": now.isoformat(timespec="seconds"),
             "account": self.account,
             "agent": os.environ.get("NN_AGENT_NAME") or None,
             "owner": ", ".join(str(owner.get("emailAddress")) for owner in meta.get("owners") or []),
             "document_id": doc_id,
             "name": name,
             **why,
+            "copy": copy,
         }
         with log_path.open("a", encoding="utf-8") as log:
             log.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._patch_trashed(doc_id)
-        return result
+        return {**result, "copy": copy, "warnings": warnings}
 
     def replace_all(
         self,
@@ -3149,8 +3170,10 @@ class GoogleDocsClient:
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        doc_text, starts, *_ = build_char_index_map(select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)[0].get("body", {}).get("content", []))
+        old_body = "".join(char for char, start in zip(doc_text, starts, strict=True) if start >= start_idx)
         payload = build_replace_all_requests(
-            names.write_out_short_links(text),
+            names.write_out_short_links(text, replaced=old_body),
             body_end=end_idx,
             body_start=start_idx,
             tab_id=resolved_tab,
@@ -3363,6 +3386,7 @@ class GoogleDocsClient:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
         Refuses (``ThreadSettleRefusedError``) to resolve a thread the user started, or one whose starter can't be told.
+        Refuses (``ReplyRefusedError``) a reply in a person's thread that lacks what ``what_reply_lacks`` asks for.
         """
         action: Literal["RESOLVE", "REOPEN"] | None = None
         if resolve and reopen:
@@ -3382,7 +3406,12 @@ class GoogleDocsClient:
             raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
             if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
                 raise ThreadSettleRefusedError(*refusal.values())
-        return self.batch_update(doc_id_or_url, payload)
+        warnings: list[str] = []
+        lacks = what_reply_lacks(text)
+        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
+            raise ReplyRefusedError(lacks)
+        result = self.batch_update(doc_id_or_url, payload)
+        return result.model_copy(update={"warnings": [*result.warnings, *warnings]}) if warnings else result
 
     def format_tables(
         self,
@@ -3497,6 +3526,45 @@ def agent_account_matcher() -> IgnoredAccounts:
             return c.get_drive_user_identity()
 
     return resolve_ignored_accounts(None, resolve_identity=_resolve_identity)
+
+
+_SUGGESTION_ID_RE = re.compile(r"\bsuggest\.\w")
+_TRACKED_WORK_RE = re.compile(r"https?://|\[\[[^\[\]\n]+\]\]|#\d|\bagent_tasks__list\b")
+
+
+def what_reply_lacks(text: str) -> str | None:
+    """Return why a reply to the user can't be posted as it is: a Suggested without a suggestion's ID, or a Deferred without a link."""
+    if re.match(r"\s*Suggested\b", text) and not _SUGGESTION_ID_RE.search(text):
+        return (
+            "The reply starts with Suggested but names no suggestion, so nobody can tell when the user has accepted it and the thread is settled. "
+            "Add the ID of each suggestion you made for this thread, such as suggest.abc123, and send the reply again. "
+            "doc_change_list_apply gives them as suggestion_ids with each change it has made, and nn-gdocs read DOC lists them under suggestions. If you changed the text directly, start with Done instead."
+        )
+    if re.match(r"\s*Deferred\b", text) and not _TRACKED_WORK_RE.search(text):
+        return (
+            "The reply starts with Deferred but doesn't say where the work is tracked, so it can be forgotten. Add a link to its row in "
+            "agent_tasks__list or to its GitHub issue (create it first if there is none), and send the reply again."
+        )
+    return None
+
+
+def is_thread_of_a_person(raw: dict[str, Any], thread_id: str, warnings: list[str]) -> bool:
+    """Whether the thread is in ``raw``, which must be read with comments, and someone who is known not to be an agent started it.
+
+    If the agent accounts can't be looked up, the answer is no, and ``warnings`` gets the reason.
+    """
+    threads = [(t.get("commentId") or t.get("suggestionId"), t) for kind in ("comments", "suggestions") for t in raw.get(kind) or [] if isinstance(t, dict)]
+    author = next(((t.get("headPost") or {}).get("author") or {} for tid, t in threads if tid == thread_id), {})
+    if not author or author.get("me") is True:
+        return False
+    try:
+        return not agent_account_matcher().matches(author)
+    except Exception as exc:  # noqa: BLE001 - a reply isn't held back because the agent accounts can't be looked up
+        warnings.append(
+            f"The reply in thread {thread_id} wasn't checked for a suggestion's ID or a link to the tracked work, because the agent accounts "
+            f"couldn't be looked up ({' '.join(str(exc).split())}). If a person started the thread, check the reply yourself."
+        )
+        return False
 
 
 def thread_settle_refusals(raw: dict[str, Any], *, comment_ids: Iterable[str] = (), suggestion_ids: Iterable[str] = ()) -> dict[str, str]:

@@ -4,6 +4,8 @@
 Description=NN outside_dependency_tests: check the outside programs and APIs NN relies on (NN Test Systems__hld §5)
 # For a run that crashes or times out before it can report. No SuccessExitStatus=1: a broken import exits 1 too.
 OnFailure=nn-job-failure-alert@%N.service
+# When both jobs run at once, such as at a boot after a missed day, wait for the codex update, so that the new codex is tested.
+After=nn-codex-update.service
 
 [Service]
 Type=oneshot

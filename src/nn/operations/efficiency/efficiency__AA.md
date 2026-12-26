@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:08Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:27Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
 
 Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -22,7 +22,7 @@ The main lever is to put many mechanical steps behind one meta-tool that uses co
 
 1\. Plain code: no model at all. One tool call can do many steps (for example, ten doc edits in one script instead of ten MCP calls).
 
-2\. Code plus one focused prompt, inside a smart\_meta\_tool: code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
+2\. Code plus one focused prompt, inside a `smart_meta_tool`: code does the mechanics and sends only the judgment to a model, in one call with a small context, on the cheapest model that is good enough.
 
 3\. A minimal agent loop: a fresh small agent with only the files it needs, for a judgment that needs exploring. Its calls re-read only its small context, and only its short answer reaches the big agent. It costs a start-up (its system prompt and tool definitions, often several thousand tokens) and a brief that must stand on its own.
 
@@ -91,7 +91,7 @@ MCP tools fill context even when no one calls them. The tool schemas of the MCP 
 
 ### 8.2 The Six-Task Test
 
-Use this test to check whether a set of starting docs makes an agent know and apply NN's terms and naming rules. Five tasks ask for NN names, glossary meanings and an audit of a draft. The sixth, neutral\_control, is plain Python debugging, and shows whether the added docs hurt other work. The scorer, always\_on\_ab\_v2\_score.py, is plain code: a task's quality is the share of its checks that pass. In experiments/ab\_always\_on\_glossary\_naming/, always\_on\_ab\_v2\_tools\_off\_\_plan.json runs the tasks with no tools, and always\_on\_ab\_v2\_mcp\_\_plan.json lets the agent read Google Docs. The plans use saved copies of the docs, so compare only runs that used the same copies.
+Use this test to check whether a set of starting docs makes an agent know and apply NN's terms and naming rules. Five tasks ask for NN names, glossary meanings and an audit of a draft. The sixth, neutral\_control, is plain Python debugging, and shows whether the added docs hurt other work. The scorer, always\_on\_ab\_v2\_score.py, is plain code: a task's quality is the share of its checks that pass. In experiments/ab\_always\_on\_glossary\_naming/, always\_on\_ab\_v2\_tools\_off\_\_plan.json runs the tasks with no tools, and always\_on\_ab\_v2\_mcp\_\_plan.json lets the agent read Google Docs. The plans use saved copies of the docs, so compare only runs that used the same copies. The copy of the two docs in Git isn't the one behind the numbers in section 8.1: its URLs were removed after those runs.
 
 ### 8.5 Keep Tool Results Small
 

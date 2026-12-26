@@ -24,6 +24,7 @@ MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
 RULES = "# Tool rules\n\nNo tool uses a **code above** 2. Read the [exit codes](https://example.com/codes) first.\n"
 GUIDE = "# Guide\n\nA tool may use code 3 for a warning.\n\n| Tool | Limit |\n| --- | --- |\n| A | The longest cell of all is here |\n"
 FILES = {
+    ".agents/skills/merge/SKILL.md": "# Merge skill\n",
     "AGENTS.md": "# Agents\n\nStart every task here.\n",
     "README.md": "# Readme\n",
     "pages/rules.md": RULES,

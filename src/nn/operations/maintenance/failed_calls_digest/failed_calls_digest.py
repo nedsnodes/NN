@@ -3,9 +3,9 @@
 Reads every tool call whose result came back with is_error in the last --hours (default 24) of ned-box and Mac NN
 transcripts, through transcript_sweep's parser. Code gives each failure a kind and a signature (the tool or command,
 the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or more times or from 2
-or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop) and permission denials
-(transcript_sweep already flags those). A cheap model (the failed-calls-digest mini-agent, NN Mini-Agent__hld) then
-merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
+or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
+(transcript_sweep already flags those) and commands that Claude Code killed as it shut down. A cheap model (the
+failed-calls-digest mini-agent, NN Mini-Agent__hld) then merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
 agent's instructions. Its answer is checked against the signatures it was given, and code recounts every repeat.
 
 A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
@@ -60,8 +60,8 @@ MAX_SKIPPED_FILES_POSTED = 12
 MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
 
 # Kinds. ROUTINE_KINDS are counted, never sent to the model or posted.
-LINT, TEST, DENIAL = "lint", "test", "denial"
-ROUTINE_KINDS = frozenset({LINT, TEST, DENIAL})
+LINT, TEST, DENIAL, SHUTDOWN = "lint", "test", "denial", "shutdown"
+ROUTINE_KINDS = frozenset({LINT, TEST, DENIAL, SHUTDOWN})
 CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTHER = (
     "cli_usage",
     "tool_input",
@@ -82,6 +82,8 @@ _STALE_EDIT = re.compile(r"File has been modified since read|String to replace n
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
 _TIMEOUT = re.compile(r"timed out|TimeoutExpired|Command timed out")
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
+# Claude Code's wording for a command that its own shutdown killed.
+_SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
 _EXIT_CODE = re.compile(r"^Exit code (\d+)")
 # Variable parts removed from an error before it joins a signature.
 _VARIABLE = [
@@ -152,6 +154,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
     if is_denial(error) or is_user_interrupt(error):
         return DENIAL, ""
+    if _SHUTDOWN.search(error):
+        return SHUTDOWN, ""
     if _STALE_EDIT.search(error[:300]):
         return STALE_EDIT, normalize(_STALE_EDIT.search(error[:300]).group(0))
     if _TOOL_INPUT.search(error[:300]):

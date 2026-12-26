@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T04:43Z · #last\_fast\_review: 2026-12-26T04:43Z · #last\_full\_review: 2026-12-26T04:39Z · #last\_user\_approval: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-26T17:54Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -79,7 +79,7 @@ Tags choose the path. A `#stable` doc goes through every stage. An `#unstable` o
 | --- | --- | --- |
 | Fixed words | Two docs can't be compared reliably until their words have fixed meanings | [NN\_glossary](../glossaries/docs/NN_glossary.md), which doesn't yet list the other words people use for each term |
 | One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md). The hard part is making the right place obvious to the agent that is about to write |
-| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by an `IBIR` guard |
+| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `PBR` guard |
 | A list of what depends on what | Before changing a term or a doc, an agent needs to see what uses it | Nothing |
 | Reviews and approvals tied to a version | A review of an older text doesn't cover what has changed since | Dates only |
 | A judge\_runner | It starts the right judges, sends each finding to its owner and keeps the scores | A command for cold reads, started by hand |

@@ -166,10 +166,10 @@ def test_a_thread_without_text_gone_still_waits_48_hours(drive: Drive) -> None:
 
 @pytest.mark.parametrize("last", ["Done. Is that right?", "Done? Yes.", "Done, see https://example.com/?a=1 for more"])
 def test_a_question_mark_in_the_last_reply_means_waiting_48_hours(drive: Drive, last: str) -> None:
-    drive.add(thread(last=last, hours=47.9))
-    assert how_it_qualified(drive.sweep()) is None
-    drive.add(thread(last=last, hours=48))
-    assert how_it_qualified(drive.sweep()) == "age"
+    for hours, expected, questions in ((47.9, None, ["THREAD_1"]), (48, "age", [])):
+        drive.add(thread(last=last, hours=hours))
+        output = drive.sweep()
+        assert (how_it_qualified(output), thread_ids(output["questions_on_gone_text"])) == (expected, questions)
 
 
 def test_a_question_mark_in_an_earlier_post_does_not_matter(drive: Drive) -> None:
@@ -198,7 +198,7 @@ def test_an_accepted_suggestion_needs_no_wait_either_when_the_text_is_gone(drive
     assert how_it_qualified(drive.sweep()) is None
 
 
-# Text that is gone replaces only the wait: every other rule still holds
+# Each rule of 4.1 broken alone, and which of them still count when the text is gone (4.5)
 
 DONE = post(CLAUDE, "Done.", 1, "last")
 DELETED_REPLY = {**post(HUMAN, "", 1, "last", deleted=True), "author": {}}  # as Google shows a deleted reply: without author and text
@@ -235,16 +235,130 @@ SUGGESTIONS = (
 )
 
 
-@pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
-def test_a_thread_that_breaks_another_rule_does_not_qualify_though_its_text_is_gone(drive: Drive, comment: dict[str, Any]) -> None:
-    drive.add(comment, suggestion_threads=SUGGESTIONS)
+NO_RULE_WHEN_GONE = {"started by an agent", "done in small letters", "Donething", "Not Done", "Deferred", "the word suggested", "suggested in small letters"}
+NO_RULE_WHEN_GONE |= {"Suggested without an ID", "a suggestion without an ID", "suggestion pending", "suggestion rejected", "suggestion not found"}
+
+
+@pytest.mark.parametrize("hours", [0, 100])
+@pytest.mark.parametrize("rule", BROKEN_RULES)
+def test_which_rules_still_count_when_the_text_is_gone(drive: Drive, rule: str, hours: float) -> None:
+    drive.add({**older(BROKEN_RULES[rule], hours), "text_gone": True}, suggestion_threads=SUGGESTIONS)
     output = drive.sweep(dry_run=False)
-    assert output["candidates"] == output["closed"] == drive.resolved == []
+    assert [closed["qualified_by"] for closed in output["closed"]] == (["text_gone"] if rule in NO_RULE_WHEN_GONE else [])
+    assert len(drive.resolved) == len(output["closed"])
+    assert len(output["questions_on_gone_text"]) == (rule == "a question to the user")
+
+
+def of_agent(*replies: dict[str, Any], words: str = "I cut this.", hours: float = 100, **more: Any) -> dict[str, Any]:
+    """A thread that agy started, on text that is gone unless a test says otherwise."""
+    return thread(headPost=post(AGY, words, hours, "head"), replies=list(replies), **more)
+
+
+def test_without_replies_an_agents_first_post_is_the_last_one(drive: Drive, machine_zone: Callable[[str], None]) -> None:
+    machine_zone("UTC")
+    drive.add(of_agent(hours=3), thread("THE_USERS", replies=[]))
+    output = drive.sweep(dry_run=False)
+    assert (ids(output["closed"]), output["closed"][0]["qualified_by"]) == (["THREAD_1"], "text_gone")
+    (call,) = drive.resolved
+    assert "--last_reply_post_id" not in call and option(call, "--comment_id") == "THREAD_1"
+    reply = option(call, "--text")
+    assert reply.startswith("Auto-resolved by comment-thread-sweep")
+    assert all(part in reply for part in ("2026-12-20", "12:00", "09:00", "agy", "gone"))
+
+
+def test_the_reply_about_gone_text_names_the_agent_and_the_time_of_the_last_post(drive: Drive, machine_zone: Callable[[str], None]) -> None:
+    machine_zone("UTC")
+    drive.add(of_agent(post(CLAUDE, "I agree.", 5, "last")))
+    drive.sweep(dry_run=False)
+    (call,) = drive.resolved
+    assert option(call, "--last_reply_post_id") == "last"
+    assert all(part in option(call, "--text") for part in ("12:00", "07:00", "claude", "gone")) and "agy" not in option(call, "--text")
+
+
+WORDS_THAT_ASK = ["Question: keep it or cut it", "Question", "Cut it?", "Is it right? I think so.", "See https://example.com/?a=1 for more"]
+WORDS_THAT_DO_NOT = ["question: keep it or cut it", "Questionable words, so I cut them.", "Your Question is answered.", "I will do it later."]
+
+
+@pytest.mark.parametrize("words, asks", [*((words, True) for words in WORDS_THAT_ASK), *((words, False) for words in WORDS_THAT_DO_NOT)])
+def test_a_last_post_that_asks_something_keeps_the_thread_open(drive: Drive, words: str, asks: bool) -> None:
+    drive.add(thread("THE_USERS", last=words, hours=60), of_agent(words=words, commentId="NO_REPLY"), of_agent(DONE | {"content": words}, commentId="REPLY"))
+    output = drive.sweep(dry_run=False)
+    everything = ["NO_REPLY", "REPLY", "THE_USERS"]
+    assert (sorted(ids(output["closed"])), thread_ids(output["questions_on_gone_text"])) == (([], everything) if asks else (everything, []))
+
+
+def test_an_agents_question_stays_open_at_any_age_though_it_starts_with_done(drive: Drive) -> None:
+    drive.add(of_agent(post(CLAUDE, "Done, ok?", 900, "last"), hours=901))  # 4.1 closes only a thread that the user started
+    output = drive.sweep()
+    assert (output["candidates"], thread_ids(output["questions_on_gone_text"])) == ([], ["THREAD_1"])
+
+
+def test_a_question_on_gone_text_is_listed_with_the_fields_of_an_unanswered_thread(drive: Drive) -> None:
+    add_waiting(drive, "DOC", "tools_manager", finished=(thread(last="Question: keep it?", hours=1),))
+    add_waiting(drive, "DOC_2", "", finished=(of_agent(words="Cut it?", hours=0.1, commentId="THREAD_2"),))
+    for dry_run in (True, False):
+        output = drive.sweep(dry_run=dry_run)
+        assert (output["output_state"], output["changed"], output["unanswered"], drive.resolved) == ("swept", False, [], [])
+        assert output["counts"]["questions_on_gone_text"] == 2
+        first, second = sorted(output["questions_on_gone_text"], key=lambda entry: entry["id"])
+        common = {"kind": "question_on_gone_text", "on": "some text"}
+        assert {**common, "doc_id": "DOC", "doc_title": "Page DOC", "owner": "tools_manager", "id": "THREAD_1"}.items() <= first.items()
+        assert {**common, "doc_id": "DOC_2", "doc_title": "Page DOC_2", "owner": "", "id": "THREAD_2"}.items() <= second.items()
+        assert [entry["last_message"] for entry in (first, second)] == ["Question: keep it?", "Cut it?"]
+        assert [datetime.fromisoformat(entry["time"]) for entry in (first, second)] == [NOW - timedelta(hours=1), NOW - timedelta(hours=0.1)]
+
+
+ASKS = post(CLAUDE, "Question: keep it?", 1, "last")
+NO_QUESTIONS = {
+    "the text may still be there": thread(replies=[ASKS], text_gone=None),
+    "resolved": thread(replies=[ASKS], status="RESOLVED"),
+    "started by a stranger": thread(headPost=post(STRANGER, "Fix this.", 100, "head"), replies=[ASKS]),
+    "the user's question": thread(replies=[ASKS, post(HUMAN, "Which one?", 0.5, "r2")]),
+    "a stranger's question": thread(replies=[ASKS, post(STRANGER, "Which one?", 0.5, "r2")]),
+    "a deleted post after it": thread(replies=[ASKS, DELETED_REPLY]),
+    "it reopens the thread": thread(replies=[{**ASKS, "commentAction": "REOPEN"}]),
+    "the user edited since": thread(headPost=post(HUMAN, "Fix this too.", 100, "head", updateTime=ago(0.5)), replies=[ASKS]),
+}
+
+
+@pytest.mark.parametrize("comment", NO_QUESTIONS.values(), ids=NO_QUESTIONS.keys())
+def test_a_question_is_listed_only_if_nothing_else_keeps_the_thread_open(drive: Drive, comment: dict[str, Any]) -> None:
+    drive.add(comment)
+    output = drive.sweep(dry_run=False)
+    assert output["questions_on_gone_text"] == output["closed"] == drive.resolved == []
+
+
+@pytest.mark.parametrize("edited, closes", [(2, True), (1, True), (0.9, False), (0.1, False)])
+@pytest.mark.parametrize("by", [HUMAN, STRANGER])
+def test_an_edit_by_someone_else_after_the_last_post_was_written_keeps_the_thread_open(drive: Drive, by: str, edited: float, closes: bool) -> None:
+    last = {**DONE, "updateTime": ago(0.5)}  # editing the last post itself doesn't make it a later one
+    drive.add(thread("REPLY", replies=[post(by, "And this.", 3, "r1", updateTime=ago(edited)), last]))
+    if by == HUMAN:
+        drive.docs["DOC"]["comments"].append(thread("FIRST", headPost=post(by, "Fix this.", 3, "head", updateTime=ago(edited)), replies=[last]))
+    output = drive.sweep()
+    assert len(output["candidates"]) == (len(drive.docs["DOC"]["comments"]) if closes else 0)
+
+
+@pytest.mark.parametrize("by", [CLAUDE, AGY])
+def test_an_edit_by_any_agent_does_not_matter(drive: Drive, by: str) -> None:
+    edited = {"updateTime": ago(0.1)}
+    drive.add(
+        thread("REPLY", replies=[post(by, "Soon.", 3, "r1", **edited), DONE]),
+        thread("FIRST", headPost=post(by, "I cut this.", 3, "head", **edited), replies=[DONE]),
+    )
+    assert sorted(ids(drive.sweep()["candidates"])) == ["FIRST", "REPLY"]
+
+
+@pytest.mark.parametrize("value", NOT_TRUE, ids=repr)
+def test_an_agents_thread_is_left_alone_while_its_text_may_still_be_there(drive: Drive, value: Any) -> None:
+    drive.add(of_agent(text_gone=value), of_agent(post(CLAUDE, "Done.", 90, "last"), text_gone=value, commentId="THREAD_2"))
+    output = drive.sweep(dry_run=False)
+    assert output["candidates"] == output["closed"] == output["skipped"] == drive.resolved == []
 
 
 @pytest.mark.parametrize("doc_id, title", [("MANIFESTO", "Renamed"), ("OTHER", "What is NedsNodes (NN)")])
 def test_the_manifesto_is_never_touched_though_the_text_is_gone(drive: Drive, doc_id: str, title: str) -> None:
-    drive.add(thread(), doc_id=doc_id, title=title)
+    drive.add(thread(), of_agent(commentId="THREAD_2"), doc_id=doc_id, title=title)
     output = drive.sweep(dry_run=False)
     assert output["candidates"] == output["closed"] == drive.resolved == []
     assert len(output["skipped_docs"]) == 1
@@ -411,27 +525,31 @@ def test_a_run_that_stops_early_has_told_which_threads_are_resolved(drive: Drive
 
 
 def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
-    drive.add(thread("ONE", hours=60), thread("TWO", hours=60), thread("THREE", last="Later."))
+    drive.add(thread("ONE", hours=60), thread("TWO", hours=60), thread("THREE", last="Question: later."))
     drive.add(thread(), doc_id="MANIFESTO", title="M")
     output = drive.sweep(dry_run=False, max_close=1, min_age_hours=50)
     assert (output["dry_run"], output["max_close"], output["min_age_hours"]) == (False, 1, 50)
     assert datetime.fromisoformat(output["run_at_utc"]) == NOW
     counts = output["counts"]
     assert {name: counts[name] for name in ("closed", "skipped", "errors")} == {"closed": 1, "skipped": 1, "errors": 0}
+    assert counts["questions_on_gone_text"] == len(output["questions_on_gone_text"]) == 1
     assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
     assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
     assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
 
 
-def test_the_users_open_threads_that_do_not_qualify_are_listed_and_no_others(drive: Drive) -> None:
+def test_open_threads_that_do_not_qualify_are_listed_but_an_agents_only_if_its_text_is_gone(drive: Drive) -> None:
     drive.add(
         thread("OPEN", last="Question: keep it?"),
+        thread("OPEN_WITH_TEXT", last="Question: keep it?", text_gone=False),
         thread("RESOLVED", status="RESOLVED"),
-        thread("BY_AN_AGENT", headPost=post(AGY, "Fix this.", 100, "head")),
+        of_agent(words="Keep it?", commentId="AGENTS"),
+        of_agent(words="Keep it?", commentId="AGENTS_WITH_TEXT", text_gone=False),
+        of_agent(words="Keep it?", commentId="AGENTS_RESOLVED", status="RESOLVED"),
     )
     output = drive.sweep()
-    assert ids(output["skipped"]) == ["OPEN"] and output["skipped"][0]["skip_reasons"]
-    assert output["counts"]["human_open_threads"] == 1
+    assert sorted(ids(output["skipped"])) == ["AGENTS", "OPEN", "OPEN_WITH_TEXT"] and all(entry["skip_reasons"] for entry in output["skipped"])
+    assert output["counts"]["human_open_threads"] == 2
 
 
 @pytest.mark.parametrize(
@@ -894,6 +1012,113 @@ def test_the_owners_who_have_waited_longest_are_told_first(command: Command) -> 
     for expected in (first, second, first, second):
         code, output = command.tell(after=timedelta(days=1))
         assert (code, command.order()[:2], [entry["to"] for entry in output["told"]]) == (2, expected, expected)
+
+
+# Telling owners about questions on text that is gone (4.5)
+
+
+def asked(command: Command, thread_id: str = "GONE", words: str = "Question: keep it or cut it", hours: float = 0.1) -> dict[str, Any]:
+    """The user's thread on text that is gone, whose last post is claude's question."""
+    return thread(thread_id, last=words, hours=hours, now=command.now)
+
+
+def test_an_owner_is_told_of_a_question_on_gone_text_once_in_30_days(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command),))
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    code, output = command.tell()
+    assert (code, output["changed"], output["closed"], command.calls("python")) == (0, True, [], [])
+    assert [(entry["id"], entry["to"]) for entry in output["told"]] == [("GONE", "tools_manager")]
+    (message,) = command.messages
+    words = ("[Page DOC_1](https://docs.google.com/document/d/DOC_1", "GONE", "some text", "Question: keep it or cut it", "Done", "question mark", "again")
+    assert all(part in message for part in words), message
+    assert thread_ids(command.alerts()) == ["GONE"]
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command, words="Question: or move it"),))  # another question in the same thread
+    for after in (timedelta(hours=21), timedelta(days=28), timedelta(hours=26, minutes=59)):  # up to a minute before 30 days
+        code, output = command.tell(after=after)
+        assert (code, thread_ids(output["questions_on_gone_text"]), output["told"], output["changed"], command.messages) == (0, ["GONE"], [], False, [])
+    code, output = command.tell(after=timedelta(minutes=2))
+    assert (code, thread_ids(output["told"]), len(command.messages)) == (0, ["GONE"], 1)
+
+
+def test_an_owner_with_both_kinds_of_threads_gets_one_message(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(asked(command),))
+    add_waiting(command.drive, "DOC_2", "tools_manager", finished=(asked(command, "GONE_2", "Cut it?"),))
+    code, output = command.tell()
+    assert (code, thread_ids(output["unanswered"]), thread_ids(output["questions_on_gone_text"])) == (0, ["AAAA"], ["GONE", "GONE_2"])
+    assert thread_ids(output["told"]) == ["AAAA", "GONE", "GONE_2"]
+    (message,) = command.messages
+    assert all(part in message for part in ("AAAA", "Why is this here?", "leave the thread open", "GONE", "Question: keep it or cut it", "GONE_2", "Cut it?"))
+    output = command.tell(after=timedelta(hours=21))[1]
+    assert thread_ids(output["told"]) == ["AAAA"] and "GONE" not in command.messages[0]
+
+
+A_MINUTE, AN_HOUR, A_DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
+TURNS = {  # for each run: the time since the run before, who has the last word, how many hours ago they wrote it, and whether the owner is told
+    "unanswered first": [
+        (timedelta(0), HUMAN, 3, True),
+        (5 * A_MINUTE, CLAUDE, 0.05, True),
+        (19 * AN_HOUR, HUMAN, 3, False),
+        (AN_HOUR, HUMAN, 4, True),  # 20 hours and 5 minutes after the first report
+        (A_DAY, CLAUDE, 0.1, False),
+        (28 * A_DAY + 4 * AN_HOUR - A_MINUTE, CLAUDE, 0.1, False),  # a minute before the 30 days are over
+        (2 * A_MINUTE, CLAUDE, 0.1, True),
+    ],
+    "question first": [
+        (timedelta(0), CLAUDE, 0.1, True),
+        (2 * AN_HOUR, HUMAN, 1.9, False),
+        (15 * A_MINUTE, HUMAN, 2.1, True),
+        (AN_HOUR, CLAUDE, 0.1, False),
+        (30 * A_DAY - 3 * AN_HOUR - 16 * A_MINUTE, CLAUDE, 0.1, False),  # a minute before the 30 days are over
+        (2 * A_MINUTE, CLAUDE, 0.1, True),
+    ],
+}
+
+
+@pytest.mark.parametrize("turns", TURNS.values(), ids=TURNS.keys())
+def test_reports_of_a_thread_as_unanswered_and_as_a_question_do_not_delay_each_other(command: Command, turns: list[tuple[timedelta, str, float, bool]]) -> None:
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    for number, (after, last, hours, told) in enumerate(turns):
+        now = command.now + after
+        words = "Question: keep it" if last == CLAUDE else "Keep it, please."
+        if last == CLAUDE:
+            add_waiting(command.drive, "DOC_1", "tools_manager", finished=(thread("GONE", last=words, hours=hours, now=now),))
+        else:
+            add_waiting(command.drive, "DOC_1", "tools_manager", waiting("GONE", hours, now=now, words=words, by=(HUMAN, CLAUDE, HUMAN)))
+            command.drive.docs["DOC_1"]["comments"][0]["text_gone"] = True
+        code, output = command.tell(after=after)
+        assert (code, thread_ids(output["told"]), output["changed"]) == (0, ["GONE"] if told else [], told), f"run {number}"
+        assert [words in message for message in command.messages] == ([True] if told else []), f"run {number}"
+
+
+@pytest.mark.parametrize("owner, to", [("", "pia_manager"), ("retired_manager", "pia_manager"), ("nn-leader", "agent_systems_manager")])
+def test_a_question_on_gone_text_goes_to_the_same_agent_as_an_unanswered_thread(command: Command, owner: str, to: str) -> None:
+    add_waiting(command.drive, "DOC_1", owner, finished=(asked(command),))
+    assert [entry["to"] for entry in command.tell()[1]["told"]] == command.order() == [to]
+
+
+def test_a_question_on_gone_text_is_told_again_only_if_the_message_failed(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command),))
+    command.unreachable = {"tools_manager"}
+    code, output = command.tell()
+    assert (code, output["told"], command.alerts()) == (2, [], []) and "tools_manager" in json.dumps(output["errors"])
+    command.unreachable = set()
+    for expected in (["GONE"], []):
+        code, output = command.tell(after=timedelta(minutes=5))
+        assert (code, thread_ids(output["told"])) == (0, expected)
+
+
+def test_a_question_on_gone_text_is_told_only_with_apply_and_tell_owners(command: Command, tmp_path: Path) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", finished=(asked(command),))
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    code, output = command.run("--apply")
+    assert (code, thread_ids(output["questions_on_gone_text"]), output["told"], command.messages) == (0, ["GONE"], [], [])
+    before = files_in(tmp_path)
+    code, output = command.tell(mode=())
+    assert (code, [(entry["id"], entry["to"]) for entry in output["told"]], output["changed"]) == (0, [("GONE", "tools_manager")], True)
+    assert (command.messages, files_in(tmp_path)) == ([], before)
+    assert thread_ids(command.tell()[1]["told"]) == ["GONE"]
+    output = command.tell(mode=(), after=timedelta(days=1))[1]
+    assert (output["told"], output["changed"]) == ([], False)
 
 
 def files_in(folder: Path) -> dict[str, bytes]:

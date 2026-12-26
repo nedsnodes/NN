@@ -1,12 +1,12 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Parent:** [**tools\_\_AA**](../../tools__AA.md) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [NN Directory Structure](../../../PIA/directory_structure/directory_structure__AA.md) · [NN Machine Setup (Mac & ned-box)](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
+**Parent:** [**tools\_\_AA**](../../tools__AA.md) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
 ---
 
 ## Core Principle: One Cross-CLI Enforcement Layer (No Ceremonial Hooks)
 
-**Per the 2-condition guard rule in** [**NN Glossary**](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md).
+**Per the 2-condition guard rule in** [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md), Python import and test rules are enforced by **`pyproject.toml` + `ruff` (`TID251`) in pre-commit + a required GitHub CI check**—one layer that covers `claude`, `agy`, `codex`, and humans uniformly. Claude Code `PreToolUse` hooks are strictly optional for interactive speed, not the enforcement gate. How to write a tool itself (its output, exit codes, messages to agents and tests) is in [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md).
 
 **Removal trigger for `AGENTS.md` Section 1:** Remove the temporary Commands block from [NN AGENTS.md](../../../../../AGENTS.md) once `pyproject.toml`, pre-commit (`ruff` `TID251`), and the required GitHub CI workflow are live on `nedsnodes/NN`, keeping **this document** as the canonical human/agent reference.
 

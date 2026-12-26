@@ -1,6 +1,6 @@
 # named\_agent\_lifecycle\_\_HLD
 
-**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-26T16:10Z · #last\_fast\_review: 2026-12-25T23:52Z · #last\_full\_review: 2026-12-25T23:52Z
+**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-26T21:15Z · #last\_fast\_review: 2026-12-25T23:52Z · #last\_full\_review: 2026-12-25T23:52Z
 
 Related: [agents\_roster](../agents_roster.md) · [agent\_reincarnation\_\_runbook](./agent_reincarnation__runbook.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
@@ -50,7 +50,7 @@ What: end the agent's session for good, make sure nothing wakes it, and remove i
 
 ### Unplanned End
 
-Not a stage: a session ends without named\_agent\_park, through a crash, an out-of-memory kill or a reboot. The next start notices this and resumes the same session with its whole conversation, unless it crashed again within 10 minutes of the last resume; then it starts a fresh session, which is told to read the end of the crashed one's transcript ([agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md), section 3.1). Nothing watches for crashes: the agent stays down until a message or an entry arrives for it, or someone runs named\_agent\_start. A session that hangs while its tmux session lives on isn't noticed either: end it with tmux kill-session -t '=AGENT-NAME', then start the agent, which resumes the same conversation. If it hangs again, end it again and start it with --fresh.
+Not a stage: a session ends without named\_agent\_park, through a crash, an out-of-memory kill or a reboot. The next start notices this by the session record that no park removed (a record with "parked": true isn't a crash: it is a coder's or test\_coder's parked session, which the next start reopens), and resumes the same session with its whole conversation, unless it crashed again within 10 minutes of the last resume; then it starts a fresh session, which is told to read the end of the crashed one's transcript ([agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md), section 3.1). Nothing watches for crashes: the agent stays down until a message or an entry arrives for it, or someone runs named\_agent\_start. A session that hangs while its tmux session lives on isn't noticed either: end it with tmux kill-session -t '=AGENT-NAME', then start the agent, which resumes the same conversation. If it hangs again, end it again and start it with --fresh.
 
 ### What Exists Today vs. Target
 
@@ -82,11 +82,11 @@ Inputs: AGENT-NAME, named for its subsystem, such as tools\_manager; and GITHUB-
 
 1\. Roster: check that AGENT-NAME has a row in [agents\_roster](../agents_roster.md). If it has none, suggest the row (the roster is `#suggest`) and get the user's approval through nn-leader.
 
-2\. Instructions: write them in a Markdown file, at most one page, because they are loaded on every call: the agent's role and what it owns, the start-up steps that only this agent needs (the first prompt gives every agent the common ones), how it coordinates, and pointers to where the rules live (never copies). Write HANDOFF-DOC-ID and SCRATCHPAD-ID where those IDs belong; the command fills them in.
+2\. Instructions: write them in a Markdown file, at most one page, because they are loaded on every call: the agent's role and what it owns, the start-up steps that only this agent needs (the first prompt gives every agent the common ones), how it coordinates, and pointers to where the rules live (never copies). Write HANDOFF-DOC-ID and SCRATCHPAD-ID where those IDs belong; the command fills them in. An agent with session notes, such as a coder, has no handoff doc, so leave HANDOFF-DOC-ID out.
 
-3\. Create: run uv run --project \~/NN python -m nn.agent\_systems.named\_agents.named\_agent\_create AGENT-NAME GITHUB-ACCOUNT --instructions-md FILE. Add --dry-run to see its plan first.
+3\. Create: run uv run --project \~/NN python -m nn.agent\_systems.named\_agents.named\_agent\_create AGENT-NAME GITHUB-ACCOUNT --instructions-md FILE. Add --dry-run to see its plan first. For a coder or test\_coder, add --no-start: its worktree needs a .claude/settings.local.json that keeps a coder from reading tests and a test\_coder from reading code. When that file is there, do step 5; the first message then starts the agent.
 
-4\. What it does: checks the name, the roster row and both sign-ins (GitHub and Google Docs); adds the worktree, on detached main with its own .venv; creates the handoff doc and the instructions doc in Drive; exports the instructions to \~/.config/nn-agents/AGENT-NAME\_\_instructions.md, outside the repo, so that their Drive IDs never reach Git; and starts the agent. It skips what is already done, so if it stops partway, fix what it reports and run it again.
+4\. What it does: checks the name, the roster row and both sign-ins (GitHub and Google Docs); adds the worktree, on detached main with its own .venv; creates the handoff doc (not for an agent with session notes) and the instructions doc in Drive; exports the instructions to \~/.config/nn-agents/AGENT-NAME\_\_instructions.md, outside the repo, so that their Drive IDs never reach Git; and starts the agent. It skips what is already done, so if it stops partway, fix what it reports and run it again.
 
 5\. Waking: add AGENT-NAME to "agents" in \~/.config/nn-agents/nn-agents.json on ned-box, in the form of the entries there, and restart the resume daemon: run systemctl --user restart nn-named-agent-resume-daemon. Until then, nothing can wake the agent once it parks.
 
@@ -102,11 +102,11 @@ Identity notes: named\_agent\_start gives the session its GitHub sign-in and set
 
 2\. Take AGENT-NAME out of \~/.config/nn-agents/nn-agents.json and restart the resume daemon (step 5 of How to Create a Named Agent), so that nothing wakes it. If its session is running, have the agent park, and check with tmux ls that it stays down: named\_agent\_park itself starts it again if a scratchpad entry for it arrived while it was closing. Then have it park once more. Tell the agents who work with it first. Never remove a worktree that a live session is using.
 
-3\. git -C \~/NN worktree remove \~/NN-worktrees/AGENT-NAME, and delete \~/.config/nn-agents/AGENT-NAME\_\_instructions.md and, if it exists, \~/.local/state/nn-agents/AGENT-NAME-session.json.
+3\. git -C \~/NN worktree remove \~/NN-worktrees/AGENT-NAME, and delete \~/.config/nn-agents/AGENT-NAME\_\_instructions.md and, if they exist, \~/.local/state/nn-agents/AGENT-NAME-session.json and AGENT-NAME\_sessions.jsonl in the same folder.
 
 4\. Move its instructions and handoff docs to the Drive trash (they stay recoverable for 30 days), and suggest removing its roster row.
 
-When you rename an agent instead, also add a line to \~/.local/state/NN\_logs/agent\_renames.txt on ned-box: the date, the old name and the new name, with a space between them. Records of old sessions carry the agent's name of that day.
+When you rename an agent instead, also add a line to \~/.local/state/NN\_logs/agent\_systems/named\_agents/agent\_renames.txt on ned-box: the date, the old name and the new name, with a space between them. Records of old sessions carry the agent's name of that day.
 
 ### Harness-Specific Steps
 
@@ -121,5 +121,5 @@ Watching agents in iTerm2 on the Mac: every named agent except nn-leader runs in
 ## Other Lifecycle Topics
 
 - Warm start: after creating an agent, load its always-on prerequisites (its instructions, AGENTS.md, [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md), [naming\_\_AA](../../../PIA/naming__AA.md)) into a clean session with no task, and record that session's ID with a hash of those files. Later sessions fork from it instead of loading everything again, and it is rebuilt when a file changes. Measurements: [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md), section 4. `#aspirational`
-- Restart after a machine reboot: a reboot ends every agent session on that machine (ned-box installs Ubuntu updates by itself but never reboots for them, so a reboot is always started by someone or caused by a fault). The resume daemon starts again by itself, and an agent that was running resumes its session when a message or an entry arrives for it. Nothing restarts an agent that had work in hand but gets no message, so start it by hand: it is one that has a session record (\~/.local/state/nn-agents/AGENT-NAME-session.json, which parking deletes) and no tmux session. A script that restarts them all, run by hand after a reboot, was planned for when NN has long-lived agents running. It isn't built. `#aspirational`
+- Restart after a machine reboot: a reboot ends every agent session on that machine (ned-box installs Ubuntu updates by itself but never reboots for them, so a reboot is always started by someone or caused by a fault). The resume daemon starts again by itself, and an agent that was running resumes its session when a message or an entry arrives for it. Nothing restarts an agent that had work in hand but gets no message, so start it by hand: it is one that has a session record (\~/.local/state/nn-agents/AGENT-NAME-session.json, which parking deletes, or marks "parked": true for a coder or test\_coder that the next start reopens) and no tmux session. A record with "parked": true is not a crash, so leave that agent closed. A script that restarts them all, run by hand after a reboot, was planned for when NN has long-lived agents running. It isn't built. `#aspirational`
 - Long-running programs and fresh code: a program that keeps running keeps the code it started with. So the resume daemon runs named\_agent\_start as a fresh process for every wake. The rule for any long-running NN program: run code that changes as a fresh process, or restart the program after each merge that touches code it imports.

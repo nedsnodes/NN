@@ -1,4 +1,4 @@
-Parent: [user\_experience\_\_AA](../user_experience__AA.md) · Exports To: src/nn/user\_experience/docs/user\_tasks\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T10:38Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [user\_experience\_\_AA](../user_experience__AA.md) · Exports To: src/nn/user\_experience/docs/user\_tasks\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-26T20:51Z · #last\_fast\_review: 2026-12-26T10:38Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: user\_tasks\_\_list (Drive only) (Drive only) · [runbook\_writing\_\_runbook](../../PIA/prose_info/docs/runbook_writing__runbook.md) · [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)
 
@@ -8,7 +8,7 @@ One page, user\_tasks\_\_list (Drive only), holds everything that needs the user
 
 When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a refresh point (the end of a round of work, before a compaction, or at half its context window, as in [agent\_reincarnation\_\_runbook](../../agent_systems/named_agents/docs/agent_reincarnation__runbook.md)).
 
-Who does it: nn-leader owns the page and is the only agent that edits it, so edits never collide. Two programs also write there, and change none of its items' text: nn-gdocs rename gives a link that shows a doc's old title the new one, and the daily header check (doc\_header\_sweep) corrects the header. Other agents send items to nn-leader with SendMessage, already in the item format below (agy posts them on the scratchpad); nn-leader confirms each one. If nn-leader can't be reached, send the item to coordination\_manager, which passes it on. If it blocks work now, also tell the user in your own chat. If nn-leader hasn't confirmed an item within a day, send it again. Owner: nn-leader.
+Who does it: any agent adds its own items, without asking nn-leader first (section 5, steps 1 and 2). nn-leader owns the page: it orders the items, watches for answers, passes them on and removes what is finished. It takes an item off only if the item fails the test in section 5, step 1, and then tells the agent why. Two programs also write there, and change none of its items' text: nn-gdocs rename gives a link that shows a doc's old title the new one, and the header check (doc\_header\_sweep), which runs every hour and about 2 minutes after an edit, corrects the header.
 
 Done when: every open item is on the page once, in the format below, and nothing finished remains there.
 
@@ -16,7 +16,7 @@ Done when: every open item is on the page once, in the format below, and nothing
 
 Why: the user wants to see what matters most without reading anything else.
 
-1\. The page lives in Drive only and is never exported to Git. The user and nn-leader both edit it directly.
+1\. The page lives in Drive only and is never exported to Git. The user and agents edit it directly.
 
 2\. Top of the doc, one short paragraph: when it was refreshed (from the system clock), what the page is, how to answer, and a link to this runbook.
 
@@ -32,7 +32,7 @@ Why: the user reads each item without any background, so it must make sense to a
 
 1\. Every item has the same format. Its Heading 3 says what the user has to do, such as "Decide who reads a design" or "Rename two GitHub Apps".
 
-2\. Below it, in plain words for someone who knows nothing about it: what it is, why it needs the user, and what to do or decide. Say what each NN name or term means, or leave it out. Leave out what the user doesn't need, but never what they need to understand it.
+2\. Cold-read each new or reworded item before the user sees it: one fast cold read with --zero-context after a batch of changes, and none when an item is only removed. Below the heading, in plain words for someone who knows nothing about it: what it is, why it needs the user, and what to do or decide. Say what each NN name or term means, or leave it out. Leave out what the user doesn't need, but never what they need to understand it.
 
 3\. If the user has to decide something, also say what each choice does, any lasting cost, and our recommendation, and end with "Answer:". Several questions about one thing go in one item, numbered, each with its own "Answer:" line right below it. Always write the label exactly so, because human-edits-watch looks for it. If a question is asked in another doc, explain it here too and link to that doc; the user may answer in either place. For a review, link the doc to be reviewed, and say what that doc is for and what has changed or needs a yes. Put a concern as the question it raises.
 
@@ -66,7 +66,7 @@ Why: a plain list is the fastest to scan.
 
 1\. Before adding an item, apply the test: only the user's hands or credentials can do it, it needs the user's approval, or it is a decision, review or answer that only the user can give. First check whether you already may. These need the user's approval: unrestorable deletes, secrets, tokens or scopes, and admin changes outside a reviewed PR (rulesets, App permissions, keys). No agent force-pushes or rewrites a pushed commit, on any branch ([git\_and\_github\_rules](../../design_to_main/git_and_github/git_and_github_rules.md), section 1). A pull request that changes a protected file needs a second model family's approval, not the user's ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md)), with one exception that also needs the user's yes: a change to AGENTS.md ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md) §2.3). A change to the merge gate's own code doesn't need the user's yes once the pull request has passed review; a GitHub ruleset is an admin change and still does. No spend stop until NN is at full scale. Anything that doesn't meet the test: do it, without asking. Then check it's ready now: research done, not waiting on something else, and not already listed.
 
-2\. Add the item to user\_tasks\_\_list (Drive only) in the position its importance earns. Don't edit the page while the user is typing on it.
+2\. Add the item to user\_tasks\_\_list (Drive only) in the position its importance earns. Read the page, then add the item with one insert\_after change (nn-gdocs doc\_change\_list\_apply), never by rewriting the page: under "Needs You" if it blocks work, otherwise under "When Convenient". Say in it which agent asks, and which work is blocked, if any. Cold-read it first (section 2), and do other work until the user answers. nn-leader sees the change, sets the heading's style and moves the item if needed, and passes the answer on to you.
 
 3\. Tell the user in nn-leader's chat, in one line, which items are new.
 

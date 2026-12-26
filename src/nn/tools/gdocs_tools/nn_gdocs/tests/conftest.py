@@ -32,7 +32,6 @@ DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
-SUGGESTION_KEYS = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")  # where a token holds the IDs of suggestions
 PICTURE_ID = "kix.picture"
 Token = dict[str, Any]
 
@@ -497,8 +496,8 @@ class FakeDoc:
         except (BadRequest, NotFound, Forbidden):
             self.tabs, self.comments, self.suggestions = before
             raise
-        if suggestion and any(suggestion in t.get(key, []) for tab in self.tabs for t in tab.tokens for key in SUGGESTION_KEYS):
-            self.add_thread("suggestion", suggestion, AGENT, "")
+        if suggestion:
+            self._split_suggestion(suggestion)
         self.revision += 1
         return {
             "documentId": self.doc_id,
@@ -506,6 +505,27 @@ class FakeDoc:
             "writeControl": {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
+
+    def _split_suggestion(self, suggestion: str) -> None:
+        """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one.
+
+        A pending change of a paragraph's style or bullet has its own, apart from the text's.
+        """
+        for keys in (("inserted_by", "deleted_by", "style_changes"), ("paragraph_changes",)):
+            for tab in self.tabs:
+                new = None
+                for token in tab.tokens:
+                    held_in = [key for key in keys if suggestion in token.get(key, [])]
+                    if held_in and not new:
+                        new = self.new_id("suggest")
+                        self.add_thread("suggestion", new, AGENT, "")
+                    elif not held_in:
+                        new = None
+                    for key in held_in:
+                        if isinstance(token[key], dict):
+                            token[key] = {new if name == suggestion else name: value for name, value in token[key].items()}
+                        else:
+                            token[key] = [new if name == suggestion else name for name in token[key]]
 
     @property
     def revision_id(self) -> str:

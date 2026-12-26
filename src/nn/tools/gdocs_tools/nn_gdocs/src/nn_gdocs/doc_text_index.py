@@ -36,6 +36,7 @@ class TextRange:
     link: dict[str, Any] | None = None
     link_url: str | None = None
     ends_in_link: bool = False
+    text: str = ""  # the doc's own characters there; a [[TITLE]] in the text to find may have matched TITLE
 
     def to_api_range(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -365,6 +366,7 @@ def find_text_range(
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
     return TextRange(
+        text=full_text[found_pos : found_pos + needle_len],
         start_index=starts[found_pos],
         end_index=ends[last_char_idx],
         tab_id=resolved_tab_id,

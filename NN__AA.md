@@ -49,4 +49,4 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 - [naming\_\_AA](src/nn/PIA/naming__AA.md)
 - [AGENTS](AGENTS.md)
 - user\_tasks\_\_list (Drive only)
-- [NN Agents Roster](src/nn/agent_systems/named_agents/agents_roster.md)
+- [agents\_roster](src/nn/agent_systems/named_agents/agents_roster.md)

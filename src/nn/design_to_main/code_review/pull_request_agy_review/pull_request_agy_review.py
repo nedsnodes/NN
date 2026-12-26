@@ -3,9 +3,8 @@
 Usage (only through the merge gate's launcher, which alone can read the nn-agy token):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER [--repo OWNER/REPO] [--dry-run]
 
-pull_request_merge counts an nn-agy approval of a gate file's PR only when it carries this tool's marker for the head
-and base and names this model (the user, 2026-12-22: "pin agy's reviews to gemini neon high"), so this tool is a gate
-file itself. The marker shows which model reviewed; it doesn't prove it, since whoever holds nn-agy's token could
+pull_request_merge counts an nn-agy approval only when it carries this tool's marker for the head and base and names
+this model (the user, 2026-12-22: "pin agy's reviews to gemini neon high"). The marker shows which model reviewed; it doesn't prove it, since whoever holds nn-agy's token could
 write one by hand. It:
   1. Reads the token from --token-file, does every GitHub call with it alone, and stops unless it is nn-agy's.
   2. Does what pull_request_second_family_review__common describes with pull_request_review's gemini reviewer: reviews

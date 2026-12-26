@@ -13,8 +13,6 @@ Run it as uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_e
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
-The merge skill is a merge-gate file, so its PR also needs an approval from another model family than nn-review1's
-(pull_request_merge's GATE_FILE_OTHER_FAMILY_APPROVERS); the output says so when that file differs.
 """
 
 from __future__ import annotations
@@ -31,8 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
-
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
 
@@ -42,6 +38,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_skill__instructions": ".agents/skills/cold-read/SKILL.md",
     "call_agent_skill__instructions": ".agents/skills/call-agent/SKILL.md",
     "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
+    "ask_docs_skill__instructions": ".agents/skills/ask-docs/SKILL.md",
     "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
     "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
@@ -58,12 +55,12 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "named_agent_start_context__crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__crashed_again__prompt.md",
     "named_agent_start_context__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__previous_dialog__prompt.md",
     "named_agent_session_note__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__prompt.md",
+    "named_agent_session_note__reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__reopened__prompt.md",
     "named_agent_session_note__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__previous_dialog__prompt.md",
     "send_named_agent_message__sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__sender__prompt.md",
     "send_named_agent_message__recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__recipient__prompt.md",
     "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
     "documentation_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__system__prompt.md",
-    "code_review_system_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/code_review_system_expert__system__prompt.md",
     "documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
     "documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
     "documentation_expert__refresh_deleted__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
@@ -79,7 +76,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
     "pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
     "pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
-    "pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "pull_request_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__check_role__prompt.md",
     "agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
     "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
@@ -190,11 +187,8 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
                     f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
             written.append(relative)
-    needs_gate = [relative for relative in differing if relative.startswith(GATE_FILE_PREFIXES)]
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
     reasons = [f"{relative} {verb} its master" for relative in differing]
-    if needs_gate:
-        reasons.append(f"{', '.join(needs_gate)} is a merge-gate file: its PR also needs an approval from another model family (nn-agy or nn-codex)")
     return {
         "output_state": ("differs" if differing else "clean") if check else "exported",
         "dry_run": check or dry_run,
@@ -202,7 +196,6 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         "files": differing,
         # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
         "master_digests": {relative: hashlib.sha256(staged[relative].encode()).hexdigest()[:12] for relative in differing},
-        "gate_approval_required": bool(needs_gate),
         "reasons": reasons,
     }
 

@@ -7,7 +7,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager or SYSTEM_system_manager (as in code_review_system_manager);
-    for a __test_plan, SYSTEM_tester or SYSTEM_system_tester, if live.
+    for a __test_plan, first the same with _test_manager and then with _tester (its old name), if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
@@ -187,7 +187,7 @@ class DocTree:
         parts = [part for part in doc.system_folder.lower().split("/") if part]
         while parts:
             system = parts.pop()
-            roles = ("tester", "manager") if doc.subtype == "test_plan" else ("manager",)
+            roles = ("test_manager", "tester", "manager") if doc.subtype == "test_plan" else ("manager",)
             for agent in (f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")):
                 if agent in self.live_agents:
                     return agent

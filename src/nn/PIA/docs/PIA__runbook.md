@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · #last\_edit: 2026-12-26T15:58Z · #last\_fast\_review: 2026-12-26T15:53Z · #last\_full\_review: 2026-12-24T23:24Z · #last\_user\_approval: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-26T17:54Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 `PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -16,7 +16,7 @@ Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has a page named SUB
 | Agents | Which agents work in it or test it, and what each does | SUBSYSTEM\_agents\_\_list |
 | Tools | Its tools, meta-tools and skills, and when to use each | SUBSYSTEM\_tools\_\_list |
 | Best practices | What works well, and what to avoid | SUBSYSTEM\_\_best\_practices |
-| Guards | What automatically stops a mistake (`IBIR`) or undoes it (`WCRC`) | One doc for each guard, named GUARD\_\_IBIR or GUARD\_\_WCRC |
+| Guards | What automatically stops a mistake (`PBR`) or undoes it (`NUR`) | One doc for each guard, named GUARD\_\_PBR or GUARD\_\_NUR |
 | Subsystems | The smaller subsystems inside this one: a sentence for each, and a link if it has a page | None |
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
@@ -52,7 +52,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
 | A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it |
-| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only). Send the item to nn-leader, who alone edits that list, in the format that section 2 of [user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) gives. If no doc fits, put the question or job itself in the item |
+| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only). Send the item to nn-leader, who keeps that list, in the format that section 2 of [user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) gives. If no doc fits, put the question or job itself in the item. If your work is blocked until the user acts, add the item to the list yourself, saying who and what is blocked |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
 | A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
 | What a named agent must remember between sessions | Its handoff doc, named AGENT\_\_handoff |
@@ -60,7 +60,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
 | A fact about something that others own and can change, such as an API, a tool, a model, a price or a limit | The page it is about, followed by when it was checked and on which version: (checked DATE, VERSION), or (checked DATE) if it has no version. Don't guess a missing date or version: whoever next checks the fact adds it. If one of our outside\_dependency\_tests checks the fact every day, name that test instead |
 | Settings files, keys and other secrets | Never copied into a doc. The subsystem's page says only where they are and who looks after them. The "Outside the repo" section of [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says which folders they go in |
-| A list that changes every day, such as user\_tasks\_\_list (Drive only) | A doc in the folder of the subsystem it belongs to. Whoever keeps the list removes finished items |
+| A list that changes every day, such as user\_tasks\_\_list (Drive only) | A doc in the folder of the subsystem it belongs to. Whoever keeps the list removes finished items. On agent\_tasks\_\_list (Drive only), take a task out of the other tasks' `#blocked_by` before you remove it |
 | What some research found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. Delete the rest |
 | What a test found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. The rest stays in the logs |
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |

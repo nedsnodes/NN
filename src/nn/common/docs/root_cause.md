@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-25T22:55Z · #last\_full\_review: 2026-12-25T22:55Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:20Z · #last\_fast\_review: 2026-12-26T22:20Z · #last\_full\_review: 2026-12-25T22:55Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -8,33 +8,41 @@ Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_revi
 
 A root cause is the reason a defect could happen at all: the earliest point in the chain of causes where one change would have prevented this defect and the others like it. "The agent made a mistake" or "the test was wrong" is never a root cause. Ask why the system let that happen, and keep asking.
 
-NN's rule: always fix the root cause. Fix only the case in front of you (a point fix) when you must stop an active outage, or when the case still needs repair after the root-cause fix, such as bad data that was already written. When you do, say so and name the root cause, or say that you could not find it. A plain slip, such as a typo, may have no deeper cause: then just correct it. If something is still broken and you can't find the cause yet, keep looking, and use a workaround (section 2) in the meantime. If nothing is broken any more and you can't reproduce the failure or find its cause, don't guess at a fix. Record what you saw and what you ruled out in a GitHub issue, so that the next occurrence adds evidence.
+NN's rule: always fix the root cause. If the cause is something we can't change, such as an outside tool, do what the second table in section 2 says instead. A fix for only the case in front of you (a point fix) is allowed only when you must stop an active outage, or when the case still needs repair after the root-cause fix, such as bad data that was already written. When you do, say so and name the root cause, or say that you could not find it. A plain slip, such as a typo, may have no deeper cause: then just correct it. If something is still broken and you can't find the cause yet, keep looking, and use a workaround (section 2) in the meantime. If nothing is broken any more and you can't reproduce the failure or find its cause, don't guess at a fix. Record what you saw and what you ruled out in a GitHub issue, so that the next occurrence adds evidence.
 
 ## 2. Kinds of Fix (and How They Differ)
 
 | **Kind of fix** | **What it changes** | **When it is allowed** | **Tag** |
 | --- | --- | --- | --- |
 | kept simple on purpose | Not a defect fix: a part kept simple on purpose, as `#kiss` is defined in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) | When its gaps and limits are listed | `#kiss` |
-| point fix | Only the case in front of you, not the cause | Only to stop an active outage, or to repair what is still broken after the root-cause fix | `#point_fix` |
-| root-cause fix | The cause itself, so this defect and its siblings cannot recur | Always the default | `#root_cause` |
-| workaround | Neither the cause nor the case: it avoids triggering the defect (skip, retry, alternate path) | Only temporarily, tagged, and paired with a GitHub issue (`GHI`) for the root-cause fix | `#workaround` |
+| point fix | Only the case in front of you, not the cause | To correct a plain slip that has no deeper cause, to stop an active outage until the root-cause fix, or to repair what is still broken after that fix | `none` |
+| root-cause fix | The cause itself, so this defect and its siblings cannot recur | Always the default | `none` |
+| workaround | Neither the case nor the cause, though we could change the cause: it avoids triggering the defect (skip, retry, alternate path) | Only temporarily, and paired with a GitHub issue (`GHI`) for the root-cause fix | `none` |
 
 "Patch" is not an NN kind of fix. In Git and Unix a patch is a diff, so the word is ambiguous. Name the kind of fix from the table instead.
 
+What to do depends on where the cause is. You don't need to say which of these rows a problem is in.
+
+| **Where the cause is** | **What to do** |
+| --- | --- |
+| Something we can change: code, tools, docs, instructions, data, settings, or a decision nobody has made | Fix it there. If only the user can (a payment, a sign-in, an account), tell nn-leader at once, and look for a change that makes it unnecessary next time |
+| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner |
+| Something outside that is down for now, such as GitHub or a service whose credits ran out | Tell the user through nn-leader, and do other work until it is over. Cope with it in our code only if it keeps happening |
+
 ## 3. How to Find a Root Cause
 
-1. Collect evidence: reproduce the failure, and cite what you saw (log line, command output, file and section) using an `NN_citation`. For prose, quote the passage and say what a reader would wrongly do or believe. A reviewer's report is evidence, not the diagnosis: whoever wrote the code or the prose finds the cause, or its owner if the writer is gone.
+1. Collect evidence: reproduce the failure, and cite what you saw (log line, command output, file and section) using an `NN_citation`. For prose, quote the passage and say what a reader would wrongly do or believe. A reviewer's report is evidence, not the diagnosis: whoever wrote the code or the prose finds the cause. If the writer is gone, the owner of the code or prose finds it.
 2. Name the violated expectation, and the doc, contract or test that defines it. If nothing defines it, or two places disagree, the missing decision may be the cause.
 3. Walk the chain backwards. For each cause ask "why could this happen?" until you reach the earliest unsupported assumption, missing rule, or missing check. For prose, the cause may be in the word, the passage, the whole doc or another doc, or come before the doc, such as a decision nobody made.
 4. Look for siblings: where else does the same cause act? A root-cause fix covers them too.
-5. Choose where the fix goes, as high as is practical (structure or default beats a block that stops the mistake, such a block beats a `reminder_block`, and any of those beats a line of prose).
-6. Write a test that fails before the fix and passes after it. For prose, ask fresh readers one neutral question: the old text should lead them wrong, and the new text shouldn't. The root-cause skill (.agents/skills/root-cause/SKILL.md), step 7, says how many readers, and what to do if the old text misleads only some of them or none.
+5. Choose the strongest place for the fix that is practical (a better structure or default beats a block, and a block beats a line of prose; if you choose a block, start with a `reminder_block`, and use a stricter one only if the reminder hasn't worked). Inside NN, where a change can be undone, `PBR` what's easy to block, and `NUR` the rest. Put barriers at the exits, for what leaves NN, because that can't be undone.
+6. Write a test that fails before the fix and passes after it. For prose, reread the new text as the person whom the old text misled.
 
 ## 4. Root-Cause Report
 
-A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where the fix belongs; and what the human must decide, if anything. Many diagnoses need no human decision, so don't force one.
+A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where the fix belongs; and what the user must decide, if anything. Many diagnoses need no decision from the user, so don't force one.
 
-In a PR description, a `#root_cause` line names the cause the change removes. If the root cause stays, say why on a `#root_cause_not_fixed` line with a `#follow_up` link to the `GHI` or PR that will fix it.
+A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is, with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading and a short exact quote, not by line number ([citations\_\_best\_practices](../../PIA/prose_info/docs/citations__best_practices.md)).
 
 ## 5. Asking the User for a Decision
 
@@ -50,7 +58,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Send each request to nn-leader with SendMessage; nn-leader adds it to user\_tasks\_\_list (user\_tasks\_\_runbook). When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 

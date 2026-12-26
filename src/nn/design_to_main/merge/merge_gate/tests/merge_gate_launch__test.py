@@ -299,6 +299,14 @@ def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path
     assert "GH_TOKEN" not in kwargs["env"] and not any("secret" in value for value in kwargs["env"].values())
 
 
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+def test_needed_reviews_runs_mains_tool(tmp_path, dry_run):
+    runner = FakeRunner()
+    assert run(tmp_path, ["needed-reviews", "9", *dry_run], runner) == 0
+    module = "nn.design_to_main.code_review.pull_request_needed_reviews"
+    assert tool_args(runner) == [module, "9", "--repo", "nedsnodes/NN", *dry_run]
+
+
 @pytest.mark.parametrize(("subcommand", "missing"), [("codex-review", (0,)), ("codex-review", (1,)), ("codex-review", (0, 1)), ("agy-review", (0,))])
 def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_runs_nothing(tmp_path, capsys, subcommand, missing):
     """The other AI's logins are there, and don't help."""
@@ -318,6 +326,7 @@ ARGV = {
     "review": ["review", "5"],
     "codex-review": ["codex-review", "5"],
     "agy-review": ["agy-review", "5"],
+    "needed-reviews": ["needed-reviews", "5"],
     "review-replay": ["review-replay", "5", "--head", "a" * 40],
     "validate-app-keys": ["validate-app-keys"],
     "store-agy-token": ["store-agy-token"],
@@ -345,7 +354,8 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
                     capsys.readouterr()
                     codes["same", *argv] = run(tmp_path, argv, inner)
                     output = json.loads(capsys.readouterr().out)
-                    assert output["output_state"] == "error" and output["reasons"] and not any("-m" in call for call, _ in inner.calls)
+                    assert output["output_state"] == "error" and not any("-m" in call for call, _ in inner.calls)
+                    assert "is still going" in " ".join(output["reasons"])  # pull_request_needed_reviews looks for these words
                 for argv in others:
                     codes["other", *argv] = run(tmp_path, argv, FakeRunner(tool_exit=0))
             return super().__call__(cmd, **kwargs)
@@ -362,6 +372,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
         ("review", 3600),
         ("codex-review", 3600),
         ("agy-review", 3600),
+        ("needed-reviews", 7500),
         ("review-replay", 3600),
         ("validate-app-keys", 300),
         ("store-agy-token", 300),
@@ -405,7 +416,8 @@ def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, c
     assert run(tmp_path, ARGV[subcommand], runner) == 2
     output = json.loads(capsys.readouterr().out)
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
-    assert subcommand != "merge" or any("check" in reason.lower() for reason in output["reasons"])
+    if subcommand not in ("validate-app-keys", "store-agy-token"):  # these have no PR
+        assert any(re.search(r"\bcheck\b.*\bPR\b", reason, re.IGNORECASE) for reason in output["reasons"]), output["reasons"]
     assert_checkout_deleted(runner)
 
 
@@ -459,6 +471,9 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         ["agy-review", "5", "--token-file", "x"],
         ["agy-review", "5", "--dry"],
         ["agy-review"],
+        ["needed-reviews"],
+        ["needed-reviews", "5", "--dry"],
+        ["needed-reviews", "5", "--token-file", "x"],
         ["store-agy-token", "5"],
         ["store-agy-token", "nn-agy"],
         ["store-agy-token", "--dry"],
@@ -503,7 +518,7 @@ def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkey
         assert set(kwargs["env"]) <= allowed and not any("of-the-caller" in value for value in kwargs["env"].values())
 
 
-@pytest.mark.parametrize("subcommand", ["merge", "validate-app-keys", "store-agy-token"])
+@pytest.mark.parametrize("subcommand", ["merge", "needed-reviews", "validate-app-keys", "store-agy-token"])
 def test_a_job_that_needs_no_login_runs_without_any(tmp_path, subcommand):
     assert run(tmp_path, ARGV[subcommand], FakeRunner(), claude_login=False) == 0
 
@@ -630,7 +645,7 @@ def test_only_one_agy_sign_in_check_runs_at_a_time_and_other_jobs_run_beside_it(
         def __call__(self, cmd, **kwargs):
             inner = GateWithAgy(tmp_path)
             code, output, _ = validate_agy_sign_in(tmp_path, capfd, inner)
-            assert (code, output["output_state"], inner.calls) == (2, "error", []) and output["reasons"]
+            assert (code, output["output_state"], inner.calls) == (2, "error", []) and "is still going" in " ".join(output["reasons"])
             codes.update({name: run(tmp_path, argv, FakeRunner()) for name, argv in ARGV.items()})
             capfd.readouterr()
             return super().__call__(cmd, **kwargs)

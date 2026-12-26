@@ -8,7 +8,7 @@ Usage (from any folder):
 Runs the steps of "How to Create a Named Agent" in NN Named Agent Lifecycle__hld,
 skipping each one already done, so a run that stopped partway can simply be run
 again:
-  1. vets NAME: SYSTEM_manager, SYSTEM_expert or SYSTEM_tester, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
+  1. vets NAME: SYSTEM_manager, SYSTEM_expert, SYSTEM_tester, SYSTEM_coder or SYSTEM_test_coder, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
      optionally followed by _N, or an older AREA-leader, AREA-manager, AREA-expert or AREA-tester name,
      optionally followed by -N (agents_roster); with --trial, any plain word containing
      "trial", for throwaway test agents;
@@ -19,9 +19,10 @@ again:
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
   5. creates "NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
-     scratchpad entry, so the new agent doesn't replay old history);
+     scratchpad entry, so the new agent doesn't replay old history); skipped for an agent with session notes, such as a coder;
   6. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
-     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs;
+     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs
+     (leave HANDOFF-DOC-ID out for an agent with session notes, which has no handoff doc);
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
      backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
@@ -73,6 +74,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     with_config,
 )
 from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, find_handoff_doc_ids
+from nn.agent_systems.named_agents.named_agent_session_note import does_agent_use_session_notes
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -89,7 +91,7 @@ NAMED_AGENT_CREATE_MODULE = "nn.agent_systems.named_agents.named_agent_create"
 NAMED_AGENT_CREATE_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_CREATE_MODULE}"
 NAMED_AGENT_CREATE_EXIT_CODES = {"created": 0, "not_in_roster": 1}
 NAMED_AGENT_NAME_PATTERN = re.compile(
-    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
@@ -155,7 +157,7 @@ def check_named_agent_name(name: str, *, trial: bool) -> None:
             raise ValueError(f"{name!r} is a trial agent, so its name must contain {NAMED_AGENT_TRIAL_NAME_MARK!r} (for example nn-create-trial).")
     elif not NAMED_AGENT_NAME_PATTERN.fullmatch(name):
         raise ValueError(
-            f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert or SYSTEM_tester in lowercase, where SYSTEM is the name of the system's __AA page "
+            f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert, SYSTEM_tester, SYSTEM_coder or SYSTEM_test_coder in lowercase, where SYSTEM is the name of the system's __AA page "
             "(tools_manager for tools__AA), optionally followed by _N (agents_roster). For a throwaway test agent, pass --trial."
         )
 
@@ -268,7 +270,8 @@ def create_named_agent(
     progress.instructions_doc_id = check_at_most_one_doc(find_instructions_doc_ids(files, name, trial=trial), instructions_title, folder_id)
     # Read what the new docs need before any write, so a missing folder ID or a bad file fails cleanly.
     handoffs_folder_id = instructions_folder_id = ""
-    if progress.handoff_doc_id is None:
+    needs_handoff_doc = progress.handoff_doc_id is None and not does_agent_use_session_notes(name, paths.config)
+    if needs_handoff_doc:
         handoffs_folder_id = read_new_doc_folder_id(config, HANDOFFS_FOLDER_CONFIG_KEY, handoff_doc_title, paths)
     markdown = None
     if progress.instructions_doc_id is None:
@@ -295,6 +298,9 @@ def create_named_agent(
     def add_worktree() -> None:
         run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
         run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
+        # A new agent never resumes an earlier one of the same name, nor gets its session note.
+        paths.session_record(name).unlink(missing_ok=True)
+        paths.session_list(name).unlink(missing_ok=True)
 
     step(f"add worktree {worktree} on origin/main", not worktree.exists(), add_worktree)
     step(
@@ -307,9 +313,8 @@ def create_named_agent(
         cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
         handoff_doc_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
         progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, handoffs_folder_id, paths, docs_account, run)
-        paths.session_record(name).unlink(missing_ok=True)  # a new agent never resumes an earlier one of the same name
 
-    step(f"create {handoff_doc_title!r} (Status: parked)", progress.handoff_doc_id is None, create_handoff_doc)
+    step(f"create {handoff_doc_title!r} (Status: parked)", needs_handoff_doc, create_handoff_doc)
 
     def create_instructions_doc() -> None:
         filled = (
@@ -376,7 +381,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--instructions-md",
         type=Path,
-        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
+        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID (not for an agent with session notes, such as a coder, which has no handoff doc) and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
     )
     parser.add_argument(
         "--config",

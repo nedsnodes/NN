@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-25T22:51Z · #last\_full\_review: 2026-12-25T22:51Z
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-26T16:00Z · `#last_fast_review`: 2026-12-25T22:51Z · `#last_full_review`: 2026-12-25T22:51Z
 
 Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 

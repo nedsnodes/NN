@@ -125,8 +125,6 @@
 "src/nn/operations/maintenance/instructions_export_drift_check/__init__.py",
 "src/nn/operations/maintenance/instructions_export_drift_check/__main__.py",
 "src/nn/operations/maintenance/instructions_export_drift_check/worktree_instructions.py",
-"src/nn/operations/maintenance/scratchpad_entries_archive/__init__.py",
-"src/nn/operations/maintenance/scratchpad_entries_archive/__main__.py",
 "src/nn/operations/maintenance/transcript_sweep/__init__.py",
 "src/nn/operations/maintenance/transcript_sweep/__main__.py",
 "src/nn/operations/maintenance/transcript_sweep_timer_run/__init__.py",
