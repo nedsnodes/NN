@@ -109,6 +109,20 @@ def test_a_link_that_a_pending_suggestion_partly_touches_stays(google, add, targ
     assert (left["document_id"], left["words"], left["new_title"]) == (PAGE, OLD, NEW) and left["why"]
 
 
+@pytest.mark.parametrize("suggested", [{"link": {"url": URL}, "bold": True}, {"link": {"url": "https://example.com/"}}], ids=["format", "address"])
+def test_a_link_with_a_suggestion_of_another_format_or_address_stays(google, add, target, link, run_command, suggested) -> None:
+    pending = [token | {"style_changes": {"suggest.1": suggested}} for token in link()]
+    doc = add(PAGE, "a page", google.text(EDIT_HEADER + "First "), pending, google.text(", then "), link(), google.text(".\n"))
+    doc.add_thread("suggestion", "suggest.1", "Someone")
+    result = run_command("rename", TARGET, "--title", NEW)
+    assert (result.state, result.exit_code, target.title) == ("renamed", 0, NEW), result
+    assert doc.view(accepted=False).endswith(f"\nFirst [{OLD}]({URL}), then [{NEW}]({URL}).\n")
+    assert [token for token in doc.tokens if token.get("style_changes")] == pending
+    assert changed_docs(result.out) == [(PAGE, "a page", address(PAGE), 1)] and result.out["docs_failed"] == []
+    [left] = result.out["links_left"]
+    assert (left["document_id"], left["words"], left["new_title"]) == (PAGE, OLD, NEW) and left["why"]
+
+
 def test_the_scratchpad_archives_and_docs_outside_the_nn_folder_stay(google, add, target, link, run_command) -> None:
     config = Path.home() / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True)
