@@ -707,7 +707,8 @@ def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
-def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
-        run_comment_thread_sweep_cli(arguments)
-    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
+        command.run(*arguments)
+    assert stopped.value.code == code and "output_state" not in command.capsys.readouterr().out
+    assert (command.calls("nn-gdocs"), command.calls("python")) == ([], [])
