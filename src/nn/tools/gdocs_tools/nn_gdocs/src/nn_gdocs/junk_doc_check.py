@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +29,7 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
     An export leaves out a link that is only a pending suggestion.
     Leaves out the scratchpad and what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
     """
+    in_address = re.compile(rf'href="[^"]*{re.escape(doc_id)}')  # an export also holds the text of open comments, which don't count
     left_out = {doc_id, scratchpad_id()}
     docs = [
         file
@@ -37,7 +39,7 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
 
     def links_to_it(file: dict[str, Any]) -> bool:
         try:
-            return doc_id in client.export_html(file["id"])
+            return in_address.search(client.export_html(file["id"])) is not None
         except RuntimeError:  # Drive doesn't export a doc with big pictures
             return doc_id in json.dumps(client.get_raw_doc(file["id"], include_comments=False))
 
