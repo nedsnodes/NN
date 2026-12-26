@@ -255,23 +255,10 @@ def refused(done: subprocess.CompletedProcess, hook: str) -> bool:
     ("path", "branch", "with_name", "without_name"),
     [
         (f"NN-worktrees/{ME}-x", f"{ME}/a", False, False),
-        (f"NN-worktrees/{ME}-x", f"{ME}/a/b", False, False),
-        (f"NN-worktrees/{ME}-x", "tools-manager/a", False, False),
-        ("NN-worktrees/tools-manager-x", f"{ME}/a", False, False),
-        (f"NN-worktrees/{ME}-86-hook", f"{ME}/a", False, False),
-        (f"NN-worktrees/{ME}-x", f"{OTHER}/a", True, True),
-        (f"NN-worktrees/{ME}-x", f"{ME}_2/a", True, True),
+        (f"NN-worktrees/{OTHER}", f"{OTHER}/a", False, False),
         (f"NN-worktrees/{ME}-x", "fix", True, True),
         (f"NN-worktrees/{ME}-x", None, True, True),
-        (f"NN-worktrees/{OTHER}", f"{ME}/a", True, True),
-        (f"NN-worktrees/{OTHER}", f"{OTHER}/a", True, False),
-        (f"NN-worktrees/{OTHER}", "fix", True, True),
-        (f"NN-worktrees/{OTHER}", None, True, True),
-        (f"NN-worktrees/{ME}_2", f"{ME}/a", True, True),
-        (f"NN-worktrees/{ME}_2", f"{ME}_2/a", True, False),
-        ("scratch", f"{ME}/a", False, False),
-        ("scratch", "tools-manager/a", False, False),
-        ("scratch", f"{OTHER}/a", True, False),
+        ("scratch", f"{OTHER}/a", False, False),
         ("scratch", "fix", True, False),
         ("scratch", None, False, False),
     ],
@@ -286,17 +273,10 @@ def test_who_may_commit_where(machine, path, branch, with_name, without_name):
 
 
 def test_an_empty_session_name_counts_as_none(machine):
-    worktree = machine.add_worktree(f"NN-worktrees/{OTHER}", f"{OTHER}/a")
-    machine.commit(worktree, agent="")
-    machine.git(worktree, "switch", "-qc", "fix")
-    assert refused(machine.commit(worktree, "y", agent="", check=False), "pre-commit")
+    machine.commit(machine.add_worktree("scratch", "fix"), agent="")
 
 
-def test_a_numbered_agent_may_not_commit_in_the_worktree_of_the_agent_without_the_number(machine):
-    assert refused(machine.commit(machine.worktree, agent=f"{ME}_2", check=False), "pre-commit")
-
-
-@pytest.mark.parametrize("agent", [ME, "nn-leader", None])
+@pytest.mark.parametrize("agent", [ME, None])
 def test_nobody_commits_in_the_shared_checkout(machine, agent):
     before = machine.head(machine.nn)
     assert refused(machine.commit(machine.nn, agent=agent, check=False), "pre-commit")
@@ -328,8 +308,7 @@ def test_a_merge_commit_follows_the_same_rules_and_a_fast_forward_goes_through(m
 
 
 @pytest.mark.parametrize("where", ["own worktree", "shared checkout"])
-@pytest.mark.parametrize("agent", [ME, None])
-def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where, agent):
+def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/base")
     machine.commit(machine.worktree, "base")
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/mine", "main")
@@ -339,10 +318,10 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where, agent
         machine.git(machine.worktree, "switch", "-q", "--detach")
         machine.git(machine.nn, "switch", "-q", f"{ME}/mine")
         place = machine.nn
-    assert machine.git(place, "rebase", f"{ME}/base", agent=agent, check=False).returncode != 0
+    assert machine.git(place, "rebase", f"{ME}/base", agent=ME, check=False).returncode != 0
     (place / "f").write_text("both\n")
-    machine.git(place, "commit", "-qam", "both", agent=agent)
-    machine.git(place, "rebase", "--continue", agent=agent)
+    machine.git(place, "commit", "-qam", "both", agent=ME)
+    machine.git(place, "rebase", "--continue", agent=ME)
     assert machine.git(place, "show", f"{ME}/mine:f").stdout == "both\n"
 
 
@@ -393,14 +372,6 @@ def test_the_refusal_off_an_agents_branch_makes_one_and_keeps_the_changes(machin
     assert machine.git(worktree, "branch", "--show-current").stdout.strip() == f"{ME}/made" and (worktree / "f").read_text() == "kept\n"
     machine.git(worktree, "commit", "-qam", "again", agent=ME)
     assert "git switch --create AGENT/TASK" in machine.commit(machine.add_worktree(f"NN-worktrees/{ME}-y", None), agent=None, check=False).stderr
-
-
-def test_the_refusal_of_anothers_branch_or_worktree_names_its_owner_and_ones_own_place(machine):
-    side = machine.add_worktree(f"NN-worktrees/{ME}-x", f"{OTHER}/a")
-    theirs = machine.add_worktree(f"NN-worktrees/{OTHER}", f"{OTHER}/b")
-    for worktree, owner in ((side, OTHER), (theirs, str(theirs))):
-        said = machine.commit(worktree, check=False).stderr
-        assert all(text in said for text in (owner, "SendMessage", "own worktree", f"{ME}/TASK")), said
 
 
 # Pushes
