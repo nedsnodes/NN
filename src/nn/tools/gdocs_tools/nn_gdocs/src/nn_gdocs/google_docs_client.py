@@ -473,8 +473,8 @@ def place_of_new_text(raw: dict[str, Any], target: TextRange, *, tab_id: str | N
     """The place of a replacement for ``target``: where it ends, except that the old text can't open or close a code fence."""
     start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
     end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
-    # A new first line that replaces a heading stays a heading.
-    return replace(end, fence=start.fence, puts_line_above_heading=end.puts_line_above_heading and not start.in_heading)
+    # A line that replaces a whole heading line stays that heading, whatever paragraph comes next.
+    return replace(end, fence=start.fence, first_line_style=start.named_style if end.at_start and start.in_heading else end.first_line_style)
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -531,7 +531,7 @@ def build_list_paragraph_requests(
     clear_inherited_bullets: bool = False,
     headings: Mapping[int, int] | None = None,
     in_heading: bool = False,
-    first_line_above_heading: bool = False,
+    first_line_style: str | None = None,
     tab_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Paragraph requests that make ``list_lines`` real bullets, and ``headings`` headings, in text just inserted at ``base_index``.
@@ -539,8 +539,8 @@ def build_list_paragraph_requests(
     A list line gets ``spaceBelow`` 6 pt and a bullet (``parse_write_text`` never marks a
     first line that lands mid-paragraph). A heading loses any bullet. ``in_heading`` says the text went into a
     heading's paragraph: then list lines and the paragraphs the write creates become normal text, so that they don't
-    take the heading's style. ``first_line_above_heading`` says that the first line, too, is then a new paragraph,
-    above that heading. When the text has a list line or a heading, or
+    take the heading's style. ``first_line_style`` is given when the first line, if others follow it, is a new paragraph
+    too: it gets that style and no bullet. When the text has a list line or a heading, or
     ``clear_inherited_bullets`` is set (an append after a list item), every other
     paragraph the write creates loses the bullet, indent and spacing it inherited from the
     paragraph it split from. A paragraph the write landed in is not one it creates and
@@ -550,7 +550,7 @@ def build_list_paragraph_requests(
     """
     headings = headings or {}
     clear_bullets = bool(list_lines or headings or clear_inherited_bullets)
-    if not clear_bullets and not in_heading:
+    if not clear_bullets and not in_heading and not first_line_style:
         return []
     reqs: list[dict[str, Any]] = []
     space = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}}
@@ -575,7 +575,12 @@ def build_list_paragraph_requests(
             reqs.append(restyle(rng, {**normal, **space}, [*style_field, "spaceBelow"]))
             reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
             continue
-        created = (n > 0 or (first_line_above_heading and len(lines) > 1)) and (n < len(lines) - 1 or last_line_ends_paragraph)
+        if n == 0:
+            if first_line_style and len(lines) > 1:
+                reqs.append({"deleteParagraphBullets": {"range": rng}})
+                reqs.append(restyle(rng, {"namedStyleType": first_line_style}, ["namedStyleType", "spaceBelow", "indentStart", "indentFirstLine"]))
+            continue
+        created = n < len(lines) - 1 or last_line_ends_paragraph
         if created and clear_bullets:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
             reqs.append(restyle(rng, normal, [*style_field, "spaceBelow", "indentStart", "indentFirstLine"]))
@@ -772,7 +777,7 @@ def build_replace_requests(
                 last_line_ends_paragraph=at_paragraph_end,
                 headings=headings,
                 in_heading=place.in_heading,
-                first_line_above_heading=place.puts_line_above_heading,
+                first_line_style=place.first_line_style,
                 tab_id=target.tab_id,
             )
         )
@@ -830,7 +835,7 @@ def build_insert_after_requests(
             last_line_ends_paragraph=at_paragraph_end,
             headings=headings,
             in_heading=place.in_heading,
-            first_line_above_heading=place.puts_line_above_heading,
+            first_line_style=place.first_line_style,
             tab_id=anchor.tab_id,
         )
     )
@@ -899,7 +904,7 @@ def build_append_requests(
                 clear_inherited_bullets=ends_in_list_item,
                 headings=headings,
                 in_heading=place.in_heading,
-                first_line_above_heading=place.puts_line_above_heading,
+                first_line_style=place.first_line_style,
                 tab_id=tab_id,
             )
         )
