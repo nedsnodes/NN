@@ -18,7 +18,7 @@ from nn.PIA.prose_info.citation_check.citation_check import check_citation, run_
 from nn.PIA.prose_info.citation_check.session_search import SessionFolders
 
 AGENT = "teapot_manager"
-NN_FOLDER = "-home-nedlern-NN-worktrees-teapot-manager"
+NN_FOLDER = "-home-someone-NN-worktrees-teapot-manager"
 NOON = "2026-12-20T20:00:00.000Z"
 Line = dict[str, Any]
 
@@ -305,7 +305,7 @@ def test_of_several_records_of_a_session_the_last_changed_counts(sessions: Sessi
 
 @pytest.mark.parametrize(
     "folder, counts",
-    [("-home-nedlern-NN", True), ("-home-nedlern-NN-worktrees-x", True), ("-home-nedlern", False), ("-home-nedlern-Projects-tea", False)],
+    [("-home-someone-NN", True), ("-home-someone-NN-worktrees-x", True), ("-home-someone", False), ("-home-someone-Projects-tea", False)],
 )
 def test_an_agents_sessions_are_those_in_the_folders_of_nn(sessions: Sessions, folder: str, counts: bool) -> None:
     sessions.add(ONE, named(), user("No tool."), folder=folder)
