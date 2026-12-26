@@ -1839,8 +1839,10 @@ def _titles_change() -> Iterator[None]:
 def how_to_change(*, is_suggest: bool) -> str:
     """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
     tag = (
-        "#suggest doc: the edit commands and doc_change_list_apply turn a change into a suggestion by themselves, except one inside a header line. "
-        "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for PAC (NN_glossary), sent apart from other changes; a change that alters a rule is PAC there only if the user approved it."
+        "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
+        "needs no approval: make it directly, with --mode edit, in a call apart from the others. Every other change becomes a suggestion by itself, "
+        "except one inside a header line. A change that alters a rule is PAC there only if the user approved it. A change to AGENTS always needs the "
+        "user's yes, even PAC. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
