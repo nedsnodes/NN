@@ -83,6 +83,7 @@ class World:
         self.comment_exit, self.lands = 0, True  # what nn-gdocs says about a comment, and whether it is in the doc after it
         self.message_exit, self.message_error = 0, "it is out of paper"
         self.unreadable: Callable[[str], bool] = lambda doc_id: False
+        self.lists_closed = False  # whether a read lists closed threads without --include-closed too, as nn-gdocs once did
         self.dies: str | None = None  # "before" or "after" a comment is added
         self.docs = {DOC_IDS[path]: self.doc(path, HEADER.format(owner="tools_manager") + FILES[path]) for path in DOC_IDS}
 
@@ -187,7 +188,7 @@ class World:
         if command == "read":
             if self.unreadable(doc_id):
                 return 2, ""
-            comments = [comment for comment in doc["comments"] if "--include-closed" in words or comment["status"] == "OPEN"]
+            comments = [comment for comment in doc["comments"] if self.lists_closed or "--include-closed" in words or comment["status"] == "OPEN"]
             return 0, json.dumps({**doc, "comments": comments})
         assert command == "comment", words
         quote, text = words[words.index("--quote") + 1], words[words.index("--text") + 1]
@@ -449,6 +450,20 @@ def test_the_count_of_failures_starts_again_after_a_good_check(world: World) -> 
     assert "given up" in " ".join(world.check("--apply")[1]["reasons"])
 
 
+@pytest.mark.parametrize("fails", ["exit", "compacted"])
+def test_a_failed_check_with_since_never_counts_and_says_how_to_run_it_again(world: World, fails: str) -> None:
+    before, since = world.checks(), world.git("rev-parse", "HEAD~1")
+    world.claude_fails = fails
+    for _ in range(4):
+        code, output = world.check("--apply", "--since", since)
+        reasons = " ".join(output["reasons"])
+        assert (code, "given up" in reasons, "--since" in reasons, since in reasons) == (2, False, True, True)
+        assert world.checks() == before
+    for given_up in (False, False, True):  # an ordinary run still has its three tries at the same changes
+        assert ("given up" in " ".join(world.check("--apply")[1]["reasons"])) is given_up
+    assert len(world.asked) == 7
+
+
 def no_session(world: World) -> list[str]:
     (world.home / "state.json").unlink()
     return []
@@ -465,11 +480,20 @@ def missing_transcript(world: World) -> list[str]:
     return []
 
 
+def other_instructions(world: World) -> list[str]:
+    """The session's record says that it was built with other instructions, or another reading list."""
+    path = world.home / "state.json"
+    state = json.loads(path.read_text())
+    assert state["fingerprint"]
+    path.write_text(json.dumps({**state, "fingerprint": "of-other-instructions"}))
+    return []
+
+
 def unknown_commit(world: World) -> list[str]:
     return ["--since", "0123456789abcdef0123456789abcdef01234567"]
 
 
-@pytest.mark.parametrize("cause", [no_session, compacted_session, missing_transcript, unknown_commit])
+@pytest.mark.parametrize("cause", [no_session, compacted_session, missing_transcript, other_instructions, unknown_commit])
 def test_without_a_usable_session_or_commit_claude_is_not_called_and_no_failure_counts(world: World, cause: Callable[[World], list[str]]) -> None:
     arguments, before = cause(world), world.checks()
     for _ in range(3):
@@ -604,6 +628,25 @@ def test_a_quote_that_the_live_doc_no_longer_has_or_may_lose_is_dropped(world: W
     world.answer = [finding()]
     assert_dropped(world, "changed_in_live_doc")
     assert (world.posted, world.messages) == ([], [])
+
+
+@pytest.mark.parametrize("case", ["the quote is gone", "the other quote is gone"])
+def test_a_doc_that_changes_while_the_expert_thinks_is_judged_by_its_new_text(world: World, case: str) -> None:
+    """The run has already read both docs by then, for findings that were still waiting."""
+    world.answer = [finding(LINKED), finding("Guide", "pages/guide.md")]
+    world.comment_exit, world.lands = 1, False
+    assert statuses(world.check("--apply")[1]) == ["waiting", "waiting"]
+    world.change()
+    world.comment_exit, world.lands, world.answer = 0, True, [finding()]
+    doc_id, text, _ = LIVE[case]
+
+    def correct() -> None:
+        world.docs[doc_id]["text"] = live(text)
+
+    world.during_claude = correct
+    _, output = world.check("--apply")
+    assert {entry["quote"]: entry["status"] for entry in output["findings"]} == {LINKED: "posted", "Guide": "posted", QUOTE: "dropped"}
+    assert "changed_in_live_doc" in next(entry["why"] for entry in output["findings"] if entry["quote"] == QUOTE)
 
 
 def test_a_broken_finding_that_the_live_doc_no_longer_has_is_not_sent_either(world: World) -> None:
@@ -903,8 +946,17 @@ def test_a_new_owner_does_not_lead_to_a_second_comment_after_a_run_that_died(wor
     assert (code, statuses(output), output["findings"][0]["comment_id"], len(world.comments())) == (0, ["posted"], "comment-1", 1)
 
 
+def test_its_own_comment_counts_when_somebody_has_resolved_it_and_nn_gdocs_still_lists_it(world: World) -> None:
+    world.answer, world.lands = [finding()], False
+    world.check("--apply")
+    world.lands, world.lists_closed = True, True
+    world.add_comment("DOC_RULES", world.posted[0][2], status="RESOLVED")
+    _, output = world.check("--apply")
+    assert (statuses(output), output["findings"][0]["comment_id"], len(world.posted)) == (["posted"], "comment-1", 1)
+
+
 @pytest.mark.parametrize("me, status", [(False, "OPEN"), (True, "RESOLVED")])
-def test_a_comment_by_another_or_a_closed_one_with_the_same_text_is_not_its_own(world: World, me: bool, status: str) -> None:
+def test_a_comment_by_another_or_a_closed_one_that_is_not_listed_is_not_its_own(world: World, me: bool, status: str) -> None:
     world.answer, world.lands = [finding()], False
     world.check("--apply")
     world.add_comment("DOC_RULES", world.posted[0][2], me, status)
