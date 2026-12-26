@@ -1,7 +1,8 @@
 """Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
 
-A new doc has one of four problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, it is a handoff outside
-HANDOFFS_FOLDER, or the parent page doesn't link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
+A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
+Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
+The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
 Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
@@ -18,6 +19,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from itertools import chain
@@ -33,6 +35,7 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     DocTree,
     GdocsRunner,
     compare_parent,
+    extract_header_text,
     normalize_agent_name,
     parse_doc_header,
     read_doc_tree,
@@ -46,6 +49,7 @@ TEMP_FOLDER = "temp"
 HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
+_GIT_PATH_RE = re.compile(r"(?:Exports To:|master of)[ \t\[]*src/nn/([\w./-]*\w)", re.IGNORECASE)
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 
 
@@ -105,13 +109,34 @@ def find_linked_doc_ids(markdown: str) -> set[str]:
     return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
 
 
+def name_drive_folder(folder: str) -> str:
+    return f"the Drive folder {folder}/" if folder else "the top of the NN Drive folder"
+
+
+def find_folder_of_git_path(header_text: str) -> str | None:
+    """The Drive folder that matches the src/nn/ path in the header; None without one, or if it lies in a package with its own src/, as nn_gdocs has."""
+    path = _GIT_PATH_RE.search(header_text)
+    if not path or "/src/" in path[1]:
+        return None
+    return path[1].rpartition("/")[0]
+
+
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    header = parse_doc_header(unwrap_links(export_tab(doc.doc_id)["markdown"]))
+    markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
+    header = parse_doc_header(markdown)
+    right_folder = find_folder_of_git_path(extract_header_text(markdown))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
-    if difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
+    if right_folder is not None and doc.folder != right_folder:
+        expected_page = tree.find_expected_parent(replace(doc, folder=right_folder))
+        expected = expected_page.name if expected_page else ""
+        missing = (
+            f"it is in {name_drive_folder(doc.folder)}, but the Git path in its header belongs to {name_drive_folder(right_folder)}: "
+            "move the doc there, or correct the path if that is what's wrong"
+        )
+    elif difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
     elif doc.subtype == "handoff" and doc.folder not in (HANDOFFS_FOLDER, LIFECYCLE_TEST_FOLDER):
