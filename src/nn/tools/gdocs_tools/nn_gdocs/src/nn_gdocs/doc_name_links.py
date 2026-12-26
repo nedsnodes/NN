@@ -156,18 +156,22 @@ class DocNameLinker:
             return None
         return f"https://docs.google.com/document/d/{doc_ids[0]}/edit"
 
-    def _may_link(self, text: str) -> bool:
-        return self._load_titles is not None and ("_" in text or "NN " in text)
+    def _may_link(self, text: str, code: list[tuple[int, int]]) -> bool:
+        """Whether the text outside ``code``, whose spans are in order, could hold a name, so that the titles are worth loading."""
+        if self._load_titles is None:
+            return False
+        starts, ends = [0, *(end for _, end in code)], [*(start for start, _ in code), len(text)]
+        return any("_" in text[start:end] or "NN " in text[start:end] for start, end in zip(starts, ends, strict=True) if start < end)
 
     def at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text that lands at one place in the doc."""
         return functools.partial(self._find_names, around)
 
     def _find_names(self, around: TextAround, text: str, typed_links: list[InlineLinkSpan]) -> list[InlineLinkSpan]:
-        pattern = self._name_pattern(markdown=False) if self._may_link(text) and not around.is_code else None
+        code = _code_spans(text, around)
+        pattern = self._name_pattern(markdown=False) if not around.is_code and self._may_link(text, code) else None
         if pattern is None:
             return []
-        code = _code_spans(text, around)
         typed = [(link.utf16_start, link.utf16_end) for link in typed_links]
         found: list[InlineLinkSpan] = []
         shift = len(around.before)
@@ -184,10 +188,11 @@ class DocNameLinker:
 
     def link_names_in_markdown(self, markdown: str) -> str:
         """The Markdown with each name written as a link, for Drive to import."""
-        pattern = self._name_pattern(markdown=True) if self._may_link(markdown) else None
+        code = _code_spans(markdown, TextAround())
+        pattern = self._name_pattern(markdown=True) if self._may_link(markdown, code) else None
         if pattern is None:
             return markdown
-        taken = [*_code_spans(markdown, TextAround()), *(m.span() for m in _MARKDOWN_BRACKETS_RE.finditer(markdown))]
+        taken = [*code, *(m.span() for m in _MARKDOWN_BRACKETS_RE.finditer(markdown))]
 
         def as_link(match: re.Match[str]) -> str:
             typed = match[0]
