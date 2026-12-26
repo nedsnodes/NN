@@ -383,13 +383,13 @@ def test_apply_deletes_one_thread_in_each_call_and_calls_nothing_else(world: Wor
     assert ids(output["deleted"]) == ["A1", "suggest.a2", "B1"]
     assert [call[:4] for call in world.calls()] == [
         ["list-folder", "FOLDER"],
-        ["read", "DOC_1", "--include-closed"],
+        ["read", "DOC_1", "--include-closed", "--link-addresses"],
         ["delete-dead-threads", "DOC_1", "--comment-id", "A1"],
         ["delete-dead-threads", "DOC_1", "--suggestion-id", "suggest.a2"],
-        ["read", "DOC_1", "--include-closed"],
-        ["read", "DOC_2", "--include-closed"],
+        ["read", "DOC_1", "--include-closed", "--link-addresses"],
+        ["read", "DOC_2", "--include-closed", "--link-addresses"],
         ["delete-dead-threads", "DOC_2", "--comment-id", "B1"],
-        ["read", "DOC_2", "--include-closed"],
+        ["read", "DOC_2", "--include-closed", "--link-addresses"],
     ]
     assert world.left("DOC_1") == {"USERS_OPEN", "USERS_CLOSED", "suggest.pending", "suggest.users"}
 

@@ -979,6 +979,38 @@ def test_other_words_in_double_brackets_stay_as_typed(google, titles, run_ok, po
     assert out["warnings"] == [] if warned_of is None else warned_of in with_warnings(out), out
 
 
+# Names inside double square brackets that aren't a short link, and whether a warning names the words.
+NAME_INSIDE = {"NN Glossary draft": True, "see tools__contract": True, "see NN Glossary": False}
+each_name_inside = pytest.mark.parametrize(("words", "is_warned"), NAME_INSIDE.items(), ids=NAME_INSIDE)
+
+
+@each_name_inside
+@each_command
+def test_a_name_inside_other_words_in_double_brackets_stays_plain(google, titles, write, name, words, is_warned) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
+    out = write(name, f"[[{words}]], or {CONTROL}.")
+    assert out.get("output_state") == "ok" and doc.view() == real(COMMANDS[name][1].replace("<tools__contract>", f"[[{words}]]")), out
+    assert words in with_warnings(out) if is_warned else out["warnings"] == [], out
+
+
+@each_name_inside
+@pytest.mark.parametrize("op", CHANGES)
+def test_a_name_inside_other_words_in_double_brackets_stays_plain_in_a_change_list(google, titles, apply, op, words, is_warned) -> None:
+    doc = google.add(google.text("🎉 Start old end.\n"), google.table(["Name", "Meaning"], ["one", "first"]), google.text("End.\n"), title=OWN_TITLE)
+    change, old, new = CHANGES[op]
+    expected = doc.view().replace(old, new.replace("<tools__contract>", f"[[{words}]]"))
+    out = apply(json.loads(json.dumps(change).replace(NEW, f"[[{words}]], or {CONTROL}.")))
+    assert doc.view() == real(expected)
+    assert words in with_warnings(out) if is_warned else out["warnings"] == [], out
+
+
+@each_name_inside
+def test_a_name_inside_other_words_in_double_brackets_stays_plain_in_create(google, titles, create, words, is_warned) -> None:
+    doc, out = create(f"See [[{words}]] and {CONTROL}.\n")
+    assert doc.view() == real(f"See [[{words}]] and <{CONTROL}>.\n")
+    assert words in with_warnings(out) if is_warned else out["warnings"] == [], out
+
+
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -1041,6 +1073,15 @@ def test_only_the_change_with_a_short_link_is_invalid_without_a_readable_list(go
     assert out.get("output_state") == "partly_applied", out
     assert [change["status"] for change in out["changes"]] == ["invalid"] * 4 + ["applied"] * 2, out
     assert doc.text() == "Start old end.\nName\nMeaning\none\nfirst\nEnd. More.\n" and doc.comments[0]["headPost"]["content"] == SHORT
+
+
+def test_no_warning_of_an_unreadable_list_says_that_nothing_else_is_affected(google, folder, run_mcp_tool) -> None:
+    google.add(google.text("Start old end.\n"), title=OWN_TITLE)
+    google.list_failure = 503
+    changes = [{"op": "replace", "find": "old", "text": SHORT}, {"op": "append", "text": f" {NEW}"}]
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [change["status"] for change in out["changes"]] == ["invalid", "applied"], out
+    assert out["warnings"] and "nothing else" not in with_warnings(out).lower(), out
 
 
 def test_create_makes_no_doc_for_a_short_link_without_a_readable_list(google, folder, run_command, run_mcp_tool, tmp_path) -> None:
@@ -1155,10 +1196,12 @@ def test_a_short_link_replaced_with_itself_needs_no_list(google, folder, replace
 
 
 @pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
-def test_a_short_link_replaced_with_its_name_alone_loses_the_link(google, titles, replace, around) -> None:
+@pytest.mark.parametrize("preserve_link", [True, False])
+def test_a_short_link_replaced_with_its_name_alone_loses_the_link_only_with_no_preserve_link(google, titles, replace, around, preserve_link) -> None:
     doc = add_links(google, "See <tools__contract> now, stop.\n")
-    assert replace(around.format("[[tools__contract]]"), around.format("tools__contract"), preserve_link=False)["changed"] is True
-    assert doc.view() == "See tools__contract now, stop.\n"
+    out = replace(around.format("[[tools__contract]]"), around.format("tools__contract"), preserve_link=preserve_link)
+    assert doc.view() == (real("See <tools__contract> now, stop.\n") if preserve_link else "See tools__contract now, stop.\n")
+    assert preserve_link or out["changed"] is True
 
 
 @pytest.mark.parametrize(
@@ -1223,6 +1266,23 @@ def test_a_read_shows_only_links_to_a_docs_own_address_by_its_title_in_the_short
     google.add(google.text("See "), google.text(words, link=url), google.text(" or "), google.text(CONTROL, link=address(list(TITLES)[1])), google.text(".\n"))
     out = read()
     assert out["text"].rstrip("\n") == f"See [{words}]({url}) or [[{CONTROL}]].", out
+
+
+@pytest.mark.parametrize("title", ["NN Plan [old]", "NN [old] Plan", "NN Plan [old", "NN Plan old]"])
+def test_a_link_to_a_title_with_a_square_bracket_keeps_its_address(google, titles, run_command, run_mcp_tool, title) -> None:
+    plan_id = "IdPlan_0123456789-abcdefghijklmnopqrstuvwxyz"
+    keep_titles(google, {**TITLES, plan_id: title})
+    google.add(
+        google.text("See "),
+        google.text(title, link=address(plan_id)),
+        google.text(" or "),
+        google.text(CONTROL, link=address(list(TITLES)[1])),
+        google.text(".\n"),
+    )
+    out = run_command("read", google.doc_id).out
+    assert out["links"] == [{"text": title, "url": address(plan_id)}], out
+    for text in (out["text"], run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"]):
+        assert f"({address(plan_id)})" in text and f"[[{title}]]" not in text and f"[[{CONTROL}]]" in text, text
 
 
 def test_a_read_shows_a_link_to_the_doc_itself_and_one_in_a_table_a_heading_or_a_suggestion_in_the_short_form(google, titles, read) -> None:
