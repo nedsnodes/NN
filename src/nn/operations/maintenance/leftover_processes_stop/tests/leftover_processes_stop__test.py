@@ -699,6 +699,17 @@ def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> Non
     assert (first["output_state"], first["changed"], second["output_state"]) == ("done", True, "nothing_found")
 
 
+def test_a_damaged_file_of_reports_stops_the_run(box: FakeProcesses) -> None:
+    box.add(WATCHER)
+    box.swap = 60
+    box.state.mkdir(parents=True)
+    box.reported.write_text("{")
+    for arguments in ((), ("--apply",)):
+        code, output = box.run(*arguments)
+        assert (code, box.signaled, box.messages, box.reported.read_text()) == (2, [], [], "{")
+        assert any(box.reported.name in reason and "delete" in reason for reason in output["reasons"])
+
+
 def test_a_log_that_cannot_be_written_is_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
     orphan = box.add(WATCHER)
     box.swap = 60

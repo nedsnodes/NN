@@ -391,6 +391,16 @@ def test_folder_that_cannot_be_deleted_is_an_error_and_the_next_run_tries_again(
     assert box.left() == []
 
 
+def test_damaged_file_of_closed_sessions_stops_the_run(box: NedBox) -> None:
+    box.due("one")
+    box.state_file.write_text("{")
+    before = _fingerprint(box.home)
+    for arguments in ([], ["--dry-run"]):
+        code, output = box.check(100, *arguments)
+        box.assert_error(code, output, str(box.state_file), "delete")
+        assert _fingerprint(box.home) == before
+
+
 # --dry-run and usage
 
 
