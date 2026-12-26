@@ -230,30 +230,50 @@ def without_secrets(text: str) -> str:
     return shown.decode(errors="replace")
 
 
+def is_ancestor(older: str, newer: str) -> bool:
+    return git("--no-replace-objects", "merge-base", "--is-ancestor", older, newer).returncode == 0
+
+
+def commit_before_secrets(secret_commits: list[str], updates: list[list[str]], already_there: list[str]) -> str:
+    """Where to reset the pushed branch to: its last commit before any secret came in, by a commit or a merge, that has all of the remote branch."""
+    for _, local_sha, _, remote_sha in updates:
+        if not local_sha.strip("0"):
+            continue
+        own_line = git_output("--no-replace-objects", "rev-list", "--first-parent", "--reverse", local_sha, "--not", "--remotes", *already_there).split()
+        for commit in own_line:
+            if any(is_ancestor(secret_commit, commit) for secret_commit in secret_commits):
+                before = git("--no-replace-objects", "rev-parse", "--verify", "--quiet", f"{commit}^").stdout.strip() or f"{commit}^"
+                if remote_sha in already_there and is_ancestor(remote_sha, local_sha) and not is_ancestor(remote_sha, before):
+                    return remote_sha
+                return before
+    raise RuntimeError("no pushed branch or tag has the commits that hold a secret")
+
+
 def secret_refusal(updates: list[list[str]]) -> str | None:
     """Why this push would publish a secret, or None. The updates are push_refusal's."""
     pushed = [local_sha for _, local_sha, _, _ in updates if local_sha.strip("0")]
     if not pushed:
         return None
     already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
-    found, first_commit = [], ""
-    for commit in git_output("--no-replace-objects", "rev-list", "--topo-order", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
+    found, secret_commits = [], []
+    for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
         stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
         parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
         for place, line in chain((("its commit message", line) for line in stored), added_lines(commit, parent_count)):
             for kind, pattern in SECRET_PATTERNS:
                 if pattern.search(line):
-                    first_commit = first_commit or commit[:10]
+                    secret_commits.append(commit)
                     found.append(f"  {kind} in commit {commit[:10]}, {place}")
     if not found:
         return None
+    before = commit_before_secrets(list(dict.fromkeys(secret_commits)), updates, already_there)
     return (
         "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
         + "\n".join(dict.fromkeys(found))
         + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
         "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing:\n"
-        f"  git reset --soft {first_commit}^\n"
-        "which undoes that commit and the ones after it and keeps your files as they are, with every change staged. Take the secret out of the files, then:\n"
+        f"  git reset --soft {before}\n"
+        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, then:\n"
         "  git add FILES\n"
         "  git commit\n"
         "with a message that doesn't hold it either, and push again. The git-and-github skill says more."
