@@ -542,7 +542,7 @@ def build_list_paragraph_requests(
     - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet.
     - Text that replaces parts of several paragraphs, not all of them normal text or all list items: the first line gets the
       style and bullet of the first of them, and the last line keeps those of the last.
-    - Whole lines written right above a heading leave that heading as it is.
+    - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
     - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
       list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append) ends the list instead.
@@ -553,11 +553,11 @@ def build_list_paragraph_requests(
     headings = headings or {}
     first = place.replaced_from
     replaces_mixed = first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
-    if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed):
-        return []
     lines = plain_text.split("\n")
     last = len(lines) - 1
-    goes_above = first is None and place.at_start and place.in_heading and (not last_line_ends_paragraph or not lines[last])
+    goes_above = first is None and place.at_start and (place.in_heading or place.starts_list) and last > 0 and (not last_line_ends_paragraph or not lines[last])
+    if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
+        return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
     reqs: list[dict[str, Any]] = []
     offset = base_index
@@ -571,7 +571,7 @@ def build_list_paragraph_requests(
             bulleted = True
         elif n == 0 and last > 0 and replaces_mixed and first is not None:
             style, bulleted = first.named_style or "NORMAL_TEXT", first.bulleted
-        elif (n == 0 and not (last > 0 and goes_above)) or (n == last and keeps_last_line):
+        elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
         # Deleting a bullet leaves its indent behind, so that is cleared with it.
