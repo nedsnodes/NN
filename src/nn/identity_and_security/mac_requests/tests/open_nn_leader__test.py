@@ -16,7 +16,16 @@ import pytest
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import DESTINATION, DOC_ID, REFUSAL_START, Mac, NedBox, files_under, log_time
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
+    DESTINATION,
+    DOC_ID,
+    REFUSAL_START,
+    Mac,
+    NedBox,
+    assert_promises_no_retry,
+    files_under,
+    log_time,
+)
 
 NAME = "open_nn_leader_on_mac"
 REQUEST = "wake nn-leader"
@@ -153,6 +162,7 @@ def run(ned_box: NedBox, *arguments: str, **options) -> dict:
     assert result.returncode == {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}[state]
     assert isinstance(given["bridge_session_id"], str)
     assert all(isinstance(reason, str) for reason in given["reasons"])
+    assert_promises_no_retry(given["reasons"])
     if state in ("opened", "already_open"):
         assert given["reasons"] or given["bridge_session_id"] or given.get("dry_run")
     else:
