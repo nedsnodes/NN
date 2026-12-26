@@ -710,7 +710,7 @@ def test_no_terms_are_colored_in_a_doc_with_such_a_title(google, terms, run_mcp_
 
 
 def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) -> None:
-    configure(glossary_id=GLOSSARY_ID, published_docs=["another", google.doc_id])
+    configure(glossary_id=GLOSSARY_ID, website_docs=["another", google.doc_id])
     google.add(google.text("Text.\n"))
     assert _append_to_both(google, run_mcp_tool) == "Text. tester\nText. {tester}\n"
 
@@ -720,8 +720,8 @@ def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) ->
     [([], True), ("x", False), ({}, False), (7, False), (None, False), ([7], False), (["x", None], False), (False, False)],
     ids=repr,
 )
-def test_a_damaged_list_of_published_docs_stops_all_color(google, terms, run_mcp_tool, value, is_green) -> None:
-    configure(glossary_id=GLOSSARY_ID, published_docs=value)
+def test_a_damaged_list_of_website_docs_stops_all_color(google, terms, run_mcp_tool, value, is_green) -> None:
+    configure(glossary_id=GLOSSARY_ID, website_docs=value)
     google.add(google.text("Text.\n"))
     assert _append_to_both(google, run_mcp_tool) == ("Text. {tester}\n" if is_green else "Text. tester\n") * 2
 
@@ -917,13 +917,99 @@ def test_text_that_replaces_a_green_term_at_the_end_of_a_paragraph(around, terms
     assert look() == f"A {expected}"
 
 
+LIST = "tester, #edit"
+
+
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+@pytest.mark.parametrize("words", [LIST, "tester,test plan, #edit"], ids=["two", "three"])
+def test_text_after_a_green_list_of_terms_is_ordinary(around, terms, insert, words, after) -> None:
+    _, look = around(words, after=after)
+    insert(words, " of tools__contract")
+    assert look() == f"A {{{words}}} of {LINKS['tools__contract']}{after}"
+
+
+@pytest.mark.parametrize("after", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+@pytest.mark.parametrize(
+    ("words", "new", "expected"),
+    [
+        (LIST, "runner", "{runner}"),
+        (LIST, "runner, #new_word", "{runner, #new_word}"),
+        (LIST, "a runner", "a runner"),
+        (LIST, "a tester of tools__contract", f"a {{tester}} of {LINKS['tools__contract']}"),
+        (LIST, "tester, tools__contract", f"{{tester}}, {LINKS['tools__contract']}"),
+        ("tester, #new_word", "a tester of tools__contract", "{a tester of tools__contract}"),
+    ],
+    ids=["one_word", "a_list", "words", "with_a_term_and_a_name", "a_list_with_a_name", "code"],
+)
+def test_text_that_replaces_a_green_list(around, terms, replace, words, new, expected, after) -> None:
+    _, look = around(words, after=after)
+    replace(words, new)
+    assert look() == f"A {expected}{after}"
+
+
+# An empty paragraph whose line break is green, as Google leaves it in an empty cell below a green one.
+
+INTO_EMPTY = "a runner of tools__contract and tester"
+
+
+def _table_with_an_empty_cell(google, header: str, line_break: list[dict]):
+    doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", ""]), google.text("End.\n"))
+    cell = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 4]) == "one\n") + 5
+    assert doc.tokens[cell]["unit"] == "\n" and doc.tokens[cell - 1]["kind"] == "cell"
+    doc.tokens[cell : cell + 1] = line_break
+    return doc
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("new", "expected"), [(INTO_EMPTY, f"a runner of {LINKS['tools__contract']} and {{tester}}"), ("runner", "runner"), ("tester", "{tester}")]
+)
+def test_text_in_an_empty_green_cell_is_ordinary(google, terms, apply, header, new, expected) -> None:
+    doc = _table_with_an_empty_cell(google, header, green(google, "\n"))
+    apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
+    assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\none\n{expected}\nEnd.\n"
+
+
+def test_an_empty_cell_added_below_a_green_term_is_filled_with_ordinary_text(google, terms, apply) -> None:
+    doc = _table_with_an_empty_cell(google, "", [*green(google, "tester"), *google.text("\n")])
+    apply({"op": "table_row_insert", "find": "one", "cells": ["two", ""]})
+    apply({"op": "table_cell_set", "row_key": "two", "column": "Term", "text": INTO_EMPTY})
+    assert shown(doc, breaks_count=False) == f"Key\nTerm\none\n{{tester}}\ntwo\na runner of {LINKS['tools__contract']} and {{tester}}\nEnd.\n"
+
+
+def test_text_in_an_empty_cell_in_another_monospaced_font_counts_as_code(google, terms, apply) -> None:
+    doc = _table_with_an_empty_cell(google, "", google.text("\n", font="Courier New"))
+    apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": INTO_EMPTY})
+    assert shown(doc, breaks_count=False) == f"Key\nTerm\none\n«{INTO_EMPTY}»\nEnd.\n"
+
+
+def test_without_a_glossary_id_text_in_an_empty_green_cell_counts_as_code(google, terms, apply) -> None:
+    configure()
+    doc = _table_with_an_empty_cell(google, "", green(google, "\n"))
+    out = apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": INTO_EMPTY})
+    assert shown(doc, breaks_count=False) == f"Key\nTerm\none\n{{{INTO_EMPTY}}}\nEnd.\n" and out["warnings"] == []
+
+
+def test_text_in_an_empty_green_paragraph_is_ordinary(google, terms, insert) -> None:
+    doc = google.add(google.text("First.\n"), green(google, "\n"), google.text("Next.\n"))
+    insert("First.\n", INTO_EMPTY)
+    assert shown(doc, breaks_count=False) == f"First.\na runner of {LINKS['tools__contract']} and {{tester}}\nNext.\n"
+
+
+@pytest.mark.parametrize("options", [[], ["--suggest"]], ids=["direct", "suggest"])
+def test_an_append_to_an_empty_green_paragraph_is_ordinary(google, terms, run_ok, options) -> None:
+    doc = google.add(google.text("First.\n"), green(google, "\n"))
+    run_ok("edit-append", "--text", INTO_EMPTY, *options)
+    assert shown(doc, breaks_count=False) == f"First.\na runner of {LINKS['tools__contract']} and {{tester}}\n"
+
+
 def test_text_put_into_the_middle_of_a_green_term_counts_as_code(around, terms, insert) -> None:
     _, look = around("test plan")
     insert("test", " of tools__contract tester")
     assert look() == "A {test of tools__contract tester plan} now"
 
 
-@pytest.mark.parametrize("code", ["uv run x", "testers", "tester test plan"])
+@pytest.mark.parametrize("code", ["uv run x", "testers", "tester test plan", "tester, #new_word", "tester #edit", "tester; #edit"])
 def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> None:
     _, look = around(code)
     insert(code, " tester tools__contract")
@@ -931,6 +1017,7 @@ def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> Non
 
 
 @pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("old", ["tester", "tester, #edit"], ids=["one_term", "a_list"])
 @pytest.mark.parametrize("way", ["over_it", "below_it"])
 @pytest.mark.parametrize(
     ("new", "expected"),
@@ -939,19 +1026,22 @@ def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> Non
         ("runner, walker, x", "{runner, walker, x}"),
         ("runner,walker", "{runner,walker}"),
         ("two words", "two words"),
+        ("runner", "{runner}"),
+        ("tester, tools__contract", f"{{tester}}, {LINKS['tools__contract']}"),
+        ("tools__contract, runner", f"{LINKS['tools__contract']}, runner"),
         ("tester, two words", "{tester}, two words"),
         ("two words, tester", "two words, {tester}"),
     ],
 )
-def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header, way, new, expected) -> None:
+def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header, way, old, new, expected) -> None:
     doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", "WORD"]), google.text("End.\n"))
     start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 4]) == "WORD")
-    doc.tokens[start : start + 5] = green(google, "tester\n")  # its line break is green too, as in a row that was made below a green cell
+    doc.tokens[start : start + 5] = green(google, f"{old}\n")  # its line break is green too, as in a row that was made below a green cell
     if way == "over_it":
         apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
     else:
         apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
-    rows = f"one\n{expected}\n" if way == "over_it" else f"one\n{{tester}}\ntwo\n{expected}\n"
+    rows = f"one\n{expected}\n" if way == "over_it" else f"one\n{{{old}}}\ntwo\n{expected}\n"
     assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\n{rows}End.\n"
 
 
@@ -964,10 +1054,11 @@ def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header
         ("{tester}", "a tester", "a {tester}"),
         ("{tester}", "tools__contract", LINKS["tools__contract"]),
         ("{uv run x}", "a tester", "{a tester}"),
+        ("{tester, #new_word}", "a tester of tools__contract", "{a tester of tools__contract}"),
         ("my {tester}", "runner", "runner"),
         ("{tester} my", "runner", "runner"),
     ],
-    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "term_last", "term_first"],
+    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "below_a_list_with_another_word", "term_last", "term_first"],
 )
 def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above, new, expected) -> None:
     words = above.replace("{", "").replace("}", "")
