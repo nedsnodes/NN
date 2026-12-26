@@ -111,6 +111,9 @@ def load_export_config(path: Path) -> ExportConfig:
         account = raw["account"]
     except (OSError, ValueError, KeyError) as exc:
         raise DocsExportError(f"Can't use export config {path}: {type(exc).__name__}: {exc}") from exc
+    forbidden_substrings = raw.get("forbidden_substrings", [])
+    if not isinstance(forbidden_substrings, list) or any(not isinstance(text, str) or not text for text in forbidden_substrings):
+        raise DocsExportError("Export config 'forbidden_substrings' must be a list of non-empty strings.")
     return ExportConfig(
         account=account,
         doc_export_map=doc_export_map,
@@ -119,7 +122,7 @@ def load_export_config(path: Path) -> ExportConfig:
         retired_files=tuple(raw.get("retired_files", ())),
         accepted_only_files=frozenset(raw.get("accepted_only_files", ("AGENTS.md",))),
         never_overwrite_files=frozenset(raw.get("never_overwrite_files", ("README.md",))),
-        forbidden_substrings=tuple(raw.get("forbidden_substrings", ())),
+        forbidden_substrings=tuple(forbidden_substrings),
     )
 
 

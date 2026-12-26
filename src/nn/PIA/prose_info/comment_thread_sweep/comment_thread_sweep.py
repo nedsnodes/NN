@@ -19,8 +19,8 @@ Touches ONLY OPEN threads started by a configured human user where ALL 4 conditi
      comment (the text it is attached to is no longer in the doc) and the final reply asks
      nothing.
 
-Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, which reads the thread again and refuses one that
-has changed, posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
+Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, which reads the thread again and refuses one whose
+status or last reply no longer fits (it doesn't look for later edits of other posts), posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
 
 The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
 
