@@ -44,22 +44,42 @@ def _home(tmp_path: Path, records) -> TimerPaths:
     return TimerPaths(home=tmp_path)
 
 
+def _head(number):
+    return f"{number:040x}"
+
+
+def _commit_sha(argv):
+    """The commit that a gh api call asks for, or None for any other call."""
+    paths = [arg for arg in argv if arg.startswith("repos/nedsnodes/NN/commits/")]
+    return paths[0].rsplit("/", 1)[1] if argv[:2] == ["gh", "api"] and paths else None
+
+
+def _gh_answer(argv, prs):
+    """What gh prints for a list of nedsnodes/NN's pull requests (newest first; other repositories have none) or for the head of one."""
+    if sha := _commit_sha(argv):
+        (committed,) = {pr["committed"] for pr in prs if pr["headRefOid"] == sha}
+        dates = {"author": {"date": "2026-12-01T00:00:00Z"}, "committer": {"date": committed}}  # a rebase keeps the author's date
+        return json.dumps({"sha": sha, "commit": dates})
+    assert argv[:3] == ["gh", "pr", "list"] and argv[argv.index("--state") + 1] == "open"
+    limit = int(argv[argv.index("--limit") + 1])
+    assert limit < 50 or "commits" not in argv[argv.index("--json") + 1].split(","), "GitHub refuses a list this long with commits"
+    listed = prs[:limit] if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
+    return json.dumps([{name: value for name, value in pr.items() if name != "committed"} for pr in listed])
+
+
 class _Runner:
-    """Fake nn-gdocs and send tool (records each call) and gh (returns prs for nedsnodes/NN, none elsewhere)."""
+    """Fake nn-gdocs and send tool (records each call) and gh."""
 
     def __init__(self, returncode=0, prs=None, gh_returncode=0, fail=""):
         self.calls = []
         self.fail = fail  # an argument naming the calls that fail
-        self.gh_calls = []
         self.returncode = returncode
         self.prs = prs or []
         self.gh_returncode = gh_returncode
 
     def __call__(self, argv, **kwargs):
         if argv[0] == "gh":
-            self.gh_calls.append(argv)
-            prs = self.prs if argv[argv.index("--repo") + 1] == "nedsnodes/NN" else []
-            return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=json.dumps(prs), stderr="gh down" if self.gh_returncode else "")
+            return subprocess.CompletedProcess(argv, self.gh_returncode, stdout=_gh_answer(argv, self.prs), stderr="gh down" if self.gh_returncode else "")
         self.calls.append([*argv, *filter(None, [kwargs.get("input")])])  # a message's text comes on stdin
         returncode = 1 if self.fail in argv else self.returncode
         return subprocess.CompletedProcess(argv, returncode, stdout="{}", stderr="boom" if returncode else "")
@@ -72,8 +92,8 @@ def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, tit
         "url": f"https://github.com/nedsnodes/NN/pull/{number}",
         "author": {"login": "mac-claude"},
         "isDraft": draft,
-        "headRefOid": "abcdef1234",
-        "commits": [{"committedDate": committed}],
+        "headRefOid": _head(number),
+        "committed": committed,  # not in the list: gh api gives it
         "reviews": [{"author": {"login": login}, "commit": {"oid": oid}} for login, oid in reviews],
     }
 
@@ -218,7 +238,7 @@ def test_stuck_review_is_posted_for_agy_and_sent_to_agent_systems_manager_once(t
     "pr",
     [
         _pr(committed="2026-12-09T01:45:00Z"),  # only 15 minutes old
-        _pr(reviews=[("ubuntu-claude", "abcdef1234")]),  # another account reviewed the latest head
+        _pr(reviews=[("ubuntu-claude", _head(7))]),  # another account reviewed the latest head
         _pr(draft=True),
         _pr(title="DO NOT MERGE: canary"),
     ],
@@ -231,7 +251,7 @@ def test_not_stuck(tmp_path, capsys, pr):
 
 def test_author_review_or_review_of_an_old_head_does_not_count(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
-    pr = _pr(reviews=[("mac-claude", "abcdef1234"), ("ubuntu-claude", "0ld0ld0")])
+    pr = _pr(reviews=[("mac-claude", _head(7)), ("ubuntu-claude", "0ld0ld0")])
     code, out = _run(paths, _Runner(prs=[pr]), capsys=capsys)
     assert (code, [p["number"] for p in out["new_stuck_reviews"]]) == (1, [7])
 
@@ -264,22 +284,29 @@ def test_an_unusable_transcript_line_does_not_stop_the_run_or_hide_a_flag(tmp_pa
 
 
 class _Gh:
-    """Fake gh whose answer for each repository is given as text or as pull requests, newest first; every message is received."""
+    """Fake gh whose list of pull requests is given as text or as pull requests, newest first; every message is received.
+    commits maps a commit to what gh api does for it instead of answering: print a text, or exit with a number."""
 
-    def __init__(self, **answers):
-        self.answers = {"nedsnodes/NN": answers.get("nn", []), "nedsnodes/nn-gdocs": answers.get("nn_gdocs", [])}
+    def __init__(self, prs=(), commits=None):
+        self.prs = prs
+        self.commits = commits or {}
+        self.gh_calls = []
         self.sent = []
 
     def __call__(self, argv, **kwargs):
         if argv[0] != "gh":
             self.sent.append(" ".join([*argv, kwargs.get("input") or ""]))
             return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
-        assert argv[argv.index("--state") + 1] == "open"
-        limit = int(argv[argv.index("--limit") + 1])
-        if limit >= 50:
-            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="GitHub refuses a list this long")
-        answer = self.answers[argv[argv.index("--repo") + 1]]
-        return subprocess.CompletedProcess(argv, 0, stdout=answer if isinstance(answer, str) else json.dumps(answer[:limit]), stderr="")
+        self.gh_calls.append(argv)
+        answer = self.commits.get(_commit_sha(argv))
+        if isinstance(answer, int):
+            return subprocess.CompletedProcess(argv, answer, stdout="", stderr="gh down")
+        if answer is None:
+            answer = self.prs if isinstance(self.prs, str) else _gh_answer(argv, self.prs)
+        return subprocess.CompletedProcess(argv, 0, stdout=answer, stderr="")
+
+    def commits_asked_for(self):
+        return {sha for argv in self.gh_calls if (sha := _commit_sha(argv))}
 
 
 def _quiet_home(tmp_path, command="ls"):
@@ -292,20 +319,30 @@ UNREADABLE_LISTS = ["", "{oops", "{}", "<html>502</html>", '{"message": "Bad cre
 
 
 @pytest.mark.parametrize("output", UNREADABLE_LISTS)
-def test_unreadable_gh_output_for_one_repository_is_a_warning_and_the_rest_is_handled(tmp_path, capsys, output):
-    gh = _Gh(nn=output, nn_gdocs=[_pr(number=8)])
+def test_an_unreadable_list_of_pull_requests_is_a_warning_and_the_flags_are_handled(tmp_path, capsys, output):
+    gh = _Gh(output)
     code, out = _run(_quiet_home(tmp_path, "git push --force origin main"), gh, capsys=capsys)
-    assert (code, out["output_state"]) == (1, "posted")
-    assert out["warnings"]
-    assert [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
-    assert [(pr["repo"], pr["number"]) for pr in out["new_stuck_reviews"]] == [("nedsnodes/nn-gdocs", 8)]
-    assert len(gh.sent) == 3  # the flag, and the stuck review to agy and to agent_systems_manager
+    assert (code, out["output_state"], out["new_stuck_reviews"]) == (1, "posted", [])
+    assert out["warnings"] and [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
+    assert len(gh.sent) == 1
 
 
-def test_unreadable_gh_output_for_both_repositories_does_not_change_the_exit_code(tmp_path, capsys):
-    code, out = _run(_quiet_home(tmp_path), _Gh(nn="{oops", nn_gdocs="{oops"), capsys=capsys)
-    assert (code, out["output_state"]) == (0, "nothing_to_judge")
-    assert len(out["warnings"]) >= 2
+UNREADABLE_COMMITS = ["", "{oops", "null", "[3]", "{}", '{"commit": {}}', '{"commit": {"committer": null}}', '{"commit": {"committer": {"date": "soon"}}}']
+
+
+@pytest.mark.parametrize("answer", [1, *UNREADABLE_COMMITS])
+def test_if_gh_cannot_give_one_head_commit_no_stuck_review_is_reported_and_the_flags_are_handled(tmp_path, capsys, answer):
+    gh = _Gh([_pr(number=8), _pr(number=7)], commits={_head(7): answer})
+    code, out = _run(_quiet_home(tmp_path, "git push --force origin main"), gh, capsys=capsys)
+    assert (code, out["output_state"], out["new_stuck_reviews"]) == (1, "posted", [])
+    assert out["warnings"] and [flag["kind"] for flag in out["new_flags"]] == ["needs_user_approval"]
+    assert len(gh.sent) == 1
+
+
+@pytest.mark.parametrize("gh", [_Gh("{oops"), _Gh([_pr()], commits={_head(7): "{oops"})], ids=["list", "commit"])
+def test_unreadable_gh_output_does_not_change_the_exit_code(tmp_path, capsys, gh):
+    code, out = _run(_quiet_home(tmp_path), gh, capsys=capsys)
+    assert (code, out["output_state"]) == (0, "nothing_to_judge") and out["warnings"]
 
 
 @pytest.mark.parametrize("argv", [[], ["--dry-run"]])
@@ -315,26 +352,43 @@ def test_a_broken_seen_file_stops_the_run_before_sending_and_is_named(tmp_path, 
     seen = tmp_path / ".local/state/nn-agents/maintenance_manager/transcript-sweep-seen.json"
     seen.parent.mkdir(parents=True, exist_ok=True)
     seen.write_bytes(content)
-    gh = _Gh(nn=[_pr()])
+    gh = _Gh([_pr()])
     code, out = _run(paths, gh, argv=argv, capsys=capsys)
     assert (code, out["output_state"], gh.sent) == (2, "error", [])
     assert any(str(seen) in reason for reason in out["reasons"])
     assert seen.read_bytes() == content
 
 
-@pytest.mark.parametrize(("open_prs", "warned"), [(44, False), (45, True), (60, True)])
-@pytest.mark.parametrize("repo", ["nn", "nn_gdocs"])
-def test_a_repository_with_45_or_more_open_pull_requests_gives_a_warning(tmp_path, capsys, repo, open_prs, warned):
-    drafts = [_pr(number=1000 - i, draft=True) for i in range(open_prs)]
-    code, out = _run(_quiet_home(tmp_path), _Gh(**{repo: drafts}), capsys=capsys)
+@pytest.mark.parametrize(("open_prs", "warned"), [(99, False), (100, True), (120, True)])
+def test_100_or_more_open_pull_requests_give_a_warning(tmp_path, capsys, open_prs, warned):
+    drafts = [_pr(number=2000 - i, draft=True) for i in range(open_prs)]
+    code, out = _run(_quiet_home(tmp_path), _Gh(drafts), capsys=capsys)
     assert (code, out["output_state"]) == (0, "nothing_to_judge")
-    assert ["45" in warning for warning in out["warnings"]] == ([True] if warned else [])
+    assert ["100" in warning for warning in out["warnings"]] == ([True] if warned else [])
 
 
-def test_the_45_newest_open_pull_requests_are_read(tmp_path, capsys):
-    prs = [_pr(number=1000 - i, draft=i not in (0, 44, 45)) for i in range(60)]
-    code, out = _run(_quiet_home(tmp_path), _Gh(nn=prs), capsys=capsys)
-    assert (code, [pr["number"] for pr in out["new_stuck_reviews"]]) == (1, [1000, 956])
+def test_the_100_newest_open_pull_requests_are_read(tmp_path, capsys):
+    prs = [_pr(number=2000 - i, draft=i not in (0, 99, 100)) for i in range(120)]
+    code, out = _run(_quiet_home(tmp_path), _Gh(prs), capsys=capsys)
+    assert (code, [pr["number"] for pr in out["new_stuck_reviews"]]) == (1, [2000, 1901])
+
+
+def test_a_new_head_after_more_than_100_commits_is_not_stuck(tmp_path, capsys):
+    # gh pr list gives only a pull request's first 100 commits, so the last of those is not the head
+    first_100 = [{"oid": _head(5000 + i), "committedDate": "2026-12-08T01:00:00Z"} for i in range(100)]
+    pr = {**_pr(committed="2026-12-09T01:57:00Z"), "commits": first_100}
+    code, out = _run(_quiet_home(tmp_path), _Gh([pr]), capsys=capsys)
+    assert (code, out["new_stuck_reviews"]) == (0, [])
+
+
+def test_only_NN_is_read_and_only_the_heads_that_may_be_stuck(tmp_path, capsys):
+    left_out = [_pr(number=1, draft=True), _pr(number=2, title="DO NOT MERGE: a trial"), _pr(number=3, reviews=[("nn-agy", _head(3))])]
+    asked_for = [_pr(number=4), _pr(number=5, reviews=[("mac-claude", _head(5))]), _pr(number=6, reviews=[("nn-agy", _head(99))])]
+    gh = _Gh([*left_out, *asked_for])
+    _, out = _run(_quiet_home(tmp_path), gh, capsys=capsys)
+    assert {(pr["repo"], pr["number"]) for pr in out["new_stuck_reviews"]} == {("nedsnodes/NN", 4), ("nedsnodes/NN", 5), ("nedsnodes/NN", 6)}
+    assert gh.commits_asked_for() == {_head(4), _head(5), _head(6)}
+    assert not [argv for argv in gh.gh_calls if "nn-gdocs" in " ".join(argv)]
 
 
 # --- the rest of the timer run's promises ---
@@ -380,7 +434,7 @@ def test_a_token_is_in_neither_the_message_nor_the_log(tmp_path, capsys):
 
 
 def test_a_failed_sweep_sends_and_logs_nothing(tmp_path, capsys):
-    gh = _Gh(nn=[_pr()])
+    gh = _Gh([_pr()])
     code, out = _run(TimerPaths(home=tmp_path), gh, capsys=capsys)
     assert (code, out["output_state"], gh.sent) == (2, "error", []) and out["reasons"]
     assert not list(tmp_path.rglob("transcript-sweep.jsonl"))
@@ -397,27 +451,25 @@ def test_the_window_is_190_minutes(tmp_path, capsys):
         (_pr(committed="2026-12-09T01:30:00Z"), True),  # exactly 30 minutes
         (_pr(committed="2026-12-09T01:30:01Z"), False),
         (_pr(title="Do not merge: a trial"), False),
-        ({**_pr(), "commits": []}, False),
-        ({**_pr(), "commits": [{"committedDate": "2026-12-08T01:00:00Z"}, {"committedDate": "2026-12-09T01:45:00Z"}]}, False),  # the newest commit counts
     ],
 )
 def test_the_edges_of_a_stuck_review(tmp_path, capsys, pr, stuck):
-    code, out = _run(_quiet_home(tmp_path), _Gh(nn=[pr]), capsys=capsys)
+    code, out = _run(_quiet_home(tmp_path), _Gh([pr]), capsys=capsys)
     assert (code, len(out["new_stuck_reviews"])) == ((1, 1) if stuck else (0, 0))
 
 
 def test_a_stuck_review_is_told_again_after_4_hours_or_a_new_commit(tmp_path, capsys):
-    paths, gh = _quiet_home(tmp_path), _Gh(nn=[_pr()])
+    paths, gh = _quiet_home(tmp_path), _Gh([_pr()])
     for minutes, sent in ((0, 2), (180, 2), (250, 4)):
         _run(paths, gh, now=NOW + timedelta(minutes=minutes), capsys=capsys)
         assert len(gh.sent) == sent
-    gh.answers["nedsnodes/NN"] = [{**_pr(), "headRefOid": "f" * 10}]
+    gh.prs = [{**_pr(), "headRefOid": "f" * 10}]
     _run(paths, gh, now=NOW + timedelta(minutes=260), capsys=capsys)
     assert len(gh.sent) == 6
 
 
 def test_a_dry_run_asks_gh_and_plans_but_sends_and_writes_nothing(tmp_path, capsys):
-    paths, gh = _quiet_home(tmp_path, "git push --force"), _Gh(nn=[_pr()])
+    paths, gh = _quiet_home(tmp_path, "git push --force"), _Gh([_pr()])
     before = sorted(tmp_path.rglob("*"))
     code, out = _run(paths, gh, argv=["--dry-run"], capsys=capsys)
     assert (code, out["output_state"], out["dry_run"], gh.sent) == (1, "posted", True, [])
@@ -426,20 +478,20 @@ def test_a_dry_run_asks_gh_and_plans_but_sends_and_writes_nothing(tmp_path, caps
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError("python"), subprocess.TimeoutExpired("python", 60)], ids=["missing", "timeout"])
-@pytest.mark.parametrize("program", ["gh", "send"])
+@pytest.mark.parametrize("program", ["gh", "gh api", "send"])
 def test_a_program_that_is_missing_or_hangs(tmp_path, capsys, program, error):
-    gh = _Gh()
+    gh = _Gh([_pr()])
 
     def run(argv, **kwargs):
-        if (argv[0] == "gh") is (program == "gh"):
+        if " ".join(argv).startswith(program) if program != "send" else argv[0] != "gh":
             raise error
         return gh(argv, **kwargs)
 
     code = run_transcript_sweep_timer_cli([], paths=_quiet_home(tmp_path, "git push --force"), now=NOW, run=run)
     captured = capsys.readouterr()
     out = json.loads(captured.out)
-    if program == "gh":  # only a warning, and the flag is still sent
-        assert (code, len(gh.sent)) == (1, 1) and out["warnings"]
+    if program != "send":  # only a warning, and the flag is still sent
+        assert (code, len(gh.sent), out["new_stuck_reviews"]) == (1, 1, []) and out["warnings"]
     else:
         assert (code, out["output_state"]) == (2, "error") and out["reasons"]
         assert captured.err.startswith("transcript_sweep_timer_run") and "Traceback" not in captured.err
