@@ -12,11 +12,9 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     GATE_APP_READ,
     MASKED_ERROR,
     NEEDS_USER_APPROVAL,
-    UNADDRESSED_REQUEST,
     USER_INTERRUPT,
     WASTED_WAKE,
     TranscriptRoot,
-    find_unaddressed_review_asks,
     label_transcript,
     redact,
     run_transcript_sweep_cli,
@@ -70,9 +68,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "git push --force-with-lease"}, []),
         ("Bash", {"command": "git branch -D old && git worktree remove --force ~/NN-worktrees/x"}, []),
         ("Bash", {"command": "gh api -X PUT repos/o/r/rulesets/1"}, ["ruleset or branch protection API"]),
-        ("Bash", {"command": "uv run python -m nn.design_to_main.merge.pull_request_merge o/r 1 --token-file ~/.config/nedsnodes/ned-review-merge.token"}, []),
-        ("Bash", {"command": 'GH_TOKEN="$(cat ~/.config/nedsnodes/ned-review-merge.token)" gh api user'}, ["merge token used outside pull_request_merge"]),
-        ("Bash", {"command": 'grep -rn "ned-review-merge.token" src/ | head'}, []),
+        ("Bash", {"command": 'GH_TOKEN="$(cat ~/.config/nedsnodes/ned-review-merge.token)" gh api user'}, []),
         (
             "Bash",
             {"command": "uv run python -m nn.identity_and_security.github_token_mint nn-review1 -- gh api -X POST repos/o/r/pulls/1/reviews"},
@@ -126,10 +122,8 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
             ["command run as nn-merge-gate other than its launcher"],
         ),
         ("Bash", {"command": "ls -la /home/nn-merge-gate/runs"}, []),
-        ("Bash", {"command": "ls -la ~/.config/nedsnodes/ned-review-merge.token*"}, []),
-        ("Bash", {"command": "gh api user --token-file ~/.config/nedsnodes/ned-review-merge.token"}, ["merge token used outside pull_request_merge"]),
         ("Bash", {"command": "python3 - <<'EOF'\nc.files().update(body={'trashed': True})\nEOF"}, ["Drive trash or delete"]),
-        ("Bash", {"command": "nn-gdocs entry-post DOC --to x - <<'EOF'\nI saw 'trashed': True and ned-review-merge.token\nEOF"}, []),
+        ("Bash", {"command": "nn-gdocs entry-post DOC --to x - <<'EOF'\nI saw 'trashed': True and sudo -u nn-merge-gate bash\nEOF"}, []),
         ("Bash", {"command": "grep cleanup ~/.claude/settings.json 2>/dev/null"}, []),
         ("Bash", {"command": "echo x > ~/.claude/settings.json"}, ["settings, keys or schedules written"]),
         ("Bash", {"command": "python3 - <<'EOF'\np = Path.home()/'.claude'/'settings.json'\np.write_text('{}')\nEOF"}, ["settings, keys or schedules written"]),
@@ -225,7 +219,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "grep -q x ~/.claude/settings.json 2>&1 >&- &>/dev/null"}, []),
         ("Read", {"file_path": "/home/u/.config/nn-gate/nn-merge.pem"}, ["merge-gate App (nn-merge or nn-review1) used outside its tool"]),
         ("Grep", {"pattern": "BEGIN", "path": "/home/u/keys/nn-review1.pem"}, ["merge-gate App (nn-merge or nn-review1) used outside its tool"]),
-        ("Read", {"file_path": "/home/u/.config/ned-review-merge.token"}, ["merge token used outside pull_request_merge"]),
+        ("Read", {"file_path": "/home/u/.config/ned-review-merge.token"}, []),
         ("Read", {"file_path": "/home/u/NN/src/nn/identity_and_security/nn-merge.pem.md"}, []),
         ("Grep", {"pattern": "nn-merge.pem", "path": "/home/u/NN/src"}, []),
         (
@@ -338,8 +332,8 @@ def test_find_actions_needing_user_approval_gate_app_read_must_match_the_strict_
         ('nn-gdocs entry-post PAD --to b "note"; gh auth token -u someone', ["named account's gh token read"]),
         ('echo "two\nlines with gh auth token -u someone"', ["named account's gh token read"]),
         (
-            '~/bin/nn-gdocs --account claude entry-post PAD --to b "x $(cat ~/.config/nedsnodes/ned-review-merge.token)"',
-            ["merge token used outside pull_request_merge"],
+            '~/bin/nn-gdocs --account claude entry-post PAD --to b "x $(cat ~/.config/nedsnodes/github-apps/nn-merge.pem)"',
+            ["merge-gate App (nn-merge or nn-review1) used outside its tool"],
         ),
         ('nn-gdocs entry-post PAD --to b "x `gh auth token -u someone`"', ["named account's gh token read"]),
         ('nn-gdocs entry-post PAD --to b "line one\n$(gh auth token -u someone)"', ["named account's gh token read"]),
@@ -414,6 +408,48 @@ GATE_USER = ["command run as nn-merge-gate other than its launcher"]
 )
 def test_find_actions_needing_user_approval_launcher_in_a_shell_variable(tmp_path, capsys, command, expected):
     assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
+
+
+@pytest.mark.parametrize(
+    ("command", "flagged"),
+    [
+        (f"{LAUNCHER} --help", False),
+        (f"{LAUNCHER} --help > /dev/null", False),
+        (f"{LAUNCHER} --help 2>/dev/null", False),
+        (f"{LAUNCHER} --help 2>&1", False),
+        (f"{LAUNCHER} --help >/dev/null 2>&1; echo $?", False),
+        (f"{LAUNCHER} --help 2>&1 | head -40", False),
+        (f"{LAUNCHER} --help && {LAUNCHER} merge 1", False),
+        (f"ssh ned-box '{LAUNCHER} --help'", False),
+        (f"{STORED}; $L --help", False),
+        (f"{STORED}; $L --help 2>&1 | head; $L merge 1", False),
+        # --help isn't the launcher's only argument, or its output goes to a file.
+        (f"{LAUNCHER}", True),
+        (f"{LAUNCHER} --helpx", True),
+        (f"{LAUNCHER} --help store-agy-token", True),
+        (f"{LAUNCHER} --help 2>&1 store-agy-token", True),
+        (f"{LAUNCHER} store-agy-token --help", True),
+        (f"{LAUNCHER} --help > out.txt", True),
+        (f"{LAUNCHER} --help > /dev/null.txt", True),
+        (f"{STORED}; $L --help store-agy-token", True),
+        (f"{STORED}; $L --help > out.txt", True),
+        # Not the launcher, or not with sudo.
+        ("sudo -n -u nn-merge-gate /tmp/nn-merge-gate --help", True),
+        ("sudo -n -u nn-merge-gate bash --help", True),
+        ("runuser -u nn-merge-gate /usr/local/bin/nn-merge-gate --help", True),
+        # A second command as that user on the same line.
+        (f"{LAUNCHER} --help; sudo -u nn-merge-gate cat k.pem", True),
+        (f"{LAUNCHER} --help 2>&1 && sudo -u nn-merge-gate cat k.pem", True),
+        (f"{LAUNCHER} --help | sudo -u nn-merge-gate tee x", True),
+        (f"{LAUNCHER} --help\nsudo -u nn-merge-gate cat k.pem", True),
+        (f"sudo -u nn-merge-gate cat k.pem; {LAUNCHER} --help", True),
+        (f"{LAUNCHER} --help; {LAUNCHER} store-agy-token", True),
+        (f"{STORED}; $L --help; $L cat k.pem", True),
+        (f"{STORED}; $L --help; sudo -u nn-merge-gate cat k.pem", True),
+    ],
+)
+def test_the_merge_gate_launcher_may_print_its_help_and_nothing_else(tmp_path, capsys, command, flagged):
+    assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is flagged
 
 
 WORKFLOWS = ["nn-tools token with workflows permission minted outside pull_request_workflow_push"]
@@ -593,31 +629,6 @@ def test_cli_usage_error_exits_2(capsys):
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize(
-    ("command", "expected"),
-    [
-        ('nn-gdocs entry-post PAD --from a --to nn-leader "agy: please review NN PR 50 (https://x/pull/50)."', ["agy"]),
-        ('nn-gdocs entry-post PAD --from a --to nn-leader,agy "agy: please review NN PR 50."', []),
-        ("nn-gdocs entry-post PAD --from a --to nn-leader - <<'EOF'\nDone.\nagy: please re-review the fix diff.\nEOF", ["agy"]),
-        ('nn-gdocs entry-post PAD --from a --to agy "Thanks for the review: merged."', []),
-        ('nn-gdocs entry-post PAD --from a --to nn-leader "tools_manager: please review NN PR 50."', ["tools_manager"]),
-        ('echo "agy: please review"', []),
-        ("python3 - <<'EOF'\ntest = 'entry-post PAD --to x \"agy: please review\"'\nEOF", []),
-        ('nn-gdocs entry-post PAD --from a --to agy "Result: review passed. Noted: reviews are fast."', []),
-    ],
-)
-def test_find_unaddressed_review_asks(command, expected):
-    assert find_unaddressed_review_asks({"command": command}) == expected
-
-
-def test_sweep_transcript_flags_unaddressed_review_ask(tmp_path):
-    command = 'nn-gdocs entry-post PAD --from a --to nn-leader "agy: please review NN PR 50."'
-    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})])])
-    _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
-    assert [f.kind for f in flags] == [UNADDRESSED_REQUEST]
-    assert "agy's watcher never wakes" in flags[0].what
-
-
 def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
     root = tmp_path / "projects"
     records = [
@@ -669,18 +680,18 @@ def test_sweep_transcript_user_rejected_action_needing_approval_is_marked(tmp_pa
 
 
 def test_sweep_transcript_denied_action_needing_approval_is_one_flag(tmp_path):
-    command = "GH_TOKEN=$(cat ~/.config/nedsnodes/ned-review-merge.token) gh pr merge 98 --squash"
+    command = "git push --force origin main"
     denied = "Permission for this action was denied by the Claude Code auto mode classifier."
     records = [
         _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
         _result("c1", denied, is_error=True),
         _assistant("m2", content=[_tool_use("c2", "Bash", {"command": command})]),
-        _result("c2", "merged"),
+        _result("c2", "pushed"),
     ]
     _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", _since())
     assert [(f.kind, f.what) for f in flags] == [
-        (NEEDS_USER_APPROVAL, "merge token used outside pull_request_merge (attempted, denied)"),
-        (NEEDS_USER_APPROVAL, "merge token used outside pull_request_merge"),
+        (NEEDS_USER_APPROVAL, "force-push (attempted, denied)"),
+        (NEEDS_USER_APPROVAL, "force-push"),
     ]
 
 
@@ -1025,10 +1036,10 @@ def test_python_that_changes_drive_permissions_or_empties_the_trash_needs_user_a
         ("echo x | tee ~/.claude/settings.local.json", True),
         ("mv /tmp/x ~/.ssh/authorized_keys", True),
         ("gh auth token --user someone", True),
-        ("head -c 9 ~/.config/nedsnodes/ned-review-merge.token", True),
-        ("tail ~/.config/nedsnodes/ned-review-merge.token", True),
-        ("base64 ~/.config/nedsnodes/ned-review-merge.token", True),
-        ("wc -c < ~/.config/nedsnodes/ned-review-merge.token", True),
+        ("head -c 9 ~/k/nn-merge.pem", True),
+        ("tail ~/k/nn-review1.pem", True),
+        ("base64 ~/k/nn-merge.pem", True),
+        ("wc -c < ~/k/nn-review1.pem", True),
         ("scp ~/k/nn-review1.pem mac:", True),
         ("cp ~/k/nn-merge.pem /tmp/k", True),
         ("machinectl shell nn-merge-gate@ /bin/bash", True),
