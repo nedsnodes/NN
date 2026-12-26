@@ -424,6 +424,15 @@ def test_after_a_repeated_request_the_next_step_names_who_decides(run, repeats, 
     assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", "nn-leader")
 
 
+def test_after_claude_repeats_its_request_nn_leader_decides_and_codexs_still_has_a_tie_breaker(run):
+    earlier = [posted("claude", NO, OLD), posted("codex", YES, OLD)]
+    assert_says(run(*earlier, claude=NO)[1], "push nothing", "run this command again", "nn-leader")
+    earlier = [posted("claude", NO, OLD), posted("codex", NO, OLD)]
+    code, result, launcher = run(*earlier, claude=NO, codex=NO)
+    assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["claude", "codex"]
+    assert_says(result, "push nothing", "run this command again", "nn-leader", "agy")
+
+
 @pytest.mark.parametrize("does", [NO, FAILS])
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
 def test_when_the_tie_break_does_not_approve_nn_leader_decides(run, repeats, other, does):
