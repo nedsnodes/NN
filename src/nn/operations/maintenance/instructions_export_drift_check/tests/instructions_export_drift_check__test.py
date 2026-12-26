@@ -1094,8 +1094,10 @@ def test_a_doc_with_the_old_title_does_not_keep_the_right_one_from_being_compare
 
 def test_a_link_that_shows_a_masters_old_title_is_a_finding(tmp_path, capsys):
     files = [_doc(title, f"id-{title}") for title in OLD_TITLES]
+    exact = SECTION + " ".join(_link(file) for file in files)
+    assert _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=exact), [], capsys)[1]["findings"] == []
     page = SECTION + " ".join(_link(file, OLD_TITLES[file["name"]]) for file in files)
-    code, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=page), [], capsys)
+    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs(files, {}, page_text=page), [], capsys)
     assert code == 1
     assert sorted((f["kind"], f["title"]) for f in out["findings"]) == sorted(("master_not_linked", title) for title in OLD_TITLES)
 
