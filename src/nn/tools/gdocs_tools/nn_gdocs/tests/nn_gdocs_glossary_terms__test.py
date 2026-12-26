@@ -66,10 +66,13 @@ def nothing_else_changes_its_look(google, monkeypatch) -> None:
     """
     kind_of_doc = type(google.add(google.text("x\n")))
     google.docs.clear()
+    google.is_replacing_all = False
     write = kind_of_doc.batch_update
 
     def checked(doc, body):
         old = [(token, copy.deepcopy(token)) for tab in doc.tabs for token in tab.tokens if token["kind"] == "char"]
+        if google.is_replacing_all:  # the tab's last line break then gets the ordinary look
+            old = [(token, before) for token, before in old if token is not doc.tokens[-1]]
         answer = write(doc, body)
         for token, before in old:
             now = [_without_link(style) for style in (token["text_style"], *token["style_changes"].values())]
@@ -702,10 +705,12 @@ def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above,
     assert shown(doc, breaks_count=False) == old.replace("first\n", f"first\n{expected}\nsecond\n")
 
 
-def test_edit_replace_all_never_takes_over_the_old_look(google, terms, run_ok) -> None:
-    doc = google.add(green(google, "uv run x"), google.text(" and more", font="Courier New"), google.text("\n"))
-    run_ok("edit-replace-all", "--text", "A runner\nand tools__contract, tester", "--expected-revision-id", "rev-1")
-    assert shown(doc) == f"A runner\nand {LINKS['tools__contract']}, {{tester}}\n"
+@pytest.mark.parametrize("last", ["tester", "runner"], ids=["ends_in_a_term", "ends_in_a_word"])
+def test_edit_replace_all_never_takes_over_the_old_look(google, terms, run_ok, last) -> None:
+    google.is_replacing_all = True
+    doc = google.add(green(google, "uv run x"), google.text(" and more\n", font="Courier New"))
+    run_ok("edit-replace-all", "--text", f"A runner\nand tools__contract, {last}", "--expected-revision-id", "rev-1")
+    assert shown(doc) == f"A runner\nand {LINKS['tools__contract']}, {'{tester}' if last == 'tester' else last}\n"
 
 
 # Where the terms come from.
