@@ -912,15 +912,15 @@ def build_parser() -> argparse.ArgumentParser:
     ds.add_argument("doc", help="Document ID or URL.")
     ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
     ds.add_argument("--tab", help="Optional tab ID or title.")
-    ds.add_argument("--with-text", action="store_true", help="Print the text too, so that you needn't read the file.")
+    ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
     da = sub.add_parser(
         "doc_draft_apply",
         help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
         description=(
             "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag. What others have changed "
             "in the doc since the draft was saved stays; where they changed the same words as you, conflicts gives both versions. A line that starts with "
-            "- becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. Tables can't be "
-            "added and table rows can't be deleted; not_made lists what couldn't be done, and why. If TITLE.comments.json is beside the draft, its comments "
+            "- becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. A line without a mark below a numbered or "
+            "nested list item goes on with that list. Tables can't be added and table rows can't be deleted; not_made lists what couldn't be done, and why. If TITLE.comments.json is beside the draft, its comments "
             "and replies are posted too. Exit 0 if everything was done, 1 if anything wasn't or the doc kept changing, 2 on error."
         ),
     )

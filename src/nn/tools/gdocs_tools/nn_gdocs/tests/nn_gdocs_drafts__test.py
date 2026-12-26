@@ -325,7 +325,7 @@ def test_words_at_the_end_of_the_last_line_and_a_line_below_it_are_both_added(go
 def test_the_text_is_printed_only_when_asked_for(google, run_command, tmp_path) -> None:
     _doc(google)
     assert "text" not in run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "a")).out
-    shown = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "b"), "--with-text").out
+    shown = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "b"), "--with_text").out
     assert shown["text"] == Path(shown["draft"]).read_text(encoding="utf-8")
 
 
@@ -795,3 +795,27 @@ def test_a_link_can_be_taken_off_together_with_a_new_mark(google, run_mcp_tool) 
     change = {"op": "replace", "find": "- foo", "text": "# foo", "preserve_link": False}
     assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
     assert ("h1", "foo") in doc.lines() and "example.com" not in doc.view(), doc.view()
+
+
+@pytest.mark.parametrize("after", ["End.\n", "## Next\n", ""], ids=["text", "heading", "nothing"])
+def test_a_section_below_a_code_block_is_not_written_into_it(google, run_command, draft, after) -> None:
+    end = {"End.\n": google.text("End.\n"), "## Next\n": google.text("Next\n", style="HEADING_2"), "": []}[after]
+    doc = google.add(google.text(HEADER + "\ue907uv sync\nls\n\ue907\n"), end)
+    file = draft()
+    text = file.read_text()
+    assert text.endswith("ls\n\n" + after), text
+    file.write_text(text[: len(text) - len(after)] + "## Next step\nSome text.\n" + after)
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.text().index("ls\n\ue907") < doc.text().index("Next step"), (result, doc.text())
+    assert [(kind, words.lstrip("\ue907")) for kind, words in doc.lines()][-3 if after else -2 :][:2] == [("h2", "Next step"), ("text", "Some text.")], (
+        doc.lines()
+    )
+
+
+def test_a_new_mark_on_a_line_that_ends_in_a_space_keeps_its_link_and_comment(google, run_command, run_mcp_tool, draft) -> None:
+    doc = google.add(google.text(HEADER + "See "), google.text("page", link="mailto:a@example.com"), google.text(" \nEnd.\n"))
+    _comment_on(google, run_mcp_tool, "See")
+    file = draft()
+    _edit(file, ("See page ", "## See page "))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "{See: Why?}See [page](mailto:a@example.com)" in doc.view() and any(kind == "h2" for kind, _ in doc.lines()), (doc.view(), doc.lines())

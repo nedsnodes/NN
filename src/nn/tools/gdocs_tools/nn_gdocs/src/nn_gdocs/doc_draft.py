@@ -407,6 +407,11 @@ class _ChangeFinder:
             else:
                 self._add("insert_before", old_cell.newline_at or 0, "\n", new, text=cell)
 
+    def _ends_code_block(self, n: int) -> bool:
+        """Whether an empty line holds the edge of one of Google's code blocks, a character that the text leaves out."""
+        pos = bisect.bisect_left(self.starts, self.lines[n].newline_at or 0)
+        return pos > 0 and self.starts[pos - 1] + utf16_len(self.text[pos - 1]) != self.lines[n].newline_at
+
     def add_lines(self, n: int, new: list[str]) -> None:
         """Add lines above line n of the doc."""
         while new and not new[-1].strip() and n == len(self.lines):
@@ -431,6 +436,7 @@ class _ChangeFinder:
             and not self.lines[last].text
             and self.lines[last].newline_at is not None
             and not self.lines[last].holds_more
+            and not self._ends_code_block(last)
             and last - 1 not in self.removed
         ):
             last -= 1

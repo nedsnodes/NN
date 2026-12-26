@@ -399,13 +399,15 @@ def plan_doc_changes(
                         find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
                     )["requests"]
                     plain, links, list_lines, headings = parse_new_text(new, place, at_start=at_start)
-                    is_same_text = plain == full_text[pos : pos + match_len] and not links and change.get("preserve_link", True)
-                    if at_start and is_same_text and (list_lines or headings or ends_list):
+                    words = full_text[pos : pos + match_len]
+                    is_same_text = plain.rstrip(" ") == words.rstrip(" ") and not links and change.get("preserve_link", True)  # a heading loses its last spaces
+                    changes_kind = at_start and is_same_text and bool(list_lines or headings or ends_list)
+                    if changes_kind:
                         # Only the kind of paragraph changes, so its words stay, with the comments and links on them.
-                        reqs = build_paragraph_kind_requests(target, plain, list_lines=list_lines, headings=headings, place=place)
+                        reqs = build_paragraph_kind_requests(target, words, list_lines=list_lines, headings=headings, place=place)
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
-                    new_text = full_text[pos : pos + match_len] if is_same else parse_new_text(new, place, at_start=at_start)[0]
+                    new_text = words if is_same or changes_kind else plain
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
