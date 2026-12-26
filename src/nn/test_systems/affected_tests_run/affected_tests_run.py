@@ -207,10 +207,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         except AffectedTestsError as error:
             results[name] = "error"
             return output | {"output_state": "error", "reasons": [str(error), *everything]}
-    seconds = round(time.monotonic() - started)
+    seconds = time.monotonic() - started
     if seconds > AFFECTED_TESTS_SLOW_S:
         output["warnings"].append(
-            f"the tests took {seconds} seconds, and even all of them normally take under {AFFECTED_TESTS_SLOW_S}, so too many test runs at once may be "
+            f"the tests took {seconds:.0f} seconds, and even all of them normally take under {AFFECTED_TESTS_SLOW_S}, so too many test runs at once may be "
             "slowing each other down. If this held up your work, tell test_systems_manager when it happened and how long the tests took. "
             "If not, do nothing."
         )
