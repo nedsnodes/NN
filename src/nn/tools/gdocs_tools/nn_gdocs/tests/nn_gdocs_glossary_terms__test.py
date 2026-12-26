@@ -318,18 +318,6 @@ def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
     assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
 
 
-@pytest.fixture(params=["direct", "suggest", "change_list"])
-def append(request, run_ok, apply):
-    """Append text to the doc, by each of the three ways."""
-
-    def run(new: str, tab: str | None = None) -> dict:
-        if request.param == "change_list":
-            return apply({"op": "append", "text": new}, **({"tab_id": tab} if tab else {}))
-        return run_ok("edit-append", "--text", new, *(["--suggest"] if request.param == "suggest" else []), *(["--tab", tab] if tab else []))
-
-    return run
-
-
 # Docs and commands that are left out.
 
 ELSEWHERE = "Other_0123456789-abcdefghijklmnopqrstuvwxyz"
