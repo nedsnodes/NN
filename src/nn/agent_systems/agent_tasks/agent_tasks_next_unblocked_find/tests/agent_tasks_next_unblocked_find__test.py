@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -203,8 +204,8 @@ PRICE = ("Benefit $/day", "Cost $/day")
         (["Owner"], {"owner": ""}),
         *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
         *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
-        (["Benefit $/day"], {"benefit": "lots"}),
-        *((["Cost $/day"], {"cost": cost}) for cost in ("0", "-1", "roughly 1")),
+        *((["Benefit $/day"], {"benefit": benefit}) for benefit in ("lots", "1,000", "-1")),
+        *((["Cost $/day"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1")),
         *((PRICE, {"benefit": "", "cost": "", "state": state}) for state in PRICED_STATES + CLOSED_STATES),
         *((PRICE, {blank: "", "state": state}) for blank in ("benefit", "cost") for state in ("$agent_task_proposed", "$agent_task_priced")),
     ],
@@ -331,6 +332,35 @@ def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
 )
 def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):
     assert find(header() + row("a"), *options).commands == [command]
+
+
+def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # so that no run can ever touch the real nn-gdocs
+    usual = tmp_path / "home" / ".local/share/nn-gdocs-venv/bin/nn-gdocs"
+    given, in_environment, on_path = (tmp_path / place / "nn-gdocs" for place in ("given", "environment", "path"))
+    for program in (given, in_environment, usual, on_path):
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+    monkeypatch.setenv("NN_GDOCS_BIN", str(in_environment))
+    monkeypatch.setenv("PATH", f"{on_path.parent}{os.pathsep}{os.environ['PATH']}")
+    programs = []
+
+    def nn_gdocs(command):
+        programs.append(command[0])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"text": header() + row("a")}), "")
+
+    def find_one(*options):
+        assert run_agent_tasks_next_unblocked_find_cli(["--doc-id", "DOC", *options], run=nn_gdocs) == 0
+
+    find_one("--nn-gdocs-bin", str(given))
+    find_one()
+    monkeypatch.delenv("NN_GDOCS_BIN")
+    find_one()
+    usual.unlink()
+    find_one()
+    assert programs[:3] == [str(given), str(in_environment), str(usual)]
+    assert programs[3] in ("nn-gdocs", str(on_path))
 
 
 @pytest.mark.parametrize("content", [None, "{damaged", "[]", "{}", '{"agent_tasks_id": ""}', '{"agent_tasks_id": 5}'])
