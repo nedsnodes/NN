@@ -21,6 +21,10 @@ assert.equal(worker.block([{text:'Sample claim. '},{text:'[8]', url:'https://www
 const cards = worker.workCards(data.work);
 const withImageParagraphs = data.work.map(([title, ...rest]) => [[{text:'\n'}, ...title], ...rest]);
 assert.deepEqual(worker.workWithoutImageParagraphs(withImageParagraphs), data.work);
+// An unchanged Doc must keep the page's own cards, which hold links that a rebuilt card loses.
+const homepage = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const pageCards = [...homepage.matchAll(/<article class="game-card".*?<\/article>/gs)].map(match => match[0]);
+assert.equal(worker.workCards(worker.workWithoutImageParagraphs(data.work)), pageCards.join(''));
 assert(worker.biographyText(data).startsWith('Edward (Ned) Lerner\n'));
 assert.equal((cards.match(/<article class="game-card"/g) || []).length, data.work.length);
 const edited = JSON.parse(JSON.stringify(data));

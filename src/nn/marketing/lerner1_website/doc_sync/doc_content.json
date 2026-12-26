@@ -1314,12 +1314,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Deep Space: Operation Copernicus",
                   "textStyle": {
                    "link": {
@@ -1405,12 +1399,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "Chuck Yeager's Advanced Flight Trainer",
@@ -1500,12 +1488,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Space Rogue",
                   "textStyle": {
                    "link": {
@@ -1591,12 +1573,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "F-22 Interceptor",
@@ -1686,12 +1662,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Car and Driver",
                   "textStyle": {
                    "link": {
@@ -1777,12 +1747,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "Ultima Underworld: The Stygian Abyss",
@@ -1888,12 +1852,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "John Madden Football ’93",
                   "textStyle": {
                    "link": {
@@ -1979,12 +1937,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "System Shock",
@@ -2090,12 +2042,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Flight Unlimited",
                   "textStyle": {
                    "link": {
@@ -2181,12 +2127,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "FireTeam",
@@ -2276,12 +2216,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Uncharted 2: Among Thieves",
                   "textStyle": {
                    "link": {
@@ -2367,12 +2301,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "God of War III",
@@ -2462,12 +2390,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Uncharted 3: Drake's Deception",
                   "textStyle": {
                    "link": {
@@ -2553,12 +2475,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "Uncharted: Golden Abyss",
@@ -2648,12 +2564,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Gran Turismo 6",
                   "textStyle": {
                    "link": {
@@ -2741,12 +2651,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "MLB 14 The Show",
                   "textStyle": {
                    "link": {
@@ -2832,12 +2736,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "The Last of Us Remastered",
@@ -2943,12 +2841,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Uncharted 4: A Thief's End",
                   "textStyle": {
                    "link": {
@@ -3052,12 +2944,6 @@
                "elements": [
                 {
                  "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
-                {
-                 "textRun": {
                   "content": "Horizon Zero Dawn",
                   "textStyle": {
                    "link": {
@@ -3159,12 +3045,6 @@
                 "namedStyleType": "NORMAL_TEXT"
                },
                "elements": [
-                {
-                 "textRun": {
-                  "content": "\n",
-                  "textStyle": {}
-                 }
-                },
                 {
                  "textRun": {
                   "content": "Hearo: Multiplayer TV",
