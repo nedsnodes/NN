@@ -581,6 +581,12 @@ class FakeDoc:
             raise Forbidden("Only the author of a suggestion can delete it.")
         self._settle(arguments["suggestionId"], accept=False)
 
+    def _do_deleteComment(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        thread = self._thread("comment", arguments["commentId"])
+        if not thread["headPost"]["author"]["me"]:
+            raise BadRequest("Only the author of a comment can delete it.")
+        self.comments.remove(thread)
+
     # What Google answers to a read.
 
     def as_json(self, parameters: httpx.QueryParams) -> dict[str, Any]:
