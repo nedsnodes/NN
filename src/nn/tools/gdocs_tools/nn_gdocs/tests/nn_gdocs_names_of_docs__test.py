@@ -253,11 +253,11 @@ def test_a_longer_title_that_may_not_stand_there_leaves_the_shorter_one_its_link
     ("old", "after", "new", "expected"),
     [
         ("NN now.\n", "NN", f" Glossary, {CONTROL},", f"NN Glossary, <{CONTROL}>, now.\n"),
-        ("Our Words now.\n", "Our", " NN Glossary", "Our <NN Glossary> Words now.\n"),
+        ("Our Words now.\n", "Our", f" {CONTROL}, NN Glossary", f"Our <{CONTROL}>, NN Glossary Words now.\n"),
     ],
-    ids=["start_in_the_doc", "end_in_the_doc"],
+    ids=["a_name_that_starts_in_the_doc", "a_longer_name_that_ends_in_the_doc"],
 )
-def test_words_in_the_doc_never_complete_a_name(google, titles, run_ok, old, after, new, expected) -> None:
+def test_a_name_that_is_only_partly_in_the_new_text_stays_plain(google, titles, run_ok, old, after, new, expected) -> None:
     doc = google.add(google.text(old), title=OWN_TITLE)
     run_ok("edit-insert", "--after", after, "--text", new)
     assert doc.view() == real(expected)
@@ -328,9 +328,11 @@ def test_names_in_code_and_in_other_links_stay_plain(google, titles, run_ok, new
         ("Run src now.\n", "sr", f" {CONTROL} or tools__contract", f"Run sr <{CONTROL}> or tools__contractc now.\n"),
         ("Run .md now.\n", "Run ", f"{CONTROL} or tools__contract", f"Run <{CONTROL}> or tools__contract.md now.\n"),
         ("Run . Now.\n", "Run ", f"{CONTROL} or tools__contract", f"Run <{CONTROL}> or <tools__contract>. Now.\n"),
+        ("`a` now.\n", "`a` ", "tools__contract, ", "`a` <tools__contract>, now.\n"),
+        ("`a`  `b` now.\n", "`a` ", "tools__contract", "`a` <tools__contract> `b` now.\n"),
         ("`run it` now.\n", "run ", f"tools__contract`, {CONTROL}, `", f"`run tools__contract`, <{CONTROL}>, `it` now.\n"),
     ],
-    ids=["slash_before", "letter_after", "ending_after", "full_stop_after", "backticks_around"],
+    ids=["slash_before", "letter_after", "ending_after", "full_stop_after", "code_before", "between_two_codes", "backticks_around"],
 )
 def test_text_already_in_the_paragraph_counts(google, titles, run_ok, old, after, new, expected) -> None:
     doc = google.add(google.text(old), title=OWN_TITLE)
@@ -607,6 +609,20 @@ def test_a_cell_set_to_the_same_text_is_not_written_if_it_has_its_links(google, 
     before = doc.snapshot()
     assert apply(change)["changed"] is False
     assert google.writes_received == 1 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("link", [None, OTHER], ids=["no_link", "another_link"])
+def test_a_cell_set_to_the_same_text_is_written_only_to_replace_another_link(google, titles, apply, link) -> None:
+    doc = google.add(google.table(["Name", "Meaning"], ["one", "See tools__contract."]), google.text("End.\n"), title=OWN_TITLE)
+    if link:
+        style_words(doc, "tools__contract", link={"url": link})
+    before = doc.snapshot()
+    out = apply({"op": "table_cell_set", "row_key": "one", "column": "Meaning", "text": "See tools__contract."})
+    assert out["changed"] is bool(link) and google.writes_received == bool(link)
+    if link:
+        assert doc.view() == real("Name\nMeaning\none\nSee <tools__contract>.\nEnd.\n")
+    else:
+        assert doc.snapshot() == before
 
 
 # The list of titles: where it comes from, how long it is kept, and what happens when it can't be read.
