@@ -27,6 +27,7 @@ AGENT_NAME_PATTERN = re.compile(r'"agentName":"([A-Za-z0-9_-]+)"')
 TIMESTAMP_PATTERN = re.compile(r'"timestamp":"([^"]+)"')
 # The name and the first time come in a record's first lines.
 RECORD_HEAD_LINES = 60
+SESSION_ID_START_LENGTH = 8
 
 
 def link_session_records(folders: Iterable[Path], session_records_folder: Path) -> None:
@@ -38,9 +39,10 @@ def link_session_records(folders: Iterable[Path], session_records_folder: Path) 
                 continue
             name = build_session_record_name(record)
             if name:
-                link = session_records_folder / name
-                link.unlink(missing_ok=True)  # the link to an earlier copy of the same record
-                os.link(record, link)
+                # An earlier copy of the record may have had no agent name yet, so its link is found by the session ID.
+                for old_link in list(session_records_folder.glob(f"*__{record.stem[:SESSION_ID_START_LENGTH]}.jsonl")):
+                    old_link.unlink()
+                os.link(record, session_records_folder / name)
 
 
 def build_session_record_name(record: Path) -> str | None:
@@ -50,7 +52,7 @@ def build_session_record_name(record: Path) -> str | None:
     if not started:
         return None
     time = datetime.fromisoformat(started.group(1)).astimezone(PACIFIC).strftime("%Y-%m-%d_%H%M")
-    return f"{time}__{agent.group(1) if agent else 'unnamed'}__{record.stem[:8]}.jsonl"
+    return f"{time}__{agent.group(1) if agent else 'unnamed'}__{record.stem[:SESSION_ID_START_LENGTH]}.jsonl"
 
 
 if __name__ == "__main__":
