@@ -172,12 +172,12 @@ def github_review(login: str, user_type: str, state: str, body: str, submitted_a
     return {"user": {"login": login, "type": user_type}, "state": state, "body": body, "submitted_at": submitted_at}
 
 
-# The reviewers: claude, codex (family gpt) and agy (family gemini), as pull_request_review runs them
+# The reviewers: codex (family gpt) and agy (family gemini), as review_pull_request runs them
 
 
 @dataclass
 class Raw:
-    """What a reviewer returns as text: codex's answer file, or the whole stdout of claude or agy."""
+    """What a reviewer returns as text: codex's answer file, claude's result, or the whole stdout of agy."""
 
     text: str
     exit_code: int = 0
@@ -199,14 +199,12 @@ def find_reviewer(argv: list[str]) -> tuple[str, int]:
 
     bwrap's arguments can name a reviewer's program too, so the argument that follows it counts as well.
     """
-    if Path(argv[0]).name == "claude":
-        return "claude", 0
     commands = {("codex", "exec"): "gpt", ("agy", "-p"): "gemini"}
     return next((commands[command], i) for i, (arg, following) in enumerate(pairwise(argv)) if (command := (Path(arg).name, following)) in commands)
 
 
 class FakeReviewers:
-    """The runner of pull_request_review. Each family gets one answer for every run, or a list with one for each run.
+    """The runner of review_pull_request. Each family gets one answer for every run, or a list with one for each run.
 
     An answer is an answer object or Raw. during(call) runs while the reviewer does.
     """
@@ -214,9 +212,6 @@ class FakeReviewers:
     def __init__(self, *, during: Callable[[ReviewerCall], None] | None = None, **answers) -> None:
         self.answers = {family: list(given) if isinstance(given, list) else given for family, given in answers.items()}
         self.during, self.calls, self.lock = during, [], threading.Lock()
-
-    def of(self, family: str) -> list[ReviewerCall]:
-        return [call for call in self.calls if call.family == family]
 
     def __call__(self, argv, stdin_text, env, cwd, timeout_s):
         family, _ = find_reviewer(argv)
@@ -237,8 +232,7 @@ class FakeReviewers:
             return raw.exit_code, f'{{"type": "turn.started"}}\n{turn}\n{turn}\n', ""
         if isinstance(given, Raw):
             return given.exit_code, given.text, ""
-        extra = {"total_cost_usd": 0.5, "usage": {"input_tokens": 3}} if family == "claude" else {"usage": {"total_tokens": 9}}
-        return 0, "Starting.\n" + json.dumps({"structured_output": given, **extra}) + "\n", ""
+        return 0, "Starting.\n" + json.dumps({"structured_output": given, "usage": {"total_tokens": 9}}) + "\n", ""
 
 
 def codex_login_copy(call: ReviewerCall) -> Path:

@@ -1,6 +1,6 @@
 """The real bwrap must keep what runs inside it away from this machine, and stop all of it at the time limit (the contract's sections 4 and 5).
 
-pull_request_review builds its real bwrap command. A harmless shell script takes codex's or agy's place in it, so no model runs and nothing is paid.
+review_pull_request builds its real bwrap command. A harmless shell script takes codex's or agy's place in it, so no model runs and nothing is paid.
 Run it with: uv run pytest -o addopts="--import-mode=importlib" FILE
 """
 
@@ -49,7 +49,7 @@ class Jailed:
 
 
 def run_in_jail(family: str, tmp_path: Path, script: str, *, timeout_s: float = LIMIT_S, during: Callable[[], None] = lambda: None, **environ: str) -> Jailed:
-    """Run a shell script in the bwrap that pull_request_review makes for codex (gpt) or agy (gemini), and during() beside it.
+    """Run a shell script in the bwrap that review_pull_request makes for codex (gpt) or agy (gemini), and during() beside it.
 
     The script gets $REVIEW, the folder it starts in, and $LOGIN, codex's login folder. For agy, $LOGIN is empty.
     """

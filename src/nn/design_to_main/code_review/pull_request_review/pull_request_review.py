@@ -1,37 +1,25 @@
-"""Review a pull request with three model families at once, in observe mode. Plain code around the reviewers.
+"""Run codex or agy on a pull request's head commit in a jail, and return what it found.
 
-Rollout step 1 of NN Release__hld: Opus High (claude-opus-5-6 at high effort, via
-claude), Astra 6.3 (gpt-6.3-astra at high effort, via codex exec) and Gemini Neon High
-(gemini-4-neon-high, via agy) each review the PR's head commit in parallel, with the
-same brief as pull_request_mini_agent_review (its prompt and the code_review setup's
-context pack), except that codex reviews in two passes. The first gets no context pack, and a
-prompt that asks for every defect it suspects. The second gets the pack and the brief, checks
-each of those findings, and drops the wrong and trivial ones. This tool only observes: it mints no token, posts nothing to GitHub or
-the scratchpad, and can't affect a merge. It prints what each family found, which
-findings only that family found, and appends one JSON line per reviewer to
-~/.local/state/nn-agents/code-review/pull_request_review.jsonl, so the families can be
-compared before any of them gates a merge.
+pull_request_codex_review and pull_request_agy_review call review_pull_request, each with its own reviewer, and post the
+answer. This module posts nothing. codex is Astra 6.3 (gpt-6.3-astra at high effort, via codex exec), and agy runs Gemini
+Neon High (gemini-4-neon-high). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
+setup's context pack), except that codex reviews in two passes. The first gets no context pack, and a prompt that asks for
+every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and
+trivial ones. Each run appends one JSON line per reviewer to ~/.local/state/nn-agents/code-review/pull_request_review.jsonl.
 
-Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local
-checkout), and the machine's keys and tokens are kept from it, except codex's own login:
-claude has only Read, Grep and Glob, and --restricted with dontAsk mode refuses reads
-outside its folder; codex runs in bwrap with $HOME, temporary folders, /run, mounted
+Each reviewer reads only the extracted head tree (from GitHub's tarball, never a local checkout), and the machine's keys
+and tokens are kept from it, except its own login. codex runs in bwrap with $HOME, temporary folders, /run, mounted
 disks (REVIEWER_JAIL_HIDDEN_FOLDERS), the machine's other processes and the caller's
 environment hidden, and a private CODEX_HOME holding only a copy of its auth.json, which it can
 read (a login codex refreshes there is saved back to the real file, since a refresh
-spends the old one); agy runs headless in the same kind of jail,
+spends the old one). agy runs headless in the same kind of jail,
 where it can read its own program and sign-in but change neither. Its settings also allow reads only
 inside the review folder, but don't stop it reading /tmp, so on a Mac, which has no bwrap, it is less
 confined. It starts beside the PR's tree, not in it, so it doesn't run the PR's own .agents/hooks.json.
-
-Output is one JSON object on stdout. output_state "observed" (exit 0) when at least
-one reviewer answered, "too_large" (exit 1) when the diff is over the brief's cap,
-"error" (exit 2) when none answered or the PR couldn't be read.
 """
 
 from __future__ import annotations
 
-import argparse
 import io
 import json
 import os
@@ -69,14 +57,10 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
 )
 
 PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
-PULL_REQUEST_REVIEW_COMMAND = "uv run --project ~/NN python -m nn.design_to_main.code_review.pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
 PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
 GH_TIMEOUT_S = 120
-# Two findings from different families are the same finding when they name the same file and lines this close (or both no line).
-SAME_FINDING_LINE_DISTANCE = 5
-EXIT_CODES = {"observed": 0, "too_large": 1}
 ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -125,15 +109,13 @@ class PullRequestReviewError(RuntimeError):
 
 @dataclass(frozen=True)
 class Reviewer:
-    family: str  # claude, gpt or gemini
-    label: str
+    family: str  # gpt (codex) or gemini (agy)
     model: str
 
 
 REVIEWERS = (
-    Reviewer("claude", "Opus High", "claude-opus-5-6"),
-    Reviewer("gpt", "Astra 6.3", "gpt-6.3-astra"),
-    Reviewer("gemini", "Gemini Neon High", "gemini-4-neon-high"),
+    Reviewer("gpt", "gpt-6.3-astra"),
+    Reviewer("gemini", "gemini-4-neon-high"),
 )
 
 
@@ -143,11 +125,9 @@ class ReviewerOutcome:
     model: str
     output_state: str = "error"  # approve, request_changes, timeout or error
     wall_s: float = 0.0
-    cost_usd: float | None = None  # only claude reports a price; codex and agy run on flat-rate plans
     usage: dict | None = None  # the CLI's own token counts, the quota a flat-rate plan spends
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
-    unique_findings: list[int] = field(default_factory=list)  # indexes into findings that no other family reported
     candidates: int | None = None  # codex only: how many findings its first pass handed to its second
     problems: list[str] = field(default_factory=list)
 
@@ -160,9 +140,6 @@ class PullRequestReviewResult:
     head_sha: str | None = None
     reviewers: list[ReviewerOutcome] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
-
-    def to_json(self) -> dict:
-        return asdict(self)
 
 
 def run_gh(args: list[str]) -> bytes:
@@ -287,23 +264,8 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer. review_dir holds tree/, pack.md, brief.md and schema.json,
     and for codex find-brief.md. codex's stdin is its first pass's; build_codex_check_stdin gives the second's."""
-    tree, pack, brief = review_dir / "tree", review_dir / "pack.md", review_dir / "brief.md"
-    schema = review_dir / "schema.json"
+    tree, schema = review_dir / "tree", review_dir / "schema.json"
     env = build_mini_agent_env(environ)
-    if reviewer.family == "claude":
-        argv = ["claude", "-p", "--safe-mode", "--restricted", "--output-format", "json", "--model", reviewer.model, "--effort", "high"]
-        argv += ["--system-prompt-file", str(pack), "--json-schema", schema.read_text(encoding="utf-8")]
-        argv += [
-            "--tools",
-            "Read,Grep,Glob",
-            "--allowedTools",
-            "Read,Grep,Glob",
-            "--strict-mcp-config",
-            "--no-session-persistence",
-            "--permission-mode",
-            "dontAsk",
-        ]
-        return argv, brief.read_text(encoding="utf-8"), env
     if reviewer.family == "gpt":
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
@@ -381,50 +343,34 @@ def add_usage(a: dict | None, b: dict | None) -> dict | None:
     return {key: a.get(key, 0) + b.get(key, 0) for key in {**a, **b}}
 
 
-def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, float | None, dict | None]:
-    """Return the reviewer's answer object (or None), its cost in USD when the CLI reports one, and its token usage."""
+def parse_reviewer_answer(reviewer: Reviewer, stdout: str, review_dir: Path) -> tuple[dict | None, dict | None]:
+    """Return the reviewer's answer object (or None) and its token usage."""
     if reviewer.family == "gpt":
         answer_file = review_dir / "codex-home" / "answer.json"
         text = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
         answer = unwrap_json(text)
-        return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), None, parse_codex_usage(stdout)
+        return (answer if isinstance(answer, dict) else parse_mini_agent_answer(text)), parse_codex_usage(stdout)
     lines = [line for line in stdout.splitlines() if line.startswith("{")]
     if not lines:
-        return None, None, None
+        return None, None
     try:
         envelope = json.loads(lines[-1])
     except json.JSONDecodeError:
-        return None, None, None
-    cost = envelope.get("total_cost_usd") if reviewer.family == "claude" else None
+        return None, None
     usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else None
     answer = unwrap_json(envelope.get("structured_output"))
     if isinstance(answer, dict) and "output_state" not in answer and len(answer) == 1:
         answer = unwrap_json(next(iter(answer.values())))
     if not isinstance(answer, dict):
-        answer = parse_mini_agent_answer(str(envelope.get("result") or envelope.get("response") or ""))
-    return answer, cost, usage
-
-
-def mark_unique_findings(outcomes: list[ReviewerOutcome]) -> None:
-    """Set each outcome's unique_findings: findings no other family reported on the same file within SAME_FINDING_LINE_DISTANCE lines."""
-
-    def same(a: dict, b: dict) -> bool:
-        if a["file"] != b["file"]:
-            return False
-        if a["line"] is None or b["line"] is None:
-            return a["line"] is None and b["line"] is None
-        return abs(a["line"] - b["line"]) <= SAME_FINDING_LINE_DISTANCE
-
-    for outcome in outcomes:
-        others = [finding for other in outcomes if other is not outcome for finding in other.findings]
-        outcome.unique_findings = [i for i, finding in enumerate(outcome.findings) if not any(same(finding, o) for o in others)]
+        answer = parse_mini_agent_answer(str(envelope.get("response") or ""))
+    return answer, usage
 
 
 def review_pull_request(
     repo: str,
     number: int,
     *,
-    reviewers: tuple[Reviewer, ...] = REVIEWERS,
+    reviewers: tuple[Reviewer, ...],
     nn_dir: Path = PULL_REQUEST_REVIEW_NN_DIR,
     timeout_s: float = PULL_REQUEST_REVIEW_TIMEOUT_S,
     gh: GhRunner = run_gh,
@@ -465,7 +411,6 @@ def review_pull_request(
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock)
-    mark_unique_findings([o for o in outcomes if o.output_state in ("approve", "request_changes")])
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -503,7 +448,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
             outcome.output_state = "timeout"
             outcome.problems.append(f"no answer within {timeout_s:.0f} s")
             return False
-        answer, outcome.cost_usd, usage = parse_reviewer_answer(reviewer, out, review_dir)
+        answer, usage = parse_reviewer_answer(reviewer, out, review_dir)
         outcome.usage = add_usage(outcome.usage, usage)
         problems = ["no JSON answer"] if answer is None else validate_pull_request_mini_agent_review_answer(answer)
         if problems:
@@ -530,7 +475,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
 
 
 def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResult, started_at: str) -> None:
-    """Append one JSON line per reviewer: when, which PR and head, the family's verdict, findings, problems, time and cost."""
+    """Append one JSON line per reviewer: when, which PR and head, the family's verdict, findings, problems, time and token usage."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as log:
         for outcome in result.reviewers:
@@ -543,35 +488,3 @@ def append_pull_request_review_log(log_path: Path, result: PullRequestReviewResu
                 **asdict(outcome),
             }
             log.write(json.dumps(line) + "\n")
-
-
-def run_pull_request_review_cli(argv: list[str] | None = None, review: Callable[..., PullRequestReviewResult] = review_pull_request) -> int:
-    parser = argparse.ArgumentParser(
-        prog=PULL_REQUEST_REVIEW_COMMAND,
-        description="Exit 0 if at least one reviewer answered, 1 if the diff is too large, 2 on error. Observe mode: posts nothing.",
-    )
-    parser.add_argument("number", type=int, help="PR number")
-    parser.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
-    parser.add_argument("--families", default=",".join(r.family for r in REVIEWERS), help="comma-separated subset of claude,gpt,gemini")
-    parser.add_argument("--timeout-s", type=float, default=PULL_REQUEST_REVIEW_TIMEOUT_S, help="per-reviewer limit in seconds (default 1200)")
-    parser.add_argument("--nn-dir", type=Path, default=PULL_REQUEST_REVIEW_NN_DIR, help="the NN checkout the context pack comes from (default ~/NN)")
-    args = parser.parse_args(argv)
-    chosen = tuple(r for r in REVIEWERS if r.family in args.families.split(","))
-    if not chosen or len(chosen) != len(set(args.families.split(","))):
-        parser.error(f"--families must name some of {', '.join(r.family for r in REVIEWERS)}")
-    try:
-        result = review(args.repo, args.number, reviewers=chosen, nn_dir=args.nn_dir, timeout_s=args.timeout_s)
-    except (PullRequestReviewError, json.JSONDecodeError, KeyError, OSError) as exc:
-        result = PullRequestReviewResult("error", args.repo, args.number, reasons=[str(exc)])
-    except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        result = PullRequestReviewResult("error", args.repo, args.number, reasons=[f"unexpected {type(exc).__name__}: {exc}"])
-    if result.output_state != "observed":
-        print(f"{PULL_REQUEST_REVIEW_TOOL_NAME}: {result.output_state}: {'; '.join(result.reasons)}", file=sys.stderr)
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return EXIT_CODES.get(result.output_state, 2)
-
-
-if __name__ == "__main__":
-    sys.stderr.write(f"{PULL_REQUEST_REVIEW_TOOL_NAME}: Run the package instead: {PULL_REQUEST_REVIEW_COMMAND}\n")
-    sys.exit(2)
