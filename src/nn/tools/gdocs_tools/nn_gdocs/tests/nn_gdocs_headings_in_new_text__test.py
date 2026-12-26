@@ -10,6 +10,11 @@ NEW_LINES = "\n## 🙂 Sub\n- one\nPlain"
 NEW_PARAGRAPHS = [("h2", "🙂 Sub"), ("bullet", "one"), ("text", "Plain")]
 
 
+def paragraph(google, kind: str, words: str) -> list[dict]:
+    """A paragraph of the kind that doc.lines() names: text, bullet, or h1 to h6."""
+    return google.text(words + "\n", bullet=kind == "bullet", style=kind.replace("h", "HEADING_") if kind.startswith("h") else None)
+
+
 @pytest.fixture
 def apply(google, run_mcp_tool):
     """Apply a change list to the doc, and check that every change was found in the doc afterwards."""
@@ -78,6 +83,16 @@ def test_an_entry_after_a_heading_is_normal_text_and_its_marked_lines_are_headin
     top, (kind, first), *rest = doc.lines()
     assert top == ("h1", TOP) and kind == "text" and first.endswith("→ agy] Hi"), doc.lines()
     assert rest == NEW_PARAGRAPHS
+
+
+@pytest.mark.parametrize(("fence", "inside"), [("```", "# run"), ("~~~", "ls")], ids=["backticks", "tildes"])
+def test_a_fence_that_starts_an_entry_has_its_own_line_and_leaves_later_entries_alone(google, run_ok, fence, inside) -> None:
+    doc = google.add(google.text("Text.\n"))
+    run_ok("entry-post", "--to", "agy", f"{fence}\n{inside}\n{fence}")
+    _, (kind, header), *block = [line for line in doc.lines() if line[1]]
+    assert kind == "text" and header.rstrip().endswith("→ agy]") and block == [("text", words) for words in (fence, inside, fence)], doc.lines()
+    run_ok("entry-post", "--to", "agy", "Hi" + NEW_LINES)
+    assert doc.lines()[-3:] == NEW_PARAGRAPHS
 
 
 @pytest.mark.parametrize("name", ["edit-append", "entry-post"])
@@ -213,6 +228,18 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
     assert doc.lines() == [*before[:place], *added, *before[place:]]
 
 
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "change_list"])
+@pytest.mark.parametrize("typed", ["# a", "- a"], ids=["heading", "bullet"])
+@pytest.mark.parametrize(("end", "new_line"), [("", "\n"), ("\n", "")], ids=["on_a_new_line", "in_an_empty_last_line"])
+def test_marks_appended_to_a_doc_that_ends_in_an_open_code_block_stay_as_typed(google, run_ok, apply, end, new_line, typed, in_a_list) -> None:
+    doc = google.add(google.text("```\nuv\n" + end))
+    if in_a_list:
+        apply({"op": "append", "text": new_line + typed})
+    else:
+        run_ok("edit-append", "--text", new_line + typed)
+    assert doc.lines() == [("text", "```"), ("text", "uv"), ("text", typed)]
+
+
 @pytest.mark.parametrize("typed", ["# Title", "- one"], ids=["heading", "bullet"])
 @pytest.mark.parametrize("op", ["replace", "table_cell_set"])
 def test_marks_stay_as_typed_in_a_table_cell(google, apply, op, typed) -> None:
@@ -281,10 +308,11 @@ def write(request, run_ok, apply):
     ],
     ids=["replace", "replace_two_lines", "insert", "insert_two_lines", "insert_heading", "insert_bullet"],
 )
-def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google, write, op, new, lines) -> None:
-    doc = google.add(google.text("Text.\n"), google.text("Top\n", style="HEADING_2"), google.text("End.\n"))
+@pytest.mark.parametrize("heading", ["Top", ""], ids=["with_words", "empty"])
+def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google, write, op, new, lines, heading) -> None:
+    doc = google.add(google.text("Text.\n"), google.text(heading + "\n", style="HEADING_2"), google.text("End.\n"))
     write(op, "Text.\n", new)
-    assert doc.lines() == [*lines, ("h2", "Top"), ("text", "End.")]
+    assert doc.lines() == [*lines, ("h2", heading), ("text", "End.")]
 
 
 @pytest.mark.parametrize("level", [1, 3], ids=["same_level", "another_level"])
@@ -296,22 +324,30 @@ def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style
 
 @pytest.mark.parametrize(
     ("first", "last"),
-    [(None, "HEADING_2"), ("HEADING_2", None), ("HEADING_3", "HEADING_1")],
-    ids=["text_and_heading", "heading_and_text", "two_headings"],
+    [("text", "h2"), ("h2", "text"), ("h3", "h1"), ("h2", "bullet"), ("bullet", "h2"), ("bullet", "text"), ("text", "bullet")],
+    ids=lambda kind: kind,
 )
 @pytest.mark.parametrize("between", [[], ["Mid"], ["Mid", "Mid 2"]], ids=["two_lines", "three_lines", "four_lines"])
 @pytest.mark.parametrize(("find", "start"), [("Old\nLast", ""), ("d\nLast", "Ol")], ids=["whole_lines", "from_inside_the_first"])
 def test_a_replacement_over_several_paragraphs_keeps_the_style_of_the_first_and_the_last(google, write, first, last, between, find, start) -> None:
-    doc = google.add(google.text("Old\n", style=first), google.text("Last\n", style=last), google.text("End.\n"))
+    doc = google.add(paragraph(google, first, "Old"), paragraph(google, last, "Last"), google.text("End.\n"))
     write("replace", find, "\n".join(["New", *between, "New last"]))
-    kinds = [style.replace("HEADING_", "h") if style else "text" for style in (first, last)]
-    assert doc.lines() == [(kinds[0], f"{start}New"), *(("text", words) for words in between), (kinds[1], "New last"), ("text", "End.")]
+    lines = [(first, f"{start}New"), *(("text", words) for words in between), (last, "New last"), ("text", "End.")]
+    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
 
 
-def test_a_whole_heading_line_replaced_by_two_lines_leaves_the_text_below_alone(google, write) -> None:
-    doc = google.add(google.text("Old\n", style="HEADING_2"), google.text("Text.\nEnd.\n"))
-    write("replace", "Old\n", "New\nPlain\n")
-    assert doc.lines() == [("h2", "New"), ("text", "Plain"), ("text", "Text."), ("text", "End.")]
+@pytest.mark.parametrize(
+    ("old", "below"),
+    [("h2", "text"), ("h2", "bullet"), ("text", "bullet"), ("bullet", "text"), ("bullet", "h2")],
+    ids=lambda kind: kind,
+)
+@pytest.mark.parametrize("more", [[], ["Plain"]], ids=["one_line", "two_lines"])
+def test_a_line_replaced_with_its_line_break_keeps_its_style_and_leaves_the_text_below_alone(google, write, old, below, more) -> None:
+    rest = [(below, "one"), (below, "two"), ("text", "End.")]
+    doc = google.add(*(paragraph(google, *line) for line in [(old, "Old"), *rest]))
+    write("replace", "Old\n", "".join(f"{words}\n" for words in ["New", *more]))
+    lines = [(old, "New"), *(("text", words) for words in more), *rest]
+    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
 
 
 @pytest.mark.parametrize("above", [None, "Owner: x · #edit\n"], ids=["whole_tab", "below_a_line"])
