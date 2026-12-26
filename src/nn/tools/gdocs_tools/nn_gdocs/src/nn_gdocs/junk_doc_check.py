@@ -69,7 +69,9 @@ def _times_of_people(client: GoogleDocsClient, doc_id: str, suggestion_threads: 
         for reply in comment.get("replies") or []:
             posts += [(reply.get("author"), time) for time in (reply["createdTime"], reply.get("modifiedTime")) if time]
     for thread in suggestion_threads:  # Drive's comments leave these out
-        posts += [(post.get("author"), post["createTime"]) for post in (thread["headPost"], *(thread.get("replies") or []))]
+        posts.append((thread["headPost"].get("author"), thread["headPost"]["createTime"]))
+        for reply in thread.get("replies") or []:
+            posts += [(reply.get("author"), time) for time in (reply["createTime"], reply.get("updateTime")) if time]
     return (datetime.fromisoformat(time) for author, time in posts if not agents.matches(author))
 
 
