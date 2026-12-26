@@ -21,7 +21,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import did_worktree_commits_reach_main
 
-INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
+INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills", ".agents/rules", ".claude/rules")
 GIT_TIMEOUT_S = 60
 TMUX_TIMEOUT_S = 15
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.

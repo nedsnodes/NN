@@ -1002,7 +1002,15 @@ def test_a_worktree_whose_file_already_equals_mains_is_not_behind(tmp_path, caps
 
 @pytest.mark.parametrize(
     ("file", "counts"),
-    [("CLAUDE.md", True), ("GEMINI.md", True), (".agents/skills/x/SKILL.md", True), (".claude/skills/x/SKILL.md", True), ("README.md", False)],
+    [
+        ("CLAUDE.md", True),
+        ("GEMINI.md", True),
+        (".agents/skills/x/SKILL.md", True),
+        (".claude/skills/x/SKILL.md", True),
+        (".agents/rules/x.md", True),
+        (".claude/rules/x.md", True),
+        ("README.md", False),
+    ],
 )
 def test_which_files_of_main_count_as_rules(tmp_path, capsys, file, counts):
     _paths(tmp_path)

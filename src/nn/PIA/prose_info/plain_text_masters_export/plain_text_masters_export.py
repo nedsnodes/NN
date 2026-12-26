@@ -1,4 +1,4 @@
-"""Export the plain-text masters of NN's mini-agent prompts, skills and tool instructions from Google Docs into a repo.
+"""Export the plain-text masters of NN's mini-agent prompts, skills, path-scoped rules and tool instructions from Google Docs into a repo.
 
 Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
@@ -43,6 +43,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "call_agent_skill__instructions": ".agents/skills/call-agent/SKILL.md",
     "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
     "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
+    "python_rule__instructions": ".agents/rules/python.md",
     "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
     "cold_read__defect_hunt__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
