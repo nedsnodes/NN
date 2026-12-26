@@ -470,12 +470,14 @@ def test_a_second_page_in_the_top_folder_does_not_hide_the_first(sweep: Sweep) -
     assert sweep.run()[0] == 0
 
 
-def test_a_prompts_other_parent_is_to_be_decided(sweep: Sweep) -> None:
+@pytest.mark.parametrize("title", ["NN x__prompt", "x_skill__instructions"])
+def test_the_other_parent_of_a_prompt_or_of_instructions_for_no_agent_is_to_be_decided(sweep: Sweep, title: str) -> None:
     sweep.drive.add("right__prompt", page())
-    sweep.drive.add("NN x__prompt", page(parent="agents_roster"))
+    sweep.drive.add("right__instructions", page())
+    sweep.drive.add(title, page(parent="agents_roster"))
     output = sweep.run()[1]
-    assert differing(output) == {("NN x__prompt", "parent")}
-    entry = difference(output, "NN x__prompt", "parent")
+    assert differing(output) == {(title, "parent")}
+    entry = difference(output, title, "parent")
     assert (entry["kind"], entry["best_guess"]) == ("decide", "agents_roster")
 
 
@@ -541,23 +543,24 @@ SETTLED_DOC = "tools_manager__instructions"
 
 
 @pytest.mark.parametrize(
-    "title, settled, right, wrong",
+    "title, settled, right, wrong, kind",
     [
-        (SETTLED_DOC, SETTLED_DOC, "tools__AA", "agents_roster"),
-        (f"NN {SETTLED_DOC}", f"NN {SETTLED_DOC}", "tools__AA", "agents_roster"),
-        (SETTLED_DOC, f"NN {SETTLED_DOC}", "agents_roster", "tools__AA"),
-        (f"NN {SETTLED_DOC}", SETTLED_DOC, "agents_roster", "tools__AA"),
-        ("tools_manager__handoff", "tools_manager__handoff", "agents_roster", "tools__AA"),
+        (SETTLED_DOC, SETTLED_DOC, "tools__AA", "agents_roster", "decide"),
+        (f"NN {SETTLED_DOC}", f"NN {SETTLED_DOC}", "tools__AA", "agents_roster", "decide"),
+        (SETTLED_DOC, f"NN {SETTLED_DOC}", "agents_roster", "tools__AA", "fix"),
+        (f"NN {SETTLED_DOC}", SETTLED_DOC, "agents_roster", "tools__AA", "fix"),
+        ("tools_manager__handoff", "tools_manager__handoff", "agents_roster", "tools__AA", "fix"),
     ],
 )
 def test_an_instructions_doc_is_not_an_agents_if_the_settled_owners_file_has_its_exact_title(
-    sweep: Sweep, title: str, settled: str, right: str, wrong: str
+    sweep: Sweep, title: str, settled: str, right: str, wrong: str, kind: str
 ) -> None:
     sweep.paths["settled_owners"].write_text(json.dumps({settled: {"owner": "tools_manager"}}))
     sweep.drive.add(title, page(parent=right))
     assert sweep.run("--field", "parent")[0] == 0
     sweep.drive.add(title, page(parent=wrong))
-    assert differing(sweep.run("--field", "parent")[1]) == {(title, "parent")}
+    entry = difference(sweep.run("--field", "parent")[1], title, "parent")
+    assert (entry["kind"], entry["should_be" if kind == "fix" else "best_guess"]) == (kind, right if kind == "fix" else wrong)
 
 
 def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_roster_in_plain_text(sweep: Sweep) -> None:
