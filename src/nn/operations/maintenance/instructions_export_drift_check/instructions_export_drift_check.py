@@ -432,7 +432,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
         return (
             f"worktree {finding['file']} ({finding['branch']}) has {', '.join(finding['paths'])} behind origin/main, so the agent "
             f"there loads old rules; {finding['agent']}: merge origin/main into your branch (or, if detached, check out "
-            "origin/main), then restart your session, which keeps the old text until then. Never rewritten here"
+            "origin/main; if the branch's pull request is approved, merge that first, because a push voids the approval), then restart your session, which keeps the old text until then. Never rewritten here"
         )
     if finding["kind"] == "orphan_copy":
         where = "on ned-box" if finding["machine"] == "ned-box" else "pushed from the Mac"
