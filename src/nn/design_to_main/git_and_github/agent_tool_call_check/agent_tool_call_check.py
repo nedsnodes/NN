@@ -1,17 +1,21 @@
 """Pre-tool hook for Claude Code, Codex and Antigravity: refuse a call that would break NN's checkout rules, and say what to do instead.
 
+It also refuses an rm that would delete from / if a variable were empty.
+
 Usage (from .claude/settings.json, .codex/hooks.json and .agents/hooks.json; stdin is the CLI's JSON input):
     python3 ~/NN/src/nn/design_to_main/git_and_github/agent_tool_call_check/agent_tool_call_check.py
 
 It runs ~/NN's copy, so a branch can't change its own check. It looks at shell commands and at file-edit tools, and refuses:
   - a change to a file in ~/NN, or a git command that would commit there or take it off main;
   - a change to a file in another agent's worktree, or a git command that changes that worktree or removes it by force;
-  - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, core.hooksPath).
+  - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, core.hooksPath);
+  - in any folder, rm $VAR/*, or another wildcard or a brace list right after $VAR/. Claude Code refuses most of these itself, but only
+    after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
 Reading is always allowed, and so is repairing ~/NN: git restore, reset, clean, stash, a switch to main, a fast-forward.
 
 Whose worktree: ~/NN-worktrees/FOLDER belongs to the agent FOLDER is named for: FOLDER is AGENT, or AGENT and a suffix, and
 - and _ count as the same. The agent making the call is the one named_agent_start named (Claude Code only), else the one
-whose worktree the session is in. In a session that is in neither, only the ~/NN and Git hook rules apply.
+whose worktree the session is in. In a session that is in neither, only the ~/NN, Git hook and rm rules apply.
 
 shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
 The check follows cd, simple variables, subshells and sh -c. It can't see a file written by a program (python, a script), a
@@ -23,6 +27,7 @@ in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and r
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -46,6 +51,7 @@ CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "patch", "rm", "rmdir", "tee", "to
 CHANGES_LAST_PATH = {"cp", "install", "ln", "rsync"}
 TAKES_TARGET_FOLDER = {"cp", "install", "ln", "mv"}  # with -t FOLDER
 TARGET_FOLDER_OPTION = re.compile(r"--target-directory(?:=(.*))?|-[^-Sgmot]*t(.*)", re.DOTALL)  # -S, -g, -m and -o take the rest of the word
+ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.))")  # what follows $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 GIT_CHANGES_SHARED_CHECKOUT = {"add", "am", "apply", "cherry-pick", "commit", "merge", "mv", "rebase", "revert", "rm"}
 GIT_CHANGES_WORKTREE = GIT_CHANGES_SHARED_CHECKOUT | {"checkout", "clean", "pull", "push", "reset", "restore", "stash", "switch"}
@@ -102,7 +108,8 @@ class Checkouts:
             return (
                 f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
                 f"Change your own copy, {self.worktrees / self.me / path.relative_to(self.shared)}, on a branch named {self.me}/TASK.\n"
-                f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file."
+                f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file.\n"
+                f"To delete ignored files there, such as a cache: git -C {self.shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them."
             )
         folder = self.other_agents_folder(path)
         if folder is None or not (self.worktrees / folder).is_dir():  # a loose file beside the worktrees is nobody's
@@ -156,7 +163,8 @@ class ShellCheck:
         if not words:
             self.assign(node.get("Assigns"), state)
             return None
-        return self.call_refusal(words, state)
+        words = self.unwrapped(words)
+        return self.call_refusal(words, state) or self.unguarded_rm_refusal(words, node["Args"][-len(words) :])
 
     def assign(self, assigns: list | None, state: dict) -> None:
         for assign in assigns or []:
@@ -183,8 +191,36 @@ class ShellCheck:
         if kind == "DblQuoted":
             texts = [self.part(inner, state) for inner in part.get("Parts") or []]
             return None if None in texts else "".join(texts)
-        if kind == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param"}:
-            return state["variables"].get(part["Param"]["Value"])
+        if self.is_plain_variable(part) or (kind == "ParamExp" and (part.get("Exp") or {}).get("Op") in ("?", ":?") and self.is_plain_variable(part, "Exp")):
+            return state["variables"].get(part["Param"]["Value"])  # ${VAR:?} is VAR's value, or the shell stops
+        return None
+
+    @staticmethod
+    def is_plain_variable(part: dict, *also_allowed: str) -> bool:
+        """Whether this is $VAR or ${VAR}, with nothing else in the braces."""
+        return part.get("Type") == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param", *also_allowed}
+
+    def unguarded_rm_refusal(self, words: list, nodes: list) -> str | None:
+        """Why this rm must not run, if an empty variable would make it delete from /. words are the texts of nodes, the syntax tree's words.
+
+        The variable's value doesn't matter: Claude Code refuses these even where the same command sets it."""
+        if not words or os.path.basename(words[0] or "") != "rm":
+            return None
+        for node in nodes[1:]:
+            first, *rest = node["Parts"]
+            if first.get("Type") == "DblQuoted" and first.get("Parts"):  # "$VAR"/* or "$VAR/"*
+                first, *quoted = first["Parts"]
+                if any(part.get("Type") != "Lit" or part["Value"].strip("/") for part in quoted):
+                    continue
+                rest = quoted + rest
+            after = "".join(part["Value"] for part in itertools.takewhile(lambda part: part.get("Type") == "Lit", rest))
+            if self.is_plain_variable(first) and ROOT_WILDCARD.match(after):
+                name = first["Param"]["Value"]
+                return (
+                    f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
+                    f'Write "${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*, or write the folder\'s full path.\n'
+                    "Small files in your own scratch folder can stay: a job deletes them after your session closes."
+                )
         return None
 
     def resolve(self, text: str | None, cwd: Path | None) -> Path | None:
@@ -196,13 +232,17 @@ class ShellCheck:
         path = self.resolve(text, state["cwd"])
         return self.checkouts.file_refusal(path) if path else None
 
-    def call_refusal(self, words: list, state: dict) -> str | None:
+    def unwrapped(self, words: list) -> list:
+        """The words from the command that sudo, env and the like would run."""
         while words and os.path.basename(words[0] or "") in WRAPPERS:
             wrapper, words = os.path.basename(words[0]), words[1:]
             while words and words[0] and (words[0].startswith("-") or (wrapper in ("env", "sudo") and "=" in words[0])):
                 words = words[2:] if self.value_follows(words[0], WRAPPERS[wrapper]) else words[1:]
             if wrapper == "timeout":
                 words = words[1:]
+        return words
+
+    def call_refusal(self, words: list, state: dict) -> str | None:
         if not words or words[0] is None:
             return None
         name, arguments = os.path.basename(words[0]), words[1:]
