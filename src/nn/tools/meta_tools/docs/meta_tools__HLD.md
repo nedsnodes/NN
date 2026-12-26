@@ -1,4 +1,4 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:12Z · #last\_fast\_review: 2026-12-26T16:12Z · #last\_full\_review: 2026-12-26T04:39Z
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:20Z · #last\_fast\_review: 2026-12-26T16:20Z · #last\_full\_review: 2026-12-26T04:39Z
 
 Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
@@ -30,7 +30,7 @@ CPC and CPC steps. A CPC is a prompt or skill turned into code plus focused prom
 
 Before you build one, work out its ratio, benefit divided by cost, and write it in the format of [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) §2. Build it only if the ratio is at least 3.
 
-- Benefit a day: the turns that each run removes, at the price in §1, times the runs a day that agents will really make. Subtract what the meta-tool's own model calls cost. Leave out what a cheaper model alone would save: that is mini-agent work ([mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)).
+- Benefit a day: the turns that each run removes, at the price in §1 with its $0.02 included, times the runs a day that agents will really make. Subtract what the meta-tool's own model calls cost. Leave out what a cheaper model alone would save: that is mini-agent work ([mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)).
 - Cost a day: about $0.005 for each line of code and tests, plus about $0.40 for each failed run that the calling agent has to redo by hand.
 
 ### 2.1 When It Doesn't Pay
@@ -61,7 +61,7 @@ Meta-tools built on the runner live on disk as data, not as separate MCP tools. 
 
 ## 4. Ranked Candidates
 
-The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost in 2026-12.
+The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost in 2026-12 (about $350 a day).
 
 The best candidates are long jobs with many mechanical steps, built as a smart\_meta\_tool: code does the mechanical steps, and a mini-agent does only the judgment. A mini-agent that does every step saves much less.
 
@@ -86,6 +86,15 @@ Don't build these, because each would save too little:
 - locate-then-show, branch-read and pr-context: most of their chains have only two steps.
 - research\_question: Claude Code's Explore subagent already does its read-only part.
 - Starting from a handoff doc: most of its cost is loading the agent's context in the first turn, which a meta-tool can't remove. Shorter instructions can.
+
+### 4.1 The Job, Its Skill and Its Meta-Tool
+
+A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill, and the skill starts the meta-tool. Agents are then likelier to use the meta-tool, because the skill's description is loaded in every session and says when to use it.
+
+- The job, the skill and the meta-tool share one name, such as rename\_or\_move\_everywhere (with hyphens in the skill's name). The skill's body is little more than the command to run and what to do with the result.
+- The job list will get a column that names the skill and the meta-tool that cover each job today, if any.
+- A job gets a skill only when it has a meta-tool, or fixed steps that agents get wrong. Jobs such as think\_with\_user get none. Each description adds about 90 tokens to every session.
+- When a candidate is built, its skill is part of it. Its trial also counts how often agents use it without being told to.
 
 ## 5. State Machine Language
 
