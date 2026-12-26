@@ -1,6 +1,6 @@
-"""Test a pull request combined with the latest commit of its base branch, just before pull_request_merge merges it.
+"""Test pull requests combined with the latest commit of their base branch, just before pull_request_merge merges them.
 
-PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
+Usually that is one PR; those that wait to merge at the same time are tested together. PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
 would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's CI commands on them
 (pull_request_combined_test_run). uv sync and the tests both run code from the PR, so neither runs as the user that
 holds the merge gate's keys. Only a "passed" result lets a PR merge.
@@ -21,6 +21,7 @@ from pathlib import Path
 COMBINED_TEST_USER = "nn-merge-test"
 COMBINED_TEST_RUN_PATH = Path(__file__).with_name("pull_request_combined_test_run.py")
 COMBINED_TEST_GIT_TIMEOUT_S = 60
+COMBINED_TEST_GIT_IDENTITY = ("-c", "user.name=nn-merge-gate", "-c", "user.email=nn-merge-gate@localhost")  # Git makes no commit without one.
 # How long nn-merge-test's process may take, beyond the tests' own limit, to unpack the files and delete them. After the
 # shorter time, timeout ends it as that user, since the merge gate can't kill another user's process.
 COMBINED_TEST_STOP_GRACE_S = 8
@@ -87,6 +88,11 @@ def describe_failure(result: dict) -> str:
 
 def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = subprocess.run) -> CombinedTestResult:
     """Combine the PR's head with the latest base and run the repo's CI commands on the result, within limit_s seconds."""
+    return run_pull_request_group_combined_test(repo, {number: head}, base, limit_s, runner)
+
+
+def run_pull_request_group_combined_test(repo: str, heads: dict[int, str], base: str, limit_s: float, runner: Runner = subprocess.run) -> CombinedTestResult:
+    """The same for several PRs, given as {number: head}: run the commands once, on the files that merging them all in this order would give."""
     deadline = time.monotonic() + limit_s
     result = CombinedTestResult("not_run")
 
@@ -97,13 +103,18 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
         with tempfile.TemporaryDirectory(prefix="combined-test-") as folder:
             at = ["-C", f"{folder}/clone"]
             run_git(["clone", "--quiet", "--bare", f"https://github.com/{repo}.git", f"{folder}/clone"], f"clone {repo}")
-            run_git([*at, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/head"], "fetch the PR")
-            fetched = run_git([*at, "rev-parse", "refs/combined-test/head"], "read the PR's head").decode().strip()
-            if fetched != head:
-                raise CombinedTestNotRunError(f"GitHub served head {fetched[:7]}, not {head[:7]}; right after a push this clears in under a minute")
-            result.base_sha = run_git([*at, "rev-parse", f"refs/heads/{base}"], f"read {base}").decode().strip()
-            merge = [*at, "merge-tree", "--write-tree", "--name-only", "--no-messages", result.base_sha, head]
-            tree_sha = run_git(merge, f"combine the PR with {base}", conflict_exit=1).decode().strip()
+            for number, head in heads.items():
+                run_git([*at, "fetch", "--quiet", "origin", f"refs/pull/{number}/head:refs/combined-test/{number}"], f"fetch PR {number}")
+                fetched = run_git([*at, "rev-parse", f"refs/combined-test/{number}"], f"read the head of PR {number}").decode().strip()
+                if fetched != head:
+                    raise CombinedTestNotRunError(f"GitHub served head {fetched[:7]}, not {head[:7]}; right after a push this clears in under a minute")
+            result.base_sha = onto = run_git([*at, "rev-parse", f"refs/heads/{base}"], f"read {base}").decode().strip()
+            for number, head in heads.items():
+                merge = [*at, "merge-tree", "--write-tree", "--name-only", "--no-messages", onto, head]
+                tree_sha = run_git(merge, f"combine PR {number} with {base}", conflict_exit=1).decode().strip()
+                # The commit that a squash merge would make, for the next PR to be combined with.
+                commit = [*at, *COMBINED_TEST_GIT_IDENTITY, "commit-tree", tree_sha, "-p", onto, "-m", f"PR {number}"]
+                onto = run_git(commit, f"make the squashed commit of PR {number}").decode().strip()
             commands = read_commands(repo, runner, ["git", *at], tree_sha)
             if not any(folder == "" and COMBINED_TEST_REQUIRED_COMMAND.match(command) for folder, command in commands["commands"]):
                 raise CombinedTestNotRunError(

@@ -17,8 +17,10 @@ nn-merge, with a token minted for this run), once a PR is ready:
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if every test passes. A lock per
-repo keeps it to one PR at a time, since each merge changes what the next is
-combined with.
+repo lets one run at a time test and merge, since each merge changes what the
+next is combined with. The run that has the lock takes the ready PRs of all
+runs that wait for it then, tests them together once, and merges them all, each
+as its own commit. If that test doesn't pass, each is tested and merged alone.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo and no other
 open PR is based on it (GitHub would close that PR).
@@ -45,6 +47,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -53,7 +56,14 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMMAND
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
+from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes import (
+    WaitingNote,
+    find_waiting_notes,
+    hold_waiting_note,
+    is_waiting_note_held,
+    read_waiting_note,
+)
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -72,7 +82,12 @@ PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
 # The wait for the merge lock has its own limit, so a long queue never shortens a test. Both limits, with time to spare for
 # the checks before and after, must fit in the launcher's limit for a merge (MERGE_GATE_TIMEOUT_S).
 PULL_REQUEST_MERGE_WAIT_LIMIT_S = 1800
-PULL_REQUEST_MERGE_TEST_LIMIT_S = 480  # NN's pytest alone took 145 to 263 seconds on 2026-12-25
+PULL_REQUEST_MERGE_TEST_LIMIT_S = 480
+# A group's test comes before the run's own test, if it doesn't pass, so it gets less: NN's tests take about 65 seconds.
+PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S = 240
+# GitHub can refuse a merge that comes seconds after another one, until it has caught up with the new base.
+PULL_REQUEST_MERGE_BASE_MODIFIED = "Base branch was modified"
+PULL_REQUEST_MERGE_TRIES = 5
 
 
 class GhError(Exception):
@@ -81,6 +96,10 @@ class GhError(Exception):
 
 class GhTimeoutError(GhError):
     """A gh call did not finish in time, so whether it took effect is unknown."""
+
+
+class MergeUnknownError(GhError):
+    """The merge call got no clear answer, so the PR may have merged."""
 
 
 @dataclass
@@ -97,6 +116,12 @@ class PullRequestMergeResult:
     planned_actions: list[str] = field(default_factory=list)
     merged_sha: str | None = None
     branch_deleted: bool = False
+    group: list[int] = field(default_factory=list)  # The PRs that were tested together with this one, itself included.
+    # "passed"; or why each PR of the group was tested again alone: the test's "failed", "conflict" or "not_run", or
+    # "member_not_ready" after it passed. None if this PR was in no group.
+    group_state: str | None = None
+    wait_s: float | None = None  # How long it waited for its turn.
+    test_s: float | None = None  # How long its own run's tests took, a group's included.
 
     def to_json(self) -> dict:
         return self.__dict__.copy()
@@ -222,16 +247,119 @@ def merge_pull_request(
         if result.reasons:
             result.output_state = "blocked"
             return result
-        with hold_merge_lock(repo, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
-            if not is_held:
-                result.output_state = "blocked"
-                result.reasons = [f"another merge into {repo} is still running; run this again"]
-                return result
-            return merge_tested_pull_request(result, pr, env, gh)
+        if dry_run:
+            with hold_merge_lock(repo, time.monotonic() + PULL_REQUEST_MERGE_WAIT_LIMIT_S) as is_held:
+                if is_held:
+                    return merge_tested_pull_request(result, pr, env, gh)
+            result.output_state = "blocked"
+            result.reasons = [f"another merge into {repo} is still running; run this again"]
+            return result
+        merge_in_turn(result, pr, env, gh)
+        log_merge_run(result)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
+
+
+def get_merge_state_folder() -> Path:
+    return Path.home() / ".local" / "state" / PULL_REQUEST_MERGE_TOOL_NAME
+
+
+def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> None:
+    """Wait for the merge lock, then merge this PR and the others that wait; or, if another run merged it meanwhile, report that."""
+    repo, number = result.repo, result.number
+    folder = get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
+    note = WaitingNote(number, pr["head"]["sha"], pr["base"]["ref"])
+    started = time.monotonic()
+
+    def is_settled() -> bool:
+        nonlocal note
+        note = read_waiting_note(folder, number) or note
+        return note.state in ("merged", "unknown")
+
+    try:
+        with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
+            result.wait_s = round(time.monotonic() - started, 1)
+            if is_held and not (has_note and is_settled()):
+                others = find_waiting_notes(folder, note) if has_note and note.state == "waiting" else []
+                if not (others and merge_group(result, note, others, folder, env, gh)):
+                    merge_tested_pull_request(result, pr, env, gh)
+                return
+        # Out of the line, so no other run merges it from here on.
+        pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+        result.group = note.group
+        result.group_state = "passed" if note.group else None
+        if note.state == "merged" or pr.get("merged"):
+            finish_merged_pull_request(result, pr, note.merged_sha or pr.get("merge_commit_sha"), env, gh)
+        elif note.state == "unknown":
+            result.changed = None
+            raise MergeUnknownError(describe_unknown_merge(repo, number, "another run's merge call for this PR got no clear answer"))
+        else:
+            result.output_state = "blocked"
+            result.reasons = [f"another merge into {repo} is still running; run this again"]
+    except (GhError, json.JSONDecodeError, KeyError) as exc:
+        result.output_state = "error"
+        result.reasons.append(str(exc))
+
+
+def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[WaitingNote], folder: Path, env: dict[str, str], gh: GhRunner) -> bool:
+    """Under the merge lock: test this PR and the ready ones among the others together, and merge them all, this one first.
+
+    False if nothing was merged or decided, so this PR is still to be tested alone.
+    """
+    repo = result.repo
+
+    def is_ready(note: WaitingNote) -> bool:
+        try:
+            pr, blockers = read_pull_request_blockers(repo, note.number, env, gh)
+        except (GhError, json.JSONDecodeError, KeyError):
+            return False
+        return not blockers and pr["head"]["sha"] == note.head and pr["base"]["ref"] == note.base and is_waiting_note_held(folder, note.number)
+
+    others = [note for note in others if is_ready(note)]
+    if not others:
+        return False
+    group = [own, *others]
+    started = time.monotonic()
+    tested = run_pull_request_group_combined_test(repo, {note.number: note.head for note in group}, own.base, PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S)
+    result.test_s = round(time.monotonic() - started, 1)
+    result.group = [note.number for note in group]
+    result.group_state = "passed" if tested.output_state == "passed" else tested.output_state
+    if tested.output_state == "passed" and not all(is_ready(note) for note in others):
+        result.group_state = "member_not_ready"
+    if result.group_state != "passed":
+        for note in others:
+            note.state = "alone"
+            note.write(folder)
+        return False
+    merge_ready_pull_request(result, own.head, own.base, tested.base_sha, env, gh)
+    if result.output_state != "merged":
+        return True
+    for note in others:
+        try:
+            note.merged_sha = call_squash_merge(repo, note.number, note.head, env, gh)
+            note.state = "merged"
+        except MergeUnknownError:
+            note.state = "unknown"
+        except (GhError, json.JSONDecodeError):
+            break  # GitHub refused it. This one and the rest are tested again on their own turn.
+        note.group = result.group
+        note.write(folder)
+        if note.state == "unknown":
+            break
+    return True
+
+
+def log_merge_run(result: PullRequestMergeResult) -> None:
+    """Add a line on this run to merge_runs.jsonl, which shows what testing PRs together saves."""
+    line = {"time": datetime.now(UTC).isoformat(timespec="seconds")}
+    line |= {name: getattr(result, name) for name in ("repo", "number", "output_state", "group", "group_state", "wait_s", "test_s")}
+    try:
+        with (get_merge_state_folder() / "merge_runs.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        result.warnings.append(f"couldn't log this run: {exc}")
 
 
 def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool = True) -> tuple[dict, list[str]]:
@@ -275,9 +403,9 @@ def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> 
 
 
 @contextmanager
-def hold_merge_lock(repo: str, wait_deadline: float) -> Iterator[bool]:
-    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline."""
-    folder = Path.home() / ".local" / "state" / PULL_REQUEST_MERGE_TOOL_NAME
+def hold_merge_lock(repo: str, wait_deadline: float, is_settled: Callable[[], bool] = lambda: False) -> Iterator[bool]:
+    """Hold the repo's merge lock; yields False if another run still has it at wait_deadline, or once is_settled says there is no need."""
+    folder = get_merge_state_folder()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / f"{repo.replace('/', '-')}.lock").open("w") as lock:
         while True:
@@ -285,7 +413,7 @@ def hold_merge_lock(repo: str, wait_deadline: float) -> Iterator[bool]:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if time.monotonic() >= wait_deadline:
+                if is_settled() or time.monotonic() >= wait_deadline:
                     yield False
                     return
                 time.sleep(1)
@@ -316,30 +444,60 @@ def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str,
     return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
 
 
+def describe_unknown_merge(repo: str, number: int, problem: str) -> str:
+    return (
+        f"{problem}, so the PR may have merged. Don't run the merge again before you know. Check: gh pr view {number} --repo {repo} --json state. "
+        "MERGED: it worked, and only the branch is left to delete, unless open PRs are based on it. OPEN after a minute: it didn't, and you can run this again"
+    )
+
+
+def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh: GhRunner) -> str | None:
+    """Squash-merge the PR at this head and return the new commit; raise MergeUnknownError if it may have merged."""
+    for tries_left in reversed(range(PULL_REQUEST_MERGE_TRIES)):
+        try:
+            return json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env)).get("sha")
+        except (GhError, json.JSONDecodeError) as exc:
+            # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
+            if not re.search(r"\(HTTP 4\d\d\)", str(exc)):
+                raise MergeUnknownError(describe_unknown_merge(repo, number, str(exc))) from exc
+            if PULL_REQUEST_MERGE_BASE_MODIFIED not in str(exc) or not tries_left:
+                raise
+        time.sleep(2)
+    raise AssertionError("unreachable: the last try returns or raises")
+
+
 def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
-    """Under the merge lock: run the combined test, check again that the PR is ready, and merge it."""
-    repo, number, dry_run = result.repo, result.number, result.dry_run
-    head = pr["head"]["sha"]
+    """Under the merge lock: run the combined test on this PR alone, check again that it is ready, and merge it."""
+    head, base = pr["head"]["sha"], pr["base"]["ref"]
+    started = time.monotonic()
+    tested = run_pull_request_combined_test(result.repo, result.number, head, base, PULL_REQUEST_MERGE_TEST_LIMIT_S)
+    result.test_s = round((result.test_s or 0) + time.monotonic() - started, 1)
+    if tested.output_state != "passed":
+        result.output_state = "blocked"
+        result.reasons = tested.reasons
+        return result
+    return merge_ready_pull_request(result, head, base, tested.base_sha, env, gh)
+
+
+def merge_ready_pull_request(
+    result: PullRequestMergeResult, head: str, base: str, base_sha: str | None, env: dict[str, str], gh: GhRunner
+) -> PullRequestMergeResult:
+    """After a passed test on base_sha: check again that the PR is ready, and merge it."""
+    repo, number = result.repo, result.number
     try:
-        tested = run_pull_request_combined_test(repo, number, head, pr["base"]["ref"], PULL_REQUEST_MERGE_TEST_LIMIT_S)
-        if tested.output_state != "passed":
-            result.output_state = "blocked"
-            result.reasons = tested.reasons
-            return result
         # Waiting and testing take minutes, in which a reviewer may object or the author may push.
         pr, result.reasons = read_pull_request_blockers(repo, number, env, gh)
         if pr["head"]["sha"] != head:
             result.reasons.append(f"the head moved from {head[:7]} to {pr['head']['sha'][:7]} during the combined test")
-        if read_branch_commit(repo, pr["base"]["ref"], env, gh) != tested.base_sha:
+        if read_branch_commit(repo, pr["base"]["ref"], env, gh) != base_sha:
             result.reasons.append(f"{pr['base']['ref']} moved during the combined test; run this again")
         if result.reasons:
             result.output_state = "blocked"
             return result
-        deletes_branch = (pr["head"].get("repo") or {}).get("full_name") == repo
-        if dry_run:
+        if result.dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
-            if deletes_branch:
-                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
+            if (pr["head"].get("repo") or {}).get("full_name") == repo:
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], base, env, gh)
                 if keep:
                     result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
                 else:
@@ -347,35 +505,32 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
             result.changed = True
             result.output_state = "merged"
             return result
-        try:
-            merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
-        except (GhError, json.JSONDecodeError) as exc:
-            # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
-            if re.search(r"\(HTTP 4\d\d\)", str(exc)):
-                raise
-            result.changed = None
-            raise GhError(
-                f"{exc}, so the PR may have merged. Don't run the merge again before you know. Check: gh pr view {number} --repo {repo} --json state. "
-                "MERGED: it worked, and only the branch is left to delete, unless open PRs are based on it. OPEN after a minute: it didn't, and you can run this again"
-            ) from exc
-        result.merged_sha = merged.get("sha")
-        result.output_state = "merged"
-        result.changed = True
-        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh) if deletes_branch else None
-        if keep:
-            result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
-        elif deletes_branch:
-            try:
-                gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
-                result.branch_deleted = True
-            except GhError as exc:
-                result.warnings.append(
-                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
-                )
+        finish_merged_pull_request(result, pr, call_squash_merge(repo, number, head, env, gh), env, gh)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
+        if isinstance(exc, MergeUnknownError):
+            result.changed = None
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
+
+
+def finish_merged_pull_request(result: PullRequestMergeResult, pr: dict, merged_sha: str | None, env: dict[str, str], gh: GhRunner) -> None:
+    """Report the PR as merged, and delete its branch if that is in the same repo and no open PR is based on it."""
+    repo, branch = result.repo, pr["head"]["ref"]
+    result.merged_sha = merged_sha
+    result.output_state = "merged"
+    result.changed = True
+    if (pr["head"].get("repo") or {}).get("full_name") != repo:
+        return
+    keep = find_reason_to_keep_branch(repo, branch, pr["base"]["ref"], env, gh)
+    if keep:
+        result.warnings.append(f"merged, but the branch {branch} was kept: {keep}")
+        return
+    try:
+        gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{branch}"], env)
+        result.branch_deleted = True
+    except GhError as exc:
+        result.warnings.append(f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{branch}")
 
 
 class PullRequestMergeArgumentParser(argparse.ArgumentParser):
