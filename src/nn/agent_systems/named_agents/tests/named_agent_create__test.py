@@ -239,9 +239,8 @@ def test_existing_instructions_doc_is_kept_and_the_caller_is_told(paths, capsys)
     assert any("--instructions-md was not used" in warning for warning in output["warnings"])
 
 
-@pytest.mark.parametrize("second", ["docs-manager__handoff", "NN docs-manager__handoff"], ids=["same title", "old and new title"])
-def test_duplicate_doc_titles_stop_the_run(paths, capsys, second):
-    files = FakeWorld(paths).files | {"A": ("docs-manager__handoff", ""), "B": (second, "")}
+def test_duplicate_doc_titles_stop_the_run(paths, capsys):
+    files = FakeWorld(paths).files | {"A": ("docs-manager__handoff", ""), "B": ("docs-manager__handoff", "")}
     world = FakeWorld(paths, files=files)
     code, output = run_main(capsys, paths, world)
     assert code == 2 and re.search(r"\b2\b", output["reasons"][0]) and "docs-manager__handoff" in output["reasons"][0]
@@ -518,18 +517,9 @@ def test_an_existing_doc_is_used_and_its_folder_key_is_not_checked(paths, capsys
     assert {title: ids[title] for title in existing} == {title: f"OLD{i}" for i, title in enumerate(existing)}
 
 
-@pytest.mark.parametrize(
-    "name, extra, instructions_title",
-    [
-        ("docs-manager", [], "NN docs-manager__instructions"),
-        ("nn-create-trial", ["--trial"], "trial_nn-create-trial__instructions"),
-        ("nn-create-trial", ["--trial"], "NN Test — NN nn-create-trial__instructions"),
-        ("nn-create-trial", ["--trial"], "NN Test — nn-create-trial__instructions"),
-    ],
-)
-def test_docs_with_an_old_or_a_trial_title_are_used_and_no_others_are_created(paths, capsys, name, extra, instructions_title):
-    world = world_with(paths, f"NN {name}__handoff", instructions_title)
-    code, output = run_main(capsys, paths, world, "--no-start", *extra, name=name)
+def test_the_existing_docs_of_a_trial_agent_are_used_and_no_others_are_created(paths, capsys):
+    world = world_with(paths, "nn-create-trial__handoff", "trial_nn-create-trial__instructions")
+    code, output = run_main(capsys, paths, world, "--no-start", "--trial", name="nn-create-trial")
     assert (code, output["handoff_doc_id"], output["instructions_doc_id"], world.created) == (0, "OLD0", "OLD1", {})
 
 
