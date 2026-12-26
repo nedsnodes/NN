@@ -35,9 +35,9 @@ def test_links_are_rewritten(tmp_path):
     assert "google.com" not in page
 
 
-@pytest.mark.parametrize("url", ["http://x.py", "https://blah.py"])
-def test_blah_py_link_stops_the_build(tmp_path, url):
-    run, page = build(tmp_path, INDEX + TITLE + google_link(url, "<span>blah.py</span>"))
+@pytest.mark.parametrize(("url", "label"), [("http://x.py", "<span>blah.py</span>"), ("https://blah.py", "run blah.py")])
+def test_blah_py_link_stops_the_build(tmp_path, url, label):
+    run, page = build(tmp_path, INDEX + TITLE + google_link(url, label))
     assert run.returncode != 0
     assert "Remove the link on blah.py" in run.stderr
     assert page is None
