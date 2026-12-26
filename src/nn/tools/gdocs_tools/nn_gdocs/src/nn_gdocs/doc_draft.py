@@ -365,6 +365,11 @@ class _ChangeFinder:
         if old.mark == mark or not old.mark and (not mark or old.text.startswith(mark)):
             cut = len(old.mark)
             self.change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut:])
+        elif old.holds_more and mark.startswith("#"):
+            self.not_made(
+                new,
+                "This line holds something that the draft doesn't show, so its heading mark can't be changed. Leave the mark, or put the heading on a new line above it.",
+            )
         else:
             had_link = any(_LINK_TOKEN_RE.fullmatch(t) for t in _TOKEN_RE.findall(old.text))
             self._add("replace", old.start, old.words, new, text=new, **({"preserve_link": False} if had_link else {}))
@@ -442,7 +447,11 @@ class _ChangeFinder:
         ):  # the line ends in a picture or the like, so go to the start of the next
             self._add("insert_after", self.lines[last].newline_at or 0, "\n", new[0], text=text + "\n")
             return
-        if below and below.newline_at is not None and not (below.holds_more and not below.words):
+        end_line = self.lines[-1] if place == len(self.lines) and self.lines else None
+        if end_line and end_line.newline_at is not None and not end_line.text and not end_line.holds_more:  # the empty line that ends a doc below a table
+            self._add("insert_before", end_line.newline_at, "\n", new[0], text=text)
+            return
+        if below and below.newline_at is not None and not below.holds_more:
             first_word = _TOKEN_RE.match(below.words)
             self._add("insert_before", below.start, first_word[0] if first_word else "\n", new[0], text=text + "\n")
             return
@@ -611,7 +620,10 @@ def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, ta
 def _load_comments(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
-    changes = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        changes = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} isn't valid JSON: {exc}. Correct it, and run the same command again.") from None
     if not isinstance(changes, list) or not all(isinstance(c, dict) and c.get("op") in ("comment", "reply") for c in changes):
         raise ValueError(f'{path} must hold a JSON list of objects whose "op" is "comment" or "reply". Edit the text in the draft itself.')
     if any("doc" in c for c in changes):

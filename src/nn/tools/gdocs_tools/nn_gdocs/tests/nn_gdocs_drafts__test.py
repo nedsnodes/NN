@@ -606,3 +606,30 @@ def test_a_heading_with_a_picture_keeps_its_style_when_the_last_lines_are_delete
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "partly_applied" and "The last line." not in doc.text(), (result, doc.text())
     assert ("h2", "Heading") in doc.lines(), doc.lines()
+
+
+@pytest.mark.parametrize("ends_in", ["table", "horizontal line"])
+def test_a_section_is_added_at_the_end_of_a_doc_without_text_there(google, run_command, draft, ends_in) -> None:
+    end = google.table(["a", "b"], ["1", "2"]) if ends_in == "table" else google.horizontal_line()
+    doc = google.add(google.text(HEADER), end, google.text("\n"))
+    file = draft()
+    file.write_text(file.read_text() + "## New section\n\nNew text.\n- an item\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied", result
+    assert [line for line in doc.lines() if line[1]][-3:] == [("h2", "New section"), ("text", "New text."), ("bullet", "an item")], doc.lines()
+
+
+def test_a_line_with_a_picture_is_not_made_a_heading(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "See it"), google.picture(), google.text("\nBelow.\n"))
+    file = draft()
+    _edit(file, ("See it", "## See it"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "refused" and result.out["not_made"] and "#" not in doc.text().replace("#edit", ""), result
+
+
+def test_a_mistake_in_the_comments_file_is_named(google, run_command, draft) -> None:
+    _doc(google)
+    file = draft()
+    file.with_suffix(".comments.json").write_text('[{"op": "comment",}]')
+    result = run_command("doc_draft_apply", str(file))
+    assert result.exit_code == 2 and ".comments.json" in str(result), result
