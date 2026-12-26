@@ -171,25 +171,26 @@ class ProcessTable:
 
     def is_kept(self, process: Process) -> bool:
         """Never stopped, whatever started it."""
+        program = self.program(process)
         target = find_python_target(process.argv)
         runs_agents = target is not None and target.is_module and f"{target.name}.".startswith("nn.agent_systems.named_agents.")
-        return runs_agents or process.pid in self.own_line or self.program(process) in SYSTEM or self.is_kept_and_reported(process)
-
-    def is_kept_and_reported(self, process: Process) -> bool:
-        program = self.program(process)
         named_agent = program in ("claude", APP_SESSION) and any(argument == "--name" or argument.startswith("--name=") for argument in process.argv)
-        return named_agent or program in CONTAINERS | DATABASES | EDITORS or program.startswith("containerd-shim")
+        kept_program = program in CONTAINERS | DATABASES | EDITORS | SYSTEM or program.startswith("containerd-shim")
+        return process.pid in self.own_line or runs_agents or named_agent or kept_program
 
     def is_left_alone(self, process: Process) -> bool:
         """Kept, another user's, or a session that someone may be using."""
         return self.is_kept(process) or process.uid != self.own_uid or self.program(process) in SESSIONS
 
-    def has_left_alone_below(self, process: Process) -> bool:
-        """Then this one is left alone too, since sudo or timeout would pass the signal on."""
+    def list_below(self, process: Process) -> tuple[list[Process], list[Process]]:
+        """What runs below it, at any depth: first what may be stopped, then what is left alone, without going below that."""
         below = [process]
+        left_alone: list[Process] = []
         for parent in below:
-            below += [child for child in self.children[parent.pid] if child not in below]
-        return any(self.is_left_alone(child) for child in below[1:])
+            for child in self.children[parent.pid]:
+                if child not in below and child not in left_alone:
+                    (left_alone if self.is_left_alone(child) else below).append(child)
+        return below[1:], left_alone
 
     def is_orphaned(self, process: Process) -> bool:
         for parent in self.list_ancestors(process.pid):
@@ -281,25 +282,9 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     findings = Findings()
     own = [process for process in table.by_pid.values() if process.uid == table.own_uid]
     taken: set[int] = set()
-    visited: set[int] = set()
-
-    def take_descendants(session: Process, parent: Process) -> None:
-        for child in table.children[parent.pid]:
-            if child.pid in visited:
-                continue
-            visited.add(child.pid)
-            if table.is_left_alone(child):
-                if table.is_kept_and_reported(child) or table.program(child) in SESSIONS - {APP_SESSION}:  # an app session is judged by itself below
-                    findings.reports.append(("kept_child", child))
-                continue
-            if not table.has_left_alone_below(child):
-                taken.add(child.pid)
-                findings.started_by[child.pid] = session.pid
-                findings.due.append(("app_session_idle", child))
-            take_descendants(session, child)
 
     for process in own:
-        if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process) or process.pid in taken:
+        if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process):
             continue
         try:
             unused = is_session_unused(process, table.paths, now)
@@ -307,18 +292,21 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
             findings.reasons.append(f"couldn't read the transcripts of session process {process.pid} ({type(error).__name__}), so it was left alone")
             continue
         if unused:
-            taken.add(process.pid)
-            findings.due.append(("app_session_idle", process))
-            take_descendants(process, process)
+            below, left_alone = table.list_below(process)
+            if left_alone:  # it could end with the session, so the session is left alone too
+                findings.reports += [("kept_child", child) for child in left_alone if table.program(child) != APP_SESSION and child.pid not in table.own_line]
+                continue
+            taken.update(due.pid for due in (process, *below))
+            findings.started_by.update({child.pid: process.pid for child in below})
+            findings.due += [("app_session_idle", due) for due in (process, *below)]
         elif unused is None:
             findings.reports.append(("unmatched_session", process))
     for process in own:
         if process.pid in taken or table.is_kept(process):
             continue
-        if (rule := find_single_rule(process, table)) and not table.has_left_alone_below(process):
+        if (rule := find_single_rule(process, table)) and not table.list_below(process)[1]:  # sudo or timeout would pass the signal on
             taken.add(process.pid)
             findings.due.append((rule, process))
-    findings.reports = [(kind, process) for kind, process in findings.reports if process.pid not in taken]
 
     findings.reports += [
         ("large_old", process) for process in table.by_pid.values() if process.mb > LARGE_MB and process.age > LARGE_MIN_AGE and process.pid not in taken
@@ -407,7 +395,7 @@ def stop_processes(
     return stopped, [process for _, process in signaled if (process.pid, process.start) in running]
 
 
-def build_message(reports: list[dict[str, Any]]) -> str:
+def build_message(reports: list[dict[str, Any]], deferred: int) -> str:
     lines = [
         "Programs on ned-box that someone should look at. Nothing was done about them, except that ignored_stop ones were sent a stop signal and still run:"
     ]
@@ -418,6 +406,8 @@ def build_message(reports: list[dict[str, Any]]) -> str:
             pids = ", ".join(str(pid) for pid in report["pids"])
             size = f"the largest {report['mb']} MB, the oldest {report['days']} days"
             lines.append(f"- {report['kind']}: {report['program']}, {report['count']} running, {size}, PID {pids}")
+    if deferred:
+        lines.append(f"{deferred} more programs were due, but one run stops at most {MAX_STOPS}. One that ignores the signal can hold them up.")
     lines.append(
         "maintenance__contract, section 13, says what each kind means. Tell the owner if you know the cause, and nn-leader what needs a decision. "
         "You'll hear about the same kind and program again, even for another process, only after a run that found none."
@@ -480,7 +470,7 @@ def run_leftover_processes_stop(
     if apply:
         changed = bool(stopped)
         if new:
-            outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new), run)
+            outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(new, len(deferred)), run)
             if outcome.reached:
                 changed = True
             else:
@@ -507,6 +497,8 @@ def run_leftover_processes_stop(
     if not apply:
         result["planned_actions"] = [f"stop {item['program']} ({item['rule']}, PID {item['pid']})" for item in result["stopped"]]
         result["planned_actions"] += [f"message {RECIPIENT} about {report['kind']}: {report['program']}" for report in new]
+        if current != before:
+            result["planned_actions"].append(f"update {paths.reported_file}")
     return result
 
 
