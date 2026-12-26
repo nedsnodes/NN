@@ -64,9 +64,9 @@ def find_quote(quote: str, source: str, *, is_prose: bool) -> list[tuple[int, in
     if not wanted:
         return []
     visible = show_visible_text(source, is_prose=is_prose)
-    # 5 isn't a whole word in 5.50, nor in prose in 5,000, and "you can" isn't in "you can't".
+    # 5 and 50 aren't whole words in 5.50, nor in prose 5 and 000 in 5,000, and "you can" isn't in "you can't".
     joined = r"\w|\.\d|,\d|'t\b" if is_prose else r"\w|\.\d"
-    start = r"(?<!\w)(?<!\d\.)" if re.match(r"\w", wanted) else ""
+    start = (r"(?<!\w)(?<!\d[.,])" if is_prose else r"(?<!\w)(?<!\d\.)") if re.match(r"\w", wanted) else ""
     end = rf"(?!{joined})" if re.search(r"\w$", wanted) else ""
     return [(visible.positions[m.start()], visible.positions[m.end() - 1] + 1) for m in re.finditer(f"{start}{re.escape(wanted)}{end}", visible.text)]
 
