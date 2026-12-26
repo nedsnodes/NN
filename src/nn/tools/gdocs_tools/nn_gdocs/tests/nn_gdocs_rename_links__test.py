@@ -154,8 +154,16 @@ def test_a_run_again_with_the_old_title_finishes_the_links(target, page, run_com
     assert len(result.out["links_changed"]) == 1 and f"See [{NEW}]({URL})." in page.view()
 
 
+@pytest.mark.parametrize("how", ["one", "changes"])
 @pytest.mark.parametrize("failure", ["changed_meanwhile", "unreadable", "not_listed"])
-def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, target, page, link, run_command, failure) -> None:
+def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, target, page, link, run_command, tmp_path, failure, how) -> None:
+    if how == "one":
+        first = [TARGET, "--title", NEW]
+        again = [*first, "--expect-title", OLD]
+    else:
+        change = {"doc": TARGET, "title": NEW}
+        first = ["--changes", write_list(tmp_path, [change], "first.json")]
+        again = ["--changes", write_list(tmp_path, [change | {"expect_title": OLD}], "again.json")]
     other = add(OTHER_PAGE, "another page", google.text("See "), link(), google.text(".\n"))
 
     def someone_types() -> None:
@@ -168,20 +176,24 @@ def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, 
         google.doc_failures[PAGE] = 403
     else:
         google.list_failure = 403
-    result = run_command("rename", TARGET, "--title", NEW)
+    result = run_command("rename", *first)
     expected = ("error", 2) if failure == "not_listed" else ("unfinished", 1)
     assert ((result.state, result.exit_code), target.title, result.out["changed"]) == (expected, NEW, True) and result.reasons, result
     assert f"See [{OLD}]({URL})." in page.view()
+    if how == "changes":
+        assert "expect_title" in result.reasons, result  # what to add to the list to run it again
+    elif failure == "not_listed":
+        assert OLD in result.reasons  # the title to run it again with
     failed = result.out["docs_failed"]
     if failure == "not_listed":
         assert failed == result.out["links_changed"] == result.out["links_left"] == [] and OLD in other.view()
-        assert OLD in result.reasons  # the title to run it again with
     else:
         assert [(d["document_id"], d["doc_title"], d["url"]) for d in failed] == [(PAGE, "a page", address(PAGE))] and failed[0]["why"]
         assert other.view() == f"See [{NEW}]({URL}).\n"
     google.before_write = google.list_failure = None
     google.doc_failures.clear()
-    assert run_command("rename", TARGET, "--title", NEW, "--expect-title", OLD).state == "renamed"
+    result = run_command("rename", *again)
+    assert (result.state, result.exit_code, result.out["docs_failed"]) == ("renamed", 0, []), result
     assert f"See [{NEW}]({URL})." in page.view() and other.view() == f"See [{NEW}]({URL}).\n"
 
 
@@ -227,8 +239,8 @@ def test_the_mcp_tool_changes_links_too(target, page, run_mcp_tool) -> None:
 # rename --changes.
 
 
-def write_list(folder: Path, changes: object) -> str:
-    path = folder / "renames.json"
+def write_list(folder: Path, changes: object, name: str = "renames.json") -> str:
+    path = folder / name
     path.write_text(json.dumps(changes))
     return str(path)
 
