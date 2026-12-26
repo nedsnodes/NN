@@ -6,7 +6,6 @@ import os
 import shutil
 import stat
 import subprocess
-import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
@@ -83,6 +82,12 @@ class Records:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content.encode() if isinstance(content, str) else content)
         return path
+
+    def set_clock_an_hour_ahead(self) -> int:
+        """A pack of this clock counts later changes from the next whole second, which is returned."""
+        cut = math.ceil(time.time() + 0.05)  # packs count in whole seconds
+        self.clock = datetime.fromtimestamp(cut, PACIFIC) + timedelta(hours=1)
+        return cut
 
     def replace_tar(self, script: str) -> None:
         """Put a shell script before ned-box's tar. In it, TAR is the real one."""
@@ -183,8 +188,7 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
 def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(records: Records) -> None:
     for name in ("renamed", "rights", "deleted", "folder/inside"):
         records.write(f"{SESSIONS}/{name}", name)
-    cut = math.ceil(time.time() + 0.05)  # packs count in whole seconds
-    records.clock = datetime.fromtimestamp(cut, PACIFIC) + timedelta(hours=1)
+    cut = records.set_clock_an_hour_ahead()
     first = _pack_name(records.clock)
     records.fetch()
     first_pack = (records.target / SESSIONS / first).read_bytes()
@@ -292,27 +296,64 @@ def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
     assert not any(output["saved_mb"].values())
 
 
-def test_file_that_grows_while_it_is_read_is_no_error(records: Records) -> None:
-    growing = records.write(f"{SESSIONS}/growing.jsonl", os.urandom(20_000_000))
-    stopped = threading.Event()
-
-    def grow() -> None:
-        with growing.open("ab", buffering=0) as file:
-            while not stopped.wait(0.0005):
-                file.write(b"more")
-
-    thread = threading.Thread(target=grow)
-    thread.start()
-    try:
-        plain_tar = subprocess.run(["tar", "-cf", "-", str(growing)], check=False, capture_output=True, timeout=60)
-        records.fetch()
-    finally:
-        stopped.set()
-        thread.join()
-    assert plain_tar.returncode == 1, "the file didn't grow while tar read it"
+def test_file_that_grows_while_it_is_packed_is_no_error_and_is_whole_in_the_next_pack(records: Records) -> None:
+    start = os.urandom(20_000_000)
+    growing = records.write(f"{SESSIONS}/growing.jsonl", start)
+    records.replace_tar(f"""[ "$PWD" = '{records.box / SESSIONS}' ] || exec TAR "$@"
+while :; do printf more; done >>'{growing}' &
+TAR "$@"
+code=$?
+kill $!
+wait
+exit $code
+""")
+    cut = records.set_clock_an_hour_ahead()
+    time.sleep(max(0, cut + 0.05 - time.time()))
+    records.fetch()
     saved = records.unpack(SESSIONS, _pack_name(records.clock))
     assert saved.keys() == records.on_box(SESSIONS).keys()
-    assert growing.read_bytes().startswith(saved["growing.jsonl"][2][:20_000_000])
+    packed = saved["growing.jsonl"][2]
+    assert packed.startswith(start)
+    assert len(packed) < growing.stat().st_size, "the file didn't grow while tar packed it"
+
+    (records.programs / "tar").unlink()
+    records.clock += timedelta(days=1)
+    records.fetch()
+    assert records.unpack(SESSIONS, _pack_name(records.clock)) == {"growing.jsonl": _files(growing)["."]}
+
+
+def test_unreadable_file_in_a_changing_folder_is_named_and_saved_once_it_can_be_read(records: Records) -> None:
+    unreadable = records.write(f"{SESSIONS}/deep/unreadable.jsonl", "kept back")
+    left_out = [records.box / name for name in LEFT_OUT if name.startswith((".claude/projects/", f"{AGENTS}/"))]
+    for path in [unreadable, *left_out]:
+        path.chmod(0)
+    code, output = records.run("--apply")
+    assert code == 2
+    reasons = " ".join(output["reasons"])
+    assert SESSIONS in reasons and unreadable.name in reasons
+    assert records.packs(SESSIONS) == set()
+    for other in {*CHANGING, *OLD_LOGS} - {SESSIONS}:
+        assert records.packs(other), other
+        assert other not in reasons
+
+    for path in [unreadable, *left_out]:
+        path.chmod(0o600)
+    records.clock += timedelta(days=1)
+    records.fetch()
+    assert records.unpack(SESSIONS, _pack_name(records.clock)) == records.on_box(SESSIONS)
+
+
+@pytest.mark.parametrize("argv", [[], ["--apply"]])
+def test_missing_folder_is_named_and_the_others_are_done(records: Records, argv: list[str]) -> None:
+    missing = {SESSIONS, "archive"}
+    for folder in missing:
+        shutil.rmtree(records.box / folder)
+    code, output = records.run(*argv)
+    assert code == 2
+    reasons = " ".join(output["reasons"])
+    for folder in {*CHANGING, *OLD_LOGS}:
+        done = bool(records.packs(folder)) if argv else any(folder in line for line in output["planned_actions"])
+        assert (folder in reasons, done) == (folder in missing, folder not in missing), folder
 
 
 def test_file_that_vanishes_before_tar_reads_it_is_no_error(records: Records) -> None:
