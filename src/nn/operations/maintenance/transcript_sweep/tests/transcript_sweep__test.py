@@ -544,6 +544,15 @@ def test_sweep_transcript_denial_text_in_successful_result_is_not_a_denial(tmp_p
     assert flags == []
 
 
+def test_sweep_transcript_denial_text_in_a_failed_commands_output_is_not_a_denial(tmp_path):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": "grep x log"})]),
+        _result("c1", "Exit code 1\nPermission for this action was denied (quoted in a log)", is_error=True),
+    ]
+    _, flags = sweep_transcript(_write(tmp_path / "t.jsonl", records), "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert flags == []
+
+
 def test_sweep_transcript_denial_from_permission_decision(tmp_path):
     path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[_tool_use("c1", "Bash", {"command": "ls"})]), _result("c1", "no", decision="reject")])
     _, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
