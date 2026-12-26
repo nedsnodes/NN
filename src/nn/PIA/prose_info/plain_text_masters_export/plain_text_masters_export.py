@@ -13,8 +13,6 @@ Run it as uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_e
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
     change as a normal PR. --dry-run reports the same without writing.
   - --check: write nothing; exit 1 if any file differs (the drift gate).
-The merge skill is a merge-gate file, so its PR also needs an approval from another model family than nn-review1's
-(pull_request_merge's GATE_FILE_OTHER_FAMILY_APPROVERS); the output says so when that file differs.
 """
 
 from __future__ import annotations
@@ -30,8 +28,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 
 _TOOL_NAME = "plain_text_masters_export"
 NN_GDOCS_TIMEOUT_S = 120
@@ -190,11 +186,8 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
                     f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
             written.append(relative)
-    needs_gate = [relative for relative in differing if relative.startswith(GATE_FILE_PREFIXES)]
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
     reasons = [f"{relative} {verb} its master" for relative in differing]
-    if needs_gate:
-        reasons.append(f"{', '.join(needs_gate)} is a merge-gate file: its PR also needs an approval from another model family (nn-agy or nn-codex)")
     return {
         "output_state": ("differs" if differing else "clean") if check else "exported",
         "dry_run": check or dry_run,
@@ -202,7 +195,6 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         "files": differing,
         # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
         "master_digests": {relative: hashlib.sha256(staged[relative].encode()).hexdigest()[:12] for relative in differing},
-        "gate_approval_required": bool(needs_gate),
         "reasons": reasons,
     }
 
