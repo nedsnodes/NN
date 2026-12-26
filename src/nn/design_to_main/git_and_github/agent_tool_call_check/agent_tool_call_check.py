@@ -191,14 +191,16 @@ class ShellCheck:
         if kind == "DblQuoted":
             texts = [self.part(inner, state) for inner in part.get("Parts") or []]
             return None if None in texts else "".join(texts)
-        if self.is_plain_variable(part) or (kind == "ParamExp" and (part.get("Exp") or {}).get("Op") in ("?", ":?") and self.is_plain_variable(part, "Exp")):
+        if self.is_variable(part, "?", ":?"):
             return state["variables"].get(part["Param"]["Value"])  # ${VAR:?} is VAR's value, or the shell stops
         return None
 
     @staticmethod
-    def is_plain_variable(part: dict, *also_allowed: str) -> bool:
-        """Whether this is $VAR or ${VAR}, with nothing else in the braces."""
-        return part.get("Type") == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param", *also_allowed}
+    def is_variable(part: dict, *guards: str) -> bool:
+        """Whether this is $VAR or ${VAR}, or with a guard such as ":?", ${VAR:?MESSAGE}."""
+        if part.get("Type") != "ParamExp" or not set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param", "Exp"}:
+            return False
+        return "Exp" not in part or part["Exp"].get("Op") in guards
 
     def unguarded_rm_refusal(self, words: list, nodes: list) -> str | None:
         """Why this rm must not run, if an empty variable would make it delete from /. words are the texts of nodes, the syntax tree's words.
@@ -214,7 +216,8 @@ class ShellCheck:
                     continue
                 rest = quoted + rest
             after = "".join(part["Value"] for part in itertools.takewhile(lambda part: part.get("Type") == "Lit", rest))
-            if self.is_plain_variable(first) and ROOT_WILDCARD.match(after):
+            # ${VAR?} stops the shell only if VAR is unset, not if it is empty
+            if self.is_variable(first, "?") and ROOT_WILDCARD.match(after):
                 name = first["Param"]["Value"]
                 return (
                     f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
