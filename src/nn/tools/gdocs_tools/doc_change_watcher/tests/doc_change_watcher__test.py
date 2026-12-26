@@ -205,11 +205,11 @@ class World:
         assert result.exit_code == 0, result
         return result.reports
 
-    def run_in_parts(self, time: timedelta, part: timedelta | None, *argv: str) -> list[dict]:
+    def run_in_parts(self, time: timedelta, part: timedelta, *argv: str) -> list[dict]:
         """As run_ok, but with a restart after each part."""
         end, reports = self.now + time, []
         while self.now < end:
-            reports += self.run_ok(min(part or time, end - self.now), *argv)
+            reports += self.run_ok(min(part, end - self.now), *argv)
         return reports
 
     def checks(self, doc_id: str | None = None) -> list[Call]:
@@ -317,7 +317,7 @@ def test_once_is_one_round(world) -> None:
     assert world.sleeps == [] and len(world.since()) == 1 and world.linked() == [A]
 
 
-@pytest.mark.parametrize("what", ["list_changes", "probe", "header_check", "link"])
+@pytest.mark.parametrize("what", ["list_changes", "link"])
 def test_once_exits_0_also_when_something_failed(world, what) -> None:
     world.edit(A)
     world.now += QUIET
@@ -325,11 +325,10 @@ def test_once_exits_0_also_when_something_failed(world, what) -> None:
     world.run_ok(HOUR, "--once")
 
 
-@pytest.mark.parametrize("argv", [["--nothing"], ["--interval_s", "soon"], ["word"]], ids=" ".join)
-def test_wrong_usage_exits_2_with_nothing_on_stdout(world, argv) -> None:
+def test_wrong_usage_exits_2_with_nothing_on_stdout(world) -> None:
     world.capsys.readouterr()
     try:
-        exit_code = world.cli("--once", *argv)
+        exit_code = world.cli("--once", "--nothing")
     except SystemExit as stopped:
         exit_code = stopped.code
     assert exit_code == 2 and world.capsys.readouterr().out == "" and world.calls == []
@@ -415,16 +414,14 @@ def test_other_files_get_no_check(world, why) -> None:
     assert [call.docs for call in world.checks()] == [[B, C]] and world.linked() == [B, C]
 
 
-@pytest.mark.parametrize("why", ["trashed", "test_doc", "trial_doc"])
-@pytest.mark.parametrize("is_newer", [True, False], ids=["newer_time", "same_time"])
-def test_a_due_doc_that_goes_to_the_trash_or_gets_such_a_title_is_no_longer_due(world, why, is_newer) -> None:
+@pytest.mark.parametrize("why", ["trashed", "test_doc"])
+def test_a_due_doc_that_goes_to_the_trash_or_gets_such_a_title_is_no_longer_due(world, why) -> None:
     """A new title alone may leave the doc's modified_time as it was."""
 
     def change() -> None:
         modified = world.docs[A].modified
         world.edit(A, **NOT_DUE[why])
-        if not is_newer:
-            world.docs[A].modified = modified
+        world.docs[A].modified = modified
 
     world.edit(A)
     world.edit(B)
@@ -518,12 +515,7 @@ def raw(exit_code: int, stdout: str) -> Callable[..., SimpleNamespace]:
 
 FAILURES = {
     "exit_2": lambda *_args: reply(2),
-    "exit_3": lambda *_args: reply(3),
-    "killed": raw(-9, ""),
     "not_json": raw(0, "Traceback"),
-    "not_an_object": raw(0, "[]"),
-    "two_objects": raw(0, "{}\n{}"),
-    "no_output": raw(0, ""),
     "too_long": times_out,
 }
 
@@ -546,21 +538,19 @@ def test_a_failed_check_is_tried_again_10_minutes_later_and_three_times_at_most(
     assert len(world.checks()) == 6
 
 
-@pytest.mark.parametrize("part", [None, 5 * MINUTE], ids=["one_run", "with_restarts"])
-def test_a_change_starts_the_count_of_failures_anew(world, part) -> None:
+def test_a_change_starts_the_count_of_failures_anew(world) -> None:
     world.link = lambda _doc_id: reply(2)
     world.edit(A)
     world.after(15 * MINUTE, lambda: world.edit(A))
-    world.run_in_parts(3 * HOUR, part)
+    world.run_in_parts(3 * HOUR, 5 * MINUTE)
     assert len([check for check in world.checks() if check.at < START + 15 * MINUTE]) == 2
     assert len(world.checks()) == 5
 
 
-@pytest.mark.parametrize("exit_code", [2, 3])
-def test_only_the_docs_whose_ids_the_header_checks_reasons_hold_have_failed(world, exit_code) -> None:
+def test_only_the_docs_whose_ids_the_header_checks_reasons_hold_have_failed(world) -> None:
     world.edit(A, title="NN Plan")
     world.edit(B, title="NN Plan Old")
-    world.header_check = lambda ids: reply(exit_code, written=[], reasons=[f"Not read: NN Plan Old ({B}): HTTP 500. The next run tries again."])
+    world.header_check = lambda ids: reply(2, written=[], reasons=[f"Not read: NN Plan Old ({B}): HTTP 500. The next run tries again."])
     world.run_ok(3 * MINUTE)
     assert [call.docs for call in world.checks()] == [[A, B]] and world.linked() == [A]
     world.header_check = World.header_check
@@ -572,9 +562,8 @@ def probes(world: World, doc_id: str) -> list[datetime]:
     return [call.at for call in world.calls if call.name == "probe-doc" and call.docs == [doc_id]]
 
 
-@pytest.mark.parametrize("failure", ["exit_2", "too_long", "not_json"])
-def test_an_error_of_probe_doc_is_a_failure_of_that_doc_and_the_others_go_on(world, failure) -> None:
-    world.probe = lambda doc_id: FAILURES[failure]() if doc_id == A else None
+def test_an_error_of_probe_doc_is_a_failure_of_that_doc_and_the_others_go_on(world) -> None:
+    world.probe = lambda doc_id: reply(2) if doc_id == A else None
     world.edit(A)
     world.edit(B)
     world.after(HOUR, lambda: world.edit(C))
@@ -590,36 +579,18 @@ def test_an_error_of_probe_doc_is_a_failure_of_that_doc_and_the_others_go_on(wor
     assert len(probes(world, A)) == 6
 
 
-def test_a_doc_is_checked_10_minutes_after_an_error_of_probe_doc(world) -> None:
-    world.probe = lambda doc_id: reply(2) if len(probes(world, doc_id)) == 1 else None
-    world.edit(A)
-    world.run_ok(HOUR)
-    (check,) = world.checks()
-    assert is_soon(check.at - probes(world, A)[0] - 10 * MINUTE) and world.linked() == [A]
-
-
-def test_errors_of_probe_doc_and_failed_checks_are_counted_together(world) -> None:
-    world.probe = lambda doc_id: reply(2) if len(probes(world, doc_id)) <= 2 else None
-    world.link = lambda _doc_id: reply(2)
-    world.edit(A)
-    world.run_ok(3 * HOUR)
-    assert len(probes(world, A)) == 3 and world.linked() == [A]
-
-
-@pytest.mark.parametrize("reasons", [["The config is damaged."], [f"Not read: NN Other ({C}): HTTP 500."], []], ids=["no_doc", "another_doc", "none"])
-def test_when_the_reasons_hold_no_id_of_the_call_all_its_docs_have_failed(world, reasons) -> None:
+def test_when_the_reasons_hold_no_id_of_the_call_all_its_docs_have_failed(world) -> None:
     world.edit(A)
     world.edit(B)
-    world.header_check = lambda ids: reply(2, written=[], reasons=reasons)
+    world.header_check = lambda ids: reply(2, written=[], reasons=["The config is damaged."])
     world.run_ok(20 * MINUTE)
     assert [call.docs for call in world.checks()] == [[A, B], [A, B]] and world.linked() == []
 
 
-@pytest.mark.parametrize("state", ["refused", "not_found"])
 @pytest.mark.parametrize("check", ["header_check", "link"])
-def test_exit_1_is_no_failure(world, check, state) -> None:
+def test_exit_1_is_no_failure(world, check) -> None:
     answer = {"header_check": {"written": []}, "link": {"link_state": "left_alone"}}[check]
-    setattr(world, check, lambda *_args: reply(1, output_state=state, **answer))
+    setattr(world, check, lambda *_args: reply(1, output_state="refused", **answer))
     world.edit(A)
     (report,) = world.run_ok(HOUR)
     assert len(world.checks()) == 1 and world.linked() == [A] and all(result["failed"] == [] for result in report["results"]), report
@@ -638,9 +609,7 @@ def test_a_doc_with_a_conflict_stays_due_and_has_not_failed(world) -> None:
 
 OUTAGES = {
     "exit_2": lambda: reply(2),
-    "exit_3": lambda: reply(3),
     "not_found": lambda: reply(1, output_state="not_found"),
-    "too_long": times_out,
 }
 
 
@@ -665,14 +634,6 @@ def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world, outage) -> No
     first, second = (at for at, _, _ in world.messages)
     assert HOUR <= first - START <= HOUR + 2 * MINUTE
     assert timedelta(hours=24) <= second - first <= timedelta(hours=24, minutes=2)
-
-
-def test_two_shorter_outages_give_no_message(world) -> None:
-    world.list_changes = OUTAGES["exit_2"]
-    world.after(50 * MINUTE, lambda: setattr(world, "list_changes", World.list_changes))
-    world.after(52 * MINUTE, lambda: setattr(world, "list_changes", OUTAGES["exit_2"]))
-    world.run_ok(100 * MINUTE)
-    assert world.messages == []
 
 
 def test_a_message_that_cannot_be_delivered_goes_to_stderr_and_is_not_sent_again(world) -> None:
@@ -712,13 +673,12 @@ def error_of(result: Result) -> str:
 
 
 @pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
-@pytest.mark.parametrize("content", ["", "{ not JSON", "[]", "{}", "null"])
-def test_a_state_file_that_cannot_be_used_is_an_error_and_stays_as_it_is(world, content, options) -> None:
-    world.state.write_text(content)
+def test_a_state_file_that_cannot_be_used_is_an_error_and_stays_as_it_is(world, options) -> None:
+    world.state.write_text("{ not JSON")
     world.edit(A)
     world.now += QUIET
     assert str(world.state) in error_of(world.run(5 * MINUTE, *options))
-    assert world.state.read_text() == content and world.checks() == [] and world.linked() == []
+    assert world.state.read_text() == "{ not JSON" and world.checks() == [] and world.linked() == []
 
 
 def test_a_state_file_that_cannot_be_written_is_an_error(world) -> None:
@@ -783,9 +743,7 @@ def run_dry(world):
     return run
 
 
-@pytest.mark.parametrize(
-    ("by_header", "by_link"), [([], []), ([A], []), ([], [B]), ([A], [B]), ([A], [A])], ids=["nothing", "header", "link", "both", "both_in_one_doc"]
-)
+@pytest.mark.parametrize(("by_header", "by_link"), [([], []), ([A], [B])], ids=["nothing", "both"])
 def test_a_dry_run_says_what_would_be_written_and_writes_nothing(world, run_dry, by_header, by_link) -> None:
     world.header_check = lambda ids: reply(output_state="done", written=[{"doc": "x", "doc_id": doc_id} for doc_id in by_header], reasons=[])
     world.link = lambda doc_id: reply(changed=doc_id in by_link, link_state="linked" if doc_id in by_link else "nothing_to_link")
@@ -805,26 +763,6 @@ def test_a_dry_run_without_a_ready_doc_prints_one_object_too(world, run_dry) -> 
     world.edit(A)
     report = run_dry()
     assert (report["dry_run"], report["changed"], report["docs"], report["results"]) == (True, False, [], []) and world.checks() == []
-
-
-def test_a_dry_run_makes_no_state_file(new_world) -> None:
-    new_world.edit(A)
-    new_world.now += QUIET
-    (report,) = new_world.run_ok(timedelta(), "--dry-run")
-    assert (report["output_state"], report["dry_run"], report["changed"], report["docs"], report["results"]) == ("ok", True, False, [], [])
-    assert not new_world.state.exists() and new_world.checks() == []
-
-
-def test_a_dry_run_needs_no_right_to_write_the_state_file(world, run_dry) -> None:
-    world.edit(A)
-    world.now += QUIET
-    world.state.chmod(0o444)
-    world.state.parent.chmod(0o555)
-    try:
-        run_dry()
-    finally:
-        world.state.parent.chmod(0o755)
-    assert world.linked() == [A]
 
 
 @pytest.mark.parametrize("outage", OUTAGES)

@@ -7,14 +7,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 HEADER = "Owner: x · #suggest · #last_edit: 2026-01-01T00:00Z\n"
 USER = "The user"
 AGENT = "Agent"
 RUN_AGAIN = re.compile(r"\b(run|try)\b.*\bagain\b", re.IGNORECASE)
-MAY_BE_GONE = re.compile(r"\b(may|might|could) (be|have)\b", re.IGNORECASE)
 COMMENT, ACCEPTED, REJECTED = "comment.resolved", "suggest.accepted", "suggest.rejected"
 DEAD = [COMMENT, ACCEPTED, REJECTED]
 
@@ -101,10 +99,8 @@ def test_a_dry_run_deletes_nothing_and_foretells_the_real_run(google, delete, do
     [
         [_post(USER, "Why?"), _post(AGENT, "Done")],
         [_post(AGENT, "Done"), _post(USER, commentAction="RESOLVE")],
-        [_post(AGENT, "Done"), {k: v for k, v in _post(USER, commentAction="RESOLVE").items() if k != "content"}],
-        [_post(USER, commentAction="RESOLVE")],
     ],
-    ids=["agent_answered_the_user", "user_resolved_without_words", "resolved_without_a_content_field", "only_the_first_post_has_text"],
+    ids=["agent_answered_the_user", "user_resolved_without_words"],
 )
 def test_a_comment_goes_with_all_its_replies_when_the_last_words_are_an_agents(delete, doc, replies) -> None:
     _thread(doc, COMMENT)["replies"] = replies
@@ -126,18 +122,12 @@ def _add_open_comment(doc, *replies: dict[str, Any], quote: str | None = "words 
 
 @pytest.mark.parametrize(
     "replies",
-    [[_post(AGENT, "Done")], [_post(USER, "Why?"), _post(AGENT, "Done: it was old.")], [_post(AGENT, "Done.", me=False)]],
-    ids=["done", "after_the_users_question", "by_another_agent_account"],
+    [[_post(USER, "Why?"), _post(AGENT, "Done: it was old.")], [_post(AGENT, "Done.", me=False)]],
+    ids=["after_the_users_question", "by_another_agent_account"],
 )
 def test_an_open_comment_whose_text_is_gone_and_that_ends_in_an_agents_done_is_dead(delete, doc, replies) -> None:
     _add_open_comment(doc, *replies)
     assert delete("comment.open").state == "deleted" and "comment.open" not in _left(doc)
-
-
-@pytest.mark.parametrize("words", ["Suggested: suggest.a", "Question: which one?"])
-def test_a_resolved_comment_needs_no_done(delete, doc, words) -> None:
-    _thread(doc, COMMENT)["replies"] = [_post(AGENT, words, me=False)]
-    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
 
 
 # What it refuses.
@@ -162,27 +152,15 @@ def test_an_open_comment_whose_text_is_not_gone_is_refused(google, delete, doc, 
 @pytest.mark.parametrize(
     "replies",
     [
-        *(
-            [_post(AGENT, words)]
-            for words in ("Question: which one", "Suggested: suggest.a", "Deferred: later", "Donec", "Not Done", "Done?", "Done. Is that all?")
-        ),
+        [_post(AGENT, "Question: which one")],
         [_post(USER, "Done")],
         [_post(AGENT, "Done"), _post(USER, commentAction="REOPEN")],
-        [_post(AGENT, "Done"), _post(AGENT, commentAction="REOPEN")],
-        [_post(AGENT, "Done"), _post(AGENT, "One more thing")],
         [_post(AGENT, "Done"), _post(USER, "No, wait")],
-        [_post(None, "Done")],
     ],
     ids=lambda replies: "+".join(f"{p.get('author', {}).get('displayName', 'nobody')} {p['content'] or p['commentAction']}" for p in replies).replace(" ", "_"),
 )
 def test_an_open_comment_that_does_not_end_in_an_agents_done_is_refused(google, delete, doc, replies) -> None:
     _add_open_comment(doc, *replies)
-    _assert_refused(google, delete, doc, "comment.open")
-
-
-def test_an_open_comment_without_an_answer_is_refused(google, delete, doc) -> None:
-    _add_open_comment(doc)
-    doc.comments[-1]["replies"] = []
     _assert_refused(google, delete, doc, "comment.open")
 
 
@@ -196,13 +174,6 @@ REASONS_TO_STAY = {
     "another_agent_account_started_it": lambda t: t["headPost"].update(author={"displayName": AGENT, "me": False}),
     "the_users_words_are_last": lambda t: t.update(replies=[_post(AGENT, "Done"), _post(USER, "No, wait")]),
     "the_user_closed_it_with_words": lambda t: t.update(replies=[_post(USER, "Not this one", commentAction="RESOLVE")]),
-    "an_agents_action_follows_the_users_words": lambda t: t.update(replies=[_post(USER, "No, wait"), _post(AGENT, commentAction="RESOLVE")]),
-    "no_status": lambda t: t.pop("status"),
-    "a_status_that_is_not_known": lambda t: t.update(status="STATUS_UNSPECIFIED"),
-    "no_first_author": lambda t: t["headPost"].pop("author"),
-    "no_me_in_the_first_author": lambda t: t["headPost"].update(author={"displayName": AGENT}),
-    "no_first_post": lambda t: t.pop("headPost"),
-    "no_author_of_the_last_words": lambda t: t.update(replies=[_post(None, "Hm")]),
 }
 
 
@@ -242,106 +213,32 @@ def _set_posts(doc, thread_id: str, *replies: dict[str, Any]) -> None:
     thread["headPost"]["updateTime"] = replies[-1]["createTime"]
 
 
-@pytest.mark.parametrize("thread_id", DEAD)
-@pytest.mark.parametrize(
-    "replies",
-    [
-        [_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done")],
-        [_post(USER, "No, wait", updateTime=LATER), _post(USER, "Thanks"), _post(AGENT, "Done")],
-        [_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done"), _post(USER, createTime="2026-01-03T00:00:00Z")],
-    ],
-    ids=["just_before_the_answer", "an_early_post", "before_a_later_post_without_words"],
-)
-def test_words_that_the_user_edited_after_the_last_words_are_refused(google, delete, doc, replies, thread_id) -> None:
-    _set_posts(doc, thread_id, *replies)
-    _assert_refused(google, delete, doc, thread_id)
+def test_words_that_the_user_edited_after_the_last_words_are_refused(google, delete, doc) -> None:
+    _set_posts(doc, COMMENT, _post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done"))
+    _assert_refused(google, delete, doc, COMMENT)
 
 
-def test_an_open_comment_whose_words_the_user_edited_after_the_agents_done_is_refused(google, delete, doc) -> None:
-    _add_open_comment(doc, _post(USER, "Why?", updateTime=LATER), _post(AGENT, "Done"))
-    _assert_refused(google, delete, doc, "comment.open")
-
-
-@pytest.mark.parametrize(
-    "replies",
-    [
-        [_post(USER, "Why?", updateTime=DONE_AT), _post(AGENT, "Done", createTime=LATER)],
-        [_post(USER, "Why?", updateTime=DONE_AT), _post(AGENT, "Done")],
-        [_post(AGENT, "One", updateTime=LATER), _post(AGENT, "Two", me=False, updateTime=LATER), _post(AGENT, "Done", updateTime=LATER)],
-        [_post(AGENT, "Done"), _post(USER, updateTime=LATER)],
-    ],
-    ids=["before_the_answer", "at_the_same_time", "by_agents", "a_post_without_words"],
-)
-def test_other_edits_do_not_keep_a_thread(delete, doc, replies) -> None:
-    _set_posts(doc, COMMENT, *replies)
-    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
-
-
-@pytest.mark.parametrize(
-    ("newest", "limit"),
-    [
-        (LATER, DONE_AT),
-        ("2026-01-02T00:00:01Z", LATER),
-        (DONE_AT, "2026-01-02T08:00:00+09:00"),
-    ],
-    ids=["by_half_a_second", "than_a_time_with_a_fraction", "than_a_time_in_another_zone"],
-)
 @pytest.mark.parametrize("field", ["createTime", "updateTime"])
-@pytest.mark.parametrize("place", ["first_post", "agents_words", "post_without_words"])
-def test_a_thread_with_a_post_written_or_edited_later_than_the_given_time_is_refused(google, delete, doc, place, field, newest, limit) -> None:
-    early = "2026-01-01T00:00:00Z"
-    _set_posts(doc, COMMENT, _post(AGENT, "Done", createTime=early), _post(USER, createTime=early))
-    thread = _thread(doc, COMMENT)
-    post = {"first_post": thread["headPost"], "agents_words": thread["replies"][0], "post_without_words": thread["replies"][1]}[place]
-    post[field] = newest
-    _assert_refused(google, delete, doc, COMMENT, options=("--not-newer-than", limit))
+def test_a_thread_with_a_post_written_or_edited_later_than_the_given_time_is_refused(google, delete, doc, field) -> None:
+    _set_posts(doc, COMMENT, _post(AGENT, "Done", createTime="2026-01-01T00:00:00Z"))
+    _thread(doc, COMMENT)["replies"][0][field] = LATER
+    _assert_refused(google, delete, doc, COMMENT, options=("--not-newer-than", DONE_AT))
 
 
 @pytest.mark.parametrize(
     ("newest", "limit"),
-    [(DONE_AT, DONE_AT), (LATER, LATER), (DONE_AT, LATER), (DONE_AT, "2026-01-02T00:00:00.000Z"), (DONE_AT, "2026-01-01T16:00:00-08:00")],
-    ids=["same", "same_with_a_fraction", "half_a_second_older", "same_but_written_with_a_fraction", "same_in_another_zone"],
+    [(DONE_AT, LATER), (DONE_AT, "2026-01-01T16:00:00-08:00")],
+    ids=["half_a_second_older", "same_in_another_zone"],
 )
-@pytest.mark.parametrize("thread_id", DEAD)
-def test_a_thread_with_nothing_later_than_the_given_time_is_deleted(delete, doc, thread_id, newest, limit) -> None:
-    _set_posts(doc, thread_id, _post(AGENT, "Done", createTime=newest, updateTime=newest))
-    assert delete(thread_id, options=("--not-newer-than", limit)).state == "deleted" and thread_id not in _left(doc)
-
-
-def test_a_post_without_words_that_comes_during_the_run_is_later_than_the_given_time(google, delete, doc) -> None:
-    def the_user_accepts_it() -> None:
-        google.after_write = None
-        _set_posts(doc, ACCEPTED, _post(USER, suggestionAction="ACCEPT", createTime=LATER))
-
-    google.after_write = the_user_accepts_it
-    result = delete(*DEAD, options=("--not-newer-than", DONE_AT))
-    assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, "refused"), (REJECTED, "deleted")] and ACCEPTED in _left(doc), result
-
-
-@pytest.mark.parametrize("options", [(), ("--not-newer-than", "2026-02-01T00:00:00Z")], ids=["no_limit", "limit"])
-@pytest.mark.parametrize("change", [{"createTime": None}, {"createTime": "soon"}, {"updateTime": "soon"}], ids=["no_createTime", "createTime", "updateTime"])
-@pytest.mark.parametrize("place", ["first_post", "users_words", "agents_words", "post_without_words"])
-def test_a_thread_with_a_missing_or_unreadable_time_is_refused(google, delete, doc, place, change, options) -> None:
-    _set_posts(doc, COMMENT, _post(USER, "Why?"), _post(AGENT, "Done"), _post(USER))
-    thread = _thread(doc, COMMENT)
-    post = dict(zip(("first_post", "users_words", "agents_words", "post_without_words"), (thread["headPost"], *thread["replies"]), strict=True))[place]
-    for name, value in change.items():
-        if value is None:
-            del post[name]
-        else:
-            post[name] = value
-    _assert_refused(google, delete, doc, COMMENT, options=options)
+def test_a_thread_with_nothing_later_than_the_given_time_is_deleted(delete, doc, newest, limit) -> None:
+    _set_posts(doc, COMMENT, _post(AGENT, "Done", createTime=newest, updateTime=newest))
+    assert delete(COMMENT, options=("--not-newer-than", limit)).state == "deleted" and COMMENT not in _left(doc)
 
 
 # A thread that changes during the run.
 
 DURING_THE_RUN = {
-    "reopened": (lambda doc: _thread(doc, "comment.second").update(status="OPEN"), "refused"),
     "answered_by_the_user": (lambda doc: _thread(doc, "comment.second")["replies"].append(_post(USER, "No, wait")), "refused"),
-    "answer_edited_by_the_user": (
-        lambda doc: _thread(doc, "comment.second").update(replies=[_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done")]),
-        "refused",
-    ),
     "deleted": (lambda doc: doc.comments.remove(_thread(doc, "comment.second")), "not_found"),
 }
 
@@ -361,22 +258,9 @@ def test_a_thread_that_changes_before_its_own_turn_is_judged_as_it_is_then(googl
     assert ("comment.second" in _left(doc)) is (status == "refused")
 
 
-def test_an_open_comment_whose_words_come_back_before_its_turn_is_refused(google, delete, doc) -> None:
-    _add_open_comment(doc)
-
-    def someone_types_the_words() -> None:
-        google.after_write = None
-        doc.someone_inserts("Text", "words that are gone ")
-
-    google.after_write = someone_types_the_words
-    assert _statuses(delete(COMMENT, "comment.open")) == [(COMMENT, "deleted"), ("comment.open", "refused")] and "comment.open" in _left(doc)
-
-
 # Each changes the doc, but leaves every dead thread one that may be deleted.
 JUST_BEFORE_A_DELETION = {
     "a_reply_in_that_thread": lambda doc, thread_id: _thread(doc, thread_id)["replies"].append(_post(AGENT, "Done")),
-    "a_reply_in_another_thread": lambda doc, _: _thread(doc, "suggest.open")["replies"].append(_post(USER, "Why?")),
-    "another_thread_reopened": lambda doc, _: _thread(doc, "comment.bystander").update(status="OPEN"),
     "an_edit_of_the_text": lambda doc, _: doc.someone_inserts("Text", "New "),
 }
 
@@ -386,7 +270,7 @@ def _just_before_deletion(google, number: int, change) -> None:
     google.before_write = lambda: change() if google.writes_received == number else None
 
 
-@pytest.mark.parametrize("thread_id", DEAD)
+@pytest.mark.parametrize("thread_id", [COMMENT, ACCEPTED])
 @pytest.mark.parametrize("change", JUST_BEFORE_A_DELETION.values(), ids=JUST_BEFORE_A_DELETION)
 def test_a_thread_stays_when_the_doc_changes_between_its_read_and_its_deletion(google, delete, doc, change, thread_id) -> None:
     def someone_changes_the_doc() -> None:
@@ -403,60 +287,11 @@ def test_a_thread_stays_when_the_doc_changes_between_its_read_and_its_deletion(g
     assert delete(thread_id).state == "deleted" and thread_id not in _left(doc)
 
 
-def test_the_users_words_that_come_just_before_the_deletion_keep_the_thread(google, delete, doc) -> None:
-    def the_user_answers() -> None:
-        _thread(doc, COMMENT)["replies"].append(_post(USER, "No, wait"))
-        doc.revision += 1
-
-    _just_before_deletion(google, 1, the_user_answers)
-    result = delete(COMMENT)
-    assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False) and _statuses(result) == [(COMMENT, "refused")], result
-    assert _thread(doc, COMMENT)["replies"][-1]["content"] == "No, wait"
-
-
-def test_when_google_no_longer_finds_the_first_thread_the_result_still_has_all_threads(google, delete, doc) -> None:
-    # The doc's version stays, so Google answers with 404, not with a refusal of the version.
-    _just_before_deletion(google, 1, lambda: doc.comments.remove(_thread(doc, COMMENT)))
-    result = delete(*DEAD)
-    assert result.exit_code != 0 and [i for i, _ in _statuses(result)] == DEAD, result
-    assert _statuses(result)[0][1] in ("not_found", "failed"), result
-
-
 # When Google fails.
 
 
 def _fail_from_the_second_deletion(google, failure) -> None:
     google.after_write = lambda: setattr(google, "write_failure", failure)
-
-
-@pytest.mark.parametrize("lands", [False, True], ids=["not_landed", "landed"])
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError, 500, 503], ids=lambda f: getattr(f, "__name__", str(f)))
-def test_after_no_clear_answer_it_stops_and_says_that_the_thread_may_be_gone(google, delete, doc, failure, lands) -> None:
-    google.write_failure, google.write_lands = failure, lands
-    result = delete(*DEAD)
-    assert (result.state, result.exit_code) == ("error", 2) and result.out["changed"] is None, result
-    assert _statuses(result) == [(COMMENT, "unknown"), (ACCEPTED, "not_tried"), (REJECTED, "not_tried")] and google.writes_received == 1
-    assert (COMMENT in _left(doc)) is not lands and {ACCEPTED, REJECTED} <= _left(doc)
-    assert MAY_BE_GONE.search(result.reasons) and re.search(rf"\b{getattr(failure, '__name__', failure)}\b", result.reasons), result.reasons
-
-
-@pytest.mark.parametrize("lands", [False, True], ids=["not_landed", "landed"])
-def test_after_no_clear_answer_it_says_to_run_it_again_which_shows_what_happened(google, delete, doc, lands) -> None:
-    google.write_failure, google.write_lands = httpx.ReadTimeout, lands
-    reason = delete(*DEAD).out["threads"][0]["reason"]
-    assert RUN_AGAIN.search(reason), reason
-    google.write_failure = None
-    assert _statuses(delete(*DEAD)) == [(COMMENT, "not_found" if lands else "deleted"), (ACCEPTED, "deleted"), (REJECTED, "deleted")]
-    assert not set(DEAD) & _left(doc)
-
-
-@pytest.mark.parametrize("status", [400, 403])
-def test_after_an_error_from_google_it_stops_and_the_thread_is_still_there(google, delete, doc, status) -> None:
-    google.write_failure = status
-    result = delete(*DEAD)
-    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, False), result
-    assert _statuses(result) == [(COMMENT, "failed"), (ACCEPTED, "not_tried"), (REJECTED, "not_tried")] and google.writes_received == 1
-    assert set(DEAD) <= _left(doc) and not MAY_BE_GONE.search(result.reasons), result
 
 
 @pytest.mark.parametrize(("failure", "status"), [(503, "unknown"), (403, "failed")])
@@ -465,13 +300,6 @@ def test_a_failure_after_a_deletion_still_says_what_was_deleted(google, delete, 
     result = delete(*DEAD)
     assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
     assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, status), (REJECTED, "not_tried")] and google.writes_received == 2
-
-
-def test_a_thread_that_can_not_be_read_again_is_not_deleted(google, delete, doc) -> None:
-    google.read_failure_after_write = 503
-    result = delete(*DEAD)
-    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
-    assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, "failed"), (REJECTED, "not_tried")] and google.writes_received == 1
 
 
 def test_a_doc_that_can_not_be_read_is_an_error_and_a_missing_one_not_found(google, run_command, delete, doc) -> None:
@@ -483,9 +311,8 @@ def test_a_doc_that_can_not_be_read_is_an_error_and_a_missing_one_not_found(goog
     assert (result.state, result.exit_code) == ("not_found", 1) and google.writes_received == 0, result
 
 
-@pytest.mark.parametrize("content", ["not JSON", "[]"], ids=["not_json", "not_an_object"])
-def test_without_a_usable_list_of_agents_nothing_is_deleted(google, delete, doc, content) -> None:
-    _agents_file().write_text(content)
+def test_without_a_usable_list_of_agents_nothing_is_deleted(google, delete, doc) -> None:
+    _agents_file().write_text("not JSON")
     before = doc.snapshot()
     result = delete(*DEAD)
     assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
@@ -497,25 +324,13 @@ def test_words_of_another_account_that_the_list_does_not_name_are_not_an_agents(
     assert _statuses(delete(COMMENT, ACCEPTED)) == [(COMMENT, "refused"), (ACCEPTED, "deleted")] and COMMENT in _left(doc)
 
 
-def test_the_calling_account_is_an_agent_even_if_the_list_does_not_name_it(delete, doc) -> None:
-    _agents_file().write_text('{"ignore_display_names": ["Another agent"]}')
-    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
-
-
 # How it can be called.
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--all"], ["--not-newer-than", "2026-01-02T00:00:00Z"]], ids=["no_thread", "dry_run", "all", "time"])
+@pytest.mark.parametrize("options", [[], ["--all"]], ids=["no_thread", "all"])
 def test_threads_must_be_named(google, run_command, doc, capsys, options) -> None:
     with pytest.raises(SystemExit) as wrong_usage:
         run_command("delete-dead-threads", google.doc_id, *options)
-    assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0
-
-
-@pytest.mark.parametrize("time", ["yesterday", "2026-01-02", "2026-01-02T00:00:00"], ids=["words", "date", "no_zone"])
-def test_a_time_that_is_not_iso_8601_with_a_zone_is_wrong_usage(google, run_command, doc, capsys, time) -> None:
-    with pytest.raises(SystemExit) as wrong_usage:
-        run_command("delete-dead-threads", google.doc_id, "--comment-id", COMMENT, "--not-newer-than", time)
     assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0
 
 

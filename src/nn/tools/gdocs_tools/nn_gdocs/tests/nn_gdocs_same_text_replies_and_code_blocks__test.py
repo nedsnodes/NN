@@ -97,6 +97,14 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "one "), google.text("more words ", inserted_by="suggest.a"), google.text("two three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "insert_after", "find": "more", "text": " new"}])
+    assert [c["status"] for c in out["changes"]] == ["overlaps_pending_suggestion"] and doc.snapshot() == before, out
+
+
 @pytest.mark.parametrize(
     ("other", "sets_the_time"),
     [(None, False), ({"find": "Owner: x", "text": "Owner: y"}, False), ({"find": "end", "text": "start"}, True)],

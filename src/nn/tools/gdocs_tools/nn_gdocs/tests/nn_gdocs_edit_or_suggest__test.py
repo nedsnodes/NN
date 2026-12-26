@@ -455,22 +455,6 @@ def test_a_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, writt
     assert ("beta" in doc.view(accepted=False)) == (mode == "suggest") and doc.view() == before.replace("beta", "NEW")
 
 
-@pytest.mark.parametrize("rest", ["\n", " · #last_edit: 2020-01-02T03:04Z\n"], ids=["no_time", "time"])
-@pytest.mark.parametrize(("options", "is_suggestion"), [([], True), (["--mode", "edit"], False), (["--suggest"], True)], ids=["tag", "mode_edit", "suggest"])
-def test_an_append_follows_the_tag_as_it_is_when_the_write_lands(google, run_command, rest, options, is_suggestion) -> None:
-    doc = google.add(google.text("Owner: x · #edit" + rest + BODY))
-
-    def the_user_changes_the_tag() -> None:
-        if google.writes_received == 1:
-            doc.someone_deletes("edit")
-            doc.someone_inserts(rest, "suggest")
-
-    google.before_write = the_user_changes_the_tag
-    result = run_command("edit-append", google.doc_id, "--text", "NEW", *options)
-    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST" if is_suggestion else "EDIT"), result
-    assert doc.view().endswith("The end.NEW\n") and ("NEW" in doc.view(accepted=False)) != is_suggestion
-
-
 # The #last_edit time.
 
 

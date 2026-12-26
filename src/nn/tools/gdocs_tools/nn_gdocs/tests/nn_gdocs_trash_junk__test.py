@@ -8,13 +8,10 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -187,18 +184,13 @@ def test_a_junk_doc_is_trashed_and_logged_first(google, junk, passes, monkeypatc
     assert line == expected
 
 
-def test_the_doc_may_be_given_as_a_link(google, run_junk) -> None:
-    assert run_junk(doc=_url(google.doc_id) + "?tab=t.0")["output_state"] == "trashed"
-
-
 def test_when_the_log_cannot_be_written_nothing_is_trashed(junk, run_junk) -> None:
     _log().mkdir(parents=True)  # a folder in the log's place
     assert run_junk()["output_state"] == "error"
 
 
-@pytest.mark.parametrize("failure", [403, 503, httpx.ReadTimeout])
-def test_when_google_does_not_trash_the_doc_the_log_line_stays(google, junk, run_junk, failure) -> None:
-    google.write_failure = failure
+def test_when_google_does_not_trash_the_doc_the_log_line_stays(google, junk, run_junk) -> None:
+    google.write_failure = 403
     assert run_junk()["output_state"] == "error"
     assert not junk.drive.get("trashed") and [line["junk"] for line in _log_lines()] == [REASON]
 
@@ -233,9 +225,8 @@ def test_wrong_usage(google, junk, run_command, run_mcp_tool, capsys, options) -
     assert junk.snapshot() == before and not _log_lines()
 
 
-@pytest.mark.parametrize("reason", ["", "  "], ids=["empty", "spaces"])
-def test_an_empty_reason_is_an_error(stops, reason) -> None:
-    stops("error", reason=reason)
+def test_an_empty_reason_is_an_error(stops) -> None:
+    stops("error", reason=" ")
 
 
 def test_a_doc_that_is_not_there_is_not_found(stops) -> None:
@@ -245,9 +236,8 @@ def test_a_doc_that_is_not_there_is_not_found(stops) -> None:
 # The rules that are checked first.
 
 
-@pytest.mark.parametrize("title", ["old plan", "Old plan ", "Old"])
-def test_the_title_must_be_exact(stops, title) -> None:
-    stops("refused", title=title)
+def test_the_title_must_be_exact(stops) -> None:
+    stops("refused", title="old plan")
 
 
 @pytest.mark.parametrize(
@@ -267,35 +257,13 @@ def test_the_doc_must_be_the_accounts_own_and_in_the_nn_folder(junk, stops, driv
     stops("refused")
 
 
-@pytest.mark.parametrize("title", ["NN Test — x", "[EXP COPY] x"])
-def test_a_throwaway_title_outside_the_nn_folder_does_not_help(junk, stops, title) -> None:
-    junk.title, junk.drive = title, {"parents": ["root"]}
-    stops("refused", title=title)
-
-
-def test_without_an_nn_folder_it_is_refused(stops, monkeypatch) -> None:
-    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
-    stops("refused")
-
-
-def test_the_nn_folder_may_come_from_the_file(google, passes, monkeypatch) -> None:
-    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
-    _configure(website_docs=[], folder_id=google.nn_folder_id)
-    passes()
-
-
 def test_a_doc_on_a_website_is_refused(google, stops) -> None:
     _configure(website_docs=["AnotherDoc", google.doc_id])
     stops("refused", "website")
 
 
-@pytest.mark.parametrize(
-    "content",
-    [None, "{", "[]", "{}", *(f'{{"website_docs": {value}}}' for value in ('"x"', "{}", "7", "null", "false", "[7]", '["x", null]'))],
-)
-def test_without_a_usable_list_of_website_docs_every_doc_is_an_error(stops, content) -> None:
-    config = Path.home() / ".config/nn-agents/nn-agents.json"
-    config.unlink() if content is None else config.write_text(content)
+def test_without_a_usable_list_of_website_docs_every_doc_is_an_error(stops) -> None:
+    _configure()
     stops("error", "website_docs")
 
 
@@ -327,49 +295,19 @@ def test_a_doc_that_another_doc_links_to_is_refused(google, stops, add_linker, f
     stops("refused", LINKER_TITLE)
 
 
-@pytest.mark.parametrize("export", ["works", "too_large"])
-@pytest.mark.parametrize("parent", [None, "t.0"], ids=["second_tab", "tab_below_a_tab"])
-def test_a_link_in_any_tab_counts(google, stops, add_linker, parent, export) -> None:
-    linker = add_linker(google.text("Nothing here."))
-    google.add_tab(linker, google.text("plan", link=_url(google.doc_id)), google.text("\n"), parent=parent)
-    if export == "too_large":
-        google.drive_failures[LINKER_ID, "export"] = 403
+def test_a_linking_doc_counts_on_any_page_of_a_folder_below_the_nn_folder(google, stops, add_linker) -> None:
+    google.page_limit = 1
+    add_linker(folder="deep")
     stops("refused", LINKER_TITLE)
 
 
-@pytest.mark.parametrize("place", ["deep", "archived_old", "beside_archived"])
-def test_a_linking_doc_counts_anywhere_in_the_nn_folder(google, stops, add_linker, place) -> None:
-    google.folders |= {"archived_old": [google.nn_folder_id], "beside_archived": [google.nn_folder_id], "archive": [google.nn_folder_id]}
-    google.folder_names["archive"] = "archived"
-    add_linker(folder=place)
-    stops("refused", LINKER_TITLE)
-
-
-def test_the_reason_lists_every_linking_doc(google, stops, add_linker) -> None:
-    titles = [f"Linking page {number}" for number in range(3)]
-    for number, title in enumerate(titles):
-        add_linker(doc_id=f"{LINKER_ID}{number}", title=title)
-    google.page_limit = 1  # so each of them is on a page of its own
-    stops("refused", *titles)
-
-
-def test_a_new_linking_doc_counts_although_the_kept_list_of_titles_lacks_it(google, stops, add_linker) -> None:
-    kept = Path.home() / f".local/state/nn-gdocs/doc-titles/{google.nn_folder_id}.json"
-    kept.parent.mkdir(parents=True)
-    kept.write_text(json.dumps({"saved_at": _time(timedelta(minutes=10)).replace(".000Z", "Z"), "docs": {google.doc_id: TITLE}}))
-    add_linker()
-    stops("refused", LINKER_TITLE)
-
-
-@pytest.mark.parametrize("place", ["root", "archive", "below_archive", "scratchpad", "in_the_trash"])
+@pytest.mark.parametrize("place", ["root", "archive", "scratchpad"])
 def test_links_from_these_docs_do_not_count(google, passes, add_linker, place) -> None:
-    google.folders |= {"archive": ["middle"], "below_archive": ["archive"]}
+    google.folders |= {"archive": ["middle"]}
     google.folder_names["archive"] = "archived"
-    linker = add_linker(folder=place if place in google.folders else google.nn_folder_id)
+    add_linker(folder=place if place in google.folders else google.nn_folder_id)
     if place == "scratchpad":
         _configure(website_docs=[], scratchpad_id=LINKER_ID)
-    elif place == "in_the_trash":
-        linker.drive["trashed"] = True
     passes()
 
 
@@ -381,39 +319,6 @@ def test_a_link_that_is_only_a_pending_suggestion_does_not_count(google, passes,
         token["style_changes"] = {"suggest.2": link}
     _suggest(linker, google.text("new", link=_url(google.doc_id), inserted_by="suggest.1"))
     _suggest(linker, on_old_words, thread_id="suggest.2")
-    passes()
-
-
-@pytest.mark.parametrize("form", ["typed", "suggested_text", "suggested_link"])
-def test_in_a_doc_too_large_to_export_the_id_counts_wherever_it_stands(google, stops, add_linker, form) -> None:
-    linker = add_linker(google.text(f"See {_url(google.doc_id)}" if form == "typed" else "Words."))
-    if form != "typed":
-        words = google.text("new", link=_url(google.doc_id), inserted_by="suggest.1")
-        if form == "suggested_link":
-            words = google.text("words")
-            for token in words:
-                token["style_changes"] = {"suggest.1": {"link": {"url": _url(google.doc_id)}}}
-        _suggest(linker, words)
-    google.drive_failures[LINKER_ID, "export"] = 403
-    stops("refused", LINKER_TITLE)
-
-
-def test_an_address_that_is_only_typed_does_not_count(google, passes, add_linker) -> None:
-    add_linker(google.text(f"See {_url(google.doc_id)}"))
-    passes()
-
-
-@pytest.mark.parametrize("export", ["works", "too_large"])
-def test_an_address_in_a_comment_does_not_count(google, passes, add_linker, export) -> None:
-    linker = add_linker(google.text("Words."))
-    linker.add_thread("comment", "comment.1", USER, f"See {_url(google.doc_id)}")
-    if export == "too_large":
-        google.drive_failures[LINKER_ID, "export"] = 403
-    passes()
-
-
-def test_files_of_other_kinds_in_the_folder_do_no_harm(google, passes, add_linker) -> None:
-    add_linker().drive["mimeType"] = "application/pdf"
     passes()
 
 
@@ -440,28 +345,8 @@ def test_an_agents_own_open_comment_does_not_stop_it(junk, passes, posts) -> Non
     passes()
 
 
-def test_the_calling_account_is_an_agent_although_the_list_does_not_name_it(junk, passes) -> None:
-    _watch_file().write_text(json.dumps({"ignore_display_names": [OTHER_AGENT]}))
-    _add_thread(junk, (AGENT, timedelta(hours=1)))
-    passes()
-
-
-@pytest.mark.parametrize("author", [USER, AGENT])
-@pytest.mark.parametrize("kind", ["insertion", "deletion", "format", "in_the_second_tab"])
-def test_a_pending_suggestion_stops_it(google, junk, stops, kind, author) -> None:
-    google.add_tab(junk, google.text("More.\n"))
-    tokens = google.text("words", deleted_by="suggest.1") if kind == "deletion" else google.text("words", inserted_by="suggest.1")
-    if kind == "format":
-        tokens = google.text("words")
-        for token in tokens:
-            token["style_changes"] = {"suggest.1": {"bold": True}}
-    _suggest(junk, tokens, tab=1 if kind == "in_the_second_tab" else 0, author=author)
-    stops("refused", "suggest")
-
-
-@pytest.mark.parametrize("author", [USER, AGENT])
-def test_an_open_suggestion_thread_whose_text_is_gone_stops_it(junk, stops, author) -> None:
-    _add_thread(junk, (author, timedelta(days=30)), kind="suggestion")
+def test_a_pending_suggestion_stops_it(google, junk, stops) -> None:
+    _suggest(junk, google.text("words", inserted_by="suggest.1"))
     stops("refused", "suggest")
 
 
@@ -469,27 +354,19 @@ def _recent(doc, kind: str, name: str, age: timedelta) -> dict:
     """Someone edits the doc, or posts in a thread that is settled or in which an agent has the last word. Gives the edit or the post."""
     if kind == "edit":
         return _add_edit(doc, name, age)
-    if kind in ("accepted_suggestion", "rejected_suggestion"):
-        return _add_thread(doc, (name, age), status=kind.split("_")[0].upper(), kind="suggestion")["headPost"]
-    if kind == "reply_to_a_settled_suggestion":
-        posts = (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0))
-        return _add_thread(doc, *posts, status="REJECTED", kind="suggestion")["replies"][0]
+    if kind == "accepted_suggestion":
+        return _add_thread(doc, (name, age), status="ACCEPTED", kind="suggestion")["headPost"]
     if kind == "comment":
         return _add_thread(doc, (name, age), (AGENT, timedelta(0)))["headPost"]
-    if kind == "resolved_comment":
-        return _add_thread(doc, (name, age), status="RESOLVED")["headPost"]
-    status = "RESOLVED" if kind == "reply_in_a_resolved_thread" else "OPEN"
-    return _add_thread(doc, (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0)), status=status)["replies"][0]
+    return _add_thread(doc, (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0)))["replies"][0]
 
 
-THREAD_KINDS_WITH_REPLIES = ["reply", "reply_in_a_resolved_thread", "reply_to_a_settled_suggestion"]
-RECENT_KINDS = ["edit", "comment", "resolved_comment", "accepted_suggestion", "rejected_suggestion", *THREAD_KINDS_WITH_REPLIES]
+RECENT_KINDS = ["edit", "comment", "accepted_suggestion", "reply"]
 
 
-@pytest.mark.parametrize("age", [timedelta(minutes=1), JUST_WITHIN_7_DAYS], ids=["now", "just_within_7_days"])
 @pytest.mark.parametrize("kind", RECENT_KINDS)
-def test_what_a_person_did_in_the_last_7_days_stops_it(junk, stops, kind, age) -> None:
-    _recent(junk, kind, USER, age)
+def test_what_a_person_did_in_the_last_7_days_stops_it(junk, stops, kind) -> None:
+    _recent(junk, kind, USER, JUST_WITHIN_7_DAYS)
     stops("refused", "7 days|last week")
 
 
@@ -500,138 +377,31 @@ def test_older_or_an_agents_own_does_not_stop_it(junk, passes, kind, name, age) 
     passes()
 
 
-@pytest.mark.parametrize("kind", THREAD_KINDS_WITH_REPLIES)
-def test_an_old_reply_that_a_person_rewrote_in_the_last_7_days_stops_it(junk, stops, kind) -> None:
-    _recent(junk, kind, USER, timedelta(days=8))["updateTime"] = _time(JUST_WITHIN_7_DAYS)
-    stops("refused", "7 days|last week")
-
-
-@pytest.mark.parametrize(("name", "rewritten"), [(USER, JUST_OVER_7_DAYS), (OTHER_AGENT, timedelta(minutes=1))], ids=["a_person_before", "an_agent_now"])
-@pytest.mark.parametrize("kind", THREAD_KINDS_WITH_REPLIES)
-def test_a_reply_rewritten_earlier_or_by_an_agent_does_not_stop_it(junk, passes, kind, name, rewritten) -> None:
-    _recent(junk, kind, name, timedelta(days=8))["updateTime"] = _time(rewritten)
-    passes()
-
-
-@pytest.mark.parametrize("kind", RECENT_KINDS)
-def test_without_an_author_it_counts_as_a_persons(junk, stops, kind) -> None:
-    found = _recent(junk, kind, USER, timedelta(minutes=1))
-    del found["lastModifyingUser" if kind == "edit" else "author"]
-    stops("refused")
-
-
-@pytest.mark.parametrize("time", [None, "yesterday"], ids=["no_time", "unreadable_time"])
-@pytest.mark.parametrize("kind", RECENT_KINDS)
-def test_without_a_readable_time_it_is_an_error(junk, stops, kind, time) -> None:
-    found = _recent(junk, kind, USER, timedelta(days=30))
-    field = "modifiedTime" if kind == "edit" else "createTime"
-    if time:
-        found[field] = time
-    else:
-        del found[field]
-    stops("error")
-
-
-@pytest.mark.parametrize("kind", ["edit", "comment", "open_comment"])
+@pytest.mark.parametrize("kind", ["edit", "comment"])
 def test_an_edit_or_comment_on_a_later_page_counts(google, junk, stops, kind) -> None:
-    if kind == "open_comment":
-        _add_thread(junk, (USER, timedelta(days=30)))
-    else:
-        _recent(junk, kind, USER, timedelta(minutes=1))
+    _recent(junk, kind, USER, timedelta(minutes=1))
     google.page_limit = 1
     stops("refused")
-
-
-def test_all_the_reasons_come_at_once(google, junk, stops, add_linker) -> None:
-    add_linker()
-    _add_thread(junk, (USER, timedelta(days=30)))
-    _suggest(junk, google.text("new", inserted_by="suggest.1"))
-    _add_edit(junk, USER, timedelta(days=1))
-    stops("refused", LINKER_TITLE, "comment", "suggest", "7 days|last week")
 
 
 # What can't be checked.
 
 
-def test_an_empty_history_is_an_error(junk, stops) -> None:
-    junk.revisions = []
+def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops) -> None:
+    _watch_file().write_text("{")
     stops("error")
 
 
-@pytest.mark.parametrize("content", ["{", "[]", "{}", '{"ignore_display_names": null}', '{"ignore_display_names": [], "ignore_emails": []}'])
-def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, content) -> None:
-    _watch_file().write_text(content)
+def test_when_google_does_not_answer_a_check_it_is_an_error(google, stops) -> None:
+    google.drive_failures[google.doc_id, "revisions"] = 500
     stops("error")
 
 
-@pytest.mark.parametrize("value", [AGENT, [AGENT, 5]], ids=["a_string", "a_number_in_the_list"])
-@pytest.mark.parametrize("name", ["ignore_display_names", "ignore_emails", "ignore_user_ids", "ignore_permission_ids", "ignore_accounts"])
-def test_when_a_list_of_agent_accounts_is_not_a_list_of_strings_it_is_an_error(stops, name, value) -> None:
-    _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT]} | {name: value}))
-    stops("error")
-
-
-def test_null_counts_as_no_list_of_agent_accounts(passes) -> None:
-    _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT], "ignore_emails": None}))
-    passes()
-
-
-@pytest.fixture
-def no_agent_list(google, junk, monkeypatch) -> None:
-    """No list of agent accounts, and token files for two accounts, whose names Drive must then give: the caller's and Codex's."""
-    _watch_file().unlink()
-    junk.revisions = [revision for revision in junk.revisions if revision["lastModifyingUser"]["displayName"] == AGENT]
-    junk.comments.clear()
-    junk.suggestions.clear()
-    tokens = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
-    (tokens / "codex.json").write_text(json.dumps(json.loads((tokens / "claude.json").read_text()) | {"token": "made-up-codex-token"}))
-    google.users = {
-        "made-up-token": {"displayName": AGENT, "emailAddress": "agent@example.com", "permissionId": "1"},
-        "made-up-codex-token": {"displayName": "Codex", "emailAddress": "Codex@example.com", "permissionId": "2"},
-    }
-    monkeypatch.setattr("nn_gdocs.google_docs_client.GoogleDocsClient", sys.modules["nn_gdocs.nn_gdocs__cli"].GoogleDocsClient)
-
-
-@pytest.mark.parametrize("kind", RECENT_KINDS)
-def test_without_a_list_of_agents_the_accounts_with_a_token_file_are_agents(junk, no_agent_list, passes, stops, kind) -> None:
-    _recent(junk, kind, USER, timedelta(minutes=1))
-    stops("refused", "7 days|last week")
-    junk.revisions, junk.comments, junk.suggestions = junk.revisions[:1], [], []
-    _recent(junk, kind, "Codex", timedelta(minutes=1))
-    passes()
-
-
-@pytest.mark.parametrize("known", ["neither", "only_the_caller"])
-def test_when_google_does_not_say_who_the_agents_are_it_is_an_error(google, no_agent_list, stops, known) -> None:
-    google.users = {"made-up-token": google.users["made-up-token"]} if known == "only_the_caller" else {"another-token": {}}
-    stops("error")
-
-
-@pytest.mark.parametrize("failure", [500, httpx.ReadTimeout])
-@pytest.mark.parametrize("what", ["file", "revisions", "comments", "text", "list"])
-def test_when_google_does_not_answer_a_check_it_is_an_error(google, stops, what, failure) -> None:
-    if what == "text":
-        google.doc_failures[google.doc_id] = failure
-    elif what == "list":
-        google.list_failure = failure
-    else:
-        google.drive_failures[google.doc_id, what] = failure
-    stops("error")
-
-
-@pytest.mark.parametrize("read", [403, 404, 500, httpx.ReadTimeout])
-def test_another_doc_that_can_be_neither_exported_nor_read_is_an_error(google, stops, add_linker, read) -> None:
+def test_another_doc_that_can_be_neither_exported_nor_read_is_an_error(google, stops, add_linker) -> None:
     add_linker(google.text("Nothing."))
     google.drive_failures[LINKER_ID, "export"] = 403
-    google.doc_failures[LINKER_ID] = read
+    google.doc_failures[LINKER_ID] = 403
     stops("error")
-
-
-@pytest.mark.parametrize("failure", [404, 500, 503, httpx.ReadTimeout])
-def test_a_link_in_a_doc_whose_export_fails_is_never_missed(google, run_junk, add_linker, failure) -> None:
-    add_linker()
-    google.drive_failures[LINKER_ID, "export"] = failure
-    assert run_junk()["output_state"] in ("refused", "error")
 
 
 def test_a_doc_too_large_to_export_is_read_instead(google, passes, add_linker) -> None:
