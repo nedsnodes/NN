@@ -60,6 +60,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -1064,7 +1065,9 @@ def build_parser() -> argparse.ArgumentParser:
     ry = sub.add_parser(
         "reply",
         help="Reply to (or resolve/reopen) an existing comment or suggestion thread.",
-        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if doc/thread not found or the resolve is refused, 2 on error.",
+        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if the doc or thread is not found or the reply is refused, 2 on error. "
+        "In a person's thread, a reply that starts with Suggested must name each suggestion's ID, such as suggest.abc123, and one that starts with "
+        "Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
     )
     ry.add_argument("doc", help="Document ID or URL.")
     thread_group = ry.add_mutually_exclusive_group(required=True)
@@ -1507,6 +1510,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         RenameRefusedError,
         SuggestionAcceptRefusedError,
         SuggestTagRefusedError,
+        ReplyRefusedError,
         ThreadSettleRefusedError,
         ExportTargetExistsError,
     ) as exc:

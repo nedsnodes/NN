@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import bisect
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,12 +63,14 @@ from nn_gdocs.google_docs_client import (
     doc_name_linker,
     doc_url,
     extract_doc_and_tab,
+    is_thread_of_a_person,
     parse_inline_links,
     parse_new_text,
     place_of_new_text,
     plan_last_edit_stamp,
     replace_changes_nothing,
     thread_settle_refusals,
+    what_reply_lacks,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
@@ -137,6 +139,22 @@ def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
     return spans
 
 
+def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
+    """Return the start index, end index and suggestion IDs of each run of text that a pending suggestion inserts or deletes."""
+    runs: list[tuple[int, int, set[str]]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            run = node.get("textRun")
+            if isinstance(run, dict) and (ids := {*(run.get("suggestedInsertionIds") or []), *(run.get("suggestedDeletionIds") or [])}):
+                runs.append((int(node.get("startIndex", 0)), int(node.get("endIndex", 0)), ids))
+        for value in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+            walk(value)
+
+    walk(doc_tab.get("body", {}).get("content", []))
+    return runs
+
+
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
     """True if two [start, end) spans share a character, or a point insert falls strictly inside a span."""
     (s1, e1), (s2, e2) = a, b
@@ -197,6 +215,7 @@ def plan_doc_changes(
     header_only: bool = False,
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
+    threads_of_people: Collection[str] = (),
     names: DocNameLinker | None = None,
 ) -> ChangesPlan:
     """Locate every change against one read of the doc and build one index-safe batchUpdate request list.
@@ -204,6 +223,7 @@ def plan_doc_changes(
     header_only is for direct edits on a #suggest doc: any text change that isn't one an agent may make directly in the
     header is refused, checked against this same read. index_map gives the caller's number for each change, for messages.
     resolve_refusals says which comment threads may not be resolved, and why (thread_settle_refusals); without it, none may.
+    threads_of_people holds the threads in which a reply must have what what_reply_lacks asks for.
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
@@ -264,6 +284,9 @@ def plan_doc_changes(
                     if refusal:
                         plan.results.append(_refuse(i, op, "refused", refusal))
                         continue
+                if str(change.get("comment_id") or change.get("suggestion_id")) in threads_of_people and (lacks := what_reply_lacks(text)):
+                    plan.results.append(_refuse(i, op, "refused", lacks))
+                    continue
                 replies.extend(reply_requests)
                 plan.results.append({"index": i, "op": op, "status": "would_apply"})
                 continue
@@ -611,6 +634,7 @@ def _apply_in_one_mode(
     dry_run: bool,
     index_map: list[int],
     resolve_refusals: dict[str, str],
+    threads_of_people: Collection[str],
     names: DocNameLinker,
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
@@ -627,6 +651,7 @@ def _apply_in_one_mode(
             header_only=header_only,
             index_map=index_map,
             resolve_refusals=resolve_refusals,
+            threads_of_people=threads_of_people,
             names=names,
         )
         if dry_run or not plan.requests:
@@ -673,6 +698,12 @@ def _apply_in_one_mode(
             new_revision = after.get("revisionId") or new_revision
             latest = after
     whole_doc_matches = after_text == expected
+    new_runs: list[tuple[int, int, set[str]]] = []
+    if written and not reread_failed and plan.write_mode == "SUGGEST":
+        old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
+        old_ids = {sid for *_, ids in _suggestion_ids_by_span(old_tab) for sid in ids}
+        new_runs = [(start, end, ids - old_ids) for start, end, ids in _suggestion_ids_by_span(new_tab)]
+        _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_tab.get("body", {}).get("content", []), skip_suggested_insertions=False)
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
         local = res["index"]
@@ -690,6 +721,10 @@ def _apply_in_one_mode(
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
         if found is not None:
             res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
+            if new_runs and found < len(char_starts):
+                # Words that the change removes stand right beside the place of its new text, or where that would be.
+                first, last = char_starts[found], char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
+                res["suggestion_ids"] = sorted({sid for start, end, ids in new_runs if start <= last and end >= first for sid in ids})
         else:
             res["status"] = "unverified"
             warnings.append(
@@ -760,8 +795,10 @@ def apply_doc_changes(
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve))
+    lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
+    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
+    threads_of_people = {thread for thread in lacking if is_thread_of_a_person(raw, thread)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
     def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
@@ -780,6 +817,7 @@ def apply_doc_changes(
             dry_run=dry_run,
             index_map=[index_map[i] for i in picked],
             resolve_refusals=resolve_refusals,
+            threads_of_people=threads_of_people,
             names=names,
         )
 

@@ -66,6 +66,10 @@ class ThreadSettleRefusedError(PermissionError):
     """Resolving a comment thread or rejecting a suggestion was refused: no agent account is known to have started it (exit 1)."""
 
 
+class ReplyRefusedError(PermissionError):
+    """A reply in a person's thread was refused: it names no suggestion, or no place where the work is tracked (exit 1)."""
+
+
 class SuggestTagRefusedError(PermissionError):
     """A write that can only be a direct edit was refused because the doc's header carries #suggest (exit 1)."""
 

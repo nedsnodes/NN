@@ -56,6 +56,43 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
     assert (result.state, result.exit_code) == ("not_found", 1) and doc.snapshot() == before, result
 
 
+@pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
+@pytest.mark.parametrize(
+    ("lacking", "complete"),
+    [
+        ("Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence."),
+        ("Deferred: next week.", "Deferred: next week, [[agent_tasks__list]]."),
+        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12."),
+    ],
+)
+def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(google, run_command, run_mcp_tool, doc, thread, lacking, complete) -> None:
+    kind = "comment" if thread.startswith("comment") else "suggestion"
+    result = run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", lacking)
+    assert (result.state, result.exit_code) == ("refused", 1) and "send the reply again" in result.reasons, result
+    changes = [{"op": "reply", f"{kind}_id": thread, "text": lacking}, {"op": "reply", f"{kind}_id": thread, "text": "Done"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [c["status"] for c in out["changes"]] == ["refused", "applied"], out
+    assert run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", complete).state == "ok"
+    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done", complete]
+
+
+@pytest.mark.parametrize("text", ["Suggested: shorter.", "Deferred: next week."])
+def test_a_reply_in_an_agents_thread_may_say_what_it_likes(google, run_command, doc, text) -> None:
+    assert run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", text).state == "ok"
+
+
+def test_a_doc_change_list_gives_the_id_of_each_suggestion_it_makes(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "One two three.\nFour five six.\nSeven eight.\n"))
+    changes = [
+        {"op": "replace", "find": "two", "text": "2"},
+        {"op": "replace", "find": " five", "text": ""},
+        {"op": "insert_after", "find": "Seven", "text": " and"},
+    ]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    ids = [c["suggestion_ids"] for c in out["changes"]]
+    assert all(ids) and {i for found in ids for i in found} == {s["suggestionId"] for s in doc.suggestions}, out
+
+
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     for thread in ("comment.user", "comment.gone"):

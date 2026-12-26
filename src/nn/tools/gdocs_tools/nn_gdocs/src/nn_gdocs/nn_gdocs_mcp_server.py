@@ -26,6 +26,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -65,6 +66,7 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
             RenameRefusedError,
             SuggestionAcceptRefusedError,
             SuggestTagRefusedError,
+            ReplyRefusedError,
             ThreadSettleRefusedError,
             ExportTargetExistsError,
         ),
@@ -525,6 +527,8 @@ def gdocs_reply(
     """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
     resolve is refused, and nothing is posted, unless an agent account started the thread: reply without it instead.
+    In a person's thread, a reply that starts with Suggested must name each suggestion's ID, and one that starts with Deferred must link
+    the agent_tasks__list row or GitHub issue that tracks the work; otherwise it is refused.
     """
     with _client() as client:
         return client.reply(
