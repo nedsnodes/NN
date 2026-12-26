@@ -131,7 +131,8 @@ def test_agy_version_must_be_a_number() -> None:
 
 def gate_says(exit_code: int, state: str, *reasons: str):
     answer = json.dumps({"output_state": state, "tool": "merge_gate_launch", "reasons": reasons})
-    return lambda command, **_: subprocess.CompletedProcess(command, exit_code, answer, "")
+    stderr = f"nn-merge-gate: {state}\n" if exit_code else ""
+    return lambda command, **_: subprocess.CompletedProcess(command, exit_code, answer, stderr)
 
 
 def test_a_signed_in_merge_gate_passes() -> None:
