@@ -357,7 +357,10 @@ def build_message(reports: list[dict[str, Any]]) -> str:
 def read_reported(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
-    return {(kind, program) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
+    try:
+        return {(kind, program) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
+    except (ValueError, TypeError) as error:
+        raise ValueError(f"{path} can't be read ({error}); delete it, and every report counts as new") from error
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
