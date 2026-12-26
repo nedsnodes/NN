@@ -299,10 +299,15 @@ def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
 def test_file_that_grows_while_it_is_packed_is_no_error_and_is_whole_in_the_next_pack(records: Records) -> None:
     start = os.urandom(20_000_000)
     growing = records.write(f"{SESSIONS}/growing.jsonl", start)
+    sizes = records.programs / "sizes"  # before and after tar
     records.replace_tar(f"""[ "$PWD" = '{records.box / SESSIONS}' ] || exec TAR "$@"
-while :; do printf more; done >>'{growing}' &
+i=0
+while [ $((i += 1)) -lt 5000000 ]; do printf more; done >>'{growing}' &
+while [ "$(stat -c %s '{growing}')" -eq {len(start)} ]; do :; done
+before=$(stat -c %s '{growing}')
 TAR "$@"
 code=$?
+echo "$before $(stat -c %s '{growing}')" >>'{sizes}'
 kill $!
 wait
 exit $code
@@ -314,7 +319,8 @@ exit $code
     assert saved.keys() == records.on_box(SESSIONS).keys()
     packed = saved["growing.jsonl"][2]
     assert packed.startswith(start)
-    assert len(packed) < growing.stat().st_size, "the file didn't grow while tar packed it"
+    before, after = map(int, sizes.read_text().split())
+    assert before < len(packed) < after, "the file didn't grow while tar packed it"
 
     (records.programs / "tar").unlink()
     records.clock += timedelta(days=1)
@@ -354,6 +360,7 @@ def test_missing_folder_is_named_and_the_others_are_done(records: Records, argv:
     for folder in {*CHANGING, *OLD_LOGS}:
         done = bool(records.packs(folder)) if argv else any(folder in line for line in output["planned_actions"])
         assert (folder in reasons, done) == (folder in missing, folder not in missing), folder
+    assert argv or list(records.home.iterdir()) == []
 
 
 def test_file_that_vanishes_before_tar_reads_it_is_no_error(records: Records) -> None:
