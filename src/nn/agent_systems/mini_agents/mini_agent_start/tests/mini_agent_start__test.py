@@ -35,16 +35,14 @@ def _brief(tmp_path: Path, text: str = "Review this. Answer as JSON with output_
 
 
 class FakeRunner:
-    def __init__(self, stdout: str = "", returncode: int = 0, stderr: str = "", raises: Exception | None = None, post_returncode: int = 0) -> None:
+    def __init__(self, stdout: str = "", returncode: int = 0, stderr: str = "", raises: Exception | None = None) -> None:
         self.calls: list[tuple[list[str], dict]] = []
-        self.stdout, self.returncode, self.stderr, self.raises, self.post_returncode = stdout, returncode, stderr, raises, post_returncode
+        self.stdout, self.returncode, self.stderr, self.raises = stdout, returncode, stderr, raises
 
     def __call__(self, cmd, **kwargs):
         self.calls.append((list(cmd), kwargs))
         if self.raises and cmd[0] in ("claude", "tmux"):
             raise self.raises
-        if "entry-post" in cmd:
-            return subprocess.CompletedProcess(cmd, self.post_returncode, "", "auth expired")
         return subprocess.CompletedProcess(cmd, self.returncode, self.stdout, self.stderr)
 
 
@@ -81,7 +79,6 @@ def _run(
         argv,
         runner=runner,
         pack_dir=tmp_path / "packs",
-        nn_gdocs_bin=tmp_path / "nn-gdocs",
         now=lambda: datetime(2026, 12, 8, 16, 0, 0),
         nonce=lambda: "a1b2c3",
     )
@@ -187,8 +184,8 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, ca
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == ("pass", "answered")
     assert saved["pack_sha256"] == out["pack_sha256"] and saved["cache_read_input_tokens"] == 900
-    cmd, kwargs = runner.calls[0]
-    assert kwargs["input"].startswith("Review this.")
+    [(cmd, kwargs)] = runner.calls  # it runs nothing beside claude, so it posts nothing
+    assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
     assert pack_file.read_text(encoding="utf-8").startswith("You are a mini-agent of kind code-review.")
 
@@ -270,21 +267,20 @@ def test_bad_model_override_is_a_usage_error(tmp_path: Path, capsys, model: str)
     assert "mini_agent_start: error: --model" in capsys.readouterr().err
 
 
-def test_post_to_without_post_account_is_a_usage_error_before_any_run(tmp_path: Path, capsys) -> None:
-    runner = FakeRunner()
+def test_post_to_is_a_bad_argument_that_runs_nothing(tmp_path: Path, capsys) -> None:
+    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
     with pytest.raises(SystemExit) as exc:
-        _run(tmp_path, runner, capsys, "--post-to", "DOC")
-    assert exc.value.code == 2 and runner.calls == []
-    assert "--post-to needs --post-account" in capsys.readouterr().err
+        _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "agy")
+    assert exc.value.code == 2 and runner.calls == [] and capsys.readouterr().out == ""
 
 
 def test_dry_run_writes_nothing_and_lists_planned_actions(tmp_path: Path, capsys) -> None:
     runner = FakeRunner()
-    code, out = _run(tmp_path, runner, capsys, "--dry-run", "--post-to", "DOC", "--post-account", "agy")
+    code, out = _run(tmp_path, runner, capsys, "--dry-run")
     assert code == 0 and out["dry_run"] is True and out["changed"] is True and out["command"][0] == "claude"
     actions = out["planned_actions"]
     assert actions[0].startswith("write the context pack") and actions[2] == f"write the answer file {(tmp_path / 'answer.json').resolve()}"
-    assert actions[3] == "post a scratchpad entry to DOC as agy"
+    assert len(actions) == 3
     assert runner.calls == [] and not (tmp_path / "answer.json").exists() and not (tmp_path / "packs").exists()
 
 
@@ -313,7 +309,6 @@ def test_detach_inner_argv_round_trips_through_the_parser(tmp_path: Path, monkey
     parser = build_mini_agent_start_parser()
     outer = parser.parse_args(
         ["./x__mini_agent_setup.json", "--brief-file", "./brief.md", "--answer-file", "out/a.json", "--detach", "--model", "claude-haiku-5-5"]
-        + ["--post-to", "DOC", "--post-account", "agy", "--post-from=-dash-sender"]
     )
     inner = parser.parse_args(build_mini_agent_inner_argv(outer))
     expected = vars(outer) | {
@@ -346,28 +341,7 @@ def test_detach_reports_tmux_failures(tmp_path: Path, capsys, runner: FakeRunner
     assert code == 2 and needle in out["reasons"][0]
 
 
-def test_post_to_posts_entry_as_post_account_and_warns_on_failure(tmp_path: Path, capsys) -> None:
-    (tmp_path / "nn-gdocs").write_text("", encoding="utf-8")
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
-    code, out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "agy", "--post-to-handles", "agy")
-    post_cmd, _ = runner.calls[1]
-    assert code == 0 and post_cmd[1:3] == ["--account", "agy"]
-    assert post_cmd[3:] == ["entry-post", "DOC", "--from", "mini-agent", "--to", "agy", post_cmd[-1]]
-    assert "mini-agent code-review finished: answered" in post_cmd[-1] and "warnings" not in out
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'), post_returncode=2)
-    code, out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "codex")
-    assert code == 0 and "scratchpad post exited 2: auth expired; the answer file" in out["warnings"][0] and "is written" in out["warnings"][0]
-    assert "mini_agent_start: warning: scratchpad post exited 2" in out["_stderr"]
-
-
-def test_post_to_fires_on_input_errors_too(tmp_path: Path, capsys) -> None:
-    runner = FakeRunner()
-    code, _out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "claude", brief=_brief(tmp_path, " "))
-    assert code == 2 and len(runner.calls) == 1 and "mini-agent unknown finished: error" in runner.calls[0][0][-1]
-    assert json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))["output_state"] == "error"
-
-
-def test_answer_file_write_failure_keeps_the_answer_and_posts_truthfully(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys, monkeypatch) -> None:
     def fail(path: Path, text: str) -> None:
         if path.name == "answer.json":
             raise PermissionError("read-only folder")
@@ -375,13 +349,11 @@ def test_answer_file_write_failure_keeps_the_answer_and_posts_truthfully(tmp_pat
 
     real = mas._write_mini_agent_file_atomically
     monkeypatch.setattr(mas, "_write_mini_agent_file_atomically", fail)
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'), post_returncode=2)
-    code, out = _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "agy")
+    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
+    code, out = _run(tmp_path, runner, capsys)
     assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and out["job_output_state"] == "answered"
     assert out["answer"] == {"output_state": "approve"} and out["cost_usd"] == 0.02 and "answer_file" not in out
     assert "could not write answer file" in out["reasons"][0] and "save it from here" in out["reasons"][0]
-    assert "could not be written" in runner.calls[1][0][-1]
-    assert "was not written either" in out["warnings"][0] and "is written" not in out["warnings"][0]
 
 
 def test_atomic_write_removes_its_temp_file_on_failure(tmp_path: Path, monkeypatch) -> None:
