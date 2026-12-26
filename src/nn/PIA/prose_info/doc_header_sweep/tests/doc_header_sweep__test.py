@@ -1121,6 +1121,19 @@ def test_a_bad_agents_config_is_named(sweep: Sweep, tmp_path: Path, content: str
     reason_with(sweep.run(*arguments)[1], "ids-of-this-test.json")
 
 
+@pytest.mark.parametrize("agents", [None, {}, ["pia_manager"], "pia_manager"])
+@pytest.mark.parametrize("arguments", [(), BOTH, NEW_DOCS])
+def test_every_run_needs_the_agents_field(sweep: Sweep, agents: object, arguments: tuple[str, ...]) -> None:
+    """With agents None, the field is missing."""
+    path = sweep.paths["agents_config"]
+    config = {**json.loads(path.read_text()), "agents": agents}
+    path.write_text(json.dumps({name: value for name, value in config.items() if value is not None}))
+    sweep.drive.edit("a__HLD", page("tools-manager"))
+    code, output = sweep.run(*arguments)
+    assert (code, sweep.drive.called("write"), "new_docs" in output) == (2, [], False)
+    reason_with(output, str(path))
+
+
 @pytest.mark.parametrize("arguments", [(), BOTH])
 def test_a_roster_without_a_live_leader_is_the_reason(sweep: Sweep, arguments: tuple[str, ...]) -> None:
     sweep.drive.texts["agents_roster"] = page("nn-leader", parent="NN__AA", text=ROSTER.replace("| All | yes |", "| All | no |"))
@@ -1552,12 +1565,6 @@ def set_authors(sweep: Sweep, **agents: str) -> None:
     sweep.paths["created_docs"].write_bytes(b"".join(created(title, agent) + b"\n" for title, agent in agents.items()))
 
 
-def remove_agents_field(sweep: Sweep) -> None:
-    config = json.loads(sweep.paths["agents_config"].read_text())
-    del config["agents"]
-    sweep.paths["agents_config"].write_text(json.dumps(config))
-
-
 def told(sweep: Sweep) -> dict[str, str]:
     """The run's messages by recipient, of which each has one."""
     messages = {recipient(message): message for message in sweep.messages}
@@ -1577,7 +1584,11 @@ def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> N
     assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (1, 0)
     (message,) = sweep.messages
     assert recipient(message) == "writer_manager"
-    assert all(words in message for words in ("[b__HLD](https://docs.google.com/document/d/id-b__HLD", "nn-leader", "no Parent", "tools__AA", "pia_manager"))
+    assert all(
+        words in message
+        for words in ("[b__HLD](https://docs.google.com/document/d/id-b__HLD", "nn-leader", "no Parent", "tools__AA", "pia_manager", "a day from now")
+    )
+    assert "Please fix each one, or ask its Owner to" in message
     code, output = check(sweep, after=DAY - timedelta(seconds=1))
     assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 1, "problems": []}, [])
     code, output = check(sweep, after=timedelta(seconds=1))
@@ -1629,29 +1640,38 @@ def test_pia_manager_is_told_at_once_and_only_once_if_the_author_cannot_be(sweep
     assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
 
 
-def test_without_the_agents_field_every_problem_goes_to_pia_manager(sweep: Sweep) -> None:
+@pytest.mark.parametrize("separator", ["\u2028", "\u0085"])
+def test_the_last_line_with_the_doc_counts_whatever_the_titles_hold(sweep: Sweep, separator: str) -> None:
+    """nn-gdocs writes a title's line separators as they are, not escaped."""
     new_docs(sweep, {"b__HLD": no_parent()})
-    set_authors(sweep, b__HLD="writer_manager")
-    remove_agents_field(sweep)
-    code, output = check(sweep, after=SETTLED)
-    assert (code, routes(output), list(told(sweep))) == (0, {"b__HLD": ("writer_manager", "pia_manager")}, ["pia_manager"])
-
-
-@pytest.mark.parametrize("bad", [b"", b"{", b"[]", b'"x"', b"5", b"null", b"{}", b'{"agent": "caf\xe9"}'])
-def test_the_last_line_with_the_doc_counts_and_a_bad_line_is_skipped(sweep: Sweep, bad: bytes) -> None:
-    new_docs(sweep, {"b__HLD": no_parent()})
-    lines = [bad, created("b__HLD", "second_manager"), bad, created("b__HLD", "writer_manager"), created("c__HLD", "second_manager"), bad]
-    sweep.paths["created_docs"].write_bytes(b"\n".join(lines))
+    odd = json.dumps({"doc_id": "id-odd", "title": f"One{separator}two", "agent": "second_manager"}, ensure_ascii=False).encode()
+    lines = [odd, created("b__HLD", "second_manager"), created("b__HLD", "writer_manager"), created("c__HLD", "second_manager"), odd]
+    sweep.paths["created_docs"].write_bytes(b"\n".join(lines) + b"\n")
     code, output = check(sweep, after=SETTLED)
     assert (code, output["reasons"], routes(output)) == (0, [], {"b__HLD": ("writer_manager", "writer_manager")})
 
 
-def test_if_the_file_of_authors_cannot_be_read_pia_manager_is_told_and_a_reason_names_the_file(sweep: Sweep) -> None:
+@pytest.mark.parametrize(
+    "bad", [None, b"{", b"[]", b'"x"', b"5", b"null", b"{}", b'{"agent": "x"}', b'{"doc_id": "x"}', b'{"doc_id": "x", "agent": "caf\xe9"}']
+)
+def test_a_damaged_file_of_authors_stops_the_check_until_it_is_repaired(sweep: Sweep, bad: bytes | None) -> None:
+    """With bad None, the file is a folder. Otherwise bad is its line 4, after a title with a line separator. A file that isn't UTF-8 can't be read."""
     new_docs(sweep, {"b__HLD": no_parent()})
-    sweep.paths["created_docs"].mkdir()
+    path = sweep.paths["created_docs"]
+    if bad is None:
+        path.mkdir()
+    else:
+        odd = json.dumps({"doc_id": "id-odd", "title": "One\u2028two", "agent": None}, ensure_ascii=False).encode()
+        path.write_bytes(b"\n".join([odd, created("b__HLD", "writer_manager"), odd, bad, odd]) + b"\n")
+    sweep.drive.edit("a__HLD", page("tools-manager"))
     code, output = check(sweep, after=SETTLED)
-    assert (code, routes(output), list(told(sweep))) == (2, {"b__HLD": ("", "pia_manager")}, ["pia_manager"])
-    reason_with(output, str(sweep.paths["created_docs"]))
+    assert (code, output["new_docs"], titles(output["written"]), sweep.messages) == (2, {}, ["a__HLD"], [])
+    reason = reason_with(output, str(path)).replace(str(path), "")
+    assert bad is None or b"\xe9" in bad or re.search(r"\b4\b", reason)
+    if bad is None:
+        path.rmdir()
+    set_authors(sweep, b__HLD="writer_manager")
+    assert routes(check(sweep)[1]) == {"b__HLD": ("writer_manager", "writer_manager")}
 
 
 def test_each_agent_gets_one_message_about_its_own_docs(sweep: Sweep) -> None:
@@ -1724,7 +1744,8 @@ def test_pia_manager_learns_which_author_was_told_though_the_files_have_changed(
     set_authors(sweep, b__HLD="writer_manager")
     check(sweep, after=SETTLED)
     sweep.paths["created_docs"].unlink()
-    remove_agents_field(sweep)
+    config = json.loads(sweep.paths["agents_config"].read_text())
+    sweep.paths["agents_config"].write_text(json.dumps({**config, "agents": {"pia_manager": {}}}))
     check(sweep, after=DAY)
     assert "writer_manager" in told(sweep)["pia_manager"]
 
