@@ -104,7 +104,7 @@ Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry add
 
 ## 0. First Actions on Waking
 
-Follow the Start-Up Steps in your instructions.
+Do any start-up steps that your instructions give, then the work in section 1.
 
 ## 1. Work in Flight
 
