@@ -195,7 +195,7 @@ class FakeProcesses:
         else:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--apply" not in arguments)
             self._check_changes(output, files.get(str(self.reported)))
-        for text in (printed.out, printed.err, *self.messages, self.log.read_text() if self.log.exists() else ""):
+        for text in (printed.out, printed.err, *self.messages, self.log.read_text() if self.log.is_file() else ""):
             assert PRIVATE not in text
         if "--apply" not in arguments:
             assert (self.signaled, self.messages, self.files()) == ([], [], files)
@@ -675,6 +675,14 @@ def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> Non
     assert set(first) >= OUTPUT_FIELDS | {"time"} and datetime.fromisoformat(first["time"]).tzinfo
     assert ([row["pid"] for row in first["stopped"]], second["stopped"]) == ([orphan], [])
     assert (first["output_state"], first["changed"], second["output_state"]) == ("done", True, "nothing_found")
+
+
+def test_a_log_that_cannot_be_written_is_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
+    orphan = box.add(WATCHER)
+    box.swap = 60
+    box.log.mkdir(parents=True)  # a folder has the log's name
+    code, output = box.run("--apply")
+    assert (code, output["output_state"], box.signaled, len(box.messages)) == (2, "error", [orphan], 1)
 
 
 def test_dry_run_is_the_same_as_no_option(box: FakeProcesses) -> None:
