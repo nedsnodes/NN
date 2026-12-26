@@ -1395,6 +1395,8 @@ RECORD_NAMES = {
         "2026-12-26_0759__some_agent",
     ),
     "no agentName": ([STAMPED], "2026-12-26_0759__unnamed"),
+    "only names that can't be used": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "müller"}], "2026-12-26_0759__unnamed"),
+    "a usable name after one that isn't": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "Agent-2_b"}], "2026-12-26_0759__Agent-2_b"),
     "both in line 60": ([UNSTAMPED] * 59 + [{**STAMPED, **NAMED}], "2026-12-26_0759__some_agent"),
     "agentName in line 61": ([STAMPED] + [UNSTAMPED] * 59 + [NAMED], "2026-12-26_0759__unnamed"),
     "the last minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T07:59:59.999Z"}], "2026-12-26_2359__unnamed"),
