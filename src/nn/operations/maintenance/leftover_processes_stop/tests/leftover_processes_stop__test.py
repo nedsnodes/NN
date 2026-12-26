@@ -22,7 +22,8 @@ INIT, USER_SYSTEMD, OWN = 1, 900, 5000
 PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
 WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
 PRIVATE = "private-words"  # in command lines, session names and folders, and never in what the command prints, sends or logs
-OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports"}
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "deferred", "reports"}
+NOT_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root can read and write any file")
 SECOND, MINUTE, HOUR, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 
 
@@ -32,7 +33,7 @@ def no_real_signals(monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.fail(f"a test tried to signal a real process: {arguments}")
 
     for module, name in ((os, "kill"), (os, "killpg"), (signal, "pidfd_send_signal")):
-        monkeypatch.setattr(module, name, refuse)
+        monkeypatch.setattr(module, name, refuse, raising=False)  # a Mac has no pidfd_send_signal
 
 
 @pytest.fixture(autouse=True)
@@ -219,6 +220,7 @@ class FakeProcesses:
         assert ("planned_actions" in output) is output["dry_run"]
         if output["dry_run"]:
             planned = output["planned_actions"]
+            assert output["deferred"] == [] or len(output["stopped"]) + len(output["deferred"]) > 40
             assert len(planned) == len(output["stopped"]) + len(new) and all(isinstance(line, str) for line in planned)
             assert all(any(program in line for line in planned) for program in [row["program"] for row in output["stopped"]] + [pair[1] for pair in new])
             if output["stopped"] or new or sorted(pairs) != sorted(known):
@@ -237,7 +239,8 @@ class FakeProcesses:
         assert sorted(row["pid"] for row in output["stopped"]) == sorted(row["pid"] for row in planned["stopped"]) == pids
         assert planned["output_state"] == ("found" if pids or planned["reports"] else "nothing_found")
         assert output["output_state"] == ("done" if pids or output["reports"] else "nothing_found")
-        assert (output["reports"], output["changed"]) == (planned["reports"], planned["changed"])
+        assert [output[field] for field in ("deferred", "reports", "changed")] == [planned[field] for field in ("deferred", "reports", "changed")]
+        assert not {row["pid"] for row in output["deferred"]} & set(pids)
         return pids
 
     def reports(self, kind: str) -> list[dict[str, Any]]:
@@ -274,6 +277,7 @@ LEFTOVERS = [
     ["python", "-m", "nn.tools.a_tool", "--option"],
     [PYTHON, "-u", "-X", "dev", "-m", "nn.tools.a_tool"],
     [PYTHON, "-m", "nn.agent_systems.other.a_tool"],
+    [PYTHON, "-m", "nn.agent_systems.named_agents_other.a_tool"],
 ]
 DUE = [*((argv, "gdocs_helper_orphaned", HOUR) for argv in HELPERS), *((argv, "nn_leftover", DAY) for argv in LEFTOVERS)]
 
@@ -290,7 +294,7 @@ def test_an_orphan_is_stopped_from_its_limit_on(box: FakeProcesses, argv: list[s
 
 
 @pytest.mark.parametrize("parent", [INIT, USER_SYSTEMD])
-@pytest.mark.parametrize("unit", [FLEET, "session-12.scope"])
+@pytest.mark.parametrize("unit", [FLEET, "session-12.scope", "session-c4.scope"])
 @pytest.mark.parametrize("above", [[], [["bash"]], [["/bin/sh", "-c", "x"], ["/x/bin/uv", "run", "x"], [PYTHON, "x.py"], ["/usr/bin/bash"]]])
 def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesses, above: list[list[str]], unit: str, parent: int) -> None:
     due = box.chain(*above, WATCHER, unit=unit, parent=parent)
@@ -363,7 +367,13 @@ def test_what_runs_below_an_agent_tmux_sshd_or_another_program_is_left_alone(box
     assert box.stopped() == []
 
 
-@pytest.mark.parametrize("unit", ["nn-job.service", "user@1000.service", "cron.service", "other-fleet-tmux.service", "run-u12.scope", "app.slice", ""])
+@pytest.mark.parametrize(
+    "unit",
+    [
+        *("nn-job.service", "user@1000.service", "cron.service", "other-fleet-tmux.service", "run-u12.scope", "app.slice", ""),
+        *("session-backup.scope", "session-c.scope", "session-3x.scope", "session-cx3.scope", "session-.scope", "session-3.service", "my-session-3.scope"),
+    ],
+)
 @pytest.mark.parametrize("above", [[], [["bash"]]])
 def test_what_runs_in_a_service_of_its_own_is_left_alone(box: FakeProcesses, unit: str, above: list[list[str]]) -> None:
     box.chain(*above, WATCHER, unit=unit, parent=USER_SYSTEMD)
@@ -464,6 +474,7 @@ def test_other_files_do_not_make_a_session_used_and_transcripts_are_not_opened(b
     assert box.stopped() == [session]
 
 
+@NOT_ROOT
 @pytest.mark.parametrize("unreadable", ["p", "p/SESSION/subagents", "p/SESSION/subagents/workflows", "p/SESSION/subagents/workflows/wf_1"])
 def test_a_session_whose_transcripts_cannot_be_read_is_left_alone_with_what_it_started(box: FakeProcesses, unreadable: str) -> None:
     session, orphan = box.session(), box.add(WATCHER)
@@ -529,7 +540,13 @@ DATABASES = ["postgres", "mysqld", "mariadbd", "mongod", "redis-server"]
 EDITORS = ["gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", "nano", "emacs", "soffice.bin"]
 NAMED_AGENTS = [["claude", "--name", "one"], ["/x/bin/claude", "--resume", "x", "--name=one"]]
 KEPT_AND_REPORTED = [*([f"/usr/bin/{name}", PRIVATE] for name in CONTAINERS + DATABASES + EDITORS), ["/usr/bin/redis-server 127.0.0.1:6379"], *NAMED_AGENTS]
-KEPT = [["tmux", "new-session"], ["/usr/sbin/sshd", "-D"], ["/usr/lib/systemd/systemd", "--user"]]
+KEPT = [
+    ["tmux", "new-session"],
+    ["/usr/sbin/sshd", "-D"],
+    ["/usr/lib/systemd/systemd", "--user"],
+    [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"],
+    ["python", "-u", "-m", "nn.agent_systems.named_agents.folder.a_tool", "--x"],
+]
 
 
 @pytest.mark.parametrize("argv", [*KEPT_AND_REPORTED, *KEPT], ids=lambda argv: argv[0].rsplit("/", 1)[-1])
@@ -543,7 +560,23 @@ def test_an_idle_sessions_database_editor_or_agent_and_all_above_it_are_left_alo
     assert box.stopped() == [session, *beside]
 
 
-@pytest.mark.parametrize("argv", [["/usr/bin/postgres"], ["/usr/bin/containerd-shim-runc-v2"], ["tmux", "new-session"], *NAMED_AGENTS], ids=str)
+@pytest.mark.parametrize("argv", [["/usr/bin/postgres"], ["claude"], [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"]], ids=str)
+def test_an_orphan_above_a_process_that_is_kept_is_left_alone(box: FakeProcesses, argv: list[str]) -> None:
+    box.chain([PYTHON, "-m", "pytest"], ["bash"], argv)
+    assert box.stopped() == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["/usr/bin/postgres"],
+        ["/usr/bin/containerd-shim-runc-v2"],
+        ["tmux", "new-session"],
+        [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"],
+        *NAMED_AGENTS,
+    ],
+    ids=str,
+)
 def test_what_runs_below_a_process_that_is_kept_is_left_alone(box: FakeProcesses, argv: list[str]) -> None:
     session = box.session()
     below = box.chain(argv, ["bash"], ["node"], parent=session)
@@ -560,6 +593,8 @@ AGENT_SESSIONS = [
     ["node", "-r", "/x/hook.js", "--import", "/x/hook.mjs", "/x/bin/codex"],
     ["node", "-C", "name", "/x/bin/codex"],
     ["node", "--conditions", "name", "/x/bin/codex"],
+    ["node", "--loader", "/x/hook.mjs", "/x/bin/codex"],
+    ["node", "--experimental-loader", "/x/hook.mjs", "/x/bin/codex"],
 ]
 
 
@@ -622,6 +657,52 @@ def test_code_given_to_node_is_never_shown_and_names_no_program(box: FakeProcess
 def test_node_is_named_after_its_script(box: FakeProcesses, options: list[str]) -> None:
     node = box.add(["node", *options, "/x/server.js", PRIVATE], parent=box.session())
     assert "server" in {row["pid"]: row["program"] for row in box.run()[1]["stopped"]}[node]
+
+
+# --- at most 40 in a run ---
+
+
+def _pids(rows: list[dict[str, Any]]) -> list[int]:
+    return [row["pid"] for row in rows]
+
+
+@pytest.mark.parametrize("count", [40, 41, 90])
+def test_a_run_stops_40_processes_and_the_next_run_goes_on(box: FakeProcesses, count: int) -> None:
+    due = list(range(20_000, 20_000 + count))
+    for pid in reversed(due):  # they are listed in another order than their PIDs
+        box.add(WATCHER, pid=pid, mb=900)
+    _, planned = box.run()
+    assert (planned["reports"], sorted(_pids(planned["deferred"]))) == ([], due[40:])  # what is left over isn't reported as large or as copies
+    assert all(set(row) == set(planned["stopped"][0]) and (row["rule"], row["mb"]) == ("gdocs_helper_orphaned", 900) for row in planned["deferred"])
+    for start in range(0, count, 40):
+        assert box.stopped() == due[start : start + 40]
+    assert box.stopped() == []
+
+
+def _session_with_children(box: FakeProcesses, children: int, *, first_child: int) -> list[int]:
+    """An idle session and what it started, at two depths, with PIDs from first_child on."""
+    session = parent = box.session()
+    started = [box.add(["node"], parent=session if number % 2 else parent, pid=first_child + number) for number in range(children)]
+    return [session, *started]
+
+
+@pytest.mark.parametrize(("orphans", "fits"), [(35, True), (36, False)])
+def test_a_session_is_never_split_and_nothing_after_it_goes_first(box: FakeProcesses, orphans: int, fits: bool) -> None:
+    before = [box.add(WATCHER) for _ in range(orphans)]
+    session = _session_with_children(box, 4, first_child=500)  # the PIDs of what it started are the lowest of all
+    after = [box.add(WATCHER), box.add(["/usr/libexec/gvfsd-http"], mb=400)]
+    now, later = (before + session, after) if fits else (before, session + after)
+    assert sorted(_pids(box.run()[1]["deferred"])) == sorted(later)
+    assert box.stopped() == sorted(now)
+    assert box.stopped() == sorted(later)
+
+
+def test_a_session_that_started_more_than_40_processes_is_stopped_whole_if_it_is_the_first(box: FakeProcesses) -> None:
+    session = _session_with_children(box, 50, first_child=20_000)
+    after = box.add(WATCHER)
+    assert box.stopped() == sorted(session)
+    assert box.signaled[0] == session[0]
+    assert box.stopped() == [after]
 
 
 # --- how a process is stopped ---
@@ -765,7 +846,7 @@ def test_shells_and_agents_do_not_count_as_copies(box: FakeProcesses) -> None:
     assert box.run()[1]["reports"] == []
 
 
-@pytest.mark.parametrize(("percent", "reported"), [(50, 0), (50.5, 1), (90, 1)])
+@pytest.mark.parametrize(("percent", "reported"), [(50, 0), (50.04, 1), (50.5, 1), (90, 1)])
 def test_high_swap(box: FakeProcesses, percent: float, reported: int) -> None:
     box.swap = percent
     reports = box.reports("swap_high")
@@ -831,6 +912,7 @@ def test_a_damaged_file_of_reports_ends_the_run_and_is_kept(box: FakeProcesses, 
         assert (len(box.log.read_text().splitlines()) if box.log.exists() else 0) == lines
 
 
+@NOT_ROOT
 def test_a_file_of_reports_that_cannot_be_opened_ends_the_run(box: FakeProcesses) -> None:
     box.add(WATCHER)
     box.state.mkdir(parents=True)
@@ -849,6 +931,7 @@ def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> Non
     assert (first["output_state"], first["changed"], second["output_state"]) == ("done", True, "nothing_found")
 
 
+@NOT_ROOT
 def test_files_that_cannot_be_written_are_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
     orphan = box.add(WATCHER)
     box.swap = 60
@@ -861,11 +944,21 @@ def test_files_that_cannot_be_written_are_an_error_and_the_rest_is_done(box: Fak
     assert (code, box.signaled, len(box.messages)) == (2, [orphan], 1)
 
 
-@pytest.mark.parametrize(("argument", "code"), [("--help", 0), ("--nope", 2), ("--appl", 2), ("extra", 2)])
-def test_usage(box: FakeProcesses, argument: str, code: int) -> None:
+def test_dry_run_is_the_same_as_no_option(box: FakeProcesses) -> None:
+    box.add(WATCHER)
+    box.swap = 60
+    assert box.run("--dry-run") == box.run()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [(["--help"], 0), (["--nope"], 2), (["--appl"], 2), (["--dry"], 2), (["extra"], 2), (["--apply", "--dry-run"], 2), (["--dry-run", "--apply"], 2)],
+    ids=str,
+)
+def test_usage(box: FakeProcesses, arguments: list[str], code: int) -> None:
     box.add(WATCHER)
     with pytest.raises(SystemExit) as stopped:
-        box.run(argument)
+        box.run(*arguments)
     assert (stopped.value.code, box.signaled) == (code, [])
     if code:
         printed = box.capsys.readouterr()

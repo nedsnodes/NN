@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -9,12 +10,13 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nn.operations.maintenance.leftover_processes_stop.leftover_processes_stop import LeftoverPaths, run_leftover_processes_stop_cli
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
 
 TICKS = os.sysconf("SC_CLK_TCK")
@@ -40,13 +42,23 @@ def at_open() -> Iterator[list[Callable[[Path], None]]]:
     _at_open.clear()
 
 
-def _write_process(proc: Path, pid: int, cmdline: bytes = b"/usr/bin/a\0-b\0", *, name: str = "a", start: int = 5000, unit: str = "one.service") -> None:
+def _write_process(
+    proc: Path,
+    pid: int,
+    cmdline: bytes = b"/usr/bin/a\0-b\0",
+    *,
+    name: str = "a",
+    start: int = 5000,
+    unit: str = "one.service",
+    uid: int = 1234,
+    kb: tuple[int, int] = (200 * 1024, 150 * 1024),  # in memory and in swap, as /proc shows them
+) -> None:
     folder = proc / str(pid)
     folder.mkdir(exist_ok=True)
     after_name = ["S", "77", *["1"] * 17, str(start), "999", "888", *["2"] * 28]  # fields 3 to 52: the parent is 4, and the start is 22
     (folder / "stat").write_text(f"{pid} ({name}) {' '.join(after_name)}\n")
     (folder / "status").write_text(
-        f"Name:\ta\nPPid:\t77\nUid:\t1234\t1234\t1234\t1234\nVmPeak:\t 9999999 kB\nVmRSS:\t  {200 * 1024} kB\nVmSwap:\t  {150 * 1024} kB\n"
+        f"Name:\ta\nPPid:\t77\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nVmPeak:\t 9999999 kB\nVmRSS:\t  {kb[0]} kB\nVmSwap:\t  {kb[1]} kB\n"
     )
     (folder / "cmdline").write_bytes(cmdline)
     (folder / "cgroup").write_text(f"0::/user.slice/user-1000.slice/{unit}\n")
@@ -68,8 +80,29 @@ def test_each_field_of_a_process(proc: Path) -> None:
     (process,) = NedBoxProcesses(proc=proc).list()
     assert (process.pid, process.parent, process.start, process.uid) == (42, 77, str(start), 1234)
     assert (tuple(process.argv), process.unit) == (("/usr/bin/a", "", "two words"), "fleet-tmux.service")
-    assert process.mb == pytest.approx(350, rel=0.05)
+    assert process.mb == pytest.approx(367, abs=1)  # 350 * 1,024 kB of 1,024 bytes
     assert abs(process.age - timedelta(hours=1)) < timedelta(seconds=2)
+
+
+@pytest.mark.parametrize(("gvfsd_kb", "large_kb", "over"), [(292_000, 488_000, False), (296_000, 494_000, True)])
+def test_the_limits_in_mb_count_a_kb_of_proc_as_1024_bytes(
+    proc: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], gvfsd_kb: int, large_kb: int, over: bool
+) -> None:
+    """300 MB is 292,969 of /proc's kB, and 500 MB is 488,282."""
+    _write_process(proc, 42, b"/usr/libexec/gvfsd-http\0", uid=os.getuid(), kb=(gvfsd_kb - 100_000, 100_000))
+    _write_process(proc, 43, b"/usr/bin/bigd\0", kb=(large_kb - 100_000, 100_000))
+    code = run_leftover_processes_stop_cli(
+        [],
+        paths=LeftoverPaths(home=tmp_path),
+        processes=NedBoxProcesses(proc=proc),
+        signaler=lambda process: pytest.fail(f"signal to process {process.pid}"),
+        run=lambda *arguments, **options: pytest.fail("a message was sent"),
+        now=lambda: datetime(2026, 12, 20, tzinfo=UTC),
+        sleep=lambda seconds: None,
+    )
+    output = json.loads(capsys.readouterr().out)
+    large = [pid for report in output["reports"] if report["kind"] == "large_old" for pid in report["pids"]]
+    assert (code, [row["pid"] for row in output["stopped"]], large) == (0, [42] * over, [43] * over)
 
 
 @pytest.mark.parametrize("name", ["two words", "a) S 1 (b", "x)", "(", ") R 1 1 1"])
@@ -105,7 +138,7 @@ def test_a_process_that_ends_while_it_is_read_is_left_out(proc: Path, at_open: l
     assert len(set(opened)) >= 2 and listed == [43]
 
 
-@pytest.mark.parametrize(("total", "free", "percent"), [(4000, 1000, 75), (4000, 4000, 0), (0, 0, 0)])
+@pytest.mark.parametrize(("total", "free", "percent"), [(4000, 1000, 75), (10_000, 4996, 50.04), (4000, 4000, 0), (0, 0, 0)])
 def test_swap_percent(proc: Path, total: int, free: int, percent: int) -> None:
     (proc / "meminfo").write_text(f"MemTotal: 100 kB\nSwapCached: 7 kB\nSwapTotal: {total} kB\nSwapFree: {free} kB\n")
     assert NedBoxProcesses(proc=proc).swap_percent() == pytest.approx(percent)
@@ -119,6 +152,8 @@ def test_own_process_and_user(proc: Path) -> None:
 @pytest.fixture
 def child(monkeypatch: pytest.MonkeyPatch) -> Iterator[subprocess.Popen[bytes]]:
     """A real child process, and the only one that may get a signal."""
+    if sys.platform != "linux":
+        pytest.skip("the real /proc and pidfd exist only on Linux")
     child = subprocess.Popen(["sleep", "60"])
     for name in ("kill", "killpg", "pidfd_open"):
         original = getattr(os, name)
