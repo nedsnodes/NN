@@ -3,7 +3,8 @@
 Usage:
     uv run --project ~/NN python -m nn.PIA.prose_info.citation_check SOURCE --quote "TEXT" [--commit HASH] [--since DATE] [--only_user]
 
-SOURCE is a file path, a link to a Google Doc, a Claude Code session ID, or the name of a named agent, for all its sessions. Plain code: it asks no AI model and changes nothing.
+SOURCE is a file path, a link to a Google Doc or to a pull request, issue, commit, comment or review on GitHub, a Claude Code session ID,
+or the name of a named agent, for all its sessions. Plain code: it asks no AI model and changes nothing.
 
 Output is one JSON object on stdout: output_state "found" (exit 0), "not_found" (exit 1) or "error" (exit 2: it couldn't tell).
 The promises are in prose_info__contract, section 12. Design: citation_check__HLD.
@@ -34,6 +35,7 @@ from nn.PIA.prose_info.citation_check.citation_check__common import (
     refuse_empty_quote,
     run_reader,
 )
+from nn.PIA.prose_info.citation_check.github_search import GITHUB_URL_RE, search_github
 from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_links_as_text
 from nn.PIA.prose_info.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
 from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
@@ -42,7 +44,6 @@ CITATION_CHECK_TOOL_NAME = "citation_check"
 CITATION_CHECK_COMMAND = "uv run --project ~/NN python -m nn.PIA.prose_info.citation_check"
 CITATION_CHECK_EXIT_CODES = {"found": 0, "not_found": 1, "error": 2}
 
-_NOT_BUILT_RE = re.compile(r"https?://github\.com/[^/]+/[^/]+/(?:pull|issues|commit)/")
 _HEADING_RE = re.compile(r"^#{1,6} +(\S.*)$", re.MULTILINE)
 _FENCED_CODE_RE = re.compile(r"^ {0,3}(```+|~~~+).*?(?:^ {0,3}\1[`~]*\s*?$|\Z)", re.MULTILINE | re.DOTALL)
 _MARKER_PATTERNS = {"insertion": r"\[\+SUGGESTED_INS:", "deletion": r"\[-SUGGESTED_DEL:", "style": r"\[[+-]SUGGESTED_LINK:"}
@@ -245,10 +246,12 @@ class SearchOptions:
 def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Sequence[str] | None, folders: SessionFolders, run: Runner) -> Findings:
     path = Path(source).expanduser()
     google_doc = DOC_URL_RE.match(source)
-    is_file = not google_doc and (options.commit is not None or path.is_file())
-    is_session = not google_doc and not is_file and (SESSION_ID_RE.fullmatch(source) or AGENT_NAME_RE.fullmatch(source))
-    if options.commit is not None and google_doc:
-        raise CitationCheckError("--commit works only with a file; leave it out for a Google Doc")
+    is_github = GITHUB_URL_RE.match(source) is not None
+    is_link = google_doc or is_github
+    is_file = not is_link and (options.commit is not None or path.is_file())
+    is_session = not is_link and not is_file and (SESSION_ID_RE.fullmatch(source) or AGENT_NAME_RE.fullmatch(source))
+    if options.commit is not None and is_link:
+        raise CitationCheckError("--commit works only with a file; leave it out for a link")
     if options.commit is not None and not options.commit.strip():  # git would read the file as it is staged
         raise CitationCheckError("--commit is empty; give a commit, or leave it out")
     if (options.since or options.only_user) and not is_session:
@@ -256,17 +259,17 @@ def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Seq
     if google_doc:
         account = os.environ.get("NN_GDOCS_ACCOUNT") or "claude"
         return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run)
+    if is_github:
+        return search_github(source, quote, run)
     if is_file:
         return search_file(path, quote, options.commit, run)
     if is_session:
         return search_sessions(source, quote, options.since, options.only_user, folders)
-    if _NOT_BUILT_RE.match(source):
-        raise CitationCheckError("citation_check can't search GitHub yet; look at this source yourself")
     if re.match(r"\w+://", source):
-        raise CitationCheckError("citation_check can't search this kind of link, only a link to a Google Doc; look at the page yourself")
+        raise CitationCheckError("citation_check can't search this kind of link, only a link to a Google Doc or to GitHub; look at the page yourself")
     if path.is_dir():
         raise CitationCheckError(f"{path} is a folder; give one file")
-    raise CitationCheckError(f"there is no file {path.absolute()}. Give a file's path, a link to a Google Doc, a session ID or an agent's name")
+    raise CitationCheckError(f"there is no file {path.absolute()}. Give a file's path, a link to a Google Doc or to GitHub, a session ID or an agent's name")
 
 
 def check_citation(
@@ -301,6 +304,8 @@ def check_citation(
         output["reasons"].append("The source doesn't contain these words now. Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
+        if GITHUB_URL_RE.match(source):
+            output["reasons"].append("On GitHub the tool searches titles, descriptions, comments, reviews and commit messages, not the changed files.")
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
@@ -319,7 +324,9 @@ def build_citation_check_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description="Exit 0 if the source contains the quote, 1 if it doesn't, 2 if the tool could not tell. Prints where, as JSON.",
     )
-    parser.add_argument("source", metavar="SOURCE", help="a file's path, a link to a Google Doc, a session ID, or a named agent's name for all its sessions")
+    parser.add_argument(
+        "source", metavar="SOURCE", help="a file's path, a link to a Google Doc or to GitHub, a session ID, or a named agent's name for all its sessions"
+    )
     parser.add_argument("--quote", required=True, metavar="TEXT", help='the exact words to look for; "-" reads them from stdin')
     parser.add_argument("--commit", metavar="HASH", help="read the file as it was at this commit, not as it is on disk")
     parser.add_argument("--since", metavar="DATE", type=date.fromisoformat, help="leave out messages from before this day, such as 2026-12-20 (Pacific time)")
