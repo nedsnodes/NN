@@ -974,7 +974,7 @@ def build_parser() -> argparse.ArgumentParser:
         "link_doc_names",
         help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
         description=(
-            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, code, paths and pending suggestions "
+            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
             "stay as they are. The result's links list says what was linked. "
             "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
         ),

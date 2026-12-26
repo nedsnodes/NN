@@ -2908,7 +2908,7 @@ class GoogleDocsClient:
         folder = nn_folder()
         if not folder:
             raise SoleEditorRefusedError(
-                f"Refusing trash on {doc_id} ({name!r}): no NN folder is set (by NN_GDOCS_DEFAULT_FOLDER or, without that variable, folder_id in ~/.config/nn-agents/nn-agents.json), so it cannot tell whether the doc is in the NN folder."
+                f"Refusing trash on {doc_id} ({name!r}): NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
             )
         if self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(

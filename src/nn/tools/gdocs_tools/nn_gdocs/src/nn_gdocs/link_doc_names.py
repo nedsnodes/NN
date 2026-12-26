@@ -13,6 +13,7 @@ from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import is_header_only
 from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan
 from nn_gdocs.doc_text_index import (
+    _HEADING_STYLES,
     CODE_BLOCK_EDGE,
     TextAround,
     _code_block_ranges,
@@ -93,6 +94,8 @@ def _plan_links(body: list[dict[str, Any]], names: DocNameLinker) -> list[tuple[
     fence: str | None = None
     for block in body:
         for element in _settled_paragraphs([block]):
+            if (element["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES:
+                continue
             links.extend(_links_in_paragraph(element, names, fence=fence, code_blocks=code_blocks))
         # As for new text: marks in a table, or in one of Google's own code blocks, open and close no fence.
         if "paragraph" in block and not any(first <= block.get("startIndex", 0) < last for first, last in code_blocks):
