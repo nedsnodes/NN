@@ -105,6 +105,7 @@ NOT_THE_SAME = {  # in prose and in any other file
 NOT_THE_SAME_IN_PROSE = {
     "the start of a number with a comma": ("5", "at most 5,000 tokens"),
     "the end of a number with a comma": ("000", "at most 5,000 tokens"),
+    "the end of a number with its comma": (",000", "at most 5,000 tokens"),
     "the middle of a number with commas": ("000", "at most 5,000,000 tokens"),
     "the opposite": ("you can", "Here you can't stop"),
     "the opposite, curly": ("you can", "Here you can\u2019t stop"),
@@ -144,7 +145,9 @@ def test_capitals_marks_and_links_count_outside_prose(quote: str, source: str) -
     assert list(find_quote(quote, source, is_prose=False)) == []
 
 
-@pytest.mark.parametrize("quote, source", [("a * b", "x = a * b;"), ("a * b", "x = a  *\n b;"), ("[page](x)", "see [page](x) here"), ("5", "f(5,000)")])
+@pytest.mark.parametrize(
+    "quote, source", [("a * b", "x = a * b;"), ("a * b", "x = a  *\n b;"), ("[page](x)", "see [page](x) here"), ("5", "f(5,000)"), (",000", "f(5,000)")]
+)
 def test_words_with_their_marks_are_found_outside_prose(quote: str, source: str) -> None:
     ((start, end),) = find_quote(quote, source, is_prose=False)
     assert source[start:end].split() == quote.split()
@@ -152,7 +155,13 @@ def test_words_with_their_marks_are_found_outside_prose(quote: str, source: str)
 
 @pytest.mark.parametrize("is_prose", [True, False])
 @pytest.mark.parametrize(
-    "quote, source", [("urlsafe_b64encode", "x = base64.urlsafe_b64encode(y)"), ("is 5.", "The limit is 5. No more"), ("is 5.", "The limit is 5.")]
+    "quote, source",
+    [
+        ("urlsafe_b64encode", "x = base64.urlsafe_b64encode(y)"),
+        ("is 5.", "The limit is 5. No more"),
+        ("is 5.", "The limit is 5."),
+        (".5", "a limit of .5 here"),
+    ],
 )
 def test_a_dot_beside_a_digit_only_joins_numbers(quote: str, source: str, is_prose: bool) -> None:
     assert [source[start:end] for start, end in find_quote(quote, source, is_prose=is_prose)] == [quote]

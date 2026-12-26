@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.PIA.prose_info.citation_check.citation_check import check_citation, run_citation_check_cli
 from nn.PIA.prose_info.citation_check.session_search import SessionFolders
 
@@ -81,14 +82,14 @@ class Sessions:
         self.uuids = 0
 
     def add(self, session: str, *lines: Line | str, folder: str = NN_FOLDER, on_mac: bool = False, end: str = "\n", ascii_only: bool = True) -> Path:
-        """Write a record. Each message gets a uuid of its own unless it has one. A line given as text is written as it is."""
+        """Write a record. Each message gets a uuid of its own unless it has one. A line given as text is written as it is, with \\udcff for the byte ff."""
         path = (self.folders.mac_transcripts if on_mac else self.folders.projects) / folder / f"{session}.jsonl"
         path.parent.mkdir(exist_ok=True)
         written = []
         for line in lines:
             self.uuids += 1
             written.append(as_json(line if isinstance(line, str) else {"uuid": f"uuid-{self.uuids}", **line}, ascii_only))
-        path.write_bytes(("\n".join(written) + end).encode())
+        path.write_bytes(("\n".join(written) + end).encode(errors="surrogateescape"))
         return path
 
     def link(self, record: Path, start: str, name: str = AGENT) -> None:
@@ -167,6 +168,14 @@ def test_words_that_the_user_pasted_are_marked(sessions: Sessions, build: Any) -
         for quote in ("I read this", "But I doubt it"):
             output = sessions.check(quote, only_user=only_user)
             assert not output["spots"][0].get("pasted") and output["warnings"] == []
+
+
+def test_a_paste_in_a_paste_does_not_end_the_outer_one(sessions: Sessions) -> None:
+    inner = '<pasted_content id="cd34">Said within.</pasted_content id="cd34">'
+    sessions.add(ONE, user(f"Mine before.\n{pasted(f'Said first. {inner} No tool uses it.')}\nMine after."))
+    for quote, is_pasted in {"Mine before": False, "Said first": True, "Said within": True, "No tool uses it": True, "Mine after": False}.items():
+        output = sessions.check(quote, only_user=True)
+        assert (bool(output["spots"][0].get("pasted")), bool(output["warnings"])) == (is_pasted, is_pasted), quote
 
 
 # What is searched (12.4)
@@ -327,6 +336,25 @@ def test_of_several_records_of_a_session_the_last_changed_counts(sessions: Sessi
         assert sessions.state(other, source) == "not_found"
 
 
+def test_a_later_copy_outside_nns_folders_counts_only_for_the_session_id(sessions: Sessions) -> None:
+    inside = sessions.add(ONE, named(), user("Said here."))
+    outside = sessions.add(ONE, named(), user("Said there."), folder="-home-someone-Projects-tea")
+    os.utime(inside, (1_790_000_000, 1_790_000_000))
+    os.utime(outside, (1_790_000_060, 1_790_000_060))
+    assert [sessions.state(quote, AGENT) for quote in ("Said here", "Said there")] == ["found", "not_found"]
+    assert [sessions.state(quote, ONE) for quote in ("Said here", "Said there")] == ["not_found", "found"]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("name", ["2nd_manager", "teapot__manager", "teapot-manager"])
+def test_an_agents_name_may_begin_with_a_digit_or_hold_two_underscores(sessions: Sessions, name: str, linked: bool) -> None:
+    record = sessions.add(ONE, *([] if linked else [named(name)]), user("No tool."), agent("Yes."))
+    if linked:
+        sessions.link(record, "2026-12-20_1200", name)
+    assert sessions.spot("No tool", name)["session"] == ONE
+    assert sessions.spot("Yes", name)["speaker"] == name
+
+
 @pytest.mark.parametrize(
     "folder, counts",
     [("-home-someone-NN", True), ("-home-someone-NN-worktrees-x", True), ("-home-someone", False), ("-home-someone-Projects-tea", False)],
@@ -349,6 +377,17 @@ def test_a_link_gives_a_record_its_agent(sessions: Sessions) -> None:
     sessions.link(sessions.add(ONE, user("No tool.")), "2026-12-20_1200")
     sessions.link(sessions.add(TWO, user("No tool.")), "2026-12-20_1300", "teapot_manager_two")
     assert sessions.spot("No tool", AGENT)["session"] == ONE
+
+
+def test_a_link_from_link_transcripts_keeps_a_deleted_record_searchable(sessions: Sessions) -> None:
+    record = sessions.add(ONE, named(), user("No tool."))
+    folders = sessions.folders
+    link_transcripts([folders.projects, folders.mac_transcripts], folders.links)
+    record.unlink()
+    for source in (AGENT, ONE):
+        spot = sessions.spot("No tool", source)
+        assert (spot["session"], spot["line"], Path(spot["transcript"]).parent) == (ONE, 2, folders.links)
+        assert sessions.state("Every tool", source) == "not_found"
 
 
 def test_a_link_with_the_agent_unnamed_leaves_it_to_the_record(sessions: Sessions) -> None:
@@ -406,14 +445,33 @@ def names_line(messages: list[str], number: int) -> bool:
     return re.search(rf"(?<![\w/-]){number}(?![\w/-])", " ".join(messages)) is not None  # not a digit of a path or a session ID
 
 
+UNREADABLE = {
+    "cut off": '{"type":"user","mess',
+    "cut off, without a sign of a message": '{"ty',
+    "without its start": 'pe":"system"}',
+    "no object": "Hello.",
+    "a message that is no JSON": '{"type":"user","origin":{"kind":"human"},"message":{"content":"Hello."}',
+    "a message that is not UTF-8": as_json(user("Hello \udcff there."), ascii_only=False),
+    "an agent's message that is not UTF-8": as_json(agent("Hello \udcff there."), ascii_only=False),
+}
+
+
+@pytest.mark.parametrize("line", UNREADABLE.values(), ids=UNREADABLE.keys())
 @pytest.mark.parametrize("source", [ONE, AGENT])
-def test_a_line_that_cannot_be_read_is_named_and_never_gives_a_no(sessions: Sessions, source: str) -> None:
-    sessions.add(ONE, named(), user("No tool."), *[user("Hello.")] * 34, '{"type":"user","mess', user("Every tool."))
+def test_a_line_that_cannot_be_read_is_named_and_never_gives_a_no(sessions: Sessions, source: str, line: str) -> None:
+    sessions.add(ONE, named(), user("No tool."), *[user("Hello.")] * 34, line, user("Every tool."))
     for quote in ("No tool", "Every tool"):
         output = sessions.check(quote, source)
         assert output["output_state"] == "found" and names_line(output["warnings"], 37) and "incomplete" in " ".join(output["warnings"])
     output = sessions.check("Nobody wrote this", source)
     assert output["output_state"] == "error" and names_line(output["reasons"], 37)
+
+
+def test_when_an_agent_has_no_record_one_that_cannot_be_opened_is_named(sessions: Sessions) -> None:
+    sessions.add(TWO, named("other_manager"), user("No tool."))
+    sessions.add(ONE, named("other_manager"), user("No tool.")).chmod(0)
+    output = sessions.check("No tool", AGENT)
+    assert output["output_state"] == "error" and ONE in " ".join(output["reasons"])
 
 
 def test_a_broken_last_line_with_a_line_break_cannot_be_read(sessions: Sessions) -> None:
@@ -439,8 +497,11 @@ def test_a_record_that_cannot_be_opened_is_named_and_never_gives_a_no(sessions: 
     assert sessions.check("No tool", TWO)["warnings"] == []
 
 
-def test_a_last_line_that_is_still_being_written_is_no_problem(sessions: Sessions) -> None:
-    sessions.add(ONE, user("No tool."), '{"type":"user","mess', end="")
+@pytest.mark.parametrize(
+    "line", ['{"type":"user","mess', '{"type":"user","message":{"content":"caf\udcc3', "{"], ids=["cut off", "cut in a character", "one character"]
+)
+def test_a_last_line_that_is_still_being_written_is_no_problem(sessions: Sessions, line: str) -> None:
+    sessions.add(ONE, user("No tool."), line, end="")
     assert sessions.check("No tool")["warnings"] == []
     assert sessions.state("Nobody wrote this") == "not_found"
 
