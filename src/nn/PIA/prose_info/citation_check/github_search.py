@@ -60,12 +60,12 @@ def fetch_pages(path: str, run: Runner) -> list[Any]:
 
 def build_post(part: str, item: dict[str, Any], text_key: str = "body") -> _Post:
     """Its time is when it was posted, also if its text was edited later. Its author is None if the account is gone."""
-    time = item["submitted_at"] if part == "review" else item["created_at"]
+    time = item.get("submitted_at") if part == "review" else item["created_at"]  # GitHub leaves it out until the review is submitted
     return _Post(part, item["html_url"], (item["user"] or {}).get("login"), time or "", item[text_key] or "")
 
 
 def read_commit(repo: str, sha: str, run: Runner) -> _Post:
-    [item] = fetch_pages(f"repos/{repo}/commits/{sha}", run)
+    item = fetch_pages(f"repos/{repo}/commits/{sha}", run)[0]  # a commit of many files has several pages, each with the message
     author = item["commit"]["author"]
     return _Post("commit message", item["html_url"], (item["author"] or {}).get("login") or author["name"], author["date"], item["commit"]["message"])
 

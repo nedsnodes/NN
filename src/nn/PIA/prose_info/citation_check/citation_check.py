@@ -307,7 +307,10 @@ def check_citation(
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
         if GITHUB_URL_RE.match(source):
-            output["reasons"].append("On GitHub the tool searches titles, descriptions, comments, reviews and commit messages, not the changed files.")
+            output["reasons"].append(
+                "On GitHub the tool searches only what the link names: a pull request's or issue's title, description, comments and reviews, "
+                "or one comment, review or commit message. It doesn't search a pull request's changed files or the messages of its commits."
+            )
         if findings.is_session:
             output["reasons"].append(
                 "In a session the tool doesn't search the user's answers to the question tool, their reasons for rejecting a tool call, "
