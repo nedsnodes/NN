@@ -42,6 +42,7 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DocumentationExpertPaths,
     Runner,
     build_claude_arguments,
+    fingerprint_expert,
     has_compact_boundary,
     hold_lock,
     list_changed_corpus_files,
@@ -342,7 +343,7 @@ def check_live_docs(check: _Check, finding: Finding) -> str | None:
 
 
 def find_posted_comment(doc: dict[str, Any], finding: Finding) -> str | None:
-    """The ID of this account's open comment about this finding."""
+    """The ID of this account's comment about this finding."""
     for comment in doc.get("comments") or []:
         post = comment.get("headPost") or {}
         if (post.get("author") or {}).get("me") is True and name_finding(finding) in str(post.get("content") or ""):
@@ -409,6 +410,10 @@ def check_documentation(check: _Check, since: str | None) -> str:
         raise DocumentationExpertError(f"documentation-expert has no session yet; run {_CONFIG.refresh_command}")
     if state.get("compacted_at_build"):
         raise DocumentationExpertError(_CONFIG.corpus_too_big)
+    if state["fingerprint"] != fingerprint_expert(_CONFIG, state["model"]):
+        raise DocumentationExpertError(
+            f"documentation-expert's session was built with other instructions or another reading list; run {_CONFIG.refresh_command}"
+        )
 
     def save_record(**fields: object) -> None:
         output["changed"] = True
@@ -433,6 +438,8 @@ def check_documentation(check: _Check, since: str | None) -> str:
     try:
         find_new_findings(check, state, old, new, changed)
     except _FailedCheckError as error:
+        if since:  # the record may already be past these changes, so an ordinary run wouldn't try them again
+            raise DocumentationExpertError(f"{error}. To try these changes again, run the same command with --since {old}") from error
         if not check.apply:
             raise
         tries = int(record.get("failed_tries") or 0) + 1
@@ -447,6 +454,7 @@ def check_documentation(check: _Check, since: str | None) -> str:
     # The findings come first: if the run dies here, the next one asks again and drops the repeats.
     check.save()
     save_record(checked_commit=new, failed_tries=0)
+    check.live_docs.clear()  # the expert took minutes, and a doc may have changed meanwhile
     deliver(check, [finding for finding in check.handled if finding["status"] == "waiting" and finding not in waiting])
     return "checked"
 
@@ -517,7 +525,7 @@ def main(
         with hold_lock(paths.check_lock_file) as held:
             if not held:
                 output["output_state"] = "busy"
-                output["reasons"].append(f"another check holds {paths.check_lock_file}; nothing to do, it will finish the job")
+                output["reasons"].append(f"another check holds {paths.check_lock_file}; run this again when it has finished, in a few minutes")
                 return print_check_output(output)
             state = check_documentation(check, args.since)
         output["output_state"] = "error" if output["reasons"] else state
