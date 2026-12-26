@@ -26,9 +26,19 @@ from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
-from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, NameFinder, delete_kept_titles, find_no_names, load_doc_titles
+from nn_gdocs.doc_name_links import (
+    DocNameLinker,
+    InlineLinkSpan,
+    NameFinder,
+    NamesFound,
+    delete_kept_titles,
+    find_no_names,
+    load_doc_titles,
+    load_glossary_terms,
+)
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
+    GREEN_TERM_STYLE,
     LIST_MARKER,
     ParagraphPlace,
     TextAround,
@@ -50,7 +60,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
-from nn_gdocs.nn_agents_config import nn_folder
+from nn_gdocs.nn_agents_config import docs_without_green, glossary_id, nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -662,6 +672,12 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
     return rng
 
 
+def _green_term_request(start_index: int, end_index: int, tab_id: str | None, *, clear: bool = False) -> dict[str, Any]:
+    """Give the text the green of a glossary term, or with ``clear`` its paragraph's ordinary font and color."""
+    style = {} if clear else GREEN_TERM_STYLE
+    return {"updateTextStyle": {"range": _api_range(start_index, end_index, tab_id), "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+
+
 def _build_inline_link_style_requests(
     *,
     base_index: int,
@@ -672,11 +688,11 @@ def _build_inline_link_style_requests(
     uniform_link_url: str | None = None,
     ends_in_link: bool,
     preserve_link: bool,
-    name_links: list[InlineLinkSpan],
+    names: NamesFound,
 ) -> list[dict[str, Any]]:
     """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``.
 
-    ``inline_links`` were typed as links; ``name_links`` are names of NN docs. A typed link takes the place of the old text's
+    ``inline_links`` were typed as links; ``names`` holds the names of NN docs and the glossary terms. A typed link takes the place of the old text's
     link, and names don't, unless one name is the whole text.
     """
     if not plain_text:
@@ -685,7 +701,9 @@ def _build_inline_link_style_requests(
     effective_uniform_link = dict(uniform_link) if uniform_link else ({"url": uniform_link_url} if uniform_link_url else None)
     boundary_has_link = bool(ends_in_link or effective_uniform_link)
     reqs: list[dict[str, Any]] = []
-    is_one_name = [(link.utf16_start, link.utf16_end) for link in name_links] == [(0, inserted_len)]
+    is_one_name = [(link.utf16_start, link.utf16_end) for link in names.links] == [(0, inserted_len)]
+    if names.clears_font:
+        reqs.append(_green_term_request(base_index, base_index + inserted_len, tab_id, clear=True))
     if effective_uniform_link and preserve_link and not inline_links and not is_one_name:
         reqs.append(
             {
@@ -707,7 +725,7 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
-        for span in [*inline_links, *name_links]:
+        for span in [*inline_links, *names.links]:
             reqs.append(
                 {
                     "updateTextStyle": {
@@ -721,6 +739,13 @@ def _build_inline_link_style_requests(
                     }
                 }
             )
+        reqs.extend(_green_term_request(base_index + start, base_index + end, tab_id) for start, end in names.green)
+    if names.clears_font or any(end == inserted_len for _, end in names.green):
+        # A font or color that reaches a paragraph's end also goes on its line break, which on a #suggest doc is a second suggestion.
+        # A spare character after the text prevents that.
+        spare = _api_range(base_index + inserted_len, base_index + inserted_len + 1, tab_id)
+        location = {"index": spare["startIndex"], **({"tabId": tab_id} if tab_id else {})}
+        return [{"insertText": {"location": location, "text": "."}}, *reqs, {"deleteContentRange": {"range": spare}}]
     return reqs
 
 
@@ -768,7 +793,7 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
-                name_links=find_names(plain_replacement, inline_links),
+                names=find_names(plain_replacement, inline_links, headings),
             )
         )
         requests.extend(
@@ -827,7 +852,7 @@ def build_insert_after_requests(
             uniform_link_url=None,
             ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
             preserve_link=False,
-            name_links=find_names(plain_text, inline_links),
+            names=find_names(plain_text, inline_links, headings),
         )
     )
     requests.extend(
@@ -880,8 +905,8 @@ def build_append_requests(
         write_control["requiredRevisionId"] = required_revision_id
 
     needs_paragraphs = bool(list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
-    name_links = find_names(plain_text, inline_links)
-    if inline_links or name_links or needs_paragraphs or (ends_in_link and insert_index is not None):
+    names = find_names(plain_text, inline_links, headings)
+    if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
         loc: dict[str, Any] = {"index": insert_index}
@@ -897,7 +922,7 @@ def build_append_requests(
                 uniform_link_url=None,
                 ends_in_link=ends_in_link,
                 preserve_link=False,
-                name_links=name_links,
+                names=names,
             )
         )
         requests.extend(
@@ -988,7 +1013,8 @@ def build_replace_all_requests(
     if not full_plain.strip():
         raise ValueError("Replacement text must not be empty after normalizing control characters.")
     full_u16 = utf16_len(full_plain)
-    link_spans += find_names(full_plain, link_spans)
+    names = find_names(full_plain, link_spans, headings)
+    link_spans += names.links
 
     def _range(start: int, end: int) -> dict[str, Any]:
         rng: dict[str, Any] = {"startIndex": start, "endIndex": end}
@@ -1022,7 +1048,7 @@ def build_replace_all_requests(
             "updateTextStyle": {
                 "range": _range(body_start, body_start + full_u16),
                 "textStyle": {},
-                "fields": "link",
+                "fields": "link,foregroundColor,weightedFontFamily",
             }
         }
     )
@@ -1046,6 +1072,7 @@ def build_replace_all_requests(
                 }
             }
         )
+    requests.extend(_green_term_request(body_start + start, body_start + end, tab_id) for start, end in names.green)
     requests.extend(
         build_list_paragraph_requests(
             base_index=body_start,
@@ -1707,7 +1734,7 @@ def _shared_ssl_context() -> ssl.SSLContext:
 
 
 def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str) -> DocNameLinker:
-    """The linker for one command's writes to one doc. Without an NN folder it links nothing."""
+    """The linker for one command's writes to one doc. Without an NN folder it links nothing, and without a glossary it colors nothing."""
     folder = nn_folder()
 
     def load_titles() -> dict[str, str]:
@@ -1715,7 +1742,13 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
-    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title)
+    glossary = None if doc_id in docs_without_green() else glossary_id()
+
+    def load_terms() -> list[str]:
+        assert glossary is not None
+        return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
+
+    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title, load_terms=load_terms if glossary else None)
 
 
 @contextlib.contextmanager
@@ -2278,7 +2311,7 @@ class GoogleDocsClient:
 
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
-            markdown = names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True))
+            markdown = names.color_terms_in_markdown(names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True)))
         with _titles_change():
             created = self._create_file(metadata, markdown)
 
@@ -2602,8 +2635,10 @@ class GoogleDocsClient:
         plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         find_names = names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)) if link_names else find_no_names
-        name_links = find_names(plain, inline_links)
-        base_pinned = bool(inline_links or name_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
+        names_found = find_names(plain, inline_links, headings)
+        base_pinned = bool(
+            inline_links or names_found or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain)
+        )
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             payload = build_append_requests(
@@ -3024,7 +3059,7 @@ class GoogleDocsClient:
             body_start=start_idx,
             tab_id=resolved_tab,
             required_revision_id=expected_rev,
-            find_names=names.at(TextAround()),
+            find_names=names.at(TextAround(header_lines_first=True)),
         )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(

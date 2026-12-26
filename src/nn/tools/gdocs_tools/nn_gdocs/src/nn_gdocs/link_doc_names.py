@@ -80,7 +80,7 @@ def _links_in_paragraph(
         if _must_stay(run) and len(indices) > first_unit:
             kept.append(InlineLinkSpan(first_unit, len(indices), ""))
     # A soft line break also ends a line of code, and is as long as a real one.
-    for link in names.at(TextAround(fence=fence))(text.replace("\x0b", "\n"), kept):
+    for link in names.at(TextAround(fence=fence))(text.replace("\x0b", "\n"), kept, ()).links:
         start, end = indices[link.utf16_start], indices[link.utf16_end - 1] + 1
         if end - start != link.utf16_end - link.utf16_start:  # a picture or a code block's edge is in the middle
             continue

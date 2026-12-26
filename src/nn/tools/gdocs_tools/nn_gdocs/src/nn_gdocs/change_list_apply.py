@@ -39,6 +39,7 @@ from nn_gdocs.doc_text_index import (
     _build_char_index_map_with_links,
     body_end_index,
     body_ends_in_link,
+    build_char_index_map,
     bulleted_paragraph_starts,
     find_needle_positions,
     find_text_range,
@@ -480,7 +481,7 @@ def _plan_table_cell_set(
         target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
         find_names = find_names_at(target.start_index, target.end_index)
         if new_plain == old_body:
-            new_links = [*links, *find_names(new_plain, links)]
+            new_links = [*links, *find_names(new_plain, links, ()).links]
             new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
             if new_urls == [(link or {}).get("url") for link in old_links[: len(old_body)]]:
                 return nothing_to_write
@@ -499,7 +500,7 @@ def _plan_table_cell_set(
                     tab_id=tab,
                     ends_in_link=False,
                     preserve_link=False,
-                    name_links=find_names_at(start, start)(new_plain, links),
+                    names=find_names_at(start, start)(new_plain, links, ()),
                 )
             )
     return _Located([i], start, end, reqs, text_pos=bisect.bisect_left(char_starts, start), old_len=len(old_body), new_text=new_plain)
@@ -529,7 +530,11 @@ def _plan_table_row_insert(
                 idx = new_row + 2 + 2 * k
                 # Google gives a new cell the font of the cell above it.
                 above = int(row["tableCells"][k]["content"][0]["startIndex"])
-                find_names = names.at(TextAround(is_code=text_around(body, above, above).is_code)) if names else find_no_names
+                look = text_around(body, above, above)
+                above_text, *_ = build_char_index_map(row["tableCells"][k]["content"])
+                fits_green = look.green_run is not None and above_text.strip("\n") == look.green_run
+                around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
+                find_names = names.at(around) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
                 reqs.extend(
                     _build_inline_link_style_requests(
@@ -539,7 +544,7 @@ def _plan_table_row_insert(
                         tab_id=tab,
                         ends_in_link=False,
                         preserve_link=False,
-                        name_links=find_names(plain, links),
+                        names=find_names(plain, links, ()),
                     )
                 )
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
