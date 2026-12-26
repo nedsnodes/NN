@@ -268,36 +268,33 @@ def _delete_in_doc(
             unclear = key, reason or status
             break
 
-    unclear_problem = (
-        [{"id": unclear[0][1], "error": f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}. {_next_step(doc_id)}"}]
-        if unclear
-        else []
-    )
+    def unclear_problems(next_step: str) -> list[dict[str, str]]:
+        if not unclear:
+            return []
+        (_, thread_id), reason = unclear
+        return [{"id": thread_id, "error": f"the deletion of {thread_id} failed or had no clear result: {reason}. {next_step}"}]
+
     try:
         doc_after, after = _read(run_gdocs, doc_id)
     except SweepError as exc:
         run.unsettled = unclear is not None and unclear[0] in may_be_gone
         unread = {"error": f"the doc couldn't be read again after the deletions, so it is unchecked: {exc}. {_next_step(doc_id)}"}
-        raise _StopRunError(*unclear_problem, unread) from exc
+        raise _StopRunError(*unclear_problems(_next_step(doc_id)), unread) from exc
 
     if unclear and unclear[0] in may_be_gone and unclear[0] not in after:
         run.deleted.append(records[unclear[0]])
     still_there = [key for key in said_deleted if key in after]
     run.deleted[:] = [r for r in run.deleted if r["doc_id"] != doc_id or (r["kind"], r["id"]) not in still_there]
-    problems = [
-        {"id": thread_id, "error": f"nn-gdocs said that {thread_id} was deleted, but it is still there. {_next_step(doc_id)}"} for _, thread_id in still_there
-    ]
-    problems += unclear_problem
     lost = [thread_id for kind, thread_id in before if (kind, thread_id) not in after and (kind, thread_id) not in may_be_gone]
+    # When a thread is gone that shouldn't be, no error may advise another deletion.
+    next_step = "The run stopped here. Tell prose_info_manager before you run it with --apply again." if lost else _next_step(doc_id)
+    problems = [{"id": thread_id, "error": f"nn-gdocs said that {thread_id} was deleted, but it is still there. {next_step}"} for _, thread_id in still_there]
+    problems += unclear_problems(next_step)
     if lost:
-        problems.append(
-            {
-                "error": f"threads that this run didn't delete are gone: {', '.join(lost)}. The run stopped here. Tell prose_info_manager before you run it with --apply again."
-            }
-        )
+        problems.append({"error": f"threads that this run didn't delete are gone: {', '.join(lost)}. {next_step}"})
     if doc_after["text"] != doc["text"]:
         problems.append(
-            {"error": f"the doc's text changed during the deletions; someone may have edited it at that moment. Check its latest edits. {_next_step(doc_id)}"}
+            {"error": f"the doc's text changed during the deletions; someone may have edited it at that moment. Check its latest edits. {next_step}"}
         )
     if problems:
         raise _StopRunError(*problems)
