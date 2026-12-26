@@ -660,6 +660,10 @@ def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_test
     assert len(combined_tests["calls"]) == (0 if conflicts else 1)
 
 
+def assert_says_nothing_was_tested_and_how_to_start_a_new_run(reason):
+    assert all(word in reason.lower() for word in ("nothing", "tested", "close", "reopen")), reason
+
+
 def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
     """One of several runs of a check. Without a conclusion it is still running. app is its GitHub App's id, or None."""
     status = "completed" if conclusion else "in_progress"
@@ -672,10 +676,11 @@ def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
     ("runs", "blocked_by"),
     [
         ([run_of(9, "failure"), run_of(10)], None),
-        ([run_of(9, "cancelled"), run_of(10, "skipped")], None),
+        ([run_of(9, "skipped"), run_of(10)], None),
         ([run_of(9, None), run_of(10)], None),
         ([run_of(8), run_of(9, "failure"), run_of(10)], None),
         ([run_of(9), run_of(10, "failure")], "failure"),
+        ([run_of(9), run_of(10, "skipped")], "skipped"),
         ([run_of(9), run_of(10, None)], "in_progress"),
         ([run_of(9, "failure"), run_of(10, None)], "in_progress"),
         ([run_of(8, "failure"), run_of(9), run_of(10, "cancelled")], "cancelled"),
@@ -691,6 +696,8 @@ def test_only_the_latest_run_of_a_repeated_check_counts(runs, blocked_by, runs_b
     assert is_merge_called(gh) is (blocked_by is None)
     if blocked_by:
         assert len(result.reasons) == 1 and "lint-and-test" in result.reasons[0] and blocked_by in result.reasons[0]
+    if blocked_by == "skipped":
+        assert_says_nothing_was_tested_and_how_to_start_a_new_run(result.reasons[0])
 
 
 @pytest.mark.parametrize("newest_first", [False, True])
@@ -763,12 +770,14 @@ def test_codexs_approval_against_another_base_does_not_hide_agys():
 
 @pytest.mark.parametrize(
     ("state", "expected"),
-    [("success", True), ("skipped", True), ("neutral", True), ("cancelled", False), ("timed_out", False), ("action_required", False), ("stale", False)],
+    [("success", True), ("neutral", True), ("skipped", False), ("cancelled", False), ("timed_out", False), ("action_required", False), ("stale", False)],
 )
-def test_only_success_skipped_and_neutral_checks_pass(state, expected):
+def test_only_success_and_neutral_checks_pass(state, expected):
     reasons = find_reasons(pr(), APPROVALS, [check(), check("the-other", conclusion=state)])
     assert (reasons == []) is expected
     assert expected or (len(reasons) == 1 and "the-other" in reasons[0] and state in reasons[0])
+    if state == "skipped":
+        assert_says_nothing_was_tested_and_how_to_start_a_new_run(reasons[0])
 
 
 def test_every_reason_is_listed_at_once():
