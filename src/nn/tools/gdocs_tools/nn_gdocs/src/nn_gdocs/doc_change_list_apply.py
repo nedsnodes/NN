@@ -635,6 +635,7 @@ def _apply_in_one_mode(
     changes: list[dict[str, Any]],
     *,
     raw: dict[str, Any] | None,
+    may_plan_again: bool,
     mode: ChangeMode,
     header_only: bool,
     tab_id: str | None,
@@ -678,7 +679,7 @@ def _apply_in_one_mode(
                 "with include_comments to get the right IDs, then send the batch again."
             ) from exc
         except RevisionConflictError:
-            if attempt == 2:
+            if attempt == 2 or not may_plan_again:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
                     "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
@@ -794,13 +795,15 @@ def apply_doc_changes(
     tab_id: str | None = None,
     dry_run: bool = False,
     index_map: list[int] | None = None,
+    read: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
     Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
     suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
     when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
-    message uses the caller's numbering.
+    message uses the caller's numbering. read is the doc, with its comments, that the caller found the changes in: if the
+    doc has changed since, the first write raises RevisionConflictError at once, because the changes may no longer fit.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -808,7 +811,7 @@ def apply_doc_changes(
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
+    raw = read or client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
@@ -823,6 +826,7 @@ def apply_doc_changes(
             doc_id,
             [changes[i] for i in picked],
             raw=raw if first or dry_run else None,
+            may_plan_again=read is None or not first,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,
