@@ -125,18 +125,7 @@
     "src/nn/code_to_design/code_to_design__AA.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.1ozhfdc5zz89",
-        "suggest.b902baskjum",
-        "suggest.cccan47hin1v",
-        "suggest.db1wa8tomi8h",
-        "suggest.dc3usr2mvbd3",
-        "suggest.fnk42evpau74",
-        "suggest.ft8dvivw505j",
-        "suggest.rbx9knynxw95"
-      ]
-    },
+    "src/nn/common/docs/NN_principles.md": [],
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
         "suggest.hzy4p3pzottr"
