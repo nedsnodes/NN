@@ -10,8 +10,8 @@ pre-commit and pre-merge-commit refuse a commit:
   - on a detached HEAD in a worktree under ~/NN-worktrees, where the commit would belong to no branch;
   - on a branch that isn't AGENT/TASK, or whose AGENT is another agent.
 pre-push refuses a push that:
-  - drops commits the remote branch has, which takes a force-push (git itself rejects a plain one, usually before this hook);
-  - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way;
+  - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way. A force-push isn't checked here: GitHub's
+    ruleset nn-all-branches-no-force-push refuses it;
   - publishes a private key or a GitHub, Google, Anthropic or OpenAI token (SECRET_PATTERNS). NN's repo is public, and GitHub keeps
     every pushed commit. It reads the message and the added lines of each commit that is on no remote branch fetched here, because
     a secret that a later commit removes is published too. It never prints the secret.
@@ -147,8 +147,7 @@ def commit_refusal(hook: str, agent_name: str | None, worktrees_folder: Path) ->
 
 def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) -> str | None:
     """Why this push must not be made, or None. Each update is git's LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA."""
-    me = agent_name or "AGENT"
-    for local_ref, local_sha, remote_ref, remote_sha in updates:
+    for _, local_sha, remote_ref, _ in updates:
         if not remote_ref.startswith(BRANCH_REF_PREFIX) or not local_sha.strip("0"):  # a tag, or a deletion
             continue
         branch = remote_ref[len(BRANCH_REF_PREFIX) :]
@@ -158,38 +157,6 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) 
                 f"the branch {branch} belongs to {agent}, and you are {agent_name}. Only a branch's own agent pushes to it.\n"
                 f"Send {agent} the change with SendMessage, or push it to your own branch: git push {remote} {local_sha}:refs/heads/{agent_name}/TASK"
             )
-        if not remote_sha.strip("0"):  # a new branch
-            continue
-        if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode == 0:
-            continue
-        rule = "A pushed commit is never rewritten: no amend, rebase or force-push."
-        if local_ref == "HEAD":
-            local_ref = git("symbolic-ref", "--quiet", "HEAD").stdout.strip()
-        local_branch = (
-            local_ref[len(BRANCH_REF_PREFIX) :]
-            if git("show-ref", "--verify", "--quiet", local_ref).returncode == 0 and local_ref.startswith(BRANCH_REF_PREFIX)
-            else ""
-        )
-        once_mine = local_branch and remote_sha in git("reflog", "show", "--format=%H", local_branch).stdout.split()
-        if once_mine:
-            return (
-                f"this push would drop commits already pushed to {branch}, up to {remote_sha[:10]}. {rule}\n"
-                f"You amended, rebased or reset {local_branch} after pushing it. To put the pushed commits back into its history, keeping your files\n"
-                f"exactly as {local_branch} has them now, run this on {local_branch}, then push without force:\n"
-                f'  git merge --strategy=ours {remote_sha} --message "Keep the pushed commits of {branch}"\n'
-                f"  git push {remote} {local_branch}:{branch}\n"
-                "From now on, fix a pushed commit with a new commit."
-            )
-        source = local_branch or f"{me}/TASK"
-        first = f"on {source}" if local_branch else f"on a branch made at {local_sha[:10]} (git switch --create {me}/TASK {local_sha[:10]})"
-        return (
-            f"{remote}'s {branch} has commits, up to {remote_sha[:10]}, that {local_branch or 'what you are pushing'} doesn't have, so this push would drop them "
-            f"or be rejected. {rule}\n"
-            f"Bring those commits in, {first}: resolve any conflict, then push without force:\n"
-            f"  git fetch {remote} {branch}\n"
-            "  git merge FETCH_HEAD\n"
-            f"  git push {remote} {source}:{branch}"
-        )
     return None
 
 
