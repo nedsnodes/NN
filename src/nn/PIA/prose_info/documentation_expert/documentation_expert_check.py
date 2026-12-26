@@ -289,11 +289,12 @@ def find_new_findings(check: _Check, state: dict, old: str, new: str, changed: l
 
 
 def build_comment(finding: Finding) -> str:
+    """The comment's text. The ID makes it unique, so that find_posted_comment can't take one finding's comment for another's."""
     other = "This doc also says" if finding["other_doc"] == finding["doc"] else f"{Path(finding['other_doc']).stem} says"
     return (
         f"{finding['owner']}: {finding['problem'].strip()}\n{other}: “{' '.join(show_links_as_text(finding['other_quote'].replace(chr(92), '')).split())}”\n"
         f"Suggested fix: {finding['fix'].strip()}\n"
-        "(Found by documentation-expert. Please fix it and reply Done, or reply Declined with the reason, and resolve this thread.)"
+        f"(Found by documentation-expert, finding {finding['id']}. Please fix it and reply Done, or reply Declined with the reason, and resolve this thread.)"
     )
 
 
