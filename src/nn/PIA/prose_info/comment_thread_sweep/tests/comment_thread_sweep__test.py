@@ -584,7 +584,7 @@ class Command:
         self.now = datetime.now(UTC)
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
-        assert any("send_named_agent_message" in str(part) for part in command)
+        assert any("send_named_agent_message" in str(part) for part in command) and option(command, "--from") == "comment_thread_sweep"
         self.messages.append(" ".join([*map(str, command), str(options.get("input", ""))]))
         fails = option(command, "--to") in self.unreachable or len(self.messages) > self.arriving
         return subprocess.CompletedProcess(command, int(fails), stdout="{}", stderr="")

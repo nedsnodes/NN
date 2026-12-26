@@ -47,6 +47,7 @@ NN_FILES = [
     str(path.relative_to(REPO)) for top in ("src/nn", ".agents") for path in (REPO / top).rglob("*") if path.is_file() and "__pycache__" not in path.parts
 ]
 CLOCK = 1_800_000_000.0
+STDERR = "START" + "." * 473 + "claude is out of paper"  # exactly 500 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
 
@@ -153,7 +154,7 @@ class World:
         if self.slow and kind == "copy":
             raise subprocess.TimeoutExpired(command, options["timeout"])
         if self.fails == kind:
-            return subprocess.CompletedProcess(command, 1, "", "claude is out of paper")
+            return subprocess.CompletedProcess(command, 1, "", f"CUT OFF{STDERR}")
         self.sessions += 1
         session = f"session-{self.sessions}"
         lines, usage = [], {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": self.build_tokens}
@@ -314,6 +315,15 @@ def asked_to_rebuild(world: World) -> tuple[str, ...]:
     return ("--rebuild",)
 
 
+def other_instructions(world: World) -> tuple[str, ...]:
+    """The session's record says that it was built with other instructions, or another reading list."""
+    path = world.home / "state.json"
+    state = json.loads(path.read_text())
+    assert state["fingerprint"]
+    path.write_text(json.dumps({**state, "fingerprint": "of-other-instructions"}))
+    return ()
+
+
 def compacted(world: World) -> tuple[str, ...]:
     with (world.transcripts / "session-1.jsonl").open("a") as transcript:
         transcript.write(COMPACTED + "\n")
@@ -328,7 +338,13 @@ def too_much_changed(world: World) -> tuple[str, ...]:
 
 @pytest.mark.parametrize(
     "cause, words",
-    [(other_model, "reading list changed"), (asked_to_rebuild, "--rebuild was given"), (compacted, "compacted"), (too_much_changed, "past 400000")],
+    [
+        (other_model, "reading list changed"),
+        (other_instructions, "reading list changed"),
+        (asked_to_rebuild, "--rebuild was given"),
+        (compacted, "compacted"),
+        (too_much_changed, "past 400000"),
+    ],
 )
 def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[str, ...]], words: str) -> None:
     arguments = cause(expert)
@@ -434,7 +450,7 @@ def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -
     expert.git("commit", "-qam", "x")
     expert.git("push", "-q", "origin", "main")
     code, output = expert.refresh()
-    assert (code, output["action"], output["changed_files"], expert.commands) == (0, "diff", [], [])
+    assert (code, output["output_state"], output["action"], output["changed_files"], expert.commands) == (0, "refreshed", "diff", [], [])
     assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
     assert expert.refresh()[1]["output_state"] == "current"
 
@@ -549,8 +565,8 @@ def failed_git(world: World) -> None:
 @pytest.mark.parametrize(
     "cause, words",
     [
-        (no_session, "claude is out of paper"),
-        (failed_question, "claude is out of paper"),
+        (no_session, STDERR),
+        (failed_question, STDERR),
         (slow_question, "no answer within 5s"),
         (no_answer, "no structured answer"),
         (compacted_session, "compacted"),
@@ -570,7 +586,7 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
     assert advice in reasons
-    assert words in reasons
+    assert words in reasons and "CUT OFF" not in reasons
 
 
 @pytest.mark.parametrize("kind, code, state", [("answered", 0, "answered"), ("not-in-docs", 1, "not_in_docs"), ("docs-conflict", 1, "docs_conflict")])
@@ -610,7 +626,7 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(), None),
         (cite("./docs/rules.md"), None),
         (cite("docs/glossary.md", "Terms", quote="A new_page is a page"), None),
-        (cite(section="4. Something Else"), ""),
+        (cite(section="4. Something Else"), "no quote to check"),
         (cite("docs/missing.md", quote="No tool uses a code above 2"), "not in the corpus"),
         (cite("src/unlisted.md", quote="Never read by the expert"), "not in the corpus"),
         (cite("src/unlisted.md", "Never read by the expert"), "not in the corpus"),
@@ -637,15 +653,15 @@ def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_te
 
 
 def test_changed_files_are_named_and_one_refresh_starts_behind_the_answer(expert: World) -> None:
-    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "src/unlisted.md": "x\n"})
+    expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "docs/new.md": "# New\n", "src/unlisted.md": "x\n"})
     code, output = expert.ask("q")
-    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/rules.md"], True)
+    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], True)
     (warning,) = output["warnings"]
-    assert "2" in warning and "changed since" in warning
+    assert "3" in warning and "changed since" in warning
     (command,) = expert.spawned
     assert "documentation_expert_refresh" in " ".join(command)
     code, output = expert.ask("--no-refresh", "q")
-    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 2, False, 1)
+    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 3, False, 1)
 
 
 @pytest.mark.parametrize("asker, agents", [("tools_manager", ["tools_manager"]), ("tools_manager", []), (None, ["tools_manager"])])
@@ -697,6 +713,14 @@ def test_an_ask_without_a_session_builds_one_first_and_says_so(world: World) -> 
     (warning,) = output["warnings"]
     assert "built a new warm session first" in warning
     assert world.ask("q")[1]["warnings"] == [] and len(world.commands) == 3
+
+
+def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first(expert: World) -> None:
+    other_instructions(expert)
+    code, output = expert.ask("q")
+    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-2")
+    (warning,) = output["warnings"]
+    assert "built a new warm session first" in warning
 
 
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
