@@ -84,6 +84,10 @@ GATE_FILE_PREFIXES = (
     "src/nn/identity_and_security/github_account_token_store/",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/identity_and_security/mac_requests/",
+    # Runs main's code on the user's Mac every minute, the packages' __init__.py files included.
+    "src/nn/operations/maintenance/mac_files_push/",
+    "src/nn/operations/__init__.py",
+    "src/nn/operations/maintenance/__init__.py",
     "src/nn/design_to_main/merge/merge_gate/",
     # The old paths: a branch from before the move may still change files there, and git's rename detection would apply
     # its changes to the moved files.
