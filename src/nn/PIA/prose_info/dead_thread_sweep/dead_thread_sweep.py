@@ -51,9 +51,9 @@ ThreadKey = tuple[str, str]  # kind ("comment" or "suggestion") and ID
 class _StopRunError(Exception):
     """Something went wrong after which no more threads may be deleted."""
 
-    def __init__(self, message: str, thread_id: str | None = None):
-        super().__init__(message)
-        self.thread_id = thread_id
+    def __init__(self, *problems: dict[str, str]):
+        super().__init__("; ".join(problem["error"] for problem in problems))
+        self.problems = problems  # each has error, and id if it is about one thread
 
 
 @dataclass
@@ -174,9 +174,9 @@ def _save_copy(copies_dir: Path, doc_id: str, doc_title: str, threads: dict[Thre
             os.fsync(file.fileno())
         same = json.loads(path.read_text(encoding="utf-8")) == copy
     except (OSError, ValueError) as exc:
-        raise _StopRunError(f"The copy {path} couldn't be saved and read back, so nothing in this doc was deleted: {exc}") from exc
+        raise _StopRunError({"error": f"The copy {path} couldn't be saved and read back, so nothing in this doc was deleted: {exc}"}) from exc
     if not same:
-        raise _StopRunError(f"The copy {path} doesn't read back the same, so nothing in this doc was deleted.")
+        raise _StopRunError({"error": f"The copy {path} doesn't read back the same, so nothing in this doc was deleted."})
     return path
 
 
@@ -242,26 +242,26 @@ def _delete_in_doc(
             unclear = key, reason or status
             break
 
+    unclear_problem = [{"id": unclear[0][1], "error": f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}"}] if unclear else []
     try:
         doc_after, after = _read(run_gdocs, doc_id)
     except SweepError as exc:
-        unsettled = f" The deletion of {unclear[0][1]} had no clear result: {unclear[1]}." if unclear else ""
-        raise _StopRunError(f"The doc couldn't be read again after the deletions, so it is unchecked: {exc}.{unsettled}") from exc
+        unread = {"error": f"the doc couldn't be read again after the deletions, so it is unchecked: {exc}"}
+        raise _StopRunError(*unclear_problem, unread) from exc
 
     if unclear and unclear[0] not in after:
         run.deleted.append(records[unclear[0]])
     still_there = [key for key in said_deleted if key in after]
     run.deleted[:] = [r for r in run.deleted if r["doc_id"] != doc_id or (r["kind"], r["id"]) not in still_there]
-    problems = [f"nn-gdocs said that these were deleted, but they are still there: {', '.join(i for _, i in still_there)}"] if still_there else []
+    problems = [{"id": thread_id, "error": f"nn-gdocs said that {thread_id} was deleted, but it is still there"} for _, thread_id in still_there]
+    problems += unclear_problem
     lost = [thread_id for kind, thread_id in before if (kind, thread_id) not in after and (kind, thread_id) not in records]
     if lost:
-        problems.append(f"threads that this run didn't delete are gone: {', '.join(lost)}")
+        problems.append({"error": f"threads that this run didn't try to delete are gone: {', '.join(lost)}"})
     if doc_after["text"] != doc["text"]:
-        problems.append("the doc's text changed during the deletions; someone may have edited it at that moment")
-    if unclear:
-        problems.append(f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}")
+        problems.append({"error": "the doc's text changed during the deletions; someone may have edited it at that moment"})
     if problems:
-        raise _StopRunError("; ".join(problems), unclear[0][1] if unclear else None)
+        raise _StopRunError(*problems)
 
 
 # --- The run ---
@@ -334,8 +334,7 @@ def _sweep_doc(
             _delete_in_doc(run, doc, threads, records, copies_dir=copies_dir, run_gdocs=run_gdocs, delete=delete)
         except _StopRunError as exc:
             run.stopped = True
-            thread = {"id": exc.thread_id} if exc.thread_id else {}
-            run.errors.append({"doc_id": doc_id, "doc_title": title, **thread, "error": str(exc)})
+            run.errors.extend({"doc_id": doc_id, "doc_title": title, **problem} for problem in exc.problems)
 
 
 def _positive_int(raw: str) -> int:
