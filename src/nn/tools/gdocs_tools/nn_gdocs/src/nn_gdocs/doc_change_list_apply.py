@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bisect
 import sys
+from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -153,6 +154,13 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
 
     walk(doc_tab.get("body", {}).get("content", []))
     return runs
+
+
+def _size_by_suggestion_id(runs: list[tuple[int, int, set[str]]]) -> Counter[str]:
+    sizes: Counter[str] = Counter()
+    for start, end, ids in runs:
+        sizes.update(dict.fromkeys(ids, end - start))
+    return sizes
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -698,11 +706,13 @@ def _apply_in_one_mode(
             new_revision = after.get("revisionId") or new_revision
             latest = after
     whole_doc_matches = after_text == expected
-    new_runs: list[tuple[int, int, set[str]]] = []
+    suggested_runs: list[tuple[int, int, set[str]]] = []
     if written and not reread_failed and plan.write_mode == "SUGGEST":
         old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
-        old_ids = {sid for *_, ids in _suggestion_ids_by_span(old_tab) for sid in ids}
-        new_runs = [(start, end, ids - old_ids) for start, end, ids in _suggestion_ids_by_span(new_tab)]
+        suggested_runs = _suggestion_ids_by_span(new_tab)
+        # A change right beside an older suggestion can become part of it, so an ID counts when its suggestion is new or has grown.
+        old_size, new_size = (_size_by_suggestion_id(runs) for runs in (_suggestion_ids_by_span(old_tab), suggested_runs))
+        grown = {sid for sid, size in new_size.items() if size > old_size[sid]}
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_tab.get("body", {}).get("content", []), skip_suggested_insertions=False)
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
@@ -721,10 +731,12 @@ def _apply_in_one_mode(
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
         if found is not None:
             res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
-            if new_runs and found < len(char_starts):
+            if suggested_runs and loc.requests and found < len(char_starts):
                 # Words that the change removes stand right beside the place of its new text, or where that would be.
-                first, last = char_starts[found], char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
-                res["suggestion_ids"] = sorted({sid for start, end, ids in new_runs if start <= last and end >= first for sid in ids})
+                # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
+                last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
+                first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
+                res["suggestion_ids"] = sorted({sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown})
         else:
             res["status"] = "unverified"
             warnings.append(

@@ -3513,7 +3513,7 @@ def what_reply_lacks(text: str) -> str | None:
     if re.match(r"\s*Suggested\b", text) and not _SUGGESTION_ID_RE.search(text):
         return (
             "The reply starts with Suggested but names no suggestion, so nobody can tell when the user has accepted it and the thread is settled. "
-            "Add the ID of each suggestion you made for this thread, such as suggest.abc123 and send the reply again. "
+            "Add the ID of each suggestion you made for this thread, such as suggest.abc123, and send the reply again. "
             "doc_change_list_apply gives them as suggestion_ids with each change it has made, and nn-gdocs read DOC lists them under suggestions. If you changed the text directly, start with Done instead."
         )
     if re.match(r"\s*Deferred\b", text) and not _TRACKED_WORK_RE.search(text):
