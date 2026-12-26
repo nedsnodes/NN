@@ -77,8 +77,13 @@ def session_runs(name: str, run: Runner) -> bool:
 
 def find_last_change(folder: Path) -> datetime:
     """The newest change in the folder. The change time counts too, because a copied file keeps its old modification time."""
+
+    def stop(error: OSError) -> None:  # os.walk would pass over a folder it can't read, and miss changes in it
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
     newest = 0.0
-    for parent, _, files in os.walk(folder):
+    for parent, _, files in os.walk(folder, onerror=stop):
         for path in (parent, *(os.path.join(parent, file) for file in files)):
             try:
                 status = os.lstat(path)
@@ -89,6 +94,9 @@ def find_last_change(folder: Path) -> datetime:
 
 
 def delete_folder(folder: Path) -> None:
+    if folder.is_symlink():
+        raise OSError(f"{folder} is a link")
+    folder.chmod(0o700)
     for parent, folders, _ in os.walk(folder):
         for name in folders:
             path = Path(parent, name)
@@ -124,7 +132,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         raise ValueError(f"{paths.claude_tmp} is a link; nothing was deleted")
     entries = sorted(paths.claude_tmp.iterdir()) if paths.claude_tmp.is_dir() else []
     folders = [entry for entry in entries if entry.is_dir() and not entry.is_symlink()]
-    unfinished = [folder for folder in folders if folder.name.startswith(DELETING_PREFIX)]
+    unfinished = [folder for folder in folders if folder.name.startswith(DELETING_PREFIX) and _AGENT_NAME.fullmatch(folder.name.removeprefix(DELETING_PREFIX))]
     agents = [folder for folder in folders if _AGENT_NAME.fullmatch(folder.name)]
 
     snapshot = find_newest_snapshot_start(paths.timeshift_logs) if folders else None
