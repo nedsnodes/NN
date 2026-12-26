@@ -52,6 +52,7 @@ from nn_gdocs.human_edits_watch import (
     resolve_ignored_accounts,
     watch_human_edits,
 )
+from nn_gdocs.link_doc_names import link_doc_names
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
@@ -968,6 +969,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate inputs and preview the hyperlink (including any #last_edit stamp) without modifying the doc.",
     )
 
+    # link_doc_names
+    ln = sub.add_parser(
+        "link_doc_names",
+        help="Make the names of NN docs that are already in one tab's text (default: first tab) links to those docs.",
+        description=(
+            "Make each name of an NN doc in one tab's text a link to that doc. No words change; existing links, headings, code, paths and pending suggestions "
+            "stay as they are. The result's links list says what was linked. "
+            "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
+        ),
+    )
+    ln.add_argument("doc", help="Document ID or URL.")
+    ln.add_argument("--tab", help="Optional tab ID or title.")
+    ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
+
     # format-tables
     ft = sub.add_parser(
         "format-tables",
@@ -1312,6 +1327,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
+        elif args.command == "link_doc_names":
+            _print_json(link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run))
         elif args.command == "format-tables":
             _print_json(
                 _with_output_state(

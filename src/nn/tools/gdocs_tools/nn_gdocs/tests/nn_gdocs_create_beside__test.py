@@ -1,6 +1,10 @@
-"""tools__contract, section 7: create --beside, which puts a new doc in the folder of another one."""
+"""tools__contract, section 7: create --beside, which puts a new doc in the folder of another one, and the record of the docs that create made."""
 
 from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -76,3 +80,58 @@ def test_no_doc_is_made_when_the_folder_can_not_be_looked_up(google, neighbor, r
     google.read_failure = 503
     result = run_command("create", "--title", "Fresh", "--beside", google.doc_id)
     assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0, result
+
+
+# The record of the docs that create made.
+
+
+def _record() -> Path:
+    return Path.home() / ".local/state/nn-gdocs/created_docs.jsonl"
+
+
+def _lines() -> list[dict]:
+    return [json.loads(line) for line in _record().read_text().splitlines()]
+
+
+@pytest.mark.parametrize(("name", "agent"), [("tools_tester", "tools_tester"), (None, None), ("", None)], ids=["set", "not_set", "set_to_nothing"])
+def test_each_new_doc_adds_a_line_with_the_agent_that_made_it(google, create, monkeypatch, name, agent) -> None:
+    monkeypatch.delenv("NN_AGENT_NAME", raising=False)
+    if name is not None:
+        monkeypatch.setenv("NN_AGENT_NAME", name)
+    start = datetime.now(UTC).replace(microsecond=0)
+    results = [create(), create()]
+    made = [out["document_id"] for out in results]
+    assert [out["warnings"] for out in results] == [[], []]
+    end = datetime.now(UTC)
+    lines = _lines()
+    times = [line.pop("created_at") for line in lines]
+    assert lines == [{"doc_id": doc_id, "title": "Fresh", "account": "claude", "agent": agent} for doc_id in made]
+    assert all(start <= datetime.strptime(time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) <= end for time in times), times
+
+
+def test_a_doc_whose_layout_failed_is_in_the_record(google, create) -> None:
+    google.after_write = lambda: setattr(google, "write_failure", 403)
+    out = create()
+    (new,) = google.docs
+    assert ("raised" in out or out["output_state"] == "error") and [line["doc_id"] for line in _lines()] == [new], out
+
+
+@pytest.mark.parametrize("why", ["google_refuses", "no_such_neighbor"])
+def test_a_doc_that_was_not_made_is_not_in_the_record(google, create, why) -> None:
+    if why == "google_refuses":
+        google.write_failure = 403
+    out = create(**({"beside": google.doc_id} if why == "no_such_neighbor" else {}))
+    assert out.get("output_state") != "ok" and not google.docs and not _record().exists(), out
+
+
+@pytest.mark.parametrize("in_the_way", ["file_for_the_folder", "folder_for_the_file"])
+def test_a_doc_is_still_made_when_its_line_can_not_be_written(google, create, in_the_way) -> None:
+    if in_the_way == "file_for_the_folder":
+        _record().parent.parent.mkdir(parents=True)
+        _record().parent.write_text("")
+    else:
+        _record().mkdir(parents=True)
+    out = create()
+    assert out.get("output_state") == "ok" and out["document_id"] in google.docs, out
+    assert len(out["warnings"]) == 1, out
+    assert google.docs[out["document_id"]].tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
