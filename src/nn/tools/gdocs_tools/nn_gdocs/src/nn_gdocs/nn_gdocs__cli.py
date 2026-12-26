@@ -1091,17 +1091,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--junk",
         metavar="REASON",
         help=(
-            "Why nobody needs the doc any more. First make sure that what is still useful in it is where it belongs. With --expect-title, "
-            "trashes a real doc: it must be yours and in My Drive, the title must match exactly, the throwaway-title and sole-editor rules "
-            "are skipped, and the trash is logged to ~/.local/state/nn-gdocs/trash-junk.jsonl first. Needs no approval by the user."
+            "Why nobody needs the doc any more. Needs no approval by the user, and takes about a minute. First make sure that what is still "
+            "useful in the doc is where it belongs. Goes with --expect-title. Skips the throwaway-title and sole-editor rules, but refuses a doc "
+            "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
+            "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. The trash is logged to "
+            "~/.local/state/nn-gdocs/trash-junk.jsonl first. If your own session's permission check blocks trashing, stop and say so: "
+            "this command is no way around it."
         ),
     )
     why_trash.add_argument(
         "--approved-by-user",
         metavar="QUOTE",
         help=(
-            "The user's words approving this trash, quoted. With --expect-title, trashes a doc in the NN folder "
-            "that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
+            "The user's words approving the trash of this very doc, quoted; for general words about junk, use --junk. "
+            "With --expect-title, trashes a doc in the NN folder that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
             "the throwaway-title and sole-editor rules are skipped, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-approved-by-user.jsonl first."
         ),

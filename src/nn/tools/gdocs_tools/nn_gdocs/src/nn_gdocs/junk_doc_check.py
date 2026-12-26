@@ -1,0 +1,79 @@
+"""Say why a doc that an agent calls junk may not be trashed without the user's approval of that very doc."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from nn_gdocs.doc_read_trim import threads_awaiting_agent
+from nn_gdocs.nn_agents_config import scratchpad_id
+
+if TYPE_CHECKING:
+    from nn_gdocs.google_docs_client import GoogleDocsClient
+    from nn_gdocs.human_edits_watch import IgnoredAccounts
+
+QUIET_DAYS = 7  # a person's edit or comment within this time means that they may still want the doc
+ARCHIVE_FOLDER = "archived"
+_READS_AT_ONCE = 2  # all the Claude agents share one read quota
+
+
+def titles_of_docs_that_hold(client: GoogleDocsClient, doc_id: str, folder_id: str) -> list[str]:
+    """The titles of the folder's docs that hold this doc's ID anywhere: links, chips, pending suggestions, every tab.
+
+    Leaves out the scratchpad and what is in a folder named archived. One read that fails raises, so that no link is missed.
+    """
+    left_out = {doc_id, scratchpad_id()}
+    docs = [
+        file
+        for file in client.list_folder(folder_id)
+        if file["mimeType"] == "application/vnd.google-apps.document" and file["id"] not in left_out and ARCHIVE_FOLDER not in file["folder"].split("/")
+    ]
+
+    def holds(file: dict[str, Any]) -> bool:
+        return doc_id in json.dumps(client.get_raw_doc(file["id"], include_comments=False))
+
+    with ThreadPoolExecutor(_READS_AT_ONCE) as pool:
+        return [file["name"] for file, found in zip(docs, pool.map(holds, docs), strict=True) if found]
+
+
+def _holds_pending_suggestion(node: Any) -> bool:
+    """Whether Google's JSON for a doc has a suggested insertion, deletion or style in any tab."""
+    if isinstance(node, dict):
+        return any((key.startswith("suggested") and bool(value)) or _holds_pending_suggestion(value) for key, value in node.items())
+    return isinstance(node, list) and any(map(_holds_pending_suggestion, node))
+
+
+def _times_of_people(client: GoogleDocsClient, doc_id: str, agents: IgnoredAccounts) -> Iterator[datetime]:
+    """When anyone but an agent edited the doc or commented on it, resolved threads included."""
+    posts = [(rev.get("lastModifyingUser"), rev["modifiedTime"]) for rev in client.list_revisions(doc_id)]
+    for comment in client.list_comments_since(doc_id):
+        posts += [(post.get("author"), post["createdTime"]) for post in (comment, *(comment.get("replies") or []))]
+    return (datetime.fromisoformat(time) for author, time in posts if not agents.matches(author))
+
+
+def junk_refusals(client: GoogleDocsClient, doc_id: str, folder_id: str, agents: IgnoredAccounts) -> list[str]:
+    """Every reason not to trash the doc as junk, each a sentence; none if it may go.
+
+    The doc's own threads and history are read last, because reading the other docs takes about a minute.
+    """
+    reasons = []
+    if titles := titles_of_docs_that_hold(client, doc_id, folder_id):
+        reasons.append(f"These docs still link to it, so fix their links first: {', '.join(sorted(titles))}.")
+    raw = client.get_raw_doc(doc_id, include_comments=True)
+    if waiting := threads_awaiting_agent({"comments": raw.get("comments")}, agents.matches):
+        reasons.append(f"{len(waiting)} open comment thread(s) have no agent's answer yet, so answer them first.")
+    if _holds_pending_suggestion(raw.get("tabs")):
+        reasons.append("It has a pending suggestion, which must be accepted or rejected first.")
+    since = datetime.now(UTC) - timedelta(days=QUIET_DAYS)
+    if times := [time for time in _times_of_people(client, doc_id, agents) if time >= since]:
+        reasons.append(f"A person edited or commented on it in the last {QUIET_DAYS} days, last at {max(times):%Y-%m-%dT%H:%MZ}, so ask the user.")
+    return reasons
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

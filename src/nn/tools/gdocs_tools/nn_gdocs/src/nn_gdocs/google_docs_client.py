@@ -60,7 +60,8 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
-from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder
+from nn_gdocs.junk_doc_check import junk_refusals
+from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, published_docs
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -2806,6 +2807,23 @@ class GoogleDocsClient:
             update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings if names else []}
         )
 
+    def list_revisions(self, doc_id: str) -> list[dict[str, Any]]:
+        """Drive's history of a doc: each revision's id, modifiedTime and lastModifyingUser.
+
+        Drive merges revisions of Google Docs, so one account's edit can sit in a revision credited to another.
+        """
+        revisions: list[dict[str, Any]] = []
+        params: dict[str, Any] = {
+            "fields": "nextPageToken,revisions(id,modifiedTime,lastModifyingUser(displayName,emailAddress,permissionId,me))",
+            "pageSize": 200,
+        }
+        while True:
+            data = self._request("GET", f"{DRIVE_API}/{doc_id}/revisions", params=params, operation=f"Drive revisions.list on {doc_id}")
+            revisions.extend(data.get("revisions") or [])
+            if not data.get("nextPageToken"):
+                return revisions
+            params = {**params, "pageToken": data["nextPageToken"]}
+
     def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
 
@@ -2817,26 +2835,7 @@ class GoogleDocsClient:
         caller_email = str(self.whoami().get("email") or "").strip().lower()
         if not caller_email:
             raise SoleEditorRefusedError(f"Refusing {action} on {doc_id}: could not determine calling account email.")
-        revisions: list[dict[str, Any]] = []
-        page_token: str | None = None
-        while True:
-            params: dict[str, Any] = {
-                "fields": "nextPageToken,revisions(id,lastModifyingUser(displayName,emailAddress))",
-                "pageSize": 200,
-            }
-            if page_token:
-                params["pageToken"] = page_token
-            data = self._request(
-                "GET",
-                f"{DRIVE_API}/{doc_id}/revisions",
-                params=params,
-                operation=f"Drive revisions.list on {doc_id}",
-            )
-            revisions.extend(data.get("revisions") or [])
-            page_token = data.get("nextPageToken")
-            if not page_token:
-                break
-
+        revisions = self.list_revisions(doc_id)
         if not revisions:
             raise SoleEditorRefusedError(f"Refusing {action} on {doc_id}: Drive returned no revision history (fail closed).")
         other_editors: list[str] = []
@@ -2967,8 +2966,8 @@ class GoogleDocsClient:
         so the title stands in for "an agent made it as a throwaway".
 
         A doc that nobody needs any more (trash_junk in NN_glossary, which the user pre-approved): pass ``junk``, the reason, and
-        ``expect_title``, the doc's exact current title. A doc whose trashing the user approved: pass ``approved_by_user``, the
-        user's words, and ``expect_title``. In both cases the doc must still be a Google Doc in
+        ``expect_title``, the doc's exact current title; it is also refused for what ``_refuse_unless_junk`` finds. A doc whose
+        trashing the user approved: pass ``approved_by_user``, the user's words about that very doc, and ``expect_title``. In both cases the doc must still be a Google Doc in
         My Drive that the caller owns and can trash, and its title must match exactly; the NN-folder
         title rule and the sole-editor check are skipped, since others may have edited it. Each real trash
         of these two kinds first appends a line to ``TRASH_JUNK_LOG`` or ``TRASH_APPROVED_BY_USER_LOG``.
@@ -3003,6 +3002,8 @@ class GoogleDocsClient:
             if name != expect_title:
                 raise SoleEditorRefusedError(f"Refusing trash on {doc_id}: its title is {name!r}, not the expected {expect_title!r}.")
             if junk is not None:
+                if not meta.get("trashed"):
+                    self._refuse_unless_junk(doc_id, meta)
                 return self._trash_with_log(doc_id, meta, {"junk": junk.strip()}, TRASH_JUNK_LOG, dry_run=dry_run)
             return self._trash_with_log(doc_id, meta, {"approved_by_user": str(approved_by_user).strip()}, TRASH_APPROVED_BY_USER_LOG, dry_run=dry_run)
         folder = nn_folder()
@@ -3050,6 +3051,21 @@ class GoogleDocsClient:
                 json={"trashed": True},
             )
 
+    def _refuse_unless_junk(self, doc_id: str, meta: dict[str, Any]) -> None:
+        """Refuse a doc outside the NN folder or on a website, and one that junk_refusals finds still in use."""
+        refusing = f"Refusing trash on {doc_id} ({meta.get('name')!r})"
+        folder = nn_folder()
+        if not folder or not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
+            raise SoleEditorRefusedError(f"{refusing}: --junk is only for docs in the NN folder.")
+        try:
+            is_published = doc_id in published_docs()
+        except ValueError as exc:
+            raise SoleEditorRefusedError(f"{refusing}: it can't tell whether the doc is published on a website, because {exc}.") from exc
+        if is_published:
+            raise SoleEditorRefusedError(f"{refusing}: it is published on a website.")
+        if reasons := junk_refusals(self, doc_id, folder, agent_account_matcher()):
+            raise SoleEditorRefusedError(f"{refusing}: {' '.join(reasons)}")
+
     def _trash_with_log(self, doc_id: str, meta: dict[str, Any], why: dict[str, str], log_path: Path, *, dry_run: bool) -> dict[str, Any]:
         """Trash a junk doc, or one the user approved trashing: owner rules only, with ``why`` logged before the write."""
         name = meta.get("name")
@@ -3064,6 +3080,8 @@ class GoogleDocsClient:
         entry = {
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "account": self.account,
+            "agent": os.environ.get("NN_AGENT_NAME") or None,
+            "owner": ", ".join(str(owner.get("emailAddress")) for owner in meta.get("owners") or []),
             "document_id": doc_id,
             "name": name,
             **why,
