@@ -771,7 +771,7 @@ def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.
     parts = [  # how each part begins, and what it must name
         ("In a chat", ["--only_user", "--since DATE", "pasted"]),
         ("In a comment on a Google Doc", ["comment_id", "the user's own account"]),
-        ("In a Google Doc's text", ["DOC_ID", "coalesced_with_agent_edit", "only the newest report counts", "more than one question"]),
+        ("In a Google Doc's text", ["DOC_ID", "coalesced_with_agent_edit", "only the newest report counts", "no longer in the doc", "more than one question"]),
         ("look again for up to 5 minutes", ["must clearly cover what you are about to do"]),
         ("you have no approval", ["ask nn-leader"]),
     ]
@@ -782,13 +782,27 @@ def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.
     assert missing == []
 
 
+# One line that human-edits-watch really printed, for a made-up doc: this environment can't import nn_gdocs to run it.
+WATCHER_LINE = r"""{"kind": "answer", "document_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE", "item_title": "Task: merge three approved PRs", "answer": "Yes: café {a} and \"b\" }, then {", "settled": true, "settle_reason": "quiet_timeout", "text_sha": "87816b1f306e4e6a2ca291590944f67c0488a422bb751c1f342968128a76e5ef", "timestamp_utc": "2026-12-26T23:43:06Z"}"""
+
+
 def answer_report(answer: str, document_id: str = DOC_ID, **more: object) -> dict[str, object]:
     time = "2026-12-26T23:00:00Z"
     return {"kind": "answer", "document_id": document_id, "item_title": "Q1", "answer": answer, "timestamp_utc": time} | more
 
 
-def user_record(content: object) -> str:
-    return json.dumps({"type": "user", "message": {"content": content}})
+def user_record(content: object, **more: object) -> str:
+    return json.dumps({"type": "user", "message": {"content": content}} | more)
+
+
+def message(report: str, origin: str) -> str:
+    """A message that started a turn: from a background task, or from another agent (peer)."""
+    return user_record(f"<{origin}>\n<event>{report}</event>\n</{origin}>", origin={"kind": origin})
+
+
+def message_during_a_turn(report: str, origin: str) -> str:
+    prompt = f"<{origin}>\n<event>{report}</event>\n</{origin}>"
+    return json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "origin": {"kind": origin}, "prompt": prompt}})
 
 
 def tool_result(content: object) -> str:
@@ -805,8 +819,10 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
     after_other_output = answer_report('use {a} and "b" }, then {', item_title=None, coalesced_with_agent_edit=True)
     in_a_text_block = answer_report("caf\u00e9\nand a second line")
     in_a_notification = answer_report("no } yet")
+    during_a_turn = answer_report("in the middle of {a turn")
     in_another_session = answer_report("later")
-    shown = [in_a_result, after_other_output, in_a_text_block, in_a_notification, in_another_session]
+    from_the_watcher = json.loads(WATCHER_LINE)
+    shown = [in_a_result, after_other_output, in_a_text_block, in_a_notification, during_a_turn, in_another_session, from_the_watcher]
     quoted = json.dumps(answer_report("only quoted"))
 
     records = tmp_path / ".local/state/nn-agents/mac-transcripts"
@@ -816,8 +832,11 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
             tool_result(json.dumps(in_a_result)),
             tool_result(f"Watching.\n{json.dumps(after_other_output)}\nDone."),
             tool_result([{"type": "text", "text": "Watching."}, {"type": "text", "text": json.dumps(in_a_text_block)}]),
-            user_record(f"<task-notification>\n<event>{json.dumps(in_a_notification)}</event>\n</task-notification>"),
-            user_record(f"<cross-session-message>\n{quoted}\n</cross-session-message>"),
+            tool_result(WATCHER_LINE),
+            message(json.dumps(in_a_notification), "task-notification"),
+            message_during_a_turn(json.dumps(during_a_turn), "task-notification"),
+            message(quoted, "peer"),
+            message_during_a_turn(quoted, "peer"),
             json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": quoted}]}}),
             tool_result(json.dumps(answer_report("another doc", "1AnotherDoc"))),
         ],
