@@ -213,6 +213,7 @@ def _run_timeline(
             err=err_buf,
             sleep=fake_sleep,
             now=lambda: clock[0],
+            utc_now_iso=lambda: datetime.fromtimestamp(clock[0], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
     except _StopTimeline:
         rc = 0
