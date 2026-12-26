@@ -197,6 +197,10 @@ nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 # Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode):
 nn-gdocs -a agy create --title "My Doc" --from-md draft.md
 
+# Link the names of NN docs that are already in a doc's text (refused on a #suggest doc; no words change; "links" in the result lists them):
+nn-gdocs -a agy link_doc_names <DOC_ID> --dry-run
+nn-gdocs -a agy link_doc_names <DOC_ID>
+
 # Resize all tables in the first tab (or --tab TAB) to the column widths that need the fewest lines, at most 468 PT in all (US Letter less 1-inch margins), or up to 648 PT (the same paper sideways) for a table that would otherwise split words (skips unchanged widths):
 nn-gdocs -a agy format-tables <DOC_ID> --dry-run
 nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>

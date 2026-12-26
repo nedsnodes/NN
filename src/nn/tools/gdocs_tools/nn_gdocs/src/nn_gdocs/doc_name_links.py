@@ -133,7 +133,7 @@ class DocNameLinker:
         self._doc_title = doc_title
         self._load_titles = load_titles
         self._links_names = load_titles is not None and not doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
-        self._load_error: str | None = None
+        self.load_error: str | None = None
 
     @functools.cached_property
     def _doc_ids_by_title(self) -> dict[str, list[str]]:
@@ -141,8 +141,8 @@ class DocNameLinker:
         try:
             titles = self._load_titles()
         except Exception as exc:  # noqa: BLE001 - a missing link is no reason to lose the caller's write
-            self._load_error = f"the list of titles couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())})"
-            self.warnings.append(f"The names of NN docs in the new text were not made links, because {self._load_error}.")
+            self.load_error = f"the list of titles couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())})"
+            self.warnings.append(f"The names of NN docs in the new text were not made links, because {self.load_error}.")
             return {}
         by_title: dict[str, list[str]] = {}
         for doc_id, title in titles.items():
@@ -202,8 +202,8 @@ class DocNameLinker:
                 )
                 return match[0]
             doc_ids = self._doc_ids_by_title.get(title, [])
-            if self._load_error:
-                raise ValueError(f"The text was not written, because {match[0]} may stand for a link to an NN doc, and {self._load_error}. Try again.")
+            if self.load_error:
+                raise ValueError(f"The text was not written, because {match[0]} may stand for a link to an NN doc, and {self.load_error}. Try again.")
             if len(doc_ids) == 1:
                 return f"[{match[1]}]({_address(doc_ids[0])})"
             found = f"{len(doc_ids)} docs in the NN folder have" if doc_ids else "no doc in the NN folder has"
