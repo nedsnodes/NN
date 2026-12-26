@@ -589,10 +589,19 @@ def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
 
 
+def test_a_new_session_leaves_a_branch_without_own_commits_and_the_branch_stays_as_it_was(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
+    old, newest = box.git("rev-parse", "HEAD"), box.move_main()
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest != old and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == old
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        lambda box: box.git("switch", "-q", "-c", "trial/task"),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), box.commit("local")),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), (box.worktree / "first").write_text("edited")),
         lambda box: (box.worktree / "first").write_text("edited"),
         lambda box: ((box.worktree / "first").write_text("edited"), box.git("add", "first")),
         lambda box: (box.worktree / "untracked").write_text("new"),
@@ -600,7 +609,7 @@ def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
         lambda box: box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository),
         lambda box: box.answers.append(answer(lambda command: command[0] == "git" and "fetch" in command, error=subprocess.TimeoutExpired("git", 1))),
     ],
-    ids=["on a branch", "edited", "staged", "untracked", "own commit", "origin can't be reached", "the fetch hangs"],
+    ids=["own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit", "origin can't be reached", "the fetch hangs"],
 )
 def test_any_other_worktree_stays_as_it_was_and_the_agent_starts(box, start, change):
     box.move_main()
@@ -651,7 +660,8 @@ def test_the_token_is_on_no_command_line_or_in_tmuxs_environment_and_the_handoff
 # --- a new session, or the crashed one again
 
 
-def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
+def test_a_crashed_session_is_resumed_on_the_branch_and_commit_it_was_on(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
     crash(box)
     box.move_main()
     head = box.git("rev-parse", "HEAD")
@@ -660,6 +670,7 @@ def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
     assert box.git("rev-parse", "HEAD") == head
     record = json.loads(box.record.read_text())
     assert record["session_id"] == OLD_ID and record["resumed_at"] > 1_700_000_000
+    assert box.git("branch", "--show-current") == "trial/task"
 
 
 @pytest.mark.parametrize(
