@@ -2,7 +2,8 @@
 
 Each change is one of:
   {"op": "replace", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (NEW_TEXT "" deletes)
-  {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}
+  {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?, "ends_list": bool?}   (ends_list: below a list item, new lines without "- " are normal text)
+  {"op": "insert_before", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (whole lines before the first words of a paragraph end with a line break)
   {"op": "append", "text": NEW_TEXT}
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
@@ -25,7 +26,7 @@ import bisect
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
@@ -59,6 +60,7 @@ from nn_gdocs.google_docs_client import (
     build_append_requests,
     build_insert_after_requests,
     build_insert_comment_requests,
+    build_paragraph_kind_requests,
     build_replace_requests,
     build_reply_comment_requests,
     doc_name_linker,
@@ -75,7 +77,8 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
-CHANGE_OPS = ("replace", "insert_after", "append", "comment", "reply", "table_row_insert", "table_cell_set")
+PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
+CHANGE_OPS = ("replace", "insert_after", "insert_before", "append", "comment", "reply", "table_row_insert", "table_cell_set")
 _PARAGRAPH_CLIP = 240
 
 
@@ -154,6 +157,22 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
 
     walk(doc_tab.get("body", {}).get("content", []))
     return runs
+
+
+def _style_suggestions(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
+    """Return the start index, end index and suggestion IDs of each paragraph whose style or list a pending suggestion changes."""
+    found: list[tuple[int, int, set[str]]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict) and isinstance(paragraph := node.get("paragraph"), dict):
+            if ids := {*(paragraph.get("suggestedParagraphStyleChanges") or {}), *(paragraph.get("suggestedBulletChanges") or {})}:
+                found.append((int(node.get("startIndex", 0)), int(node.get("endIndex", 0)), ids))
+            return
+        for value in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+            walk(value)
+
+    walk(doc_tab.get("body", {}).get("content", []))
+    return found
 
 
 def _size_by_suggestion_id(runs: list[tuple[int, int, set[str]]]) -> Counter[str]:
@@ -267,7 +286,7 @@ def plan_doc_changes(
         elif not isinstance(text, str) or (op not in ("replace", "table_cell_set") and not text):
             plan.results.append(_refuse(i, op, "invalid", 'text must be a string, non-empty except for replace and table_cell_set, where "" deletes'))
             continue
-        if names and op not in ("comment", "reply", "replace", "insert_after"):  # these two first need their place in the doc
+        if names and op not in ("comment", "reply", "replace", "insert_after", "insert_before"):  # these three first need their place in the doc
             try:
                 if op == "append":
                     end = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)[0]
@@ -343,9 +362,14 @@ def plan_doc_changes(
                     continue
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
-                if op == "insert_after":
+                if op in ("insert_after", "insert_before"):
+                    if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts; no link beside it spreads to it
+                        target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=True)
+                        match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+                    if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
+                        target = replace(target, ends_in_link=True)
                     text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
                     reqs = build_insert_after_requests(
                         target,
@@ -355,6 +379,7 @@ def plan_doc_changes(
                         at_paragraph_end=place.at_text_end,
                         place=place,
                         find_names=find_names_at(*span),
+                        ends_list=change.get("ends_list") is True,
                     )["requests"]
                     new_text = parse_new_text(text, place, at_start=place.at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
@@ -362,7 +387,8 @@ def plan_doc_changes(
                     span = (target.start_index, target.end_index)
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
                     place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
-                    is_same = replace_changes_nothing(
+                    ends_list = change.get("ends_list") is True
+                    is_same = not ends_list and replace_changes_nothing(
                         find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
                     takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
@@ -377,9 +403,16 @@ def plan_doc_changes(
                         place=place,
                         find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
                     )["requests"]
+                    plain, links, list_lines, headings = parse_new_text(new, place, at_start=at_start)
+                    words = full_text[pos : pos + match_len]
+                    is_same_text = plain.rstrip(" ") == words.rstrip(" ") and not links and change.get("preserve_link", True)  # a heading loses its last spaces
+                    changes_kind = at_start and is_same_text and bool(list_lines or headings or ends_list)
+                    if changes_kind:
+                        # Only the kind of paragraph changes, so its words stay, with the comments and links on them.
+                        reqs = build_paragraph_kind_requests(target, words, list_lines=list_lines, headings=headings, place=place)
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
-                    new_text = full_text[pos : pos + match_len] if is_same else parse_new_text(new, place, at_start=at_start)[0]
+                    new_text = words if is_same or changes_kind else plain
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
@@ -395,7 +428,7 @@ def plan_doc_changes(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
             continue
-        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, [loc])):
+        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
@@ -640,6 +673,8 @@ def _apply_in_one_mode(
     changes: list[dict[str, Any]],
     *,
     raw: dict[str, Any] | None,
+    may_plan_again: bool,
+    header_as_in: dict[str, Any] | None,
     mode: ChangeMode,
     header_only: bool,
     tab_id: str | None,
@@ -654,6 +689,8 @@ def _apply_in_one_mode(
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=False)
+        if header_as_in is not None and _header_changed(header_as_in, raw, changes, tab_id, tab_id_only):
+            raise RevisionConflictError(f"The header of doc {doc_id} changed before its changes were written, so they weren't. Read it again.")
         plan = plan_doc_changes(
             raw,
             changes,
@@ -683,7 +720,7 @@ def _apply_in_one_mode(
                 "with include_comments to get the right IDs, then send the batch again."
             ) from exc
         except RevisionConflictError:
-            if attempt == 2:
+            if attempt == 2 or not may_plan_again:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
                     "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
@@ -712,12 +749,15 @@ def _apply_in_one_mode(
             latest = after
     whole_doc_matches = after_text == expected
     suggested_runs: list[tuple[int, int, set[str]]] = []
+    restyled: list[tuple[int, int, set[str]]] = []
     if written and not reread_failed and plan.write_mode == "SUGGEST":
         old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
         suggested_runs = _suggestion_ids_by_span(new_tab)
         # A change right beside an older suggestion can become part of it, so an ID counts when its suggestion is new or has grown.
         old_size, new_size = (_size_by_suggestion_id(runs) for runs in (_suggestion_ids_by_span(old_tab), suggested_runs))
         grown = {sid for sid, size in new_size.items() if size > old_size[sid]}
+        old_style_ids = {sid for *_, ids in _style_suggestions(old_tab) for sid in ids}
+        restyled = [(start, end, ids - old_style_ids) for start, end, ids in _style_suggestions(new_tab)]
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_tab.get("body", {}).get("content", []), skip_suggested_insertions=False)
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     for res in plan.results:
@@ -736,12 +776,15 @@ def _apply_in_one_mode(
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
         if found is not None:
             res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
-            if suggested_runs and loc.requests and found < len(char_starts):
+            if (suggested_runs or restyled) and loc.requests and found < len(char_starts):
                 # Words that the change removes stand right beside the place of its new text, or where that would be.
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
                 last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
-                res["suggestion_ids"] = sorted({sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown})
+                new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
+                if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
+                    new_ids |= {sid for start, end, ids in restyled if start <= last and end > first for sid in ids}
+                res["suggestion_ids"] = sorted(new_ids)
         else:
             res["status"] = "unverified"
             warnings.append(
@@ -770,6 +813,22 @@ def _apply_in_one_mode(
     }
 
 
+def _header_changed(before: dict[str, Any], now: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> bool:
+    """Whether the words or links of the doc differ, with every suggestion rejected, down to the end of the last line that the header changes are in."""
+
+    def accepted(raw: dict[str, Any]) -> tuple[str, list[int], list[tuple[str, Any]]]:
+        body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+        text, starts, *_, links = _build_char_index_map_with_links(body, skip_suggested_deletions=False, skip_suggested_insertions=True)
+        return text, starts, list(zip(text, links, strict=True))
+
+    text, starts, old = accepted(before)
+    planned = plan_doc_changes(before, changes, mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True).located
+    last = bisect.bisect_left(starts, max((o.end for o in planned if o.indices), default=0))
+    line_end = text.find("\n", max(last - 1, 0))
+    was = old[: line_end + 1] if line_end >= 0 else old
+    return accepted(now)[2][: len(was)] != was
+
+
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:
     """Return which changes to make directly on a #suggest doc: those to its header alone, found at the same place in either mode.
 
@@ -778,7 +837,7 @@ def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab
     body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
     direct, comments = [], []
     for i, change in enumerate(changes):
-        if change.get("op") not in ("replace", "insert_after", "comment"):
+        if change.get("op") not in ("replace", "insert_after", "insert_before", "comment"):
             continue
         as_edit = plan_doc_changes(raw, [change], mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True)
         spot = [(o.start, o.end) for o in as_edit.located if o.indices]
@@ -799,13 +858,15 @@ def apply_doc_changes(
     tab_id: str | None = None,
     dry_run: bool = False,
     index_map: list[int] | None = None,
+    read: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
     Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
     suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
     when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
-    message uses the caller's numbering.
+    message uses the caller's numbering. read is the doc, with its comments, that the caller found the changes in: if the
+    doc has changed since, the first write raises RevisionConflictError at once, because the changes may no longer fit.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -813,7 +874,7 @@ def apply_doc_changes(
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
+    raw = read or client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
@@ -828,6 +889,8 @@ def apply_doc_changes(
             doc_id,
             [changes[i] for i in picked],
             raw=raw if first or dry_run else None,
+            may_plan_again=read is None or not first,
+            header_as_in=read if header_only and not first else None,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,

@@ -555,7 +555,7 @@ class FakeDoc:
             index = len(tab.tokens) - 1
         else:
             tab, index = self._tab(arguments["location"]), arguments["location"]["index"]
-        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "chip"):
+        if not 1 <= index < len(tab.tokens) or tab.tokens[index]["kind"] not in ("char", "line", "chip", "picture"):
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
