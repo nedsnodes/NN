@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:22Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_full\_review: pending
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:01Z · #last\_fast\_review: 2026-12-25T06:01Z · #last\_full\_review: pending
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -6,7 +6,7 @@ Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_a
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other system experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other subsystem experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
 
 The user, 2026-12-08: the expert "reads all the docs and keeps reading them as they come in"; "it's basically a big cache"; it reads "the \[Markdown\] files on main and not the gdocs", which is "a lot more token efficient and faster"; and agents "essentially call it and it responds".
 
@@ -130,12 +130,12 @@ The model is Opus 5.6 (the user, 2026-12-21: "any place where we say to use 5.5,
 - A skill comes only if one line proves not to be enough.
 - The expert answers from the docs. It never decides a question the docs leave open; that is the owning agent's or the user's to decide.
 
-## 10. Other System Experts
+## 10. Other Subsystem Experts
 
-The user plans "similar systems experts" for other systems. The first, code\_review\_expert, runs since 2026-12-24: ask it with documentation\_expert\_ask --expert code\_review. Each is the same machinery with three inputs:
+The user plans "similar systems experts" for other subsystems. The first, code\_review\_expert, runs since 2026-12-24: ask it with documentation\_expert\_ask --expert code\_review. Each is the same machinery with three inputs:
 
 1. A corpus, all on origin/main: single files, whole folders, and a manifest such as docs\_export's that lists more. A citation of a code file needs a quote, since code has no headings to check.
-2. A system prompt naming the system and its boundaries.
+2. A system prompt naming the subsystem and its boundaries.
 3. An answer schema, which can be the one above.
 
 The code is built so that adding an expert means adding those three items and a name, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. Two weeks after agents are told about code\_review\_expert, its questions are counted and its answers looked at: if few agents asked, or the answers were poor, it stops, and no more are built (pia\_manager, 2026-12-24). Questions that an expert can't settle go to its manager: code\_review\_manager for code\_review\_expert.

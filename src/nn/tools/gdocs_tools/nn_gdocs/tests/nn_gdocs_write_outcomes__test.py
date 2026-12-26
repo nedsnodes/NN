@@ -44,7 +44,9 @@ WRITING_COMMANDS = [
     _write("format-tables", []),
     _write("edit-append", ["--text", "NEW"], text="NEW"),
     _write("entry-post", ["--to", "agy", "NEW"], to=["agy"], text="NEW"),
-    _write("edit-replace-all", ["--text", "NEW", "--expected-revision-id", "rev-1"], "gdocs_replace_all", text="NEW", expected_revision_id="rev-1"),
+    _write(
+        "edit-replace-all", ["--text", "NEW", "--expected-revision-id", "rev-1"], "gdocs_overwrite_body_below_rule", text="NEW", expected_revision_id="rev-1"
+    ),
     _write("reply", ["--comment-id", "comment.a", "--text", "Done"], comment_id="comment.a", text="Done"),
     _write("accept-suggestion", ["--suggestion-id", "suggest.a"], suggestion_ids=["suggest.a"]),
     _write("reject-suggestion", ["--suggestion-id", "suggest.a"], suggestion_id="suggest.a"),

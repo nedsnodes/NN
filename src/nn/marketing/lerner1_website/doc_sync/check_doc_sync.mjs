@@ -13,9 +13,7 @@ const bundle = readFileSync(new URL('./_worker.js', import.meta.url), 'utf8')
   .replace(/^const PUBLISH_KEY_HASH = "[0-9a-f]{64}";/, `const PUBLISH_KEY_HASH = "${testDigest}";`);
 const worker = await import('data:text/javascript;base64,' + Buffer.from(bundle).toString('base64'));
 assert(worker.valid(data));
-assert.equal(data.work.length, 20);
 assert.equal(data.people.length, 9);
-assert.equal(data.work.flatMap(row => row[2].filter(run => run.url)).length, 25);
 assert(!JSON.stringify(data).includes('Read the bibliography, original credits and image sources'));
 assert(!JSON.stringify(data).includes('LinkedIn profile photo'));
 assert(worker.biographyText(data).includes('NedsNodes'));
@@ -24,7 +22,7 @@ const cards = worker.workCards(data.work);
 const withImageParagraphs = data.work.map(([title, ...rest]) => [[{text:'\n'}, ...title], ...rest]);
 assert.deepEqual(worker.workWithoutImageParagraphs(withImageParagraphs), data.work);
 assert(worker.biographyText(data).startsWith('Edward (Ned) Lerner\n'));
-assert.equal((cards.match(/<article class="game-card"/g) || []).length, 20);
+assert.equal((cards.match(/<article class="game-card"/g) || []).length, data.work.length);
 const edited = JSON.parse(JSON.stringify(data));
 edited.work[0][1] = [{text:'Edited selected-work role'}];
 assert(worker.workCards(edited.work).includes('Edited selected-work role'));

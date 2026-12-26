@@ -39,6 +39,7 @@ SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/userinfo.email",
 )
 
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _SAFE_ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _ALLOWLISTED_OAUTH_ERRORS: tuple[str, ...] = (
     "invalid_grant",
@@ -293,7 +294,7 @@ def refresh_token_expires_in(account: str, *, http_client: httpx.Client | None =
 
     Google sends ``refresh_token_expires_in`` in a refresh reply only for time-limited grants,
     such as one minted while the OAuth app was in Testing mode (7 days). google-auth drops
-    that field, so this makes its own refresh request. Raises ``RuntimeError`` on failure.
+    that field, so this makes its own refresh request, always to Google's own address, because it carries the sign-in secrets. Raises ``RuntimeError`` on failure.
     """
     path = token_path(account)
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -303,7 +304,7 @@ def refresh_token_expires_in(account: str, *, http_client: httpx.Client | None =
     form = {"grant_type": "refresh_token", **{k: str(raw.get(k) or "") for k in ("refresh_token", "client_id", "client_secret")}}
     client = http_client or httpx.Client(timeout=20)
     try:
-        resp = client.post(str(raw.get("token_uri") or "https://oauth2.googleapis.com/token"), data=form)
+        resp = client.post(_GOOGLE_TOKEN_URL, data=form)
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Network error checking the refresh token expiry for account {account!r}: {type(exc).__name__}") from exc
     finally:

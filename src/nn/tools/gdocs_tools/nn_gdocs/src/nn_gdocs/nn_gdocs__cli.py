@@ -742,10 +742,12 @@ def build_parser() -> argparse.ArgumentParser:
     cr = sub.add_parser(
         "create",
         help="Create a new Google Doc in a shared folder.",
-        description="Create a new Google Doc. Exit 0 if created, 1 if folder not found, 2 on error.",
+        description="Create a new Google Doc. Exit 0 if created, 1 if the folder or the --beside doc was not found, 2 on error.",
     )
     cr.add_argument("--title", required=True, help="Document title.")
-    cr.add_argument("--folder", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    cr_place = cr.add_mutually_exclusive_group()
+    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
     cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
     cr.add_argument(
         "--no-pageless",
@@ -844,7 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
         "edit-replace-all",
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
-            "Replace body below the first horizontal rule in one live edit. "
+            "Replace body below the first horizontal rule (or the whole tab, header included, if it has none) in one live edit. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -1181,7 +1183,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 _with_output_state(
                     client.create_doc(
                         args.title,
-                        folder_id_or_url=_default_folder(args.folder),
+                        folder_id_or_url=None if args.beside is not None else _default_folder(args.folder),
+                        beside_doc_id_or_url=args.beside,
                         markdown=md,
                         pageless=not args.no_pageless,
                     )

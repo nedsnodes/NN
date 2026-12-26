@@ -46,9 +46,15 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 SERIOUS = answer("request_changes", finding("important", "x.py", 1, "x must stay 0."))
 
 
+@pytest.fixture(scope="module")
+def template(tmp_path_factory) -> Path:
+    """The folder of a World that no test runs or changes. Each test gets a copy of its repositories."""
+    return World(tmp_path_factory.mktemp("template"), None).folder
+
+
 @pytest.fixture
-def world(tmp_path, capsys) -> World:
-    return World(tmp_path, capsys)
+def world(tmp_path, capsys, template) -> World:
+    return World(tmp_path, capsys, template=template)
 
 
 def marker(sha: str, base: str = "main", verdict: str = "approve") -> str:

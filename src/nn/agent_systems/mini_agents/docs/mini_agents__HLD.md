@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:47Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T08:15Z · #last\_fast\_review: 2026-12-25T06:48Z · #last\_full\_review: pending
 
 Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
 
@@ -17,11 +17,11 @@ A mini-agent isn't a fork of a larger session. Its context is written for the jo
 1. A context pack: the stable part, shared by every mini-agent of the same kind. For example: NN\_glossary and naming\_\_AA for a cold reader. Code assembles it from a mini-agent setup (a list of files and doc sections), in a fixed order, and records its sha256. Because it's byte-identical every time, the provider's cache serves it cheaply on every start after the first.
 2. A task brief: the part that changes each time: the job, the target (a doc, a diff, a question), and the answer format. It always comes after the context pack, so it never breaks the cached prefix.
 
-Why not fork: a fork only saves tokens when the provider caches the parent's prefix, and a context pack gets the same cache benefit through supported CLI flags. A pack holds only what the job needs, while a fork carries everything its parent happened to read. Session files are undocumented and differ per CLI (agy keeps its state in a database, not its log), so editing them by hand is fragile. Measured support: cold\_read\_\_HLD §6–7 and efficiency\_\_AA §8.
+Why not fork: a fork only saves tokens when the provider caches the parent's prefix, and a context pack gets the same cache benefit through supported CLI flags. A pack holds only what the job needs, while a fork carries everything its parent happened to read. Session files are undocumented and differ per CLI (agy keeps its state in a database, not its log), so editing them by hand is fragile. Measured support: cold\_read\_\_HLD, section 4, and efficiency\_\_AA §8.
 
 Start fresh: a mini-agent is always a new session that reads complete instructions and does one task. Resuming a saved session wouldn't help it, because the model is sent the same text either way. Resume a session only when it holds costly work that a prompt can't reproduce, such as documentation-expert's reading of every doc; that agent isn't a mini-agent. The user set this on 2026-12-10, with a high bar for "complete": "I would even do a full code read on them". So each kind's pack gets the full review that a code change gets.
 
-No AGENTS.md in a pack: its rules are for agents that use Git, Drive and Python. A kind that needs some of them, such as the writing rules, gets those from a prompt file listed in its setup. This isn't done yet (#aspirational): the cold-read, code-review and public-name-vetting setups still list AGENTS.md. Each setup's owner removes it, one setup at a time, with the checks in section 5.
+No AGENTS.md in a pack: its rules are for agents that use Git, Drive and Python. A kind that needs some of them, such as the writing rules, gets those from a prompt file listed in its setup. This isn't done yet (#aspirational): the cold-read and code-review setups still list AGENTS.md. Each setup's owner removes it, one setup at a time, with the checks in section 5.
 
 Keeping other instruction files out: by default, Claude Code also loads the repo's AGENTS.md and the user's \~/.claude/CLAUDE.md. Tested on 2026-12-22 with Claude Code 2.1.357, headless, in an NN worktree: --system-prompt-file alone still loads both files. Adding any one of --safe-mode, --restricted, --setting-sources "" or the claudeMdExcludes setting keeps both out. mini\_agent\_start passes --safe-mode and --restricted, so neither file reaches a mini-agent. With the same small system prompt and question, a run with both flags took 978 input tokens, against 4,949 with --system-prompt-file alone. Starting claude in a new folder with its own small AGENTS.md can't replace a pack: Claude Code didn't load that file, whether or not the folder was a Git repo (cause unknown). --bare is untested, because it didn't accept this machine's sign-in.
 
@@ -51,13 +51,11 @@ Every kind: the harness's 6-task A/B has three arms: AGENTS.md alone, AGENTS.md 
 
 cold-read: the planted-defect A/B in prose\_review\_\_AA finds as many planted defects as before, with no more wrong findings.
 
-public-name-vetting: a replay of past briefs gives the same verdicts.
-
 code-review: a replay of past PRs with known findings finds as many of them, with no more wrong findings.
 
 ## 6. Open Questions
 
-A mini-agent setup lives beside each node as NODE\_\_mini\_agent\_setup.json, owned by the node's owner. It names a default model and effort, the ordered files the context pack is built from, the claude tools allowed and a timeout; mini\_agent\_start (src/nn/agent\_systems/mini\_agents/mini\_agent\_start/) builds the pack and runs the job. The setups so far are cold\_read, code\_review and failed\_calls\_digest, each in its own system’s directory under src/nn/ (NAME\_\_mini\_agent\_setup.json). Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).
+A mini-agent setup lives beside each node as NODE\_\_mini\_agent\_setup.json, owned by the node's owner. It names a default model and effort, the ordered files the context pack is built from, the claude tools allowed and a timeout; mini\_agent\_start (src/nn/agent\_systems/mini\_agents/mini\_agent\_start/) builds the pack and runs the job. The setups so far are cold\_read, code\_review and failed\_calls\_digest, each in its own subsystem’s directory under src/nn/ (NAME\_\_mini\_agent\_setup.json). Open question (#open-question): which model each kind of mini-agent uses by default (the cheapest model good enough for its job).
 
 Open question (#open-question): which instruction files codex and agy load when they start a mini-agent. Codex has a home file, \~/.codex/AGENTS.md, that an empty temp git repo may not keep out, so test this before mini\_agent\_start runs codex.
 

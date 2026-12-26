@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
+from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
@@ -475,6 +476,18 @@ def parse_write_text(text: str, *, first_line_starts_paragraph: bool, lists: boo
         stripped, list_lines = LIST_MARKER + stripped, list_lines - {0}
     plain, links = parse_inline_links(stripped)
     return plain, links, list_lines
+
+
+def replace_changes_nothing(find: str, text: str, target: TextRange, *, at_paragraph_start: bool, preserve_link: bool = True) -> bool:
+    """Say whether replacing ``find``, matched at ``target``, with ``text`` would leave the doc as it is.
+
+    The same characters still change the doc when the write turns them into a link or a bullet, or drops the old link.
+    """
+    if text != find or not preserve_link:
+        return False
+    _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_paragraph_start)
+    # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
+    return not links and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
 
 
 def build_list_paragraph_requests(
@@ -1035,6 +1048,8 @@ def build_reply_comment_requests(
     if assignee_email and action:
         raise ValueError("Google Docs API does not allow combining assignee with resolve/reopen.")
 
+    if not content.strip():
+        raise ValueError("The reply is empty; give its text.")
     post: dict[str, Any] = {"content": content}
     if action:
         post["commentAction"] = action
@@ -2099,6 +2114,7 @@ class GoogleDocsClient:
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=True)
         out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
         if line := cold_read_line(raw):
@@ -2125,15 +2141,32 @@ class GoogleDocsClient:
         }
         return {**result, "text": cold_read_text(raw)} if with_text else result
 
+    def _folder_of(self, doc_id: str) -> str:
+        meta = self._request(
+            "GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(folder)", params={"fields": "parents,trashed", "supportsAllDrives": "true"}
+        )
+        if meta.get("trashed") or not meta.get("parents"):
+            why = "it is in the trash" if meta.get("trashed") else "this account can't see its folder"
+            raise ValueError(f"Can't create a doc beside {doc_id}: {why}. Nothing was created; pass the folder instead.")
+        return str(meta["parents"][0])
+
     def create_doc(
         self,
         title: str,
         *,
         folder_id_or_url: str | None = None,
+        beside_doc_id_or_url: str | None = None,
         markdown: str | None = None,
         pageless: bool = True,
     ) -> dict[str, Any]:
-        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with tables fitted to the fewest lines)."""
+        """Create a Google Doc (optionally seeded from Markdown and formatted Pageless with tables fitted to the fewest lines).
+
+        ``beside_doc_id_or_url`` puts it in that doc's folder; it can't be combined with ``folder_id_or_url``.
+        """
+        if beside_doc_id_or_url is not None:
+            if folder_id_or_url:
+                raise ValueError("Give a folder or a doc to put the new one beside, not both.")
+            folder_id_or_url = self._folder_of(extract_doc_id(beside_doc_id_or_url))
         metadata: dict[str, Any] = {
             "name": title,
             "mimeType": "application/vnd.google-apps.document",
@@ -2284,6 +2317,16 @@ class GoogleDocsClient:
             and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        if replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link):
+            return WriteResult(
+                changed=False,
+                dry_run=dry_run,
+                document_id=doc_id,
+                url=doc_url(doc_id),
+                write_mode=write_mode,
+                revision_id=raw.get("revisionId"),
+                mode_reason=mode_reason,
+            )
         payload = build_replace_requests(
             target,
             replace,
@@ -2493,7 +2536,7 @@ class GoogleDocsClient:
                 raise DocFullError(
                     f"Nothing was appended: {doc_url(doc_id)} is full. It holds {doc_chars:,} characters, and Google refuses appends to a doc "
                     f"that large ({exc}) Retrying won't help until old text is moved out. For NN's scratchpad, run this on ned-box: "
-                    "uv run --project ~/NN python -m nn.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
+                    "uv run --project ~/NN python -m nn.operations.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
                     "nn-gdocs archive-entries --help. Then append again."
                 ) from exc
             except RevisionConflictError:
@@ -2502,7 +2545,7 @@ class GoogleDocsClient:
                 raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
         return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
-    def _verify_sole_editor(self, doc_id: str, *, action: str = "replace_all") -> None:
+    def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite") -> None:
         """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
 
         Note: Google Drive merges revisions for Google Docs, so recent edits by another
@@ -2550,7 +2593,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(
                 f"Refusing {action} on {doc_id}: document was edited by other account(s) "
                 f"({', '.join(other_editors)}) rather than solely by {caller_email}."
-                + (" Use Suggested Edits or targeted edits instead." if action == "replace_all" else "")
+                + (" Use Suggested Edits or targeted edits instead." if action == "body overwrite" else "")
             )
 
     def _is_in_folder(self, parents: list[str], folder_id: str) -> bool:
@@ -2785,7 +2828,7 @@ class GoogleDocsClient:
         tables are not supported, and comments anchored in the old body become orphaned.
         """
         if not isinstance(expected_revision_id, str) or not expected_revision_id.strip():
-            raise ValueError("replace_all requires a non-empty expected_revision_id from a recent read.")
+            raise ValueError("Overwriting the body requires a non-empty expected_revision_id from a recent read.")
         expected_rev = expected_revision_id.strip()
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         self._verify_sole_editor(doc_id)
@@ -2793,7 +2836,7 @@ class GoogleDocsClient:
         current_rev = raw.get("revisionId")
         if current_rev is None:
             raise PermissionError(
-                f"Cannot run replace_all on {doc_id}: Google Docs API omitted revisionId, "
+                f"Cannot overwrite the body of {doc_id}: Google Docs API omitted revisionId, "
                 "which indicates commenter-only or read-only access without edit permission."
             )
         if current_rev != expected_rev:

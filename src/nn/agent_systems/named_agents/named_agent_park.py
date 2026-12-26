@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -350,6 +351,7 @@ def run_named_agent_park_helper(
         if not is_quiet:
             return cancel_named_agent_park(name, paths, docs_account, run, sleep, log)
     previous_transcript = find_ending_session_transcript(name, paths, log) if hand_off else None
+    start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
     paths.session_record(name).unlink(missing_ok=True)  # before the kill: if this helper dies between them, the next start is fresh
     run_named_agent_park_command(["tmux", "kill-session", "-t", f"={name}"], run)
     for _ in range(NAMED_AGENT_PARK_KILL_WAIT_S):
@@ -358,7 +360,13 @@ def run_named_agent_park_helper(
         sleep(1)
     else:
         return report_named_agent_park_helper_failure(
-            name, f"tmux session {name} was still running {NAMED_AGENT_PARK_KILL_WAIT_S}s after kill-session", paths, docs_account, run, log
+            name,
+            f"tmux session {name} was still running {NAMED_AGENT_PARK_KILL_WAIT_S}s after kill-session",
+            paths,
+            docs_account,
+            run,
+            log,
+            what_to_do=start_by_hand,
         )
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: session {name} ended")
     restart_reason = "hand-off" if hand_off else ""
@@ -379,7 +387,9 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else) before the {restart_reason} restart; nothing to do")
         return 0
     except NamedAgentStartError as error:
-        return report_named_agent_park_helper_failure(name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log)
+        return report_named_agent_park_helper_failure(
+            name, f"restart for {restart_reason} failed: {error}", paths, docs_account, run, log, what_to_do=start_by_hand
+        )
     for warning in started.warnings:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted ({restart_reason}); launcher exit 0")
@@ -471,6 +481,12 @@ def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
     return session is not None and session.get("status") in SESSION_BUSY_STATUSES
 
 
+def build_start_by_hand_advice(name: str, account: str, previous_transcript: Path | None = None) -> str:
+    """With previous_transcript, the session started by hand reads the old one's dialog, as after a hand-off that worked."""
+    command = f"{NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} {account}"
+    return f"To start it by hand: {command}" + (f" --previous_transcript {shlex.quote(str(previous_transcript))}" if previous_transcript else "")
+
+
 def report_named_agent_park_helper_failure(
     name: str,
     message: str,
@@ -482,7 +498,7 @@ def report_named_agent_park_helper_failure(
     what_to_do: str = "",
 ) -> int:
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: FAILED: {message}")
-    what_to_do = what_to_do or f"To start it by hand: {NAMED_AGENT_PARK_COMMAND.replace('park', 'start')} {name} GITHUB-ACCOUNT"
+    what_to_do = what_to_do or build_start_by_hand_advice(name, "GITHUB-ACCOUNT")
     text = f"named_agent_park helper for {name} failed: {message}. Log: {paths.log(name)}. {what_to_do}"
     try:
         config = read_named_agent_park_config(paths)

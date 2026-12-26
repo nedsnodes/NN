@@ -8,7 +8,7 @@ polls the scratchpad via ``nn-gdocs``, and whenever a new addressed dated entry
 tmux session is absent, starts it sequentially by running ``named_agent_start`` as its own process
 (so each wake uses the code on disk now, not the code the daemon started with).
 
-Mac agents: names listed in the config's top-level ``mac_agents`` (agy, nn-leader)
+Mac agents: names listed in the config's top-level ``mac_agents`` (only agy: open_nn_leader_on_mac opens nn-leader)
 run on the user's Mac, not in tmux here. An entry naming one runs
 ``python -m nn.identity_and_security.mac_requests.mac_agent_wake NAME`` in a fresh process, which asks
 the Mac's ssh forced command to rewrite that agent's wake file. A wake costs no

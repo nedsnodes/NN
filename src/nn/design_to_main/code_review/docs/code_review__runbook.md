@@ -1,4 +1,4 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:43Z · #last\_full\_review: pending*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:05Z · #last\_fast\_review: 2026-12-25T06:43Z · #last\_full\_review: pending*
 
 *Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*file\_subtypes\_\_glossary*](../../../PIA/naming/docs/file_subtypes__glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
@@ -34,10 +34,10 @@
 ### Step 4: Ask a second reviewer
 
 - Once the review tool approves, ask agy or codex. If one of them wrote the PR, ask the other. Otherwise ask either.
-- codex: run this yourself in the background: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER --repo OWNER/REPO. It posts as nn-codex. If it exits 2, run it once more, and if it fails again, ask agy instead.
+- codex: run this yourself in the background: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER --repo OWNER/REPO. It posts as nn-codex. If it exits 2, run it once more, and if it fails again, ask agy instead, or nn-leader if agy wrote the PR.
 - agy: ask on the scratchpad with entry-post --to agy. Naming agy only in the text doesn't wake it. On its Mac, agy runs uv run --project \~/NN python -P -m nn.design\_to\_main.code\_review.pull\_request\_agy\_review NUMBER --repo OWNER/REPO, which always uses gemini-4-neon-high (the user, 2026-12-22) and posts as nn-agy. agy must not also approve by hand: on a protected file only the command's approval counts, and a later one by hand hides it.
 - If the PR changes a protected file, which the merge tool calls a gate file ([code\_review\_\_AA](../code_review__AA.md), Design, says which files those are), always wait for nn-agy's or nn-codex's approval.
-- Any other PR waits only while a second reviewer is running. codex is running while its command runs. agy counts as running if it posts its review, or an entry saying it has started, within 30 minutes. If neither is running, note "no other family answered within 30 minutes" on the PR and go on with nn-review1 alone.
+- Any other PR waits only while a second reviewer is running. A review that has been posted always counts, whatever its verdict. codex is running while its command runs. agy counts as running if it posts its review, or an entry saying it has started, within 30 minutes. If there is no review and neither is running, note "no other family answered within 30 minutes" on the PR and go on with nn-review1 alone.
 - Ask nn-leader what to do if a reviewer said it had started but hasn't posted its review 2 hours after you asked, or if a PR that changes a protected file has had no review from agy or codex in that time.
 
 ### Step 5: Fix or decline each finding
@@ -53,7 +53,7 @@
 ### Step 6: Get the new commit reviewed
 
 - An approval counts only for the commit it was given on. Rerun the review tool (step 2), then ask the second reviewer (step 4), the same one as before if you already had one. Each rerun reviews the whole PR.
-- If you declined everything a reviewer raised, put the declines in the PR description, push a commit (an empty one will do), rerun the review tool, then ask that reviewer again. No reviewer reviews the same commit twice, and each reads the description. The next points give the exceptions.
+- If a reviewer requested changes and you declined everything it raised, put the declines in the PR description, push a commit (an empty one will do), rerun the review tool, then ask that reviewer again. No reviewer reviews the same commit twice, and each reads the description. If the reviewer approved, its notes need no new commit: just add the declines to the description. The next points give the exceptions.
 - nn-review1 requests changes again over findings you declined: ask nn-leader to decide.
 - Tie-break, for a PR that changes no protected file (the user, 2026-12-23): when codex or agy has reviewed the PR twice and still requests changes, and only findings you declined are left, push nothing, since a new commit cancels the approvals you have. Ask the other of the two to decide on the same commit. First check that the PR description gives each finding and your reason, since its command reads them there. If it approves, that is enough: go to step 7. If it agrees with a finding, fix that finding and start this step again. If the other one is the PR's author, nn-leader decides.
 - A PR that changes a protected file has no tie-break, because it needs an approval from agy or codex. If codex hasn't approved and you declined all its findings, ask agy for the approval. If agy is the author, push a commit with the declines in the description, rerun the review tool, then codex once. If codex still doesn't approve, ask nn-leader.
