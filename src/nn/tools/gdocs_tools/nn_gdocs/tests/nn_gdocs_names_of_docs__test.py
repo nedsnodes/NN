@@ -498,6 +498,12 @@ def test_a_kept_link_and_a_name(google, titles, replace, find, new, preserve_lin
     assert doc.view() == real(expected.replace("stop", f"<{CONTROL}>") + "\n")
 
 
+def test_a_name_put_directly_after_a_link_gets_only_its_own_link(google, titles, run_ok) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now.\n"), title=OWN_TITLE)
+    run_ok("edit-insert", "--after", "old words", "--text", ", all of tools__contract here")
+    assert doc.view() == real(f"See [old words]({OTHER}), all of <tools__contract> here now.\n")
+
+
 def test_the_same_text_is_not_written_although_it_holds_a_name(google, titles, replace) -> None:
     doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nSee tools__contract now.\n"), title=OWN_TITLE)
     before = doc.snapshot()
