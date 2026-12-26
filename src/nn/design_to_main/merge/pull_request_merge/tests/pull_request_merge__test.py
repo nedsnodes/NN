@@ -592,6 +592,7 @@ def test_every_nn_module_the_gate_tools_import_is_a_gate_file():
         "import nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate, nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review\n"
         "import nn.design_to_main.git_and_github.pull_request_workflow_push.pull_request_workflow_push\n"
         "import nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review\n"
+        "import nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews\n"
         "import nn.identity_and_security.github_account_token_store.github_account_token_store\n"
         "src = pathlib.Path(sys.modules['nn'].__file__).resolve().parents[1]\n"
         "for m in list(sys.modules.values()):\n"
