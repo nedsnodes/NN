@@ -109,14 +109,24 @@ def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *,
 
 
 def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
-    """Return [start, end) index spans of every text run carrying a pending suggested insertion or deletion."""
+    """Return the [start, end) index span of each pending suggested insertion or deletion.
+
+    A link or a green term splits one suggestion into several runs, which count as one span, so that nothing lands between them.
+    """
     spans: list[tuple[int, int]] = []
+    last_ids: set[str] = set()
 
     def walk(node: Any) -> None:
+        nonlocal last_ids
         if isinstance(node, dict):
             run = node.get("textRun")
-            if isinstance(run, dict) and (run.get("suggestedInsertionIds") or run.get("suggestedDeletionIds")):
-                spans.append((int(node.get("startIndex", 0)), int(node.get("endIndex", 0))))
+            ids = {*(run.get("suggestedInsertionIds") or []), *(run.get("suggestedDeletionIds") or [])} if isinstance(run, dict) else set()
+            if ids:
+                start, end = int(node.get("startIndex", 0)), int(node.get("endIndex", 0))
+                if spans and spans[-1][1] == start and ids & last_ids:
+                    start = spans.pop()[0]
+                spans.append((start, end))
+                last_ids = ids
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
