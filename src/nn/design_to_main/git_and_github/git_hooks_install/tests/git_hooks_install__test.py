@@ -642,15 +642,28 @@ def test_the_refusal_names_the_line_in_the_file(machine):
     assert all(re.search(rf"\b{number}\b", done.stderr) for number in (417, 523, 631)), done.stderr
 
 
-@pytest.mark.parametrize("setting", [None, "color.ui=always", "diff.external=true", "diff.noprefix=true", "diff.hide.textconv=true", "log.showRoot=false"])
+@pytest.mark.parametrize(
+    "setting",
+    [
+        None,
+        "color.ui=always",
+        "core.bigFileThreshold=1",
+        "diff.external=true",
+        "diff.hide.textconv=true",
+        "diff.noprefix=true",
+        "format.pretty=oneline",
+        "i18n.logOutputEncoding=UTF-16",
+        "log.showRoot=false",
+    ],
+)
 def test_every_kind_of_file_is_read_whatever_the_git_settings(machine, setting):
     if setting:
         machine.git(machine.worktree, "config", "--global", *setting.split("="))
     if setting == "log.showRoot=false":
         machine.git(machine.worktree, "switch", "-q", "--orphan", f"{ME}/new")
     files = {"nul__bin": bytes(range(256)) + b"\n" + SECRET.encode() + b"\n\0", "marked__txt": SECRET, "converted__dat": SECRET, "plain__txt": SECRET}
-    commit_files(machine, **{".gitattributes": "marked.txt -diff\n*.dat diff=hide\n"}, **files)
-    assert refused_for_a_secret(machine.push(f"HEAD:refs/heads/{ME}/new", check=False), *[name.replace("__", ".") for name in files])
+    commit_files(machine, SECRET, **{".gitattributes": "marked.txt -diff\n*.dat diff=hide\n"}, **files)
+    assert refused_for_a_secret(machine.push(f"HEAD:refs/heads/{ME}/new", check=False), "commit message", *[name.replace("__", ".") for name in files])
 
 
 def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine):
@@ -728,6 +741,40 @@ def test_merging_a_published_secret_goes_through(machine, conflict):
     assert machine.remote() == machine.head(machine.worktree)
 
 
+@pytest.mark.parametrize("first_parent_has_it", [False, True])
+def test_a_merge_of_three_parents_may_bring_a_published_secret_only_from_the_first(machine, first_parent_has_it):
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/published")
+    commit_files(machine, theirs=SECRET)
+    machine.push("--no-verify", f"{ME}/published")
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/side", "main")
+    commit_files(machine, side="x\n")
+    machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
+    if first_parent_has_it:
+        machine.git(machine.worktree, "reset", "-q", "--hard", f"{ME}/published")
+    commit_files(machine, mine="x\n")
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/other", "main")
+    commit_files(machine, other="x\n")
+    machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
+    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side", f"{ME}/{'other' if first_parent_has_it else 'published'}", agent=ME)
+    commit = machine.head(machine.worktree)
+    assert len(machine.git(machine.worktree, "rev-parse", "HEAD^@").stdout.split()) == 3
+    done = machine.push(f"{ME}/task", check=False)
+    if first_parent_has_it:
+        assert machine.remote() == commit, done.stderr
+    else:
+        assert refused_for_a_secret(done, commit[:7], "theirs")
+
+
+@pytest.mark.parametrize("replaced", ["HEAD", "HEAD:a"])
+def test_git_replace_does_not_hide_a_secret(machine, replaced):
+    commit_files(machine, a="clean\n")
+    clean = machine.git(machine.worktree, "rev-parse", replaced).stdout.strip()
+    commit = commit_files(machine, a=SECRET)
+    machine.git(machine.worktree, "replace", machine.git(machine.worktree, "rev-parse", replaced).stdout.strip(), clean)
+    assert machine.git(machine.worktree, "show", "HEAD:a").stdout == "clean\n"
+    assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), commit[:7])
+
+
 @pytest.mark.parametrize("place", ["file", "message"])
 @pytest.mark.parametrize("sides", [1, 2])
 def test_a_secret_that_a_merge_commit_itself_adds_is_refused(machine, sides, place):
@@ -749,7 +796,8 @@ def test_when_the_search_for_secrets_fails_the_push_is_refused(machine):
     commit_files(machine, a="harmless\n")
     blob = machine.git(machine.worktree, "rev-parse", "HEAD:a").stdout.strip()
     (machine.nn / ".git/objects" / blob[:2] / blob[2:]).unlink()
-    assert refused(machine.push(f"{ME}/task", check=False), "pre-push")
+    done = machine.push(f"{ME}/task", check=False)
+    assert refused(done, "pre-push") and "2.35" in done.stderr
 
 
 def test_with_a_git_older_than_2_35_only_pushes_without_new_commits_go_through(machine, tmp_path):
@@ -772,7 +820,7 @@ def test_with_a_git_older_than_2_35_only_pushes_without_new_commits_go_through(m
     commit_files(machine, a="harmless\n")
     old = {"agent": ME, "check": False, "GIT_EXEC_PATH": str(programs)}
     done = machine.git(machine.worktree, "push", "origin", f"{ME}/task", **old)
-    assert refused(done, "pre-push") and not machine.remote()
+    assert refused(done, "pre-push") and "2.35" in done.stderr and not machine.remote()
     assert not refused(machine.git(machine.worktree, "push", "origin", "--delete", f"{ME}/old", **old), "pre-push")
 
 
