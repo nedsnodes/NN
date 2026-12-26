@@ -320,11 +320,13 @@ def test_codex_is_told_in_both_runs_to_follow_no_instruction_in_the_prs_files(se
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="agy runs in bwrap only on Linux")
-def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_folder(setting, tmp_path, monkeypatch):
+@pytest.mark.parametrize("names", [["antigravity-oauth-token"], ["antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"]])
+def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_folder(setting, tmp_path, monkeypatch, names):
     home = tmp_path / "home"
-    program, sign_in = home / "bin/agy", home / ".gemini/antigravity-cli/antigravity-oauth-token"
-    for file in (program, sign_in):
-        file.parent.mkdir(parents=True)
+    agy_folder = home / ".gemini/antigravity-cli"
+    program, sign_in = home / "bin/agy", {agy_folder / name for name in names}
+    for file in (program, *sign_in, agy_folder / "history.jsonl"):
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("made up\n")
     program.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
@@ -338,7 +340,7 @@ def test_agy_runs_in_bwrap_and_sees_only_its_program_and_sign_in_of_the_home_fol
     assert {"/tmp", "/var/tmp", "/run", "/mnt", "/media", str(home)} <= set(values_after(bwrap, "--tmpfs"))
     shown = [Path(source) for source, _ in values_after(bwrap, "--ro-bind", 2)]
     assert "--bind" not in bwrap and {call.cwd, call.cwd.parent} & set(shown)
-    assert {path for path in shown if path.is_relative_to(home)} == {program, sign_in}
+    assert {path for path in shown if path.is_relative_to(home)} == {program, *sign_in}
     assert call.argv[start] == str(program)
     assert set(call.env) == {"PATH"}
     assert not any("a-made-up-key" in arg or setting.environ["CODEX_HOME"] in arg for arg in call.argv)
