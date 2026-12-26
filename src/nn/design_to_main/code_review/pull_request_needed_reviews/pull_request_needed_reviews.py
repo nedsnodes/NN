@@ -64,6 +64,10 @@ EXIT_CODE_HELP = (
     " Exit 0 if the head has the approvals it needs and no request for changes is open (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
 )
 
+CLAUDE_FAILED_STEP = (
+    "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
+)
+
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -131,7 +135,9 @@ class ReviewState:
         """Who must review the head, whether or not they have."""
         if not self.before:
             return ["claude", *self.seconds]
-        return ["claude", *([n for n in self.seconds if self.before.get(n) == "request_changes"] or self.seconds[:1])]
+        asked_for_changes = [n for n in self.seconds if self.before.get(n) == "request_changes"]
+        already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
+        return ["claude", *(asked_for_changes or already_looked[:1] or self.seconds[:1])]
 
     def repeats(self, name: str) -> bool:
         """Whether name requested changes in its latest review of an earlier commit, and again on the head."""
@@ -145,6 +151,13 @@ class ReviewState:
         """Whether the tie-breaker has decided for the author, after name repeated its request on the head."""
         decision = self.on_head.get(self.find_tie_breaker(name) or "")
         return decision is not None and decision.verdict == "approve" and decision.order > self.on_head[name].order
+
+    @property
+    def undecided(self) -> list[str]:
+        """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
+        their place: only a reviewer that wasn't needed in this round itself may."""
+        approved = any(n not in self.needed and n in self.on_head and self.on_head[n].verdict == "approve" for n in self.seconds)
+        return [n for n in self.seconds if self.before.get(n) == "request_changes" and n not in self.on_head and not approved]
 
     @property
     def open_requests(self) -> list[str]:
@@ -183,7 +196,7 @@ def run_review(reviewer: str, repo: str, number: int, run: Runner) -> dict:
             answer = {"output_state": "error", "reasons": [f"exit {done.returncode}: {lines[-1][:300] if lines else 'no output'}"]}
         if any(STILL_RUNNING_TEXT in reason for reason in answer.get("reasons") or []):
             return {**answer, "output_state": "still_running"}
-        if done.returncode != 2:
+        if answer["output_state"] != "error":
             break
     return answer
 
@@ -204,7 +217,10 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
     failed = [r["reviewer"] for r in result.couldnt_review]
     if result.output_state == "approve":
         note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed)
-        return f"{note}Fix or decline any minor finding (a decline goes in the PR description), then merge with the merge skill once CI is green."
+        return (
+            f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
+            "If you fix one instead, push, then run this command again."
+        )
     if result.output_state == "too_large":
         return "Split the PR."
     if result.still_running:
@@ -224,13 +240,15 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
                 )
             elif state.repeats(name):
                 steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
-        return " ".join(steps)
+        return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
     if "claude" in failed:
-        return "Do what the reasons say. No PR merges without Claude's review, so if they name nobody to tell, message code_review_system_manager."
+        return CLAUDE_FAILED_STEP
+    if stuck := [n for n in state.undecided if n in failed]:
+        return f"{' and '.join(stuck)} requested changes before and can't review now, and nobody else may decide. Ask nn-leader to decide."
     if "claude" not in state.on_head or not all(n in failed for n in state.seconds):
         return "Do what the reasons say, then run this command again."
-    if len(state.seconds) < len(SECOND_FAMILY_TOOLS) or any(state.before.get(n) == "request_changes" for n in state.seconds):
-        return "Neither codex nor agy could review, and one of them wrote the PR or requested changes before. Ask nn-leader what to do."
+    if len(state.seconds) < len(SECOND_FAMILY_TOOLS):
+        return "Neither codex nor agy could review, and one of them wrote the PR. Ask nn-leader what to do."
     return (
         "Neither codex nor agy could review. If the PR changes a protected file, ask nn-leader. "
         'Otherwise note "no other family could review" on the PR, and merge with the merge skill once CI is green.'
@@ -292,7 +310,7 @@ def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = 
         result.output_state = "incomplete"
     elif state.open_requests:
         result.output_state = "request_changes"
-    elif "claude" in approved and any(n in approved for n in state.seconds):
+    elif "claude" in approved and any(n in approved for n in state.seconds) and not state.undecided:
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
