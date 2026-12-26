@@ -99,6 +99,7 @@ class PendingAnswer:
     previous_answer: str | None = None
     last_unsettled_emitted_text: str | None = None
     coalesced_with_agent_edit: bool = False
+    recovered_at_start: bool = False  # it changed while no watcher ran, so nobody knows who typed it
 
 
 @dataclass(frozen=True)
@@ -1022,6 +1023,7 @@ def watch_human_edits(
                     last_changed_at=startup_now,
                     updated=bool(prev_emitted),
                     previous_answer=prev_emitted or None,
+                    recovered_at_start=True,
                 )
                 last_human_change_at = startup_now
 
@@ -1316,6 +1318,8 @@ def watch_human_edits(
                         ev["previous_answer"] = p.previous_answer
                     if p.coalesced_with_agent_edit:
                         ev["coalesced_with_agent_edit"] = True
+                    if p.recovered_at_start:
+                        ev["recovered_at_start"] = True
                     _emit(ev)
                     p.last_unsettled_emitted_text = p.text
                     emitted_this_tick = True
@@ -1336,6 +1340,8 @@ def watch_human_edits(
                     ev["previous_answer"] = p.previous_answer
                 if p.coalesced_with_agent_edit:
                     ev["coalesced_with_agent_edit"] = True
+                if p.recovered_at_start:
+                    ev["recovered_at_start"] = True
                 _emit(ev)
                 emitted_answers[p.key] = p.text
                 recent_human_answer_activity[p.key] = p.last_changed_at

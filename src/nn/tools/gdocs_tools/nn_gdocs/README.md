@@ -260,6 +260,8 @@ nn-gdocs -a claude human-edits-watch <DOC_ID> --print-state
 
 When Drive's `version` coalesces a human `Answer:` edit with a nearby ignored-agent edit (so `lastModifyingUser` reports the agent), `human-edits-watch` still emits the answer event tagged with `"coalesced_with_agent_edit": true` so downstream consumers know an agent edited the doc in the same window.
 
+An answer that changed while no watcher was running is reported at the next start with `"recovered_at_start": true`, also if someone changes it again before it settles. Nobody knows who typed it, so it doesn't prove that the user did.
+
 Each read uses a fresh client, so the one-hour OAuth access token refreshes during long watches. If the first read fails (wrong doc ID, account or login), `watch` prints an error line and exits 1 at once; after that, it exits 1 with an error line once `--max-errors` reads in a row fail (default 5), so a dead watcher never looks like a quiet doc. Error lines go to stdout so watch-line harnesses see them.
 
 `archive-entries` keeps a coordination doc below Google's size limit; past it, Google refuses every append, and `entry-post` and `edit-append` then say the doc is full. It moves whole entries, oldest first, and stops at the first one that is too young, named by `--hold-header`, the doc's newest, or carries a pending suggestion or an open comment. Archives hold plain text; the live doc's revision history keeps the formatting. Every entry is read back from the archive before it is deleted from the live doc, so a run that stops partway loses nothing, and the next run resumes it.
