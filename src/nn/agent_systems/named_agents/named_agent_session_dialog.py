@@ -1,8 +1,7 @@
 """The dialog of a named agent's previous session, for its next session to read before it starts work.
 
-At a hand-off, named_agent_park passes the ended session's transcript to named_agent_start, which writes the dialog to
-~/.local/state/nn-agents/NAME_previous_dialog.md and puts the previous_dialog prompt file into the new session's first
-prompt. A program writes the dialog, so the retiring agent doesn't choose what its successor sees.
+At each start of a new session, named_agent_start writes the dialog to ~/.local/state/nn-agents/NAME_previous_dialog.md,
+and the new session's first prompt tells it to read that file (named_agent_session_handoff_note.py). A program writes the dialog, so the retiring agent doesn't choose what its successor sees.
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
 SendMessage texts. Queued messages that the old session never read come last. It leaves out tool calls and results,
@@ -27,7 +26,6 @@ from zoneinfo import ZoneInfo
 from nn.common.prompt_file__common import read_prompt_file
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
-PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__previous_dialog__prompt.md")
 LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
@@ -182,22 +180,6 @@ def write_previous_dialog(transcript: Path, dialog_file: Path) -> tuple[SessionD
         file.write(text)  # the temporary file is readable only by its owner, like the transcript
     os.replace(file.name, dialog_file)
     return dialog, len(text)
-
-
-def write_previous_dialog_and_build_prompt(transcript: Path, dialog_file: Path) -> str:
-    """Write transcript's dialog to dialog_file and return the prompt text that tells the new session to read it.
-
-    It never raises: after any failure the text says what failed and names the transcript, because a hand-off must always start the new session.
-    """
-    try:
-        _, characters = write_previous_dialog(transcript, dialog_file)
-        return read_prompt_file(PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript)
-    except Exception as error:  # noqa: BLE001 - see the docstring
-        print(f"named_agent_start: previous dialog not written: {type(error).__name__}: {error}", file=sys.stderr)
-        return (
-            f"This session follows a hand-off, but your previous session's dialog could not be prepared ({type(error).__name__}: {error}). "
-            f"Search its transcript, {transcript}, for what the user said, and go by that where your handoff doc misstates it, fixing or deleting that line of the doc."
-        )
 
 
 if __name__ == "__main__":

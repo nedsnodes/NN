@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TOOL_NAME = "named_agent_message_wake_hook"
-# Long enough for a park helper to end an idle NAME (20 s, then its scratchpad read) and for a start behind a few others.
+# Long enough for a park helper to end an idle NAME (20 s) and for a start behind a few others.
 # A NAME still working on a late message can take longer to park; then the sender is told so.
 WAKE_DEADLINE_S = 180
 SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10
@@ -281,7 +281,7 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
     if platform == "darwin":
         config = read_config(paths.config)
         destination = config.get("ned_box_ssh_destination")
-        if name in ("main", *config.get("mac_agents", [])) or not destination:
+        if name == "main" or not destination:
             return None
         refusal = ask_ned_box(name, sender, destination, run)
         return build_denial(refusal) if refusal else None
