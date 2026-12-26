@@ -982,6 +982,9 @@ def test_text_before_a_green_term_at_the_start_of_a_paragraph_is_ordinary(around
         ("tester", "runner, #new_word", "A {runner, #new_word} now"),
         ("tester", "tester, a runner", "A {tester}, a runner now"),
         ("tester", "tools__contract", f"A {LINKS['tools__contract']} now"),
+        ("tester", "src/tester.md", "A src/tester.md now"),
+        ("tester", "https://example.com/tester", "A https://example.com/tester now"),
+        ("tester", "tester, src/tester.md", "A {tester}, src/tester.md now"),
         ("A tester", "Something", "Something now"),
         ("tester now", "runner", "A runner"),
         ("test", "wait", "A {waiter} now"),
@@ -995,6 +998,9 @@ def test_text_before_a_green_term_at_the_start_of_a_paragraph_is_ordinary(around
         "a_list",
         "not_a_list",
         "a_name",
+        "a_path",
+        "an_address",
+        "a_list_with_a_path",
         "more_than_the_term",
         "from_the_term_on",
         "its_start",
@@ -1057,11 +1063,12 @@ def test_text_after_a_green_list_of_terms_is_ordinary(around, terms, insert, wor
         (LIST, "runner", "{runner}"),
         (LIST, "runner, #new_word", "{runner, #new_word}"),
         (LIST, "a runner", "a runner"),
+        (LIST, "src/tester.md", "src/tester.md"),
         (LIST, "a tester of tools__contract", f"a {{tester}} of {LINKS['tools__contract']}"),
         (LIST, "tester, tools__contract", f"{{tester}}, {LINKS['tools__contract']}"),
         ("tester, #new_word", "a tester of tools__contract", "{a tester of tools__contract}"),
     ],
-    ids=["one_word", "a_list", "words", "with_a_term_and_a_name", "a_list_with_a_name", "code"],
+    ids=["one_word", "a_list", "words", "a_path", "with_a_term_and_a_name", "a_list_with_a_name", "code"],
 )
 def test_text_that_replaces_a_green_list(around, terms, replace, words, new, expected, after) -> None:
     _, look = around(words, after=after)
@@ -1212,6 +1219,63 @@ def test_text_at_green_words_that_are_partly_pending_deletion(google, terms, ins
     assert shown(doc) == f"{SUGGEST}A {expected} now\n"
 
 
+@pytest.fixture(params=["edit_doc", "suggest_doc"])
+def half_deleted(request, google, folder):
+    """Make a doc whose last line has a green term with one part pending deletion, so that it reads as the term tester."""
+    keep_terms([*TERMS, "tester_x", "x_tester"])
+    header = SUGGEST if request.param == "suggest_doc" else ""
+
+    def make(before: str, deleted: str, last: str = ""):
+        kept, gone = green(google, "tester"), green(google, deleted)
+        for token in gone:
+            token["deleted_by"] = ["suggest.old"]
+        words = [*kept, *gone] if deleted == "_x" else [*gone, *kept]
+        doc = google.add(google.text(f"{header}First.\n{before}"), words, google.text(f"{last}\n"))
+        style_last_break(doc)
+        original = shown(doc, accepted=False)
+
+        def look() -> str:
+            assert not header or shown(doc, accepted=False) == original
+            return shown(doc).removeprefix(f"{header}First.\n").removesuffix("«\n»")
+
+        return look
+
+    return make
+
+
+HALF_DELETED = pytest.mark.parametrize("deleted", ["_x", "x_"], ids=["its_end", "its_start"])
+
+
+@HALF_DELETED
+def test_an_append_after_a_term_that_is_half_deleted_is_ordinary(half_deleted, append, deleted) -> None:
+    look = half_deleted("A ", deleted)
+    append(" in tools__contract")
+    assert look() == f"A {{tester}}{IN_CONTRACT}"
+
+
+@HALF_DELETED
+@pytest.mark.parametrize("last", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+def test_text_after_a_term_that_is_half_deleted_is_ordinary(half_deleted, insert, deleted, last) -> None:
+    look = half_deleted("A ", deleted, last)
+    insert("tester", " in tools__contract")
+    assert look() == f"A {{tester}}{IN_CONTRACT}{last}"
+
+
+@HALF_DELETED
+def test_text_before_a_term_that_is_half_deleted_is_ordinary(half_deleted, insert, deleted) -> None:
+    look = half_deleted("", deleted)
+    insert("First.\n", "My tools__contract ")
+    assert look() == f"My {LINKS['tools__contract']} {{tester}}"
+
+
+@HALF_DELETED
+@pytest.mark.parametrize(("new", "expected"), [("one in tools__contract", f"one{IN_CONTRACT}"), ("runner", "{runner}")], ids=["words", "one_word"])
+def test_text_that_replaces_a_term_that_is_half_deleted(half_deleted, replace, deleted, new, expected) -> None:
+    look = half_deleted("A ", deleted)
+    replace("tester", new)
+    assert look() == f"A {expected}"
+
+
 # An empty paragraph whose line break is green, as Google leaves it in an empty cell below a green one.
 
 INTO_EMPTY = "a runner of tools__contract and tester"
@@ -1326,6 +1390,7 @@ def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header
     [
         ("{tester}", "runner", "{runner}"),
         ("{tester}", "a runner", "a runner"),
+        ("{tester}", "src/tester.md", "src/tester.md"),
         ("{tester}", "a tester", "a {tester}"),
         ("{tester}", "tools__contract", LINKS["tools__contract"]),
         ("{uv run x}", "a tester", "{a tester}"),
@@ -1333,7 +1398,7 @@ def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header
         ("my {tester}", "runner", "runner"),
         ("{tester} my", "runner", "runner"),
     ],
-    ids=["one_word", "with_a_space", "with_a_term", "a_name", "below_code", "below_a_list_with_another_word", "term_last", "term_first"],
+    ids=["one_word", "with_a_space", "a_path", "with_a_term", "a_name", "below_code", "below_a_list_with_another_word", "term_last", "term_first"],
 )
 def test_a_new_table_row_below_a_green_cell(google, terms, apply, header, above, new, expected) -> None:
     words = above.replace("{", "").replace("}", "")

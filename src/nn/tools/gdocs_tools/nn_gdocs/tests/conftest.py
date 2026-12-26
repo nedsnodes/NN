@@ -619,16 +619,18 @@ class FakeDoc:
         start = cell["tableStartLocation"]["index"]
         end = next(i for i in range(start, len(tokens)) if tokens[i]["kind"] == "table_end")
         rows = [i for i in range(start, end) if tokens[i]["kind"] == "row"]
-        if tokens[start]["kind"] != "table" or cell.get("rowIndex", 0) >= len(rows) or cell.get("columnIndex", 0) >= len(tokens[start]["columns"]):
+        if tokens[start]["kind"] != "table" or cell.get("rowIndex", 0) >= len(rows):
             raise BadRequest("No such table cell.")
         row = cell.get("rowIndex", 0) + (1 if arguments.get("insertBelow") else 0)
         position = rows[row] if row < len(rows) else end
         by = {"inserted_by": [suggestion] if suggestion else []}
         beside = rows[cell.get("rowIndex", 0)]
         cells = [i for i in range(beside, _part_end(tokens, beside)) if tokens[i]["kind"] == "cell"]
+        if cell.get("columnIndex", 0) >= len(cells):
+            raise BadRequest("No such table cell.")
         new = [{"kind": "row", **by}]
-        for column in range(len(tokens[start]["columns"])):
-            held = [t for t in tokens[cells[column] : _part_end(tokens, cells[column])] if t["kind"] == "char"]
+        for old in cells:  # not one for each width, because Google can keep widths for columns that were removed
+            held = [t for t in tokens[old : _part_end(tokens, old)] if t["kind"] == "char"]
             # A new cell takes the text style, but no link, of the first character of the cell beside it.
             style = {name: value for name, value in held[0]["text_style"].items() if name != "link"}
             new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
