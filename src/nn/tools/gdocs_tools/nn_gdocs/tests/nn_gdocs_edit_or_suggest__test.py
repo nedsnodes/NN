@@ -529,8 +529,10 @@ def test_a_doc_change_lists_mode_overrides_the_tag(google, run_mcp_tool, header,
     [
         (EDIT_HEADER, TEXT_CHANGE, "EDIT"),
         (HEADER, HEADER_CHANGE, "EDIT"),
+        (HEADER, {"op": "comment", "find": "end", "text": "Why?"}, "COMMENT"),
+        (HEADER, {"op": "reply", "comment_id": "comment.a", "text": "Done"}, "COMMENT"),
     ],
-    ids=["edit_doc", "header_change"],
+    ids=["edit_doc", "header_change", "comment", "reply"],
 )
 def test_a_change_list_without_a_suggestion_does_not_say_to_withdraw_one(google, run_mcp_tool, header, change, written) -> None:
     doc = google.add(google.text(header), google.text(BODY))
