@@ -192,10 +192,10 @@ def test_no_nn_gdocs_anywhere_is_an_error_for_export_but_not_for_the_gate_alone(
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2)])
-def test_help_exits_0_and_a_bad_argument_2_with_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_exits_0_and_a_bad_argument_2_with_no_json(setup: Setup, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
-        run_docs_export_cli(arguments)
-    assert stopped.value.code == code and not capsys.readouterr().out.startswith("{")
+        setup.run(*arguments)
+    assert stopped.value.code == code and not setup.capsys.readouterr().out.startswith("{")
 
 
 def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:

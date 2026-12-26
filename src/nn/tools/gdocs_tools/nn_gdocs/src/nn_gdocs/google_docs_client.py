@@ -9,8 +9,8 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -26,6 +26,7 @@ from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_a
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
     LIST_MARKER,
+    ParagraphPlace,
     TextRange,
     body_end_index,
     body_ends_in_link,
@@ -37,6 +38,7 @@ from nn_gdocs.doc_text_index import (
     render_document_markdown,
     resolve_write_mode,
     select_tab,
+    split_heading_marks,
     split_list_markers,
     utf16_len,
 )
@@ -240,10 +242,12 @@ def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> lis
     return body
 
 
-def _direct_in_header(raw: dict[str, Any], start: int, end: int, text: str, *, at_start: bool, tab_id: str | None, tab_id_only: bool) -> bool:
+def _direct_in_header(
+    raw: dict[str, Any], start: int, end: int, text: str, *, at_start: bool, place: ParagraphPlace, tab_id: str | None, tab_id_only: bool
+) -> bool:
     """Return whether writing text over [start, end) is a header change an agent may make directly on a #suggest doc."""
-    plain, _links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start)
-    return not list_lines and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
+    plain, _links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
+    return not list_lines and not headings and may_edit_header_directly(_tab_body(raw, tab_id, tab_id_only), [(start, end, plain)])
 
 
 def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *, occurrence: int | None, tab_id: str | None, tab_id_only: bool) -> bool:
@@ -462,32 +466,62 @@ def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
     return "".join(parts), spans
 
 
-def parse_write_text(text: str, *, first_line_starts_paragraph: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int]]:
+_PLAIN_PLACE = ParagraphPlace()
+
+
+def place_of_new_text(raw: dict[str, Any], target: TextRange, *, tab_id: str | None, tab_id_only: bool) -> ParagraphPlace:
+    """The place of a replacement for ``target``: where it ends, except that the old text can't open or close a code fence."""
+    start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
+    end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+    return replace(end, fence=start.fence, replaced_from=None if start.paragraph_start == end.paragraph_start else start)
+
+
+def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
+    """Like ``parse_write_text``, for text written at ``place``: also turns ``# `` lines into headings, given as line number -> level.
+
+    ``at_start`` says whether the text starts its paragraph: for a replacement that is where the old text starts, while
+    ``place`` is where it ends, since the new text goes in there.
+    """
+    headings: dict[int, int] = {}
+    if place.takes_headings:
+        text, headings = split_heading_marks(_normalize_docs_text(text), first_line=at_start, last_line=place.at_text_end, fence=place.fence)
+    plain, links, list_lines = parse_write_text(
+        text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table, headings=headings, fence=place.fence
+    )
+    return plain, links, list_lines, headings
+
+
+def parse_write_text(
+    text: str, *, first_line_starts_paragraph: bool, lists: bool = True, headings: Collection[int] = (), fence: str | None = None
+) -> tuple[str, list[InlineLinkSpan], frozenset[int]]:
     """Turn agent-written text into what a write inserts: plain text, link spans, and list lines.
 
     With ``lists``, each line-start ``- `` marker (outside code fences) is stripped and
     its 0-based line number returned, so the write can make that line a real bullet.
     The first line's marker stays literal text when the write lands mid-paragraph,
-    since it would not start a line in the doc.
+    since it would not start a line in the doc. ``headings`` are lines that are headings, so never list lines.
+    ``fence`` is the code fence that is open where the text lands.
     """
     normalized = _normalize_docs_text(text)
-    stripped, list_lines = split_list_markers(normalized) if lists else (normalized, frozenset())
+    stripped, list_lines = split_list_markers(normalized, headings=headings, fence=fence) if lists else (normalized, frozenset())
     if 0 in list_lines and not first_line_starts_paragraph:
         stripped, list_lines = LIST_MARKER + stripped, list_lines - {0}
     plain, links = parse_inline_links(stripped)
     return plain, links, list_lines
 
 
-def replace_changes_nothing(find: str, text: str, target: TextRange, *, at_paragraph_start: bool, preserve_link: bool = True) -> bool:
+def replace_changes_nothing(
+    find: str, text: str, target: TextRange, *, at_paragraph_start: bool, preserve_link: bool = True, place: ParagraphPlace = _PLAIN_PLACE
+) -> bool:
     """Say whether replacing ``find``, matched at ``target``, with ``text`` would leave the doc as it is.
 
-    The same characters still change the doc when the write turns them into a link or a bullet, or drops the old link.
+    The same characters still change the doc when the write turns them into a link, a bullet or a heading, or drops the old link.
     """
     if text != find or not preserve_link:
         return False
-    _, links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_paragraph_start)
+    _, links, list_lines, headings = parse_new_text(text, place, at_start=at_paragraph_start)
     # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
-    return not links and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
+    return not links and not headings and target.end_index - target.start_index == utf16_len(find) - len(LIST_MARKER) * len(list_lines)
 
 
 def build_list_paragraph_requests(
@@ -497,37 +531,59 @@ def build_list_paragraph_requests(
     list_lines: frozenset[int],
     last_line_ends_paragraph: bool,
     clear_inherited_bullets: bool = False,
+    headings: Mapping[int, int] | None = None,
+    place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Paragraph requests that make ``list_lines`` real bullets in text just inserted at ``base_index``.
+    """Paragraph requests that give each line of text just inserted at ``base_index``, which is ``place``, the style it should have.
 
-    A list line gets ``spaceBelow`` 6 pt and a bullet (``parse_write_text`` never marks a
-    first line that lands mid-paragraph). When the text has a list line, or
-    ``clear_inherited_bullets`` is set (an append after a list item), every other
-    paragraph the write creates loses the bullet and spacing it inherited from the
-    paragraph it split from. A paragraph the write landed in is not one it creates and
-    keeps its bullet: that is always the first line's paragraph, and the last line's
-    too unless the write ends at that paragraph's closing newline. The requests never shift indices, so they can sit
+    Every line first takes the style and bullet of the paragraph it went into. Then:
+
+    - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet.
+    - Text that replaces parts of several paragraphs, not all of them normal text or all list items: the first line gets the
+      style and bullet of the first of them, and the last line keeps those of the last.
+    - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
+    - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
+    - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
+      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append) ends the list instead.
+
+    ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
     """
-    if not list_lines and not clear_inherited_bullets:
-        return []
-    reqs: list[dict[str, Any]] = []
-    space = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}}
+    headings = headings or {}
+    first = place.replaced_from
+    replaces_mixed = first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
     lines = plain_text.split("\n")
+    last = len(lines) - 1
+    goes_above = first is None and place.at_start and (place.in_heading or place.starts_list) and last > 0 and (not last_line_ends_paragraph or not lines[last])
+    if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
+        return []
+    keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
+    reqs: list[dict[str, Any]] = []
     offset = base_index
     for n, line in enumerate(lines):
         start, end = offset, offset + utf16_len(line) + 1
         offset = end
-        rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        if n in list_lines:
-            reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": space, "fields": "spaceBelow"}})
-            reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
+        style, bulleted = "NORMAL_TEXT", False
+        if n in headings:
+            style = f"HEADING_{headings[n]}"
+        elif n in list_lines:
+            bulleted = True
+        elif n == 0 and last > 0 and replaces_mixed and first is not None:
+            style, bulleted = first.named_style or "NORMAL_TEXT", first.bulleted
+        elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
-        created = n > 0 and (n < len(lines) - 1 or last_line_ends_paragraph)
-        if created:
+        rng = _api_range(start, max(start + 1, end - 1), tab_id)
+        # Deleting a bullet leaves its indent behind, so that is cleared with it.
+        if not bulleted:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
-            reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": {}, "fields": "spaceBelow"}})
+        fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
+        paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
+        if n in headings or place.in_heading or replaces_mixed:
+            paragraph_style, fields = {"namedStyleType": style, **paragraph_style}, ["namedStyleType", *fields]
+        reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": paragraph_style, "fields": ",".join(fields)}})
+        if bulleted:
+            reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
     return reqs
 
 
@@ -676,6 +732,7 @@ def build_replace_requests(
     lists: bool = True,
     at_paragraph_start: bool = False,
     at_paragraph_end: bool = False,
+    place: ParagraphPlace = _PLAIN_PLACE,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -683,10 +740,11 @@ def build_replace_requests(
     preserves ``target.link_url`` by default when replacing uniformly linked text.
     With ``lists``, line-start ``- `` lines become real bullets (see
     ``build_list_paragraph_requests``); ``at_paragraph_start`` says ``target`` starts a
-    paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline.
+    paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline. ``place`` is the end of
+    ``target`` in the doc; without it, ``# `` lines stay as typed.
     """
     _validate_not_protected_boundary(target, operation="replace")
-    plain_replacement, inline_links, list_lines = parse_write_text(replacement, lists=lists, first_line_starts_paragraph=at_paragraph_start)
+    plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
     if replacement and not plain_replacement:
         raise ValueError("Replacement text must not become empty after normalizing stripped characters; pass an empty string explicitly to delete.")
     insert_loc: dict[str, Any] = {"index": target.end_index}
@@ -715,6 +773,8 @@ def build_replace_requests(
                 plain_text=plain_replacement,
                 list_lines=list_lines,
                 last_line_ends_paragraph=at_paragraph_end,
+                headings=headings,
+                place=place,
                 tab_id=target.tab_id,
             )
         )
@@ -734,17 +794,18 @@ def build_insert_after_requests(
     required_revision_id: str | None = None,
     at_paragraph_start: bool = False,
     at_paragraph_end: bool = False,
+    place: ParagraphPlace = _PLAIN_PLACE,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload inserting ``text`` immediately after ``anchor``.
 
     Line-start ``- `` lines become real bullets; ``at_paragraph_start`` says
     ``anchor.end_index`` starts a paragraph and ``at_paragraph_end`` that it is that
-    paragraph's closing newline.
+    paragraph's closing newline. ``place`` is ``anchor.end_index`` in the doc; without it, ``# `` lines stay as typed.
     """
     if not text:
         raise ValueError("Inserted text must not be empty.")
     _validate_not_protected_boundary(anchor, operation="insert after")
-    plain_text, inline_links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_paragraph_start)
+    plain_text, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Inserted text must not be empty after normalizing control characters.")
     loc: dict[str, Any] = {"index": anchor.end_index}
@@ -769,6 +830,8 @@ def build_insert_after_requests(
             plain_text=plain_text,
             list_lines=list_lines,
             last_line_ends_paragraph=at_paragraph_end,
+            headings=headings,
+            place=place,
             tab_id=anchor.tab_id,
         )
     )
@@ -791,26 +854,28 @@ def build_append_requests(
     ends_in_link: bool = False,
     at_paragraph_start: bool = False,
     ends_in_list_item: bool = False,
+    place: ParagraphPlace = _PLAIN_PLACE,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload appending ``text`` (with optional inline ``[label](url)`` links).
 
     Line-start ``- `` lines become real bullets. ``ends_in_list_item`` says the body's
     last paragraph is a real list item, so the appended paragraphs would inherit its
-    bullet; they are cleared. ``at_paragraph_start`` says ``insert_index`` starts a paragraph.
+    bullet; they are cleared. ``at_paragraph_start`` says ``insert_index`` starts a paragraph. ``place`` is
+    ``insert_index`` in the doc; without it, ``# `` lines stay as typed.
     """
     if not text:
         raise ValueError("Appended text must not be empty.")
-    plain_text, inline_links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_paragraph_start)
+    plain_text, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Appended text must not be empty after normalizing control characters.")
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
 
-    needs_paragraphs = bool(list_lines or (ends_in_list_item and "\n" in plain_text))
+    needs_paragraphs = bool(list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
     if inline_links or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
-            raise ValueError("insert_index is required when building append requests with inline links or list lines.")
+            raise ValueError("insert_index is required when building append requests with inline links, list lines or headings.")
         loc: dict[str, Any] = {"index": insert_index}
         if tab_id:
             loc["tabId"] = tab_id
@@ -833,6 +898,8 @@ def build_append_requests(
                 list_lines=list_lines,
                 last_line_ends_paragraph=True,
                 clear_inherited_bullets=ends_in_list_item,
+                headings=headings,
+                place=place,
                 tab_id=tab_id,
             )
         )
@@ -845,9 +912,6 @@ def build_append_requests(
         "requests": [{"insertText": {"endOfSegmentLocation": end_loc, "text": plain_text}}],
         "writeControl": write_control,
     }
-
-
-_HEADING_MD_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
 
 
 def _body_start_after_first_hr(
@@ -892,46 +956,22 @@ def build_replace_all_requests(
     normalized = _normalize_docs_text(text).rstrip("\n")
     if not normalized.strip():
         raise ValueError("Replacement text must not be empty.")
-    normalized, list_lines = split_list_markers(normalized)
+    normalized, headings = split_heading_marks(normalized)
+    normalized, list_lines = split_list_markers(normalized, headings=headings)
 
     plain_lines: list[str] = []
     heading_ranges: list[tuple[int, int, str]] = []
     link_spans: list[InlineLinkSpan] = []
-    fence: str | None = None
     cursor = body_start
 
-    for line_no, raw_line in enumerate(normalized.split("\n")):
-        stripped = raw_line.lstrip()
-        if line_no in list_lines:
-            style = "NORMAL_TEXT"
-            content_line = raw_line
-        elif fence is None and stripped[:3] in ("```", "~~~"):
-            fence = stripped[:3]
-            style = "NORMAL_TEXT"
-            content_line = raw_line
-        elif fence is not None and stripped.startswith(fence):
-            fence = None
-            style = "NORMAL_TEXT"
-            content_line = raw_line
-        elif fence is None:
-            match = _HEADING_MD_RE.match(raw_line)
-            if match:
-                style = f"HEADING_{len(match.group('marks'))}"
-                content_line = match.group("title")
-            else:
-                style = "NORMAL_TEXT"
-                content_line = raw_line
-        else:
-            style = "NORMAL_TEXT"
-            content_line = raw_line
-
+    for line_no, content_line in enumerate(normalized.split("\n")):
         plain_line, line_links = parse_inline_links(content_line)
         plain_lines.append(plain_line)
         line_u16 = utf16_len(plain_line)
         for span in line_links:
             link_spans.append(InlineLinkSpan(cursor + span.utf16_start, cursor + span.utf16_end, span.url))
-        if style != "NORMAL_TEXT":
-            heading_ranges.append((cursor, cursor + line_u16 + 1, style))
+        if line_no in headings:
+            heading_ranges.append((cursor, cursor + line_u16 + 1, f"HEADING_{headings[line_no]}"))
         cursor += line_u16 + 1
 
     full_plain = "\n".join(plain_lines)
@@ -954,17 +994,18 @@ def build_replace_all_requests(
         loc["tabId"] = tab_id
     requests.append({"insertText": {"location": loc, "text": full_plain}})
 
-    # Reset stale headings, bullets, list spacing and link styling from the previous body before applying new ones.
+    # Reset stale headings, bullets, list spacing and indents, and link styling from the previous body before applying new ones.
+    # The bullets go first, because deleting one leaves its indent behind.
+    requests.append({"deleteParagraphBullets": {"range": _range(body_start, body_start + full_u16 + 1)}})
     requests.append(
         {
             "updateParagraphStyle": {
                 "range": _range(body_start, body_start + full_u16 + 1),
                 "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
-                "fields": "namedStyleType,spaceBelow",
+                "fields": "namedStyleType,spaceBelow,indentStart,indentFirstLine",
             }
         }
     )
-    requests.append({"deleteParagraphBullets": {"range": _range(body_start, body_start + full_u16 + 1)}})
     requests.append(
         {
             "updateTextStyle": {
@@ -2310,14 +2351,17 @@ class GoogleDocsClient:
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
         at_start = paragraph_at(raw, target.start_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
+        place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
             and _same_in_accepted_text(raw, find, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
-            and _direct_in_header(raw, target.start_index, target.end_index, replace, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
+            and _direct_in_header(
+                raw, target.start_index, target.end_index, replace, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only
+            )
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        if replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link):
+        if replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place):
             return WriteResult(
                 changed=False,
                 dry_run=dry_run,
@@ -2334,7 +2378,8 @@ class GoogleDocsClient:
             required_revision_id=raw.get("revisionId"),
             preserve_link=preserve_link,
             at_paragraph_start=at_start,
-            at_paragraph_end=paragraph_at(raw, target.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_text_end,
+            at_paragraph_end=place.at_text_end,
+            place=place,
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2391,12 +2436,13 @@ class GoogleDocsClient:
             tab_id_only=tab_id_only,
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
-        at_start = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
+        place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
+        at_start = place.at_start
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
             and _same_in_accepted_text(raw, after, anchor, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
-            and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, tab_id=effective_tab, tab_id_only=tab_id_only)
+            and _direct_in_header(raw, anchor.end_index, anchor.end_index, text, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only)
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         payload = build_insert_after_requests(
@@ -2405,7 +2451,8 @@ class GoogleDocsClient:
             write_mode=write_mode,
             required_revision_id=raw.get("revisionId"),
             at_paragraph_start=at_start,
-            at_paragraph_end=paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_text_end,
+            at_paragraph_end=place.at_text_end,
+            place=place,
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -2451,9 +2498,9 @@ class GoogleDocsClient:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
-        plain, inline_links, list_lines = parse_write_text(text, first_line_starts_paragraph=at_start)
+        plain, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_start)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        base_pinned = bool(inline_links or trailing_link or list_lines or (ends_in_list_item and "\n" in plain))
+        base_pinned = bool(inline_links or trailing_link or list_lines or headings or ((ends_in_list_item or place.in_heading) and "\n" in plain))
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             payload = build_append_requests(
@@ -2465,10 +2512,11 @@ class GoogleDocsClient:
                 ends_in_link=trailing_link,
                 at_paragraph_start=at_start,
                 ends_in_list_item=ends_in_list_item,
+                place=place,
             )
         else:
             _, resolved_tab = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
-            payload = build_append_requests(text, write_mode=write_mode, tab_id=resolved_tab)
+            payload = build_append_requests(text, write_mode=write_mode, tab_id=resolved_tab, at_paragraph_start=at_start, place=place)
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
             stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
@@ -2522,8 +2570,8 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
             )
-        # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, a
-        # last list item, the #last_edit stamp). Appends from several agents must not block
+        # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, headings, a
+        # last list item or heading, the #last_edit stamp). Appends from several agents must not block
         # one another, so a revision conflict re-reads, picks the mode again, rebuilds at the new end and retries.
         for attempt in range(APPEND_REVISION_CONFLICT_ATTEMPTS):
             try:

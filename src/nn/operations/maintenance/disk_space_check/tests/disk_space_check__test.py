@@ -436,11 +436,12 @@ def test_two_halves_do_not_leave_out_the_folder_that_holds_them(box: NedBox) -> 
 
 
 @pytest.mark.parametrize(("disk", "top"), [("/tmp", "/tmp"), ("/", "")])
-def test_folders_are_followed_down_to_four_levels(box: NedBox, disk: str, top: str) -> None:
-    chain = [f"{top}/one", f"{top}/one/two", f"{top}/one/two/three", f"{top}/one/two/three/four", f"{top}/one/two/three/four/five"]
+def test_folders_are_followed_down_to_seven_levels(box: NedBox, disk: str, top: str) -> None:
+    names = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+    chain = [f"{top}/{'/'.join(names[:level])}" for level in range(1, 9)]
     box.trees[disk, "space"] = {disk: 1000, **{folder: 990 - 10 * number for number, folder in enumerate(chain)}}
     box.set(**{"tmp" if disk == "/tmp" else "main": 85})
-    assert _folders(box.check()[1]) == [(chain[3], 960)]
+    assert _folders(box.check()[1]) == [(chain[6], 930)]
 
 
 def test_lines_of_another_form_are_ignored(box: NedBox) -> None:

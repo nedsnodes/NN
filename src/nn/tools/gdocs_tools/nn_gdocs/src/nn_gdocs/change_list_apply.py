@@ -56,7 +56,8 @@ from nn_gdocs.google_docs_client import (
     doc_url,
     extract_doc_and_tab,
     parse_inline_links,
-    parse_write_text,
+    parse_new_text,
+    place_of_new_text,
     plan_last_edit_stamp,
     replace_changes_nothing,
     thread_settle_refusals,
@@ -269,25 +270,26 @@ def plan_doc_changes(
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     reqs = build_insert_after_requests(
-                        target, text, write_mode=write_mode, at_paragraph_start=place.at_start, at_paragraph_end=place.at_text_end
+                        target, text, write_mode=write_mode, at_paragraph_start=place.at_start, at_paragraph_end=place.at_text_end, place=place
                     )["requests"]
-                    new_text = parse_write_text(text, first_line_starts_paragraph=place.at_start)[0]
+                    new_text = parse_new_text(text, place, at_start=place.at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
-                    at_end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only).at_text_end
+                    place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
                     reqs = build_replace_requests(
                         target,
                         text,
                         write_mode=write_mode,
                         preserve_link=change.get("preserve_link", True),
                         at_paragraph_start=at_start,
-                        at_paragraph_end=at_end,
+                        at_paragraph_end=place.at_text_end,
+                        place=place,
                     )["requests"]
-                    if replace_changes_nothing(find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True)):
+                    if replace_changes_nothing(find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place):
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
-                    new_text = parse_write_text(text, first_line_starts_paragraph=at_start)[0]
+                    new_text = parse_new_text(text, place, at_start=at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts)
@@ -329,6 +331,7 @@ def plan_doc_changes(
             ends_in_link=ends_in_link,
             at_paragraph_start=at_start,
             ends_in_list_item=ends_in_list_item,
+            place=place,
         )["requests"]
         text_pos = max(0, len(full_text) - 1) if full_text.endswith("\n") else len(full_text)
         plan.located.append(
@@ -338,7 +341,7 @@ def plan_doc_changes(
                 insert_idx,
                 reqs,
                 text_pos=text_pos,
-                new_text=parse_write_text(joined, first_line_starts_paragraph=at_start)[0],
+                new_text=parse_new_text(joined, place, at_start=at_start)[0],
             )
         )
 
@@ -375,8 +378,8 @@ def plan_doc_changes(
 
 
 def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
-    # A list item's "- " is no longer in new_text, so look for the bullet request itself.
-    if any("createParagraphBullets" in r for o in located for r in o.requests):
+    # A list item's "- " and a heading's "# " are no longer in new_text, so look for the requests that make them.
+    if any("createParagraphBullets" in r or "updateParagraphStyle" in r for o in located for r in o.requests):
         return False
     return may_edit_header_directly(body, [(o.start, o.end, o.new_text) for o in located])
 

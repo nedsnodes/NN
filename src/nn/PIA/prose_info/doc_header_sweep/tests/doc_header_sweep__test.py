@@ -520,7 +520,7 @@ def test_no_list_of_docs_or_no_live_leader_is_an_error(sweep: Sweep, arguments: 
 
 def test_help_exits_0_and_prints_no_json(sweep: Sweep) -> None:
     with pytest.raises(SystemExit) as stopped:
-        run_doc_header_sweep_cli(["--help"])
+        sweep.run("--help")
     assert stopped.value.code == 0 and not sweep.capsys.readouterr().out.startswith("{")
 
 
