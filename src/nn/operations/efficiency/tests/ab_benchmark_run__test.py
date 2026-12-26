@@ -1380,6 +1380,17 @@ def test_run_over_its_time_limit_is_stopped(program, run_variant, tmp_path, harn
     assert (tmp_path / f"fake-{name}" / "sleeping").exists()
 
 
+@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
+def test_program_that_answers_but_never_exits_is_timed_out_and_the_next_run_starts(program, run_variant, harness, name):
+    answers = {"claude": (claude_answer("s1"), claude_log("s1", ("NOW", 100))), "codex": (codex_answer("t1"), codex_log("t1"))}
+    stdout, logs = answers[name]
+    calls = program(name, [reply(stdout, logs=logs, sleep=25), reply(stdout, logs=logs)])
+    started = time.monotonic()
+    records = run_variant(harness, runs=2, timeout_s=2)
+    assert time.monotonic() - started < 15
+    assert ([record.status for record in records], len(calls())) == (["timed_out", "ok"], 2)
+
+
 @pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
 def test_very_large_time_limit_works(program, run_variant, harness, name):
     replies = {"claude": reply(claude_answer("s1")), "codex": reply(codex_answer("t1"), logs=codex_log("t1")), "agy": reply(agy_answer())}
