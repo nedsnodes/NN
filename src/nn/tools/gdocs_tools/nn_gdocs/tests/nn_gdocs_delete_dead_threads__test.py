@@ -284,6 +284,16 @@ def test_after_no_clear_answer_it_stops_and_says_that_the_thread_may_be_gone(goo
     assert MAY_BE_GONE.search(result.reasons) and re.search(rf"\b{getattr(failure, '__name__', failure)}\b", result.reasons), result.reasons
 
 
+@pytest.mark.parametrize("lands", [False, True], ids=["not_landed", "landed"])
+def test_after_no_clear_answer_it_says_to_run_it_again_which_shows_what_happened(google, delete, doc, lands) -> None:
+    google.write_failure, google.write_lands = httpx.ReadTimeout, lands
+    reason = delete(*DEAD).out["threads"][0]["reason"]
+    assert re.search(r"\b(run|try)\b.*\bagain\b", reason, re.IGNORECASE), reason
+    google.write_failure = None
+    assert _statuses(delete(*DEAD)) == [(COMMENT, "not_found" if lands else "deleted"), (ACCEPTED, "deleted"), (REJECTED, "deleted")]
+    assert not set(DEAD) & _left(doc)
+
+
 @pytest.mark.parametrize("status", [400, 403])
 def test_after_an_error_from_google_it_stops_and_the_thread_is_still_there(google, delete, doc, status) -> None:
     google.write_failure = status
@@ -325,10 +335,15 @@ def test_without_a_usable_list_of_agents_nothing_is_deleted(google, delete, doc,
     assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
 
 
-def test_words_of_an_account_that_the_list_does_not_name_are_not_an_agents(delete, doc) -> None:
+def test_words_of_another_account_that_the_list_does_not_name_are_not_an_agents(delete, doc) -> None:
     _agents_file().write_text('{"ignore_display_names": ["Another agent"]}')
     _thread(doc, COMMENT)["replies"] = [_post(AGENT, "Done", me=False)]
     assert _statuses(delete(COMMENT, ACCEPTED)) == [(COMMENT, "refused"), (ACCEPTED, "deleted")] and COMMENT in _left(doc)
+
+
+def test_the_calling_account_is_an_agent_even_if_the_list_does_not_name_it(delete, doc) -> None:
+    _agents_file().write_text('{"ignore_display_names": ["Another agent"]}')
+    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
 
 
 # How it can be called.
