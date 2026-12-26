@@ -2,6 +2,7 @@
 
 A thread counts when it is open, its last post is the user's, and that post is more than WAIT old. nn-gdocs read already lists the open
 threads whose last post isn't an agent's (threads_awaiting_agent). It posts nothing in the docs.
+Finding them takes no model. Each message does: send_named_agent_message runs a short headless claude, and starts the owner if it is parked.
 
 Each owner gets one message per run. The state file keeps when each thread was last reported, so that a second run on the same day doesn't
 repeat it; the next day's run does, for as long as nobody has answered.
@@ -10,6 +11,7 @@ repeat it; the next day's run does, for as long as nobody has answered.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -29,11 +31,20 @@ LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, w
 SENDER = "comment_thread_sweep"
 
 
+def is_overdue(time: str, now: datetime) -> bool:
+    """A time that can't be read counts as overdue: a needless message is better than a lost question."""
+    try:
+        return now - datetime.fromisoformat(time) > WAIT
+    except (ValueError, TypeError):
+        return True
+
+
 def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, now: datetime) -> list[dict[str, str]]:
     """doc is what nn-gdocs read printed."""
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
-    header = parse_doc_header(text.replace("[-SUGGESTED_DEL:", ""))  # until a new Owner is accepted, the present one stands
+    # Until a suggested Owner is accepted, the present one stands.
+    header = parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]", "", text).replace("[-SUGGESTED_DEL:", ""))
     return [
         {
             "doc_id": doc_id,
@@ -42,7 +53,7 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, no
             **{key: thread[key] for key in ("kind", "id", "on", "last_message", "time")},
         }
         for thread in doc.get("threads_awaiting_agent") or []
-        if not thread["time"] or now - datetime.fromisoformat(thread["time"]) > WAIT
+        if is_overdue(thread["time"], now)
     ]
 
 
