@@ -44,7 +44,7 @@ def park(ready, capsys):
     def run_main(*options, name=NAME):
         code = main([name, ACCOUNT, *options], paths=ready.park_paths, run=ready.run, python="PY")
         output = json.loads(capsys.readouterr().out)
-        assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons"} <= output.keys()
+        assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons", "warnings"} <= output.keys()
         assert (output["name"], output["hand_off"], output["dry_run"]) == (name, "--hand-off" in options, "--dry-run" in options)
         return code, output
 
@@ -314,6 +314,74 @@ def test_the_config_and_docs_account_can_be_chosen(ready, park):
     assert park("--config", str(other), "--docs-account", "agy")[0] == 0
     accounts = {command[2] for command in ready.commands if command[0].endswith("nn-gdocs")}
     assert accounts == {"agy"}
+
+
+# --- a long handoff doc
+
+
+def make_handoff_doc_long(box, size=12_001, letter="x"):
+    text = box.docs[HANDOFF_ID].strip()
+    room = size - len(text.encode()) - len("END")
+    width = len(letter.encode())
+    box.docs[HANDOFF_ID] = text + "x" * (room % width) + letter * (room // width) + "END"
+    assert len(box.docs[HANDOFF_ID].encode()) == size
+
+
+def assert_warns(output, size):
+    [warning] = output["warnings"]
+    assert len(warning.splitlines()) == 1 and re.search(rf"\b{size}\b", re.sub(r"(?<=\d),(?=\d)", "", warning))
+    assert re.search(r"\bdelete\b", warning, re.IGNORECASE) and re.search(r"\bmove\b", warning, re.IGNORECASE)
+
+
+def warned_in_the_log(box):
+    log = box.park_paths.state_folder / f"{NAME}-park.log"
+    return [line for line in log.read_text().splitlines() if "warned:" in line] if log.exists() else []
+
+
+@pytest.mark.parametrize(("options", "status", "output_state"), [([], "parked", "parking"), (["--hand-off"], "active", "handing_off")])
+@pytest.mark.parametrize("letter", ["x", "→"])
+def test_a_handoff_doc_of_more_than_12000_bytes_gives_a_warning_and_stops_nothing(ready, park, options, status, output_state, letter):
+    set_status(ready, status)
+    make_handoff_doc_long(ready, letter=letter)
+    code, output = park(*options)
+    assert (code, output["output_state"], output["changed"], output["reasons"]) == (0, output_state, True, [])
+    assert_warns(output, 12_001)
+    [line] = warned_in_the_log(ready)
+    assert output["warnings"][0] in line and len(helpers(ready)) == 1
+
+
+@pytest.mark.parametrize("letter", ["x", "→"])
+def test_a_handoff_doc_of_12000_bytes_gives_no_warning(ready, park, letter):
+    make_handoff_doc_long(ready, size=12_000, letter=letter)
+    code, output = park()
+    assert (code, output["warnings"]) == (0, []) and warned_in_the_log(ready) == []
+
+
+def test_a_dry_run_warns_but_logs_nothing(ready, park):
+    make_handoff_doc_long(ready)
+    before = state(ready)
+    code, output = park("--dry-run")
+    assert (code, output["output_state"]) == (0, "parking") and state(ready) == before
+    assert_warns(output, 12_001)
+
+
+def test_an_agent_that_is_not_ready_is_warned_too(ready, park):
+    make_handoff_doc_long(ready)
+    ready.token.unlink()
+    before = state(ready)
+    code, output = park()
+    assert (code, output["output_state"], len(output["reasons"])) == (1, "not_ready_to_park", 1) and state(ready) == before
+    assert_warns(output, 12_001)
+
+
+@pytest.mark.parametrize(
+    "match", [lambda command: command[-2:] == ["read", SCRATCHPAD_ID], lambda command: command[:2] == ["tmux", "new-session"]], ids=["can't check", "no helper"]
+)
+def test_an_error_gives_no_warning_about_the_handoff_doc(ready, park, match):
+    make_handoff_doc_long(ready)
+    ready.answers.append(fail(match))
+    code, output = park()
+    assert (code, output["output_state"], output["warnings"]) == (2, "error", []) and warned_in_the_log(ready) == []
 
 
 # --- park_quiet_wait_s, and a helper that can't start
