@@ -569,9 +569,6 @@ def run_named_agent_resume_daemon(
             )
             return True
 
-        def _list_live_sessions() -> set[str]:
-            return {agent_name for agent_name in sorted(config.agents) if _tmux_session_exists(agent_name, run=run)}
-
         started_for_requests: set[Path] = set()
 
         def _serve_wake_request(request: WakeRequest) -> None:
@@ -663,8 +660,6 @@ def run_named_agent_resume_daemon(
             if not any(name not in config.mac_agents for name in state.pending_wakes):
                 return emitted_any
 
-            # Count currently live managed sessions once, then increment as we start agents sequentially.
-            live_sessions = _list_live_sessions()
             for agent_name in list(state.pending_wakes):
                 trigger_header = state.pending_wakes[agent_name]
                 if agent_name in config.mac_agents:
@@ -675,7 +670,7 @@ def run_named_agent_resume_daemon(
                     _clear_reported(agent_name)
                     continue
 
-                if agent_name in live_sessions:
+                if _tmux_session_exists(agent_name, run=run):
                     state.pending_wakes.pop(agent_name, None)
                     _clear_reported(agent_name)
                     continue
@@ -705,7 +700,6 @@ def run_named_agent_resume_daemon(
                 except NamedAgentAlreadyRunningError:
                     state.pending_wakes.pop(agent_name, None)
                     _clear_reported(agent_name)
-                    live_sessions.add(agent_name)
                     continue
                 except NamedAgentStartError as exc:
                     state.pending_wakes.pop(agent_name, None)
@@ -729,7 +723,6 @@ def run_named_agent_resume_daemon(
 
                 state.pending_wakes.pop(agent_name, None)
                 _clear_reported(agent_name)
-                live_sessions.add(agent_name)
                 _emit(
                     {
                         "kind": "woke",

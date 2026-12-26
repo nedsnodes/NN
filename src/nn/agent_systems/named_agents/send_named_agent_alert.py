@@ -65,27 +65,27 @@ def _tail(done: subprocess.CompletedProcess) -> str:
     return " ".join((done.stderr or done.stdout or "").split())[-300:]
 
 
-def list_managers_to_try(config: Path, about: str) -> tuple[list[str], list[str]]:
-    """The managers, and why there are none if config is unusable."""
+def list_managers_to_try(config: Path, about: str) -> list[str]:
     try:
         agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
         if not isinstance(agents, dict):
             raise TypeError('"agents" is not an object')
     except (OSError, ValueError, KeyError, TypeError) as error:
-        return [], [f"can't read the agents in {config} ({type(error).__name__}: {error}), so no manager was tried"]
-    return [name for name in ALERT_RECIPIENTS if name != about and name in agents], []
+        raise ValueError(f"can't read the agents in {config} ({type(error).__name__}: {error})") from error
+    return [name for name in ALERT_RECIPIENTS if name != about and name in agents]
 
 
 def plan_named_agent_alert(config: Path, about: str) -> dict[str, Any]:
-    managers, reasons = list_managers_to_try(config, about)
-    actions = [f"message {name}, starting it if it is parked" for name in managers]
-    planned = [" or, if that fails, ".join(actions)] if actions else []
-    return {"output_state": "sent" if actions else "not_sent", "changed": bool(actions), "planned_actions": planned, "reasons": reasons}
+    managers = list_managers_to_try(config, about)
+    if not managers:
+        return {"output_state": "not_sent", "changed": False, "planned_actions": [], "reasons": [f"{config} lists no manager to send it to"]}
+    planned = " or, if that fails, ".join(f"message {name}, starting it if it is parked" for name in managers)
+    return {"output_state": "sent", "changed": True, "planned_actions": [planned], "reasons": []}
 
 
 def send_named_agent_alert(sender: str, text: str, config: Path, *, about: str, run: Runner) -> dict[str, Any]:
-    managers, reasons = list_managers_to_try(config, about)
-    for recipient in managers:
+    reasons: list[str] = []
+    for recipient in list_managers_to_try(config, about):
         outcome = run_send_named_agent_message(sender, recipient, text, run)
         if outcome.reached:
             return {"output_state": "sent", "changed": True, "recipient": recipient, "reasons": reasons}
@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"uv run --project ~/NN python -m {MODULE}",
         allow_abbrev=False,
-        description="Exit 0 if a manager has the alert (with --detach: if the send started), 1 if none has it, 2 on an error. "
+        description="Exit 0 if a manager has the alert (with --detach: if the send started), 1 if none is known to have it, 2 on an error. "
         "Sends an alert from plain code to an agent who can act on it. Agents use SendMessage instead.",
     )
     parser.add_argument("--from", dest="sender", required=True, help="the program's name")
