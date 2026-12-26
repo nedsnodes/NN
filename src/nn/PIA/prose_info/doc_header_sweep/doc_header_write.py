@@ -148,7 +148,7 @@ def drop_doc_link_addresses(markdown: str) -> str:
 def hold_state_lock(state_path: Path) -> Iterator[None]:
     """Wait for another run on this state file to finish, since each run writes the whole file."""
     try:
-        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock = state_path.with_suffix(".lock").open("w")
     except OSError:  # then the records can't be saved either, so there is nothing to protect; the save reports it
         yield
@@ -161,13 +161,16 @@ def hold_state_lock(state_path: Path) -> Iterator[None]:
 def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | None, fields: tuple[str, ...], *, always_read: bool) -> DocPlan:
     """What to write in one doc. Unless always_read, it is read only if Drive says it was modified since its record, or the record's hash is an old one."""
     changes, waiting = [], ""
-    if old and "" < doc.modified_time < old["modified_time"]:  # Drive's list still lags behind what a --doc run saw
+    if old and "" < doc.modified_time < old["modified_time"]:  # Drive's list still lags behind what an earlier run saw
         doc = replace(doc, modified_time=old["modified_time"])
     has_new_hash = bool(old) and old["text_sha256"].startswith(_WITHOUT_DOC_LINKS)
     if not always_read and has_new_hash and old["modified_time"] == doc.modified_time != "" and old["owner_text"] != _READ_OWNER_AGAIN:
         record = old
     else:
         markdown = run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"]
+        # Asked after the export: the time is then never older than the text. An older one, as Drive's list can give, would record an
+        # edit's text without its time, and the edit would be missed for good.
+        doc = replace(doc, modified_time=run(["probe-doc", doc.doc_id])["modified_time"])
         header_text, text = split_doc_header(markdown)
         new_hash = _WITHOUT_DOC_LINKS + hash_text(split_doc_header(drop_doc_link_addresses(markdown))[1])
         owner = OWNER_RE.search(header_text)
@@ -236,8 +239,6 @@ def write_headers_and_records(
 
     def try_plan(doc: Doc) -> DocPlan | str:
         try:
-            if doc_ids:  # Drive's list can lag behind a change, and an old time would record the new text without moving last_edit
-                doc = replace(doc, modified_time=run(["probe-doc", doc.doc_id])["modified_time"])
             return plan_doc(run, doc, tree, old_records.get(doc.doc_id), fields, always_read=bool(doc_ids))
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             return f"Not read: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again."
@@ -248,7 +249,7 @@ def write_headers_and_records(
     errors += [plan for plan in planned if isinstance(plan, str)]
     plans = [plan for plan in planned if isinstance(plan, DocPlan)]
 
-    records = {doc_id: record for doc_id, record in old_records.items() if doc_id in tree.docs}
+    records = {doc_id: record for doc_id, record in old_records.items() if doc_ids or doc_id in tree.docs}
     written, refused, left_over, attempts = [], [], [], 0
     for plan in plans:
         landed = not plan.changes
