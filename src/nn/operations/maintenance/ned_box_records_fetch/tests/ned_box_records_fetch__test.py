@@ -126,12 +126,12 @@ class Records:
         return {str(path.relative_to(top)) for path in top.rglob("*.tar.zst")}
 
     def unpack(self, folder: str, pack: str, item: str = "") -> Files:
-        """The files in a pack, named from the folder or item. The contract doesn't say where the names in a pack start."""
+        """The files in a pack, named from the folder, or from the item."""
         shutil.rmtree(self.unpacked, ignore_errors=True)
         self.unpacked.mkdir()
         subprocess.run(["tar", "--zstd", "-xpf", str(self.target / folder / pack), "-C", str(self.unpacked)], check=True, timeout=60)
-        starts = [self.unpacked / folder / item, self.unpacked / item]
-        return _files(next(start for start in starts if start.exists()))
+        assert not item or [path.name for path in self.unpacked.iterdir()] == [item]
+        return _files(self.unpacked / item)
 
     def on_box(self, name: str) -> Files:
         """The files that a pack of this folder or item should have."""
@@ -247,6 +247,22 @@ def test_failed_folder_is_named_and_saved_by_the_next_run(records: Records, fail
     else:
         assert records.packs(folder) == {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
         assert records.unpack(folder, "second.log.tar.zst", "second.log") == records.on_box(f"{folder}/second.log")
+
+
+def test_item_of_old_logs_that_cannot_be_packed_does_not_block_the_others(records: Records) -> None:
+    unreadable = records.write("archive/a bad item/a.log", "bad")  # the first item by name
+    unreadable.chmod(0)
+    code, output = records.run("--apply")
+    assert code == 2
+    assert "a bad item" in " ".join(output["reasons"])
+    others = {"first.tar.zst", "second.log.tar.zst", f"{ODD_NAME}.tar.zst"}
+    assert records.packs("archive") == records.packs("nedsnodes-logs") == others
+    assert all(records.packs(folder) for folder in CHANGING)
+
+    unreadable.chmod(0o600)
+    records.clock += timedelta(days=1)
+    records.fetch()
+    assert records.packs("archive") == {*others, "a bad item.tar.zst"}
 
 
 def test_pack_that_tar_could_not_finish_is_an_error(records: Records) -> None:
