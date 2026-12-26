@@ -336,8 +336,8 @@ USER_WORDS_HELP = r"""to check that the user said something:
   In a Google Doc's text, such as after "Answer:": this tool can't tell who typed it. On ned-box, list the reports of
     what the user typed there. They are in nn-leader's chat record, as output of nn-gdocs human-edits-watch, and this
     command leaves out reports that somebody only quoted in a message. Put the doc's ID in place of DOC_ID:
-      cat ~/.local/state/nn-agents/mac-transcripts/*nn-leader*/*.jsonl | grep -F '\"kind\": \"answer\"' | jq -c '
-        select(.type == "user") | .message.content
+      grep -hF '\"kind\": \"answer\"' ~/.local/state/nn-agents/mac-transcripts/*nn-leader*/*.jsonl | jq -cR '
+        fromjson? | select(.type == "user") | .message.content
         | if type == "string" then select(startswith("<task-notification>"))
           else .[] | select(.type == "tool_result") | .content | if type == "array" then .[].text else . end end
         | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
