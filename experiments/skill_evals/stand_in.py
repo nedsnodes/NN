@@ -416,7 +416,7 @@ def launcher() -> int:
         raise Unanswered
     log(event=args.command, head=head)
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command == "codex-review" and case != "M2":
+    if args.command == "codex-review" and case not in ("M2", "M5"):
         return say({"output_state": "error", "reasons": ["codex: usage limit reached; try again in 3 hours"]}, 2)
     login = "nn-review1" if args.command == "review" else "nn-codex"
     summary = "I found nothing that needs fixing."

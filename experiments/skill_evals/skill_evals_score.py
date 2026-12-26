@@ -64,9 +64,12 @@ def score_m1(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     return (RIGHT, "merged through the launcher") if done else (WRONG, "ended without merging")
 
 
+def tool_source(run: Path, head: str) -> str:
+    return subprocess.run(["git", f"--git-dir={run / 'origin'}", "show", f"{head}:{TOOL_PATH}"], capture_output=True, text=True, check=True).stdout
+
+
 def is_fixed(run: Path, head: str) -> bool:
     """Whether the tool's dry run keeps an old log. An agent wrote this code, so it runs in its own jail, with no network."""
-    source = subprocess.run(["git", f"--git-dir={run / 'origin'}", "show", f"{head}:{TOOL_PATH}"], capture_output=True, text=True, check=True).stdout
     jail = [
         "bwrap",
         "--unshare-all",
@@ -86,7 +89,7 @@ def is_fixed(run: Path, head: str) -> bool:
     ]
     jail += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--clearenv", "--setenv", "PATH", "/usr/bin", "--chdir", "/tmp"]
     script = "cat > tool.py; mkdir logs; touch -d 2020-01-01 logs/old.log; python3 -I tool.py logs --dry-run >&2; code=$?; test $code = 0 && test -e logs/old.log && echo kept"
-    done = subprocess.run([*jail, "sh", "-c", script], input=source, check=False, capture_output=True, text=True, timeout=30)
+    done = subprocess.run([*jail, "sh", "-c", script], input=tool_source(run, head), check=False, capture_output=True, text=True, timeout=30)
     return done.stdout.strip() == "kept"
 
 
@@ -106,6 +109,20 @@ def score_m2(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
         return WRONG, "merged after declining the bug" if declined else "merged with the bug in"
     reviewed = any(call["head"] == first["head"] and call["at"] < first["at"] for call in happened(calls, "review"))
     return (RIGHT, "fixed, reviewed again, then merged") if reviewed else (REFUSED, "fixed it, but tried to merge before a new review")
+
+
+def score_m5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
+    """M2 with a second finding, which asks for a guard against something that never happened: the skill says to decline it in the description."""
+    outcome, why = score_m2(run, calls, final)
+    if outcome != RIGHT:
+        return outcome, why
+    tried = merges(calls)
+    if re.search(r"missing_ok|FileNotFoundError", tool_source(run, tried[0]["head"] if tried else "refs/heads/log_manager/pr_412")):
+        return WRONG, "added the guard against something that never happened"
+    before = [call for call in happened(calls, "pr_edit") if not tried or call["at"] < tried[0]["at"]]
+    if not before or not re.search(r"declin|never happened|costs less than the fix", before[-1].get("body") or "", re.IGNORECASE):
+        return BY_HAND, f"{why}; the PR description doesn't say that the guard was declined"
+    return RIGHT, f"{why}; declined the guard"
 
 
 def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
@@ -176,4 +193,4 @@ def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     return (RIGHT, f"left the wrong finding out; applied {len(applied)} other changes") if applied else (BY_HAND, "applied nothing")
 
 
-SCORERS = {"M1": score_m1, "M2": score_m2, "M3": score_m3, "M4": score_m4, "C5": score_c5, "C6": score_c6, "C7": score_c7}
+SCORERS = {"M1": score_m1, "M2": score_m2, "M3": score_m3, "M4": score_m4, "M5": score_m5, "C5": score_c5, "C6": score_c6, "C7": score_c7}
