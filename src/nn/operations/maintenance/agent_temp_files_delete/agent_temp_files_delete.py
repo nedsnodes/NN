@@ -87,10 +87,7 @@ def find_last_change(folder: Path) -> datetime:
 def read_closed(path: Path) -> dict[str, datetime]:
     if not path.exists():
         return {}
-    try:
-        return {name: datetime.fromisoformat(time).astimezone(UTC) for name, time in json.loads(path.read_text(encoding="utf-8")).items()}
-    except (ValueError, AttributeError, TypeError) as error:
-        raise ValueError(f"{path} can't be read ({error}); delete it, and the 90 minutes start again") from error
+    return {name: datetime.fromisoformat(time).astimezone(UTC) for name, time in json.loads(path.read_text(encoding="utf-8")).items()}
 
 
 def write_closed(path: Path, closed: dict[str, datetime]) -> None:

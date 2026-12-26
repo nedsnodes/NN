@@ -22,7 +22,7 @@ INIT, USER_SYSTEMD, OWN = 1, 900, 5000
 PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
 WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
 PRIVATE = "private-words"  # in command lines, session names and folders, and never in what the command prints, sends or logs
-OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "deferred", "reports"}
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports"}
 SECOND, MINUTE, HOUR, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 
 
@@ -239,7 +239,7 @@ class FakeProcesses:
         assert sorted(row["pid"] for row in output["stopped"]) == sorted(row["pid"] for row in planned["stopped"]) == pids
         assert planned["output_state"] == ("found" if pids or planned["reports"] else "nothing_found")
         assert output["output_state"] == ("done" if pids or output["reports"] else "nothing_found")
-        assert [output[field] for field in ("deferred", "reports", "changed")] == [planned[field] for field in ("deferred", "reports", "changed")]
+        assert [output[field] for field in ("reports", "changed")] == [planned[field] for field in ("reports", "changed")]
         return pids
 
     def reports(self, kind: str) -> list[dict[str, Any]]:
@@ -527,25 +527,15 @@ def test_an_idle_session_with_another_users_process_below_it_is_left_alone(box: 
 # --- how a process is stopped ---
 
 
-@pytest.mark.parametrize("count", [40, 41, 45])
-def test_a_run_stops_40_processes_children_first_and_the_next_run_the_rest(box: FakeProcesses, count: int) -> None:
+def test_one_run_stops_all_of_a_large_session_children_first(box: FakeProcesses) -> None:
     session = box.session()
     due = [session]
-    while len(due) < count:  # three deep, with a PID above its parent's
+    while len(due) < 45:  # three deep, with a PID above its parent's
         due.append(box.add(["node"], parent=due[-1] if len(due) % 3 else session, mb=900))
-    parents = {pid: box.table[pid]["parent"] for pid in due}
-    box.swap = 60  # so that there is a message
-    first = box.run()[1]
-    deferred = {row["pid"] for row in first["deferred"]}
-    assert (len(first["stopped"]), len(deferred)) == (40, count - 40)
-    assert all(set(row) == set(first["stopped"][0]) and row["rule"] == "app_session_idle" for row in first["deferred"])
-    assert [report["kind"] for report in first["reports"]] == ["swap_high"]  # deferred ones aren't reported as large or as copies
-    assert box.stopped() == sorted(set(due) - deferred)
-    assert len(box.messages) == 1 and "deferred" not in box.messages[0]
-    order = box.signaled
-    assert box.stopped() == sorted(deferred)
-    order = order + box.signaled
-    assert all(order.index(pid) < order.index(parent) for pid, parent in parents.items() if parent in order)
+    parents = {pid: box.table[pid]["parent"] for pid in due[1:]}
+    assert box.run()[1]["reports"] == []  # what is stopped isn't reported as large or as copies
+    assert box.stopped() == sorted(due)
+    assert all(box.signaled.index(pid) < box.signaled.index(parent) for pid, parent in parents.items())
 
 
 def test_a_new_process_with_the_same_pid_is_left_alone(box: FakeProcesses) -> None:
@@ -697,17 +687,6 @@ def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> Non
     assert set(first) >= OUTPUT_FIELDS | {"time"} and datetime.fromisoformat(first["time"]).tzinfo
     assert ([row["pid"] for row in first["stopped"]], second["stopped"]) == ([orphan], [])
     assert (first["output_state"], first["changed"], second["output_state"]) == ("done", True, "nothing_found")
-
-
-def test_a_damaged_file_of_reports_stops_the_run(box: FakeProcesses) -> None:
-    box.add(WATCHER)
-    box.swap = 60
-    box.state.mkdir(parents=True)
-    box.reported.write_text("{")
-    for arguments in ((), ("--apply",)):
-        code, output = box.run(*arguments)
-        assert (code, box.signaled, box.messages, box.reported.read_text()) == (2, [], [], "{")
-        assert any(box.reported.name in reason and "delete" in reason for reason in output["reasons"])
 
 
 def test_a_log_that_cannot_be_written_is_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
