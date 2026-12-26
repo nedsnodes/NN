@@ -483,12 +483,12 @@ def run_again(doc_id: str) -> list[str]:
     return ["with the same options", f"--dry-run --doc {doc_id}", f"--apply --doc {doc_id}"]
 
 
-def assert_the_errors_say(output: dict[str, Any], words: list[str], doc_id: str = "DOC_1", alone: bool = True) -> None:
-    """One error has all the words that say what to do next, and, if alone, no error has those of another case."""
+def assert_the_errors_say(output: dict[str, Any], words: list[str], doc_id: str = "DOC_1") -> None:
+    """One error has all the words that say what to do next, and no error has those of another case."""
     errors = [entry["error"] for entry in output["errors"]]
     assert any(all(word in error for word in words) for error in errors), errors
     others = [CHECK_THE_DISK, TELL_FIRST, run_again(doc_id)[1:]]
-    assert not alone or not any(word in error for case in others if not set(case) <= set(words) for word in case for error in errors), errors
+    assert not any(word in error for case in others if not set(case) <= set(words) for word in case for error in errors), errors
 
 
 def test_when_a_copy_cannot_be_saved_nothing_more_is_deleted_or_read(world: World) -> None:
@@ -552,13 +552,13 @@ def test_new_threads_and_replies_do_not_stop_the_run(world: World) -> None:
     assert (code, output["stopped"], ids(output["deleted"])) == (0, False, ["A1", "suggest.a2", "B1"])
 
 
-def assert_stopped_after_doc_1(world: World, code: int, output: dict[str, Any], next_step: list[str] | None = None, alone: bool = True) -> None:
+def assert_stopped_after_doc_1(world: World, code: int, output: dict[str, Any], next_step: list[str] | None = None) -> None:
     """next_step is what the error must tell the caller to do: by default, to run it again on this doc."""
     assert (code, output["stopped"], bool(output["errors"]), "reasons" in output) == (2, True, True, False)
     assert output["errors"][0]["doc_id"] == "DOC_1" and output["errors"][0]["error"]
     assert not any("DOC_2" in call for call in world.calls())
     assert world.calls()[-1][:2] == ["read", "DOC_1"] and len([call for call in world.calls() if call[0] == "read"]) == 2
-    assert_the_errors_say(output, next_step or run_again("DOC_1"), alone=alone)
+    assert_the_errors_say(output, next_step or run_again("DOC_1"))
 
 
 @pytest.mark.parametrize(
@@ -583,7 +583,7 @@ def test_the_run_stops_when_a_thread_that_was_refused_or_failed_is_gone(world: W
     two_docs(world)
     world.plans = {"A1": {"status": status, "gone": True}}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output, TELL_FIRST, alone=status == "refused")
+    assert_stopped_after_doc_1(world, code, output, TELL_FIRST)
     assert "A1" not in ids(output["deleted"])
 
 
@@ -637,7 +637,7 @@ def test_an_unclear_deletion_has_an_error_of_its_own_when_the_doc_changed_or_is_
     two_docs(world)
     world.plans = {"A1": {"status": "unknown", "gone": False, **change}}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None, alone="others_gone" not in change)
+    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None)
     assert output["deleted"] == [] and "A1" in [entry.get("id") for entry in output["errors"]]
 
 
