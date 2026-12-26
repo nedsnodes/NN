@@ -679,6 +679,25 @@ def test_double_brackets_that_are_in_the_text_to_find_too_stay_with_a_warning(go
     assert doc.view() == "See [[no__page]] for new words.\n" and "no__page" in with_warnings(out), out
 
 
+def test_a_linked_name_whose_doc_is_gone_is_not_replaced_by_brackets(google, titles, run_command, run_mcp_tool) -> None:
+    """Text to find may hold the short form, but the doc has only the linked words, without brackets."""
+    link = address("IdGone_0123456789-abcdefghijklmnopqrstuvwxyz")
+    doc = google.add(google.text("See "), google.text("notes__page", link=link), google.text(" for old words.\n"), title=OWN_TITLE)
+    before, find, new = doc.snapshot(), "[[notes__page]] for old", "[[notes__page]] for new"
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert result.state == "error" and "notes__page" in result.reasons, result
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": find, "text": new}])
+    assert out["output_state"] == "refused" and [change["status"] for change in out["changes"]] == ["invalid"], out
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+@pytest.mark.parametrize("code", ["`cat [[no__page]]`", "\n```\n[[no__page]]\n```"], ids=["backticks", "fence"])
+def test_double_brackets_in_code_stay_with_a_warning(google, titles, run_ok, code) -> None:
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    out = run_ok("edit-append", "--text", f" See {code}")
+    assert doc.view() == f"Text. See {code}\n" and "no__page" in with_warnings(out), out
+
+
 @pytest.mark.parametrize("name", ["edit-append"])
 def test_a_short_link_is_not_written_without_a_readable_list(google, folder, write, name) -> None:
     doc = google.add(google.text("🎉 Start old end.\n"), title=PROMPT)
