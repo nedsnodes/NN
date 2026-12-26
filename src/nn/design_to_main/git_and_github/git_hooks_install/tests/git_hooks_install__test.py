@@ -726,13 +726,24 @@ def test_a_secret_committed_before_a_merge_of_the_remote_branch_can_be_taken_out
 
 
 def test_a_branch_name_that_cannot_be_decoded_does_not_hide_a_secret(machine):
-    branch = f"{ME}/caf\udce9"
-    machine.push(f"HEAD:refs/heads/{branch}")
+    """The installed hook gets on stdin what git would send it, because a Mac's file system can't hold such a branch."""
+    clean = machine.head(machine.worktree)
     commit = commit_files(machine, a=SECRET)
-    for refs in ([f"HEAD:refs/heads/{branch}"], [f"HEAD:refs/heads/{branch}_2"], [f"main:refs/heads/{branch}_2", f"{ME}/task"]):
-        assert refused_for_a_secret(machine.push(*refs, check=False), commit[:7])
-    machine.git(machine.worktree, "branch", "-m", branch)
-    assert refused_for_a_secret(machine.push(branch, check=False), commit[:7])
+    branch, none = f"refs/heads/{ME}/caf".encode() + b"\xe9", "0" * 40
+
+    def run_hook(*lines: bytes) -> subprocess.CompletedProcess:
+        environment = {**os.environ, SESSION_NAME: ME}
+        command = [str(machine.hooks / "pre-push"), "origin", str(machine.origin)]
+        done = subprocess.run(command, input=b"".join(lines), cwd=machine.worktree, env=environment, capture_output=True, check=False)
+        return subprocess.CompletedProcess(command, done.returncode, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"))
+
+    def line(new: str, old: str, ref: bytes = branch) -> bytes:
+        return b"%s %s %s %s\n" % (ref, new.encode(), ref, old.encode())
+
+    assert not refused(run_hook(line(clean, none)), "pre-push")
+    task = f"refs/heads/{ME}/task".encode()
+    for lines in ([line(commit, none)], [line(commit, clean)], [line(clean, none), line(commit, none, task)]):
+        assert refused_for_a_secret(run_hook(*lines), commit[:7])
 
 
 @pytest.mark.parametrize(
