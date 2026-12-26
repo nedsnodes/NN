@@ -158,7 +158,7 @@ class DocTree:
             return ""
         if doc.subtype == "instructions" and doc.name in self.settled_owners:
             return ""  # a tool-level file such as codex__instructions, whose title looks like an agent's
-        name = doc.name.rpartition("__")[0].removeprefix("NN ")
+        name = doc.name.rpartition("__")[0]
         agent = normalize_agent_name(name)
         return agent if agent in self.live_agents or doc.subtype == "handoff" else ""
 

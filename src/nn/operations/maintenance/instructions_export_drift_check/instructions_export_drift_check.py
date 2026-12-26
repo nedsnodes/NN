@@ -18,8 +18,7 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
   keeping every finding.
 
 A title may carry a label before the agent's name: trial_, as in "trial_nn-lifecycle-trial__instructions", or one that
-ends in " — ". The agent is the part after it. A title from before the renaming, with "NN " in front or a tool-level file's or skill's
-old name, counts as its new title (current_title), and so does a link that still shows it. An __instructions doc with no copy on either machine, and no plain-text master entry,
+ends in " — ". The agent is the part after it. An __instructions doc with no copy on either machine, and no plain-text master entry,
 is listed under "unmapped", so a doc nothing exports is seen rather than silently skipped.
 
 The tool-level instruction files have masters too (NN Agent Instructions §5), each mapped to its copy in
@@ -76,7 +75,6 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import strip_
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
-    OLD_MASTER_TITLES,
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
@@ -84,8 +82,6 @@ from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export impor
 )
 
 _TOOL_NAME = "instructions_export_drift_check"
-OLD_TITLE_PREFIX = "NN "
-OLD_TRIAL_TITLE_PREFIX = "NN Test — "
 TRIAL_TITLE_PREFIX = "trial_"
 INSTRUCTIONS_TITLE_SUFFIX = "__instructions"
 TITLE_LABEL_SEPARATOR = " — "
@@ -120,14 +116,6 @@ MAC_MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "agy__instructions": [(MAC, ".gemini/config/GEMINI.md")],
     "codex__instructions": [(MAC, ".codex/AGENTS.md")],
 }
-OLD_MACHINE_FILE_TITLES = {
-    "ned_box_claude__instructions": "NN ned-box Claude CLAUDE.md__instructions",
-    "mac_claude__instructions": "NN Mac Claude CLAUDE.md__instructions",
-    "agy__instructions": "NN agy GEMINI.md__instructions",
-    "codex__instructions": "NN Mac Codex AGENTS.md__instructions",
-}
-# old title -> new title, for each master whose new title isn't just the old one without "NN "
-NEW_TITLES = {old: new for new, old in (OLD_MACHINE_FILE_TITLES | OLD_MASTER_TITLES).items()}
 MAC_JOB_LOG = "~/.local/state/nn-agents/instructions-drift-check.log"  # nn-instructions-drift-check.plist writes it
 MACHINE_FILE_COPIES_BY_MACHINE = {NED_BOX: MACHINE_FILE_COPIES, MAC: MAC_MACHINE_FILE_COPIES}
 
@@ -191,17 +179,8 @@ class DriftPaths:
 
 def agent_name_from_title(title: str) -> str:
     """The agent (or tool-level file or skill) that an __instructions doc is for."""
-    name = current_title(title).removesuffix(INSTRUCTIONS_TITLE_SUFFIX).rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
-    return name.removeprefix(OLD_TITLE_PREFIX).removeprefix(TRIAL_TITLE_PREFIX)
-
-
-def current_title(title: str) -> str:
-    """The new title of a doc that may still have its old one."""
-    if title in NEW_TITLES:
-        return NEW_TITLES[title]
-    if title.startswith(OLD_TRIAL_TITLE_PREFIX):
-        return TRIAL_TITLE_PREFIX + title.removeprefix(OLD_TRIAL_TITLE_PREFIX).removeprefix(OLD_TITLE_PREFIX)
-    return title.removeprefix(OLD_TITLE_PREFIX)
+    name = title.removesuffix(INSTRUCTIONS_TITLE_SUFFIX).rsplit(TITLE_LABEL_SEPARATOR, 1)[-1]
+    return name.removeprefix(TRIAL_TITLE_PREFIX)
 
 
 def is_instructions_title(title: str) -> bool:
@@ -233,7 +212,7 @@ def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict[str, Any]], duplicated: set[str], run: Runner) -> list[dict[str, Any]]:
-    """Each master that MASTERS_PAGE_TITLE's masters section doesn't link under its title, new or old.
+    """Each master that MASTERS_PAGE_TITLE's masters section doesn't link under its title.
 
     Skips a labeled trial agent's doc, which needs no link, and duplicated titles, whose stale doc is reported already."""
     page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
@@ -243,14 +222,14 @@ def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict
     section = MASTERS_SECTION_RE.search(text)
     if not section:
         raise DriftCheckError(f"it has no level-2 heading that ends in {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
-    linked = {(current_title(title), doc_id) for title, doc_id in DOC_LINK_RE.findall(section[1])}
+    linked = set(DOC_LINK_RE.findall(section[1]))
     return [
         {"kind": "master_not_linked", "title": file["name"], "doc_ids": [file["id"]]}
         for file in sorted(files, key=lambda f: f["name"])
-        if (is_instructions_title(file["name"]) or file["name"] == AGENTS_MD_TITLE or current_title(file["name"]) in PLAIN_TEXT_MASTERS)
+        if (is_instructions_title(file["name"]) or file["name"] == AGENTS_MD_TITLE or file["name"] in PLAIN_TEXT_MASTERS)
         and not is_labeled_title(file["name"])
         and file["name"] not in duplicated
-        and (current_title(file["name"]), file["id"]) not in linked
+        and (file["name"], file["id"]) not in linked
     ]
 
 
@@ -349,7 +328,7 @@ def _check_instructions_export_drift(
     for file in sorted(files, key=lambda f: f["name"]):
         if not is_instructions_title(file["name"]) or file["name"] in duplicated:
             continue
-        title = current_title(file["name"])
+        title = file["name"]
         agent = agent_name_from_title(title)
         if title in file_copies:
             copies = [(label, paths.home / relative) for label, relative in file_copies[title]]

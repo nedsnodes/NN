@@ -26,9 +26,6 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
 # Marks a trial's instructions doc as throwaway. The handoff doc keeps its plain title, which park and the resume daemon look up.
 TRIAL_DOC_TITLE_PREFIX = "trial_"
-# What the titles began with before; still accepted, until every doc has its new title.
-OLD_DOC_TITLE_PREFIX = "NN "
-OLD_TRIAL_DOC_TITLE_PREFIX = "NN Test — "
 # For the folder listing and the export together. nn_leader_open_job gives a whole start 75 s, and a slow git fetch and author check may use 60 of them.
 INSTRUCTIONS_EXPORT_TIMEOUT_S = 10
 # Google's Markdown export escapes punctuation in prose (\~/, \_\_, \[); an agent may copy those literally from its instructions.
@@ -63,13 +60,13 @@ def strip_google_markdown_escapes(text: str) -> str:
 
 
 def find_instructions_doc_ids(files: list[dict], name: str, *, trial: bool | None = None) -> list[str]:
-    """The ID of each doc in files (nn-gdocs list-folder) with a title, new or old, of NAME's instructions doc: a trial agent's, a real agent's, or either (None)."""
+    """The ID of each doc in files (nn-gdocs list-folder) with the title of NAME's instructions doc: a trial agent's, a real agent's, or either (None)."""
     title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     titles = set()
     if trial is not True:
-        titles |= {title, OLD_DOC_TITLE_PREFIX + title}
+        titles.add(title)
     if trial is not False:
-        titles |= {TRIAL_DOC_TITLE_PREFIX + title, OLD_TRIAL_DOC_TITLE_PREFIX + title, OLD_TRIAL_DOC_TITLE_PREFIX + OLD_DOC_TITLE_PREFIX + title}
+        titles.add(TRIAL_DOC_TITLE_PREFIX + title)
     return [file["id"] for file in files if file.get("name") in titles]
 
 
