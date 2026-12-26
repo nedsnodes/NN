@@ -2806,9 +2806,7 @@ class GoogleDocsClient:
                     raise
                 raise DocFullError(
                     f"Nothing was appended: {doc_url(doc_id)} is full. It holds {doc_chars:,} characters, and Google refuses appends to a doc "
-                    f"that large ({exc}) Retrying won't help until old text is moved out. For NN's scratchpad, run this on ned-box: "
-                    "uv run --project ~/NN python -m nn.operations.maintenance.scratchpad_entries_archive --apply. For another coordination doc, see "
-                    "nn-gdocs archive-entries --help. Then append again."
+                    f"that large ({exc}) Retrying won't help: move old text to another doc first, or start a new doc."
                 ) from exc
             except RevisionConflictError:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:

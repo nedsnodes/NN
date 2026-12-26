@@ -46,10 +46,6 @@ class DocFullError(RuntimeError):
     """Google refused an append to a doc that is at its size limit (exit 2)."""
 
 
-class EntriesArchiveError(RuntimeError):
-    """Archiving a coordination doc's entries stopped before it finished; a rerun resumes it (exit 2)."""
-
-
 class RevisionConflictError(ValueError):
     """The doc changed after it was read, so a write tied to that read wasn't made (exit 1)."""
 

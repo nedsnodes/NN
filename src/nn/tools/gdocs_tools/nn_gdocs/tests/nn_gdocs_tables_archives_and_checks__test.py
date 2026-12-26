@@ -1,10 +1,9 @@
-"""tools__contract, sections 4, 7 and 8: table changes in a doc_change_list, archive-entries, and the commands that look things up."""
+"""tools__contract, sections 4, 7 and 8: table changes in a doc_change_list, and the commands that look things up."""
 
 from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -95,75 +94,6 @@ def test_a_suggested_row_is_gone_when_it_is_rejected(google, run_mcp_tool) -> No
     for suggestion in [thread["suggestionId"] for thread in doc.suggestions]:
         assert run_mcp_tool("gdocs_reject_suggestion", doc_id_or_url=google.doc_id, suggestion_id=suggestion)["output_state"] == "ok"
     assert _rows(doc) == [["Name", "State"], ["one", "old"]]
-
-
-# archive-entries (section 7).
-
-
-def _entry(hours_ago: float, words: str) -> str:
-    time = datetime.now(UTC) - timedelta(hours=hours_ago)
-    return f"[{time:%Y-%m-%d %H:%M} UTC — agy → claude] {words}\n"
-
-
-OLD = [_entry(100 - n, f"Entry {n}.") for n in range(4)]
-
-
-def _archive(run_command, google, *options: str, apply: bool = True):
-    argv = ["--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, *(["--apply"] if apply else []), *options]
-    return run_command("archive-entries", google.doc_id, *argv)
-
-
-def _archives(google) -> list:
-    return [doc for doc_id, doc in google.docs.items() if doc_id != google.doc_id]
-
-
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-def test_old_entries_move_and_the_newest_stays(google, run_command, header) -> None:
-    doc = google.add(google.text(header + "Intro.\n" + "".join(OLD)))
-    before = doc.snapshot()
-    assert _archive(run_command, google, apply=False).state == "ok" and doc.snapshot() == before and not _archives(google)
-    assert _archive(run_command, google).state == "ok"
-    assert doc.view(accepted=False) == header + "Intro.\n" + OLD[3]
-    (archive,) = _archives(google)
-    assert archive.title == f"Archive {OLD[0][1:11]}" and all(entry.strip() in archive.view() for entry in OLD[:3]) and OLD[3].strip() not in archive.view()
-    assert _archive(run_command, google).state == "ok" and len(_archives(google)) == 1
-
-
-@pytest.mark.parametrize("why", ["young", "held", "suggestion"])
-def test_moving_stops_at_the_first_entry_that_must_stay(google, run_command, why) -> None:
-    entries = [*OLD]
-    options = []
-    if why == "young":
-        entries = [OLD[0], *(_entry(3 - n, f"Young {n}.") for n in range(3))]
-    if why == "held":
-        options = ["--hold-header", OLD[1].split("]")[0] + "]"]
-    parts = [google.text(HEADER + entries[0] + entries[1].rstrip("\n"))]
-    if why == "suggestion":
-        parts.append(google.text(" more", inserted_by="suggest.a"))
-    doc = google.add(*parts, google.text("\n" + "".join(entries[2:])))
-    if why == "suggestion":
-        doc.add_thread("suggestion", "suggest.a", "The user")
-    assert _archive(run_command, google, *options).state == "ok"
-    assert doc.view(accepted=False) == HEADER + "".join(entries[1:])
-
-
-@pytest.mark.parametrize("writes_before", [0, 1, 2, 3])
-@pytest.mark.parametrize("lands", [False, True])
-def test_a_stopped_archive_run_loses_nothing_and_the_next_run_makes_no_second_copy(google, run_command, writes_before, lands) -> None:
-    doc = google.add(google.text(HEADER + "".join(OLD)))
-
-    def fail_from_that_write_on() -> None:
-        if google.writes_received > writes_before:
-            google.write_failure, google.write_lands = 503, lands
-
-    google.before_write = fail_from_that_write_on
-    assert _archive(run_command, google).state == "error"
-    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
-    assert all(entry.strip() in everything for entry in OLD)
-    google.before_write = google.write_failure = None
-    assert _archive(run_command, google).state == "ok"
-    everything = doc.view() + "".join(archive.view() for archive in _archives(google))
-    assert [everything.count(entry.strip()) for entry in OLD] == [1] * 4 and doc.view() == HEADER + OLD[3]
 
 
 # Commands that look things up (section 8).
