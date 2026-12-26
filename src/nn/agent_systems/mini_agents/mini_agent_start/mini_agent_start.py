@@ -2,8 +2,7 @@
 
 Usage:
     uv run python -m nn.agent_systems.mini_agents.mini_agent_start SETUP --brief-file BRIEF --answer-file ANSWER
-        [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach]
-        [--post-to DOC --post-account ACCOUNT [--post-from SENDER] [--post-to-handles HANDLES]] [--dry-run]
+        [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach] [--dry-run]
 
 A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
     {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/PIA/naming__AA.md"],
@@ -24,8 +23,6 @@ output_state), "unparsed_answer" (it finished, but its answer isn't such an obje
 out, or an input was unusable), plus the pack's sha256, the model, cost, tokens and time. Whenever the mini-agent
 finished, answered or unparsed, result holds its whole reply text, so prose written before the JSON block (such as a
 cold reader's restatement) is kept. If the answer file can't be written, the run is an error and the answer stays in the stdout JSON.
---post-to also posts a one-line scratchpad entry, as the nn-gdocs account --post-account, naming the answer file,
-so a caller that handed off in the meantime still hears about it.
 
 --detach runs the same job in its own detached tmux session (mini-KIND-HHMMSS-RANDOM) and returns at once, so the
 job survives the caller's session ending. --dry-run checks every input, builds the pack, and lists the planned
@@ -72,6 +69,7 @@ MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
+# Not used here: run_cold_read imports it.
 NN_GDOCS_DEFAULT_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 MINI_AGENT_SCRUBBED_ENV_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})
 # A mini-agent only reads (NN Mini-Agent__hld): claude's tools that run commands, write, or reach the web are refused.
@@ -350,36 +348,6 @@ def run_mini_agent_job(
     return {**record, "output_state": "answered", "state": "pass", "answer": answer, "result": claude.result}
 
 
-def post_mini_agent_entry(
-    record: dict,
-    answer_file: Path,
-    *,
-    answer_written: bool,
-    doc: str,
-    account: str,
-    sender: str,
-    handles: str,
-    nn_gdocs_bin: Path,
-    runner: Runner,
-) -> str | None:
-    """Post a one-line scratchpad entry about the finished job; return a warning on failure."""
-    if answer_written:
-        text = f"mini-agent {record['kind']} finished: {record['output_state']}. Answer file: {answer_file}"
-    else:
-        text = (
-            f"mini-agent {record['kind']} finished: {record['output_state']}, and its answer file {answer_file} could not be written; see the job's stdout JSON"
-        )
-    cmd = [str(nn_gdocs_bin), "--account", account, "entry-post", doc, "--from", sender, "--to", handles, text]
-    file_note = f"the answer file {answer_file} is written" if answer_written else f"the answer file {answer_file} was not written either"
-    try:
-        proc = runner(cmd, capture_output=True, text=True, check=False, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"scratchpad post failed ({exc}); {file_note}"
-    if proc.returncode != 0:
-        return f"scratchpad post exited {proc.returncode}: {proc.stderr.strip()[:200]}; {file_note}"
-    return None
-
-
 def build_mini_agent_inner_argv(args: argparse.Namespace) -> list[str]:
     """The same job's argv for the detached run, rebuilt from the parsed args: absolute paths, no --detach or --dry-run."""
     argv = [
@@ -389,15 +357,8 @@ def build_mini_agent_inner_argv(args: argparse.Namespace) -> list[str]:
         f"--base-dir={args.base_dir.resolve()}",
         f"--cwd={args.cwd.resolve()}",
     ]
-    for flag, value in (
-        ("--model", args.model),
-        ("--post-to", args.post_to),
-        ("--post-account", args.post_account),
-        ("--post-from", args.post_from),
-        ("--post-to-handles", args.post_to_handles),
-    ):
-        if value is not None:
-            argv.append(f"{flag}={value}")
+    if args.model is not None:
+        argv.append(f"--model={args.model}")
     return argv
 
 
@@ -440,14 +401,6 @@ def build_mini_agent_start_parser() -> argparse.ArgumentParser:
     p.add_argument("--cwd", type=Path, default=Path.cwd(), help="folder claude runs in; its file tools can't read outside it (default: current folder)")
     p.add_argument("--model", help="override the setup's default model")
     p.add_argument("--detach", action="store_true", help="run in a detached tmux session and return at once")
-    p.add_argument("--post-to", help="scratchpad doc ID to post a finished-entry to (needs --post-account)")
-    p.add_argument("--post-account", help="nn-gdocs account to post as: your own agent account (agy, claude or codex)")
-    p.add_argument(
-        "--post-from",
-        default="mini-agent",
-        help="sender handle for --post-to (default mini-agent; watchers skip entries a recipient sent to itself, so never the caller's own handle)",
-    )
-    p.add_argument("--post-to-handles", default="nn-leader", help="recipient handles for --post-to (default nn-leader)")
     p.add_argument("--dry-run", action="store_true", help="check the inputs, build the pack and list the planned actions; write and run nothing")
     return p
 
@@ -462,15 +415,12 @@ def run_mini_agent_start_cli(
     *,
     runner: Runner = subprocess.run,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
-    nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     now: Callable[[], datetime] = datetime.now,
     nonce: Callable[[], str] = lambda: secrets.token_hex(3),
 ) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_mini_agent_start_parser()
     args = parser.parse_args(argv)
-    if args.post_to and not args.post_account:
-        parser.error("--post-to needs --post-account ACCOUNT, your own nn-gdocs agent account (agy, claude or codex)")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     try:
@@ -480,24 +430,19 @@ def run_mini_agent_start_cli(
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "state": "no_answer", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
     if not args.detach and not args.dry_run:
-        _report_finished_job(args, result, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+        _write_answer_file(args.answer_file.resolve(), result)
     if result["state"] != "pass":
         print_mini_agent_start_stderr(f"{result['output_state']}: {result['reasons'][0]}")
-    for warning in result.get("warnings", []):
-        print_mini_agent_start_stderr(f"warning: {warning}")
     print(json.dumps(result))
     return EXTERNAL_TOOL_EXIT_CODES[result["state"]]
 
 
-def _report_finished_job(args: argparse.Namespace, result: dict, *, runner: Runner, nn_gdocs_bin: Path) -> None:
-    """Whatever the outcome, write the answer file and (with --post-to) post a scratchpad entry, so a caller that handed off still hears."""
-    answer_file = args.answer_file.resolve()
+def _write_answer_file(answer_file: Path, result: dict) -> None:
+    """Write the answer file, whatever the outcome; if that fails, turn result into an error."""
     try:
         _write_mini_agent_file_atomically(answer_file, json.dumps(result, indent=2) + "\n")
         result["answer_file"] = str(answer_file)
-        answer_written = True
     except OSError as exc:
-        answer_written = False
         if result["output_state"] != "error":
             result["job_output_state"] = result["output_state"]
             result["output_state"] = "error"
@@ -509,21 +454,6 @@ def _report_finished_job(args: argparse.Namespace, result: dict, *, runner: Runn
             ),
             *result.get("reasons", []),
         ]
-    if args.post_to:
-        record = {"kind": result.get("kind", "unknown"), **result}
-        warning = post_mini_agent_entry(
-            record,
-            answer_file,
-            answer_written=answer_written,
-            doc=args.post_to,
-            account=args.post_account,
-            sender=args.post_from,
-            handles=args.post_to_handles,
-            nn_gdocs_bin=nn_gdocs_bin,
-            runner=runner,
-        )
-        if warning:
-            result.setdefault("warnings", []).append(warning)
 
 
 def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Callable[[], datetime], nonce: Callable[[], str]) -> dict:
@@ -583,8 +513,6 @@ def _run(args: argparse.Namespace, *, runner: Runner, pack_dir: Path, now: Calla
             f"run claude ({setup.model}) in {args.cwd.resolve()} with the brief on stdin",
             f"write the answer file {answer_file}",
         ]
-        if args.post_to:
-            planned.append(f"post a scratchpad entry to {args.post_to} as {args.post_account}")
         return {
             "output_state": "answered",
             "state": "pass",
