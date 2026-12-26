@@ -77,6 +77,17 @@ def _old_title_links(text: str, link_of_char: list[dict[str, Any] | None], title
     return found
 
 
+def _spans_with_pending_format(node: Any) -> list[tuple[int, int]]:
+    """The doc's index spans whose format or link a pending suggestion changes. New words there would delete that suggestion."""
+    if isinstance(node, list):
+        return [span for item in node for span in _spans_with_pending_format(item)]
+    if not isinstance(node, dict):
+        return []
+    if (node.get("textRun") or {}).get("suggestedTextStyleChanges"):
+        return [(node["startIndex"], node["endIndex"])]
+    return _spans_with_pending_format(list(node.values()))
+
+
 def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _Titles], report: _LinkReport, *, dry_run: bool) -> None:
     doc_id = file["id"]
     raw = client.get_raw_doc(doc_id, include_comments=False)
@@ -87,8 +98,15 @@ def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _
     for tab in _flatten_tabs(raw["tabs"]):
         tab_id = tab["tabProperties"]["tabId"]
         body = select_tab(raw, tab_id=tab_id, id_only=True)[0].get("body", {}).get("content", [])
-        text, *_, link_of_char = _build_char_index_map_with_links(body, skip_suggested_insertions=True)
+        text, starts, ends, *_, link_of_char = _build_char_index_map_with_links(body, skip_suggested_insertions=True)
         links = _old_title_links(text, link_of_char, titles)
+        if not links:
+            continue
+        pending = _spans_with_pending_format(body)
+        kept = [(pos, t) for pos, t in links if any(a < ends[pos + len(t.old) - 1] and starts[pos] < b for a, b in pending)]
+        links = [link for link in links if link not in kept]
+        why = "a pending suggestion changes its format or address"
+        left += [{**about_doc, "words": t.old, "new_title": t.new, "context": text_snippet(text, pos, len(t.old)), "why": why} for pos, t in kept]
         if not links:
             continue
         is_suggest = resolve_write_mode(raw, "auto", tab_id, True)[0] == "SUGGEST"

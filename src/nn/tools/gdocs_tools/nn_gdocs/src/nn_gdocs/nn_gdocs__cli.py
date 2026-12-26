@@ -1080,7 +1080,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Rename a doc, and give the links to it in other NN docs the new title.",
         description=(
             "Rename one Drive file, or with --changes many. Then, in the other NN docs, change the words of each link to it that are exactly the old "
-            "title: everywhere in #edit docs, and in the header of #suggest docs. links_changed counts them; links_left lists those that stay, because "
+            "title: everywhere in the text of #edit docs (not in footnotes, page headers or page footers), and in the header of #suggest docs. links_changed counts them; links_left lists those that stay, because "
             "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
             "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
             "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
