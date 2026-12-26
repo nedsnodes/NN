@@ -8,11 +8,13 @@ The changes are everything that differs from the commit where the branch left --
 A test file is selected if it changed, or if it reaches a changed file through any chain of these links, which are read from the text of
 NN's Python files:
   - it imports a module, or names one in full, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
+  - in a tests/ directory, it names only the start of a module, such as f"nn.operations.maintenance.{command}": it links to all that fit;
   - it names a file, such as "judge__prompt.md", in whatever directory;
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
-(is_untested_by_design): then the links may have missed something. nn_gdocs is a uv project of its own, so a change there runs its own tests.
+(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so the merge
+gate still runs every test. nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
 reads that aren't Python, and would then silently select nothing.
@@ -38,7 +40,8 @@ AFFECTED_TESTS_LIMIT_S = 1200
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
-FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*|\.[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", re.MULTILINE)
+FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*|\.[\w.]*)\s+import\s+(\((?:#[^\n]*|[^)#])*\)|[^\n]*)", re.MULTILINE)
+MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -82,6 +85,9 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
                 above = PurePosixPath(path.removeprefix("src/")).parts[: -(len(package) - len(name))]
                 package = ".".join([*above, *filter(None, [name])])
             names |= {f"{package}.{name}" for name in re.findall(r"\w+", imported)}
+        if "/tests/" in path:
+            for start in {"".join(groups) for groups in MODULE_NAME_START.findall(text)}:
+                found |= {file for module, file in modules.items() if module.startswith(start) and not is_test(file)}
         for name in names:
             while name:
                 found |= {modules[module] for module in (name, f"{name}.__main__") if module in modules}
@@ -134,8 +140,8 @@ def is_code_of(root: Path, code: Path) -> bool:
     return next((folder for folder in code.resolve().parents if (folder / ".git").exists()), None) == root
 
 
-def run_pytest(command: list[str], folder: Path, run: Runner) -> bool:
-    """Whether the tests passed. Their output goes to stderr, because stdout holds only this tool's result."""
+def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
+    """passed or failed. The tests' output goes to stderr, because stdout holds only this tool's result."""
     # Runs that share pytest's usual folder in /tmp can delete each other's files.
     with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", ignore_cleanup_errors=True) as temporary:
         environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
@@ -143,9 +149,9 @@ def run_pytest(command: list[str], folder: Path, run: Runner) -> bool:
             code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=AFFECTED_TESTS_LIMIT_S).returncode
         except (OSError, subprocess.TimeoutExpired) as error:
             raise AffectedTestsError(f"pytest in {folder} didn't finish: {error}") from error
-    if code not in (0, 1):
+    if code not in (0, 1, 2):  # with -x, pytest-xdist exits 2 at the first failure
         raise AffectedTestsError(f"pytest in {folder} exited {code}, so there is no verdict: its output above says why")
-    return code == 0
+    return "failed" if code else "passed"
 
 
 def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool) -> dict:
@@ -171,13 +177,21 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         return output
     if dry_run:
         return output | {"output_state": "planned"}
-    passed = True
-    if tests:
-        processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
-        passed = run_pytest([sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *([] if everything else tests)], root, run)
-    if nn_gdocs:
-        passed = run_pytest(["uv", "run", "--frozen", "pytest", "-q", *pytest_options], root / NN_GDOCS_PROJECT, run) and passed
-    return output | {"output_state": "passed" if passed else "failed"}
+    processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
+    commands = {
+        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *([] if everything else tests)], root),
+        "nn_gdocs": (nn_gdocs, ["uv", "run", "--frozen", "pytest", "-q", *pytest_options], root / NN_GDOCS_PROJECT),
+    }
+    results = {name: "not_run" for name, (needed, _, _) in commands.items() if needed}
+    output["results"] = results
+    for name in results:
+        _, command, directory = commands[name]
+        try:
+            results[name] = run_pytest(command, directory, run)
+        except AffectedTestsError as error:
+            results[name] = "error"
+            return output | {"output_state": "error", "reasons": [str(error)]}
+    return output | {"output_state": "failed" if "failed" in results.values() else "passed"}
 
 
 def build_affected_tests_run_parser() -> argparse.ArgumentParser:
