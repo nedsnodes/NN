@@ -37,7 +37,7 @@ REAL_PROMPT_FILES = {
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
-    pull_request_review.CODEX_CHECK_ROLE_PROMPT_FILE: {},
+    pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
 }
 
