@@ -1,8 +1,8 @@
 """Review one NN pull request with the code_review mini-agent and post its review on GitHub as a comment.
 
 Usage:
-    uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review NUMBER (--gdocs-account ACCOUNT | --no-scratchpad-entry)
-        [--repo OWNER/REPO] [--repo-dir DIR] [--config FILE] [--dry-run] [--replay-head SHA [--effort LEVEL]]
+    uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review NUMBER
+        [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--replay-head SHA [--effort LEVEL]]
 
 Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
 GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
@@ -26,13 +26,7 @@ except the review itself:
      2026-12-10), so this verdict is the one that lets a PR merge. Its body's last line is a marker naming the
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
-  6. If the verdict is request_changes, post one scratchpad entry to the author agent, the branch's first path
-     part (code_review_system_manager/TASK goes to code_review_system_manager). Skip it when --repo-dir has the PR's branch
-     checked out: git checks a branch out in only one worktree, so the caller is the author, who already has this
-     tool's exit code, and an entry to itself would only cost it a watcher turn. Skip it too with
-     --no-scratchpad-entry, which the merge gate's launcher (nn.design_to_main.merge.merge_gate.merge_gate_launch) passes: it has no
-     Google login, so its caller tells the author.
-  7. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
+  6. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
 
 --replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
@@ -53,6 +47,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -66,7 +61,6 @@ from typing import NoReturn
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
-    NN_GDOCS_DEFAULT_BIN,
     MiniAgentContextPack,
     MiniAgentStartError,
     build_mini_agent_context_pack,
@@ -93,7 +87,6 @@ PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes"
 # About 50K tokens of diff: past that a cheap single pass misses too much, and the PR needs the full review.
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
-PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
 # The first pass's standing context, and what it and the second pass are told to do. codex's review uses these three too.
@@ -108,8 +101,6 @@ BRIEF_RULES_END = "Answer with exactly one JSON object"
 # The NN checkout this file is in: src/nn/design_to_main/code_review/pull_request_mini_agent_review/ is five folders below it.
 PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[5]
 PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
-# The scratchpad sender; never a named agent's handle, because watchers skip entries a recipient sent to itself.
-PULL_REQUEST_MINI_AGENT_REVIEW_SENDER = "code-review-mini-agent"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
 # it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. Of the setup's standing
 # docs, AGENTS.md is a gate file and the runbooks deliberately aren't: the pack always comes from origin/main, so a PR
@@ -122,7 +113,6 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
 # nn-review1's token is narrowed to the PR's repository and what reviewing needs: read the PR, post the review.
 PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
-HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
 CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
 
@@ -162,7 +152,6 @@ class PullRequestMiniAgentReviewResult:
     planned_actions: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    scratchpad_entry: str | None = None
     replay: dict | None = None
 
     def to_json(self) -> dict:
@@ -312,20 +301,9 @@ def check_pull_request_mini_agent_review_source_is_main(
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT, "
+            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER, "
             "keeping your other options"
         )
-
-
-def find_pull_request_author_agent(branch: str) -> str:
-    """The named agent that owns a branch AGENT/TASK; nn-leader when the branch has no agent prefix."""
-    prefix = branch.split("/", 1)[0]
-    return prefix if "/" in branch and HANDLE_PATTERN.fullmatch(prefix) else "nn-leader"
-
-
-def is_pull_request_branch_checked_out(runner: Runner, repo_dir: Path, branch: str) -> bool:
-    """True when repo_dir has branch checked out, so the caller is the PR's author; False when detached or on another branch."""
-    return run_command(runner, ["git", "-C", str(repo_dir), "branch", "--show-current"]).stdout.strip() == branch
 
 
 def extract_git_tree(runner: Runner, repo_dir: Path, ref: str, dest: Path, paths: list[str] | None = None) -> None:
@@ -344,17 +322,6 @@ def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> st
     except OSError as exc:
         return f"the review is done, but its cost line wasn't logged to {log_path}: {exc}; make that folder writable"
     return None
-
-
-def read_pull_request_mini_agent_review_scratchpad_id(config_path: Path) -> str:
-    try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise PullRequestMiniAgentReviewError(f"can't read config {config_path}: {exc}; pass --config with the nn-agents config file") from exc
-    scratchpad_id = raw.get("scratchpad_id") if isinstance(raw, dict) else None
-    if not isinstance(scratchpad_id, str) or not scratchpad_id.strip():
-        raise PullRequestMiniAgentReviewError(f"config {config_path} has no scratchpad_id; add the scratchpad's doc ID under that key")
-    return scratchpad_id
 
 
 def read_pull_request_mini_agent_review_prompt(path: Path, **fields: object) -> str:
@@ -412,13 +379,10 @@ def review_pull_request_with_mini_agent(
     number: int,
     *,
     repo_dir: Path,
-    gdocs_account: str | None,
-    scratchpad_id: str | None,
     dry_run: bool = False,
     runner: Runner = subprocess.run,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
     log_path: Path = PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH,
-    nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     nn_dir: Path = PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     result: PullRequestMiniAgentReviewResult | None = None,
@@ -519,19 +483,12 @@ def review_pull_request_with_mini_agent(
             result.output_state = "replayed" if answered and not problems else "error"
             result.reasons += problems
             return result
-        author_agent = find_pull_request_author_agent(branch)
-        author_is_caller = is_pull_request_branch_checked_out(runner, repo_dir, branch)
         if dry_run:
             result.output_state = "planned"
             result.changed = True
             result.planned_actions = [
                 f"run the code_review mini-agent ({setup.model}) twice on {head_sha[:7]}, to find problems and then to check them with a {len(brief)}-character brief and pack {pack.sha256[:12]}",
                 f"post its verdict (APPROVE or REQUEST_CHANGES) as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP} on PR {number} in {repo} at {head_sha[:7]}",
-                f"if it requests changes, post no scratchpad entry: {repo_dir} has {branch} checked out, so you are its author"
-                if author_is_caller
-                else "if it requests changes, post no scratchpad entry (--no-scratchpad-entry): tell its author yourself"
-                if gdocs_account is None
-                else f"if it requests changes, post a scratchpad entry to {author_agent} as {gdocs_account}",
                 f"append a cost line to {log_path}",
             ]
             return result
@@ -609,33 +566,6 @@ def review_pull_request_with_mini_agent(
     result.summary = answer["summary"]
     result.findings = answer["findings"]
     result.review_url = posted.get("html_url")
-    if result.output_state == "request_changes" and author_is_caller:
-        result.scratchpad_entry = f"skipped: {repo_dir} has {branch} checked out, so you are its author"
-    elif result.output_state == "request_changes" and (gdocs_account is None or scratchpad_id is None):
-        result.scratchpad_entry = f"skipped (--no-scratchpad-entry): tell {author_agent} yourself"
-    elif result.output_state == "request_changes":
-        text = (
-            f"The code_review mini-agent requests changes on NN PR {number} ({pr['title']}) at {head_sha[:7]}: {result.review_url}. "
-            "Fix them in a new commit, then rerun pull_request_mini_agent_review; its approval is the one pull_request_merge counts."
-        )
-        cmd = [
-            str(nn_gdocs_bin),
-            "--account",
-            gdocs_account,
-            "entry-post",
-            scratchpad_id,
-            "--from",
-            PULL_REQUEST_MINI_AGENT_REVIEW_SENDER,
-            "--to",
-            author_agent,
-            text,
-        ]
-        try:
-            run_command(runner, cmd, timeout=120)
-            result.scratchpad_entry = f"posted to {author_agent}"
-        except PullRequestMiniAgentReviewError as exc:
-            result.scratchpad_entry = "failed"
-            result.warnings.append(f"the review is posted, but the scratchpad entry to {author_agent} failed ({exc}); tell {author_agent} yourself")
     return result
 
 
@@ -649,6 +579,10 @@ class PullRequestMiniAgentReviewArgumentParser(argparse.ArgumentParser):
 
 def print_pull_request_mini_agent_review_stderr(message: str) -> None:
     print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
+
+
+def raise_on_sigterm(*_: object) -> NoReturn:
+    raise RuntimeError("SIGTERM stopped the review")
 
 
 def parse_commit_sha(text: str) -> str:
@@ -678,14 +612,8 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument(
         "--repo-dir", type=Path, default=Path.cwd(), help="a clone of the repo to fetch into (default: current folder); its checkout is not changed"
     )
-    entry = parser.add_mutually_exclusive_group(required=True)
-    entry.add_argument("--gdocs-account", help="your own nn-gdocs account (agy, claude or codex), for the scratchpad entry")
-    entry.add_argument(
-        "--no-scratchpad-entry",
-        action="store_true",
-        help="post no scratchpad entry when it requests changes (the merge gate's launcher, which has no Google login)",
-    )
-    parser.add_argument("--config", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH, help="nn-agents config holding scratchpad_id")
+    # The installed merge gate launcher still passes this option. Remove it here once the launcher no longer does.
+    parser.add_argument("--no-scratchpad-entry", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument(
         "--replay-head",
@@ -700,8 +628,9 @@ def run_pull_request_mini_agent_review_cli(
     if args.replay_head and args.dry_run:
         parser.error("--replay-head posts nothing, so it takes no --dry-run")
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
+    # By default SIGTERM ends Python at once, which would leave the temporary folder and claude behind.
+    previous_handler = signal.signal(signal.SIGTERM, raise_on_sigterm)
     try:
-        scratchpad_id = None if args.no_scratchpad_entry else read_pull_request_mini_agent_review_scratchpad_id(args.config)
         permissions = PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
         if args.replay_head:
             permissions = dict.fromkeys(permissions, "read")
@@ -710,8 +639,6 @@ def run_pull_request_mini_agent_review_cli(
             args.repo,
             args.number,
             repo_dir=args.repo_dir,
-            gdocs_account=args.gdocs_account,
-            scratchpad_id=scratchpad_id,
             dry_run=args.dry_run,
             runner=runner,
             result=result,
@@ -730,6 +657,8 @@ def run_pull_request_mini_agent_review_cli(
             f"unexpected {type(exc).__name__}: {exc}. A review may already be posted; check before running this again: "
             f"gh pr view {args.number} --repo {args.repo} --comments"
         )
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
     if result.output_state == "error":
         print_pull_request_mini_agent_review_stderr(f"error: {result.reasons[0] if result.reasons else 'unknown'}")
     for warning in result.warnings:
