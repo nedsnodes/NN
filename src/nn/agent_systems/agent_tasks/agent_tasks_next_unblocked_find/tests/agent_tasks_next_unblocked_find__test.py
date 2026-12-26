@@ -187,9 +187,10 @@ def test_a_row_with_another_number_of_cells_is_an_error_that_names_the_line(find
     assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
 
 
-def test_a_task_called_user_is_an_error_that_names_blocked_by(find):
-    answer = find(ABOVE + row("user"))
-    assert answer.code == 2 and re.search(r"\buser\b", answer.reason) and "#blocked_by" in answer.reason
+@pytest.mark.parametrize("word", ["user", "event"])
+def test_a_task_called_like_a_blocker_that_is_no_task_is_an_error_that_names_blocked_by(find, word):
+    answer = find(ABOVE + row(word))
+    assert answer.code == 2 and re.search(rf"\b{word}\b", answer.reason) and "#blocked_by" in answer.reason
 
 
 def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
@@ -208,11 +209,11 @@ PRICE = ("NN_savings", "NN_cost")
         *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("missing", "the-task", "fine, missing", "fine; user")),
         *((["NN_savings"], {"savings": savings}) for savings in ("lots", "1,000", "-1", "$5", "about $5")),
         *((["NN_cost"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1", "$5", "about $5")),
-        *((PRICE, {"savings": "", "cost": "", "state": state}) for state in (*PRICED_STATES, "$agent_task_done")),
+        *((PRICE, {"savings": "", "cost": "", "state": state}) for state in PRICED_STATES),
         *(
             (PRICE, {blank: "", "state": state})
             for blank in ("savings", "cost")
-            for state in ("$agent_task_proposed", "$agent_task_priced", "$agent_task_dropped")
+            for state in ("$agent_task_proposed", "$agent_task_priced", *CLOSED_STATES)
         ),
     ],
     ids=str,
@@ -254,17 +255,27 @@ def test_a_closed_task_is_not_listed_and_neither_blocks_nor_waits(find, state):
     assert answer.ids == ["b", "c"] and answer.output["tasks"][1]["blocking"] == []
 
 
-def test_a_dropped_task_may_have_no_price_and_no_warning_names_it(find):
-    answer = find(header() + unpriced("gone", state="$agent_task_dropped") + row("a"))
+@pytest.mark.parametrize("state", CLOSED_STATES)
+def test_a_closed_task_may_have_no_price_and_no_warning_names_it(find, state):
+    answer = find(header() + unpriced("gone", state=state) + row("a"))
     assert answer.ids == ["a"] and "gone" not in " ".join(answer.output["warnings"])
 
 
-@pytest.mark.parametrize("blocked_by", ["user", "closed-7, user", "closed-7,open-9", "open-9, closed-7"])
-def test_one_open_blocker_or_the_user_is_enough_and_the_reason_names_only_those(find, blocked_by):
+@pytest.mark.parametrize(
+    ("blocked_by", "waits_on"),
+    [("user", "user"), ("closed-7, user", "user"), ("event", "event"), ("closed-7, event", "event"), ("closed-7,open-9", "open-9"), ("open-9, closed-7", "open-9")],
+)
+def test_one_open_blocker_or_the_user_or_an_event_is_enough_and_the_reason_names_only_those(find, blocked_by, waits_on):
     text = header() + row("closed-7", state="$agent_task_done") + row("open-9") + row("waiting-5", blocked_by=blocked_by, owner="codex")
     answer = find(text, "--owner", "codex")
-    assert answer.code == 1 and "waiting-5" in answer.reason and ("user" if "user" in blocked_by else "open-9") in answer.reason
+    assert answer.code == 1 and "waiting-5" in answer.reason and re.search(rf"\b{waits_on}\b", answer.reason)
     assert "closed-7" not in answer.reason
+
+
+@pytest.mark.parametrize("word", ["user", "event"])
+def test_a_small_waiting_job_needs_no_price_and_blocks_others(find, word):
+    text = header() + unpriced("job", blocked_by=word) + row("after-it", blocked_by="job") + row("free")
+    assert find(text).ids == ["free"]
 
 
 def test_when_every_open_task_is_blocked_each_one_is_named_with_what_it_waits_on(find):
