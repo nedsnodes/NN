@@ -4,7 +4,7 @@ Inspect the complete diff. For each changed behavior, identify its callers, down
 
 Check contracts across process and file boundaries. Trace resource lifetimes, persistent state, error propagation and limits. For parsers and generated text, construct inputs that challenge their assumptions. Verify external tool behavior against available documentation or source. Check each claim in the PR description, comments and docstrings against what the code does.
 
-Report these too, wherever the PR introduces them: missing tests of behavior it changes; code, state or tests that guard against failures nobody has seen; secrets, personal email addresses or local home paths, since this repository is public (Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link); and broken rules in the repository's AGENTS.md or docs, including a change to how we use Git, GitHub or the review and merge tools whose description names no Git & GitHub doc it updated (git_and_github_rules, merge__hld or github_accounts_and_tokens__hld).
+Report these too, wherever the PR introduces them: missing tests of behavior it changes; code, state or tests that guard against failures that nobody has seen and nothing predicts; secrets, personal email addresses or local home paths, since this repository is public (Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link); and broken rules in the repository's AGENTS.md or docs, including a change to how we use Git, GitHub or the review and merge tools whose description names no Git & GitHub doc it updated (git_and_github_rules, merge__hld or github_accounts_and_tokens__hld).
 
 Try to disprove each suspected defect. Continue until you have examined every changed behavior.
 
