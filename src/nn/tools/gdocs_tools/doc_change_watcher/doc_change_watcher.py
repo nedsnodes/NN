@@ -161,6 +161,8 @@ class DocChangeWatcher:
         try:
             self._note_changes()
         except NoAnswerError as error:
+            if self._dry_run:  # there is no next round, so it can't tell what would be done
+                raise
             self._note_unreachable(str(error))
         else:
             self._state.unreachable_since = ""
