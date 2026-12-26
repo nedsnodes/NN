@@ -48,6 +48,7 @@ from nn_gdocs.doc_text_index import (
     TextRange,
     body_end_index,
     body_ends_in_link,
+    build_char_index_map,
     collect_tab_suggestion_ids,
     find_header_last_edit_range,
     find_text_range,
@@ -3168,8 +3169,10 @@ class GoogleDocsClient:
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        doc_text, starts, *_ = build_char_index_map(select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)[0].get("body", {}).get("content", []))
+        old_body = "".join(char for char, start in zip(doc_text, starts, strict=True) if start >= start_idx)
         payload = build_replace_all_requests(
-            names.write_out_short_links(text),
+            names.write_out_short_links(text, replaced=old_body),
             body_end=end_idx,
             body_start=start_idx,
             tab_id=resolved_tab,
