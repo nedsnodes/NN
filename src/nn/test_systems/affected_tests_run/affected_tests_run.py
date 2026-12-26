@@ -206,24 +206,24 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
 def build_affected_tests_run_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
+        usage="%(prog)s [-h] [--base REF] [--dry-run] [-- PYTEST_OPTIONS]",
         allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
-            "Run it from the worktree's top directory. It runs all tests when it can't tell which ones a change affects."
+            "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects."
         ),
     )
-    parser.add_argument("--base", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
+    parser.add_argument("--base", metavar="REF", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
     parser.add_argument("--dry-run", action="store_true", help="say which test files would run, and run none")
-    parser.add_argument("pytest_options", nargs="*", metavar="-- PYTEST_OPTIONS", help="options for pytest, after --, such as -- --tb=line")
     return parser
 
 
 def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run) -> int:
     """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run."""
-    parser = build_affected_tests_run_parser()
-    options = parser.parse_args(arguments)
-    if options.pytest_options and "--" not in arguments:  # a path given here would replace the tests to run
-        parser.error("it chooses the tests itself, so it takes no paths. Put options for pytest after --")
+    arguments = list(arguments)
+    split = arguments.index("--") if "--" in arguments else len(arguments)
+    options = build_affected_tests_run_parser().parse_args(arguments[:split])  # a path here is refused: it would replace the tests to run
+    pytest_options = arguments[split + 1 :]
     try:
         root = Path(git(folder or Path.cwd(), run, "rev-parse", "--show-toplevel")[0]).resolve()
         if not is_code_of(root, code or Path(__file__)):
@@ -231,7 +231,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
                 f"this code isn't the one in {root}, so its tests would check another checkout. Run this instead: "
                 f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
             )
-        output = run_affected_tests(root, options.base, options.pytest_options, run, dry_run=options.dry_run)
+        output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
     code_to_exit = AFFECTED_TESTS_EXIT_CODES.get(output["output_state"], 2)
