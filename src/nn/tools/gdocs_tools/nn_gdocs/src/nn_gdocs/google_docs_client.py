@@ -99,8 +99,8 @@ LIST_BULLET_PRESET = "BULLET_DISC_CIRCLE_SQUARE"
 APPEND_REVISION_CONFLICT_ATTEMPTS = 3
 READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made twice."
 LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
-# Google allows each account a number of reads a minute, so the waits together last over a minute.
-RATE_LIMIT_WAITS_S = (5, 20, 40)
+# Google counts each account's reads by the minute. Together the waits stay under the 60 seconds after which NN's programs stop nn-gdocs.
+RATE_LIMIT_WAITS_S = (5, 15, 25)
 # Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
 FULL_DOC_MIN_CHARS = 1_000_000
@@ -1878,7 +1878,7 @@ class GoogleDocsClient:
                 resp = self._http.request(method, url, headers={**self._headers(), **extra_headers}, **kwargs)
                 if resp.status_code != 429 or (wait := next(waits, None)) is None:
                     return resp
-                sleep(wait + random.uniform(0, 5))  # the random part keeps agents that share an account from trying again together
+                sleep(wait + random.uniform(0, 2))  # the random part keeps agents that share an account from trying again together
         except httpx.LocalProtocolError:
             # Its text can quote the Authorization header, so neither show it nor chain it.
             raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
