@@ -42,6 +42,7 @@ from nn.PIA.prose_info.docs_export.docs_export import (
     DocsExportError,
     ExportConfig,
     load_export_config,
+    unwrap_google_redirect,
 )
 
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
@@ -102,6 +103,7 @@ class Doc:
 class DocHeader:
     parent_id: str = ""
     parent_title: str = ""
+    parent_is_link: bool = False  # a link without a parent_id leads somewhere other than a Google Doc
     owner: str = ""
     exports_to: str = ""
     status: str = ""
@@ -222,10 +224,12 @@ def parse_doc_header(markdown: str) -> DocHeader:
         links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
         parent = links[-1] if links else _INDEX_RE.search(text)
     owner, exports, status, mode = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
-    parent_id = DOC_URL_RE.search(parent["url"] or "") if parent else None
+    parent_url = (parent["url"] or "") if parent else ""
+    parent_id = DOC_URL_RE.match(unwrap_google_redirect(parent_url))  # match: another site's address may hold a doc's address
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
         parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
+        parent_is_link=bool(parent_url),
         owner=owner[1] if owner else "",
         exports_to=exports[1] if exports else "",
         status=status[1] if status else "",
@@ -246,7 +250,7 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None
     fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
     if tree.agent_of_doc(doc):
-        return None if not header.parent_id and now == expected.name else fix
+        return None if not header.parent_is_link and now == expected.name else fix
     current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
     below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
     if tree.main_pages.get(doc.system_folder) == doc and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
