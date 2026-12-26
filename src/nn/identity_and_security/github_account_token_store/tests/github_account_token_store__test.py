@@ -33,7 +33,7 @@ EXPIRY = "2027-03-25 08:00:00 UTC"
 
 API = "https://api.github.com"
 GET_USER = ("GET", f"{API}/user")
-POSTS = [("POST", f"{API}/repos/nedsnodes/{repository}/{what}") for repository in ("NN", "nn-gdocs") for what in ("git/refs", "pulls")]
+POSTS = [("POST", f"{API}/repos/nedsnodes/NN/{what}") for what in ("git/refs", "pulls")]
 ALL_CALLS = [GET_USER, *POSTS]
 
 
@@ -242,6 +242,7 @@ class Machine:
         assert [secret for secret in SECRETS if secret in shown] == []
         for _, environment in self.gh.calls:
             assert not set(CREDENTIAL_VARIABLES) & set(environment)
+        assert set(self.github.calls) <= set(ALL_CALLS)  # so no other repository is asked about
         if "--also_on" not in arguments:
             assert self.ssh.calls == []
         return code, out, err
@@ -397,7 +398,7 @@ def test_refuses_a_token_of_another_account(used_machine: Machine, login: str):
 
 @pytest.mark.parametrize("status", [403, 404])
 @pytest.mark.parametrize("call", POSTS, ids=call_name)
-def test_refuses_a_token_that_may_not_write_everywhere(used_machine: Machine, call: tuple[str, str], status: int):
+def test_refuses_a_token_that_may_not_write(used_machine: Machine, call: tuple[str, str], status: int):
     used_machine.github.answers[call] = status
     assert_stopped(used_machine, "refused")
 

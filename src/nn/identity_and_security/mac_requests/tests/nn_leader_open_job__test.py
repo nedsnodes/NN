@@ -15,7 +15,7 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_start import build_named_agent_start_parser
 from nn.identity_and_security.mac_requests.nn_leader_open_job import run_nn_leader_open_job
-from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac
+from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import Mac, who_is_to_be_told
 
 NOON = datetime(2027, 1, 15, 12, tzinfo=UTC)
 CLAUDE = "/opt/homebrew/bin/claude --remote-control"
@@ -390,6 +390,11 @@ def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, f
     leader_mac.time = NOON + timedelta(minutes=58)
     code, answer = leader_mac.job()
     assert (code, answer["output_state"], len(leader_mac.starts)) == (1, "not_opened", 3)
+    reasons = " ".join(answer["reasons"]).replace(str(leader_mac.home), "")
+    assert "nn-leader-open.jsonl" in reasons
+    assert re.search(r"\b(3|three)\b", reasons) and "tried" in reasons
+    assert "was started" not in reasons  # a try may have failed
+    assert who_is_to_be_told(reasons) == []
 
     leader_mac.time = NOON + timedelta(minutes=63)
     code, answer = leader_mac.job()

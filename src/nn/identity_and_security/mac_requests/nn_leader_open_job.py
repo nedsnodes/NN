@@ -115,7 +115,7 @@ def open_nn_leader(home: Path, run: Runner, now: Callable[[], datetime], sleep: 
         why = [] if bridge else [f"{AGENT} is open on the Mac but isn't on Remote Control" if session else f"the Mac's tmux session {tmux_session} is open"]
         return {**answer, "output_state": "already_open", "bridge_session_id": bridge, "reasons": why}
     if count_starts_within_hour(home / ANSWERS, now()) >= MAXIMUM_STARTS_PER_HOUR:
-        reason = f"{AGENT} was started {MAXIMUM_STARTS_PER_HOUR} times within the last hour and isn't open, so it may be crashing. Tell the user"
+        reason = f"a start of {AGENT} was tried {MAXIMUM_STARTS_PER_HOUR} times within the last hour, and it isn't open. ~/{ANSWERS} on the Mac has the result of each try"
         return {**answer, "reasons": [reason]}
     answer["start_tried"] = True
     try:

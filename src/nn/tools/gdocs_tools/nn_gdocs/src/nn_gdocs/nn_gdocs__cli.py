@@ -403,6 +403,11 @@ def build_parser() -> argparse.ArgumentParser:
             "write was refused, 2 on usage, config, auth, API, or unexpected error "
             "(watch streams events and may exit 130 on Ctrl-C)."
         ),
+        epilog=(
+            "Read a doc before you change it: read's how_to_change says what its #edit or #suggest tag allows. Before your first change in a "
+            "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
+            "whoever gave you the task."
+        ),
     )
     parser.add_argument(
         "--account",
@@ -498,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
-        "suggestions that the output leaves out. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -1183,12 +1188,15 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 "outline_only": args.outline_only,
                 "tail_chars": args.tail_chars,
             }
+            how = result.pop("how_to_change", None)
             if any(v is not None and v is not False for v in trim_args.values()):
                 result = trim_doc_read(result, include_closed=args.include_closed, **trim_args)
             else:
                 result = drop_closed_threads(result, include_closed=args.include_closed)
             if from_title:
                 result = {**result, "resolved_from_title": from_title}
+            if how:
+                result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
         elif args.command == "check_cold_read":
             checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)

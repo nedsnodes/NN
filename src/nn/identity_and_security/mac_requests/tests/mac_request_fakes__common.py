@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -53,6 +54,19 @@ def files_under(folder: Path) -> dict[str, bytes | None]:
 
 def log_time(**ago: float) -> str:
     return (datetime.now(UTC) - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def assert_promises_no_retry(reasons: list[str]) -> None:
+    """For the commands that nothing retries: open_doc_on_mac and open_nn_leader_on_mac."""
+    text = " ".join(reasons)
+    assert "mac_agent_wake" not in text
+    assert "retries" not in re.sub("nothing retries", "", text, flags=re.IGNORECASE)
+
+
+def who_is_to_be_told(text: str) -> list[str]:
+    """Whom TEXT says to tell. "Can't tell whether" names no one."""
+    verbs = r"\b(?:tell|ask|notify|inform|alert|message|report (?:it |this )?to)"
+    return re.findall(rf"{verbs} (the user|nn-leader|\w+_manager)", text, flags=re.IGNORECASE)
 
 
 class NedBox:
@@ -109,7 +123,10 @@ class NedBox:
         result = self.run_raw(command, *arguments, time_limit=time_limit, **environment)
         stderr = result.stderr.decode(errors="replace")
         assert result.stdout, f"exit {result.returncode} and no JSON; stderr: {stderr}"
-        return result.returncode, json.loads(result.stdout), stderr
+        given = json.loads(result.stdout)
+        if command is OPEN:
+            assert_promises_no_retry(given["reasons"])
+        return result.returncode, given, stderr
 
 
 class Mac:
