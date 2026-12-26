@@ -11,8 +11,8 @@ NEW_PARAGRAPHS = [("h2", "🙂 Sub"), ("bullet", "one"), ("text", "Plain")]
 
 
 def paragraph(google, kind: str, words: str) -> list[dict]:
-    """A paragraph of the kind that doc.lines() names: text, bullet, or h1 to h6."""
-    return google.text(words + "\n", bullet=kind == "bullet", style=kind.replace("h", "HEADING_") if kind.startswith("h") else None)
+    """A paragraph of the kind that doc.lines() names: text, bullet, h1 to h6, or a heading with a bullet, such as h2 bullet."""
+    return google.text(words + "\n", bullet=kind.endswith("bullet"), style=f"HEADING_{kind[1]}" if kind.startswith("h") else None)
 
 
 @pytest.fixture
@@ -335,7 +335,7 @@ def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google,
     assert doc.lines() == [*lines, ("h2", heading), ("text", "End.")]
 
 
-@pytest.mark.parametrize("above", ["h2", "text"])
+@pytest.mark.parametrize("above", ["h2", "h2 bullet", "text"])
 @pytest.mark.parametrize(
     ("new", "added"),
     [
@@ -351,7 +351,7 @@ def test_whole_lines_inserted_right_above_a_list_are_items_only_if_marked(google
     doc = google.add(paragraph(google, above, "Top"), google.text("item\nmore\n", bullet=True), google.text("End.\n"))
     write("insert", "Top\n", new)
     lines = [(above, "Top"), *added, ("bullet", "item"), ("bullet", "more"), ("text", "End.")]
-    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
+    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind.endswith("bullet")]
 
 
 @pytest.mark.parametrize("level", [1, 3], ids=["same_level", "another_level"])
