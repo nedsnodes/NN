@@ -94,7 +94,7 @@ class GitHub:
             failure = self.failures[path]
             if isinstance(failure, BaseException):
                 raise failure
-            return subprocess.CompletedProcess(command, *failure)
+            return failed(command, failure)
         pages: list[Any]
         if path in self.lists and query == "per_page=100":
             entries, size = self.lists[path], self.page_size
@@ -105,7 +105,7 @@ class GitHub:
             name = path.removeprefix("commits/")
             pages = [entry for entry in self.commits if name != path and entry["sha"].startswith(name)]
             if not pages:
-                return subprocess.CompletedProcess(command, *NOT_FOUND)
+                return failed(command, NOT_FOUND)
         return subprocess.CompletedProcess(command, 0, json.dumps(pages, ensure_ascii=False).encode(), b"")
 
     def check(self, quote: str, source: str = PULL, **more: Any) -> Json:
@@ -124,10 +124,17 @@ class GitHub:
         return self.check(quote, source, **more)["output_state"]
 
 
-def not_read(number: int, message: str) -> tuple[int, bytes, bytes]:
-    """How gh fails: it still prints JSON. This JSON also has a readable page with the quote."""
-    page = {**post(99, "No tool."), "title": "No tool", "message": message, "status": str(number)}
-    return 1, json.dumps([[page], page]).encode(), f"gh: {message} (HTTP {number})\n".encode()
+def not_read(number: int, message: str) -> tuple[int, None, bytes]:
+    return 1, None, f"gh: {message} (HTTP {number})\n".encode()
+
+
+def failed(command: list[str], failure: tuple[int, bytes | None, bytes]) -> subprocess.CompletedProcess[bytes]:
+    """How gh fails. It still prints JSON: here, a page that has the quote and would be right for this path, so that only the exit code shows the failure."""
+    code, stdout, stderr = failure
+    if stdout is None:
+        entry = {**commit("No tool."), **review(3, "No tool."), **post(99, "No tool."), "title": "No tool"}
+        stdout = json.dumps([[entry] if "?" in command[-1] else entry]).encode()
+    return subprocess.CompletedProcess(command, code, stdout, stderr)
 
 
 NOT_FOUND = not_read(404, "Not Found")
@@ -244,9 +251,9 @@ def test_a_link_to_one_post_searches_only_that_one(item: str, ending: str) -> No
     assert_only_this_one(f"{item}#{ending}", *ONE_POST[ending])
 
 
-@pytest.mark.parametrize("ending", ["files#r5", "changes#r5", "files?diff=split#r5"])
-def test_a_link_to_a_line_of_the_changed_files_searches_its_review_comment(ending: str) -> None:
-    assert_only_this_one(f"{PULL}/{ending}", *ONE_POST["discussion_r5"])
+@pytest.mark.parametrize("ending", ["#r5", "/files#r5", "/changes#r5", "/files?diff=split#r5"])
+def test_the_short_form_of_a_link_to_a_review_comment_searches_it(ending: str) -> None:
+    assert_only_this_one(f"{PULL}{ending}", *ONE_POST["discussion_r5"])
 
 
 def test_what_stands_after_a_question_mark_is_ignored() -> None:
@@ -322,6 +329,8 @@ def test_a_link_with_another_ending_is_an_error(source: str) -> None:
 )
 def test_a_source_that_gh_cannot_read_is_an_error(ending: str, path: str, failure: Any) -> None:
     github = GitHub()
+    github.failures[path] = (0, None, b"")
+    assert github.state("No tool", f"{REPO}/{ending}") == "found"
     github.failures[path] = failure
     assert github.state("No tool", f"{REPO}/{ending}") == "error"
     assert any(command[-1].endswith(path) for command, _ in github.calls)
@@ -334,7 +343,10 @@ PARTS = {"issues/12/comments": r"(?<!review )comments", "pulls/12/reviews": "rev
 @pytest.mark.parametrize("path, name", PARTS.items())
 def test_a_part_that_cannot_be_read_is_named_and_never_gives_a_no(path: str, name: str, name_of_failure: str) -> None:
     github = GitHub("Every tool", comments=(post(1, "Every tool."),), reviews=(review(3, "Every tool."),), review_comments=(review_comment(5, "Every tool."),))
+    github.failures[path] = (0, None, b"")
+    assert github.state("No tool") == "found"
     github.failures[path] = FAILURES[name_of_failure]
+    assert github.state("No tool") == "error"
     output = github.check("Every tool")
     assert (output["output_state"], len(output["spots"])) == ("found", 3)
     assert re.search(name, " ".join(output["warnings"])) and "incomplete" in " ".join(output["warnings"])
