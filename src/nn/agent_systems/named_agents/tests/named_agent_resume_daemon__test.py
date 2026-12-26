@@ -70,8 +70,7 @@ class Daemon:
             self.box.events = [event for event in self.box.events if event[1] is not stop]
             self.events += [json.loads(line) for line in out.getvalue().splitlines()]
         assert self.box.now == until  # it ran until the test stopped it
-        # The machine's fake nn-gdocs would answer a read of the scratchpad, which the daemon no longer makes.
-        assert not [command for command in self.box.commands if Path(command[0]).name == "nn-gdocs"]
+        assert self.box.gdocs_commands() == []
 
     def park(self, moment, name) -> None:
         self.box.at(moment, lambda: self.box.tmux.discard(name))
