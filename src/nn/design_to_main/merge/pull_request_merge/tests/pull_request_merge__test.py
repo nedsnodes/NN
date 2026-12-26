@@ -897,6 +897,7 @@ PROTECTED = [
     "src/nn/design_to_main/code_review/pull_request_codex_review/new.py",
     "src/nn/design_to_main/code_review/pull_request_agy_review/new.py",
     "src/nn/design_to_main/code_review/pull_request_needed_reviews/new.py",
+    "src/nn/design_to_main/code_review/pull_request_needed_reviews.py",
     "src/nn/design_to_main/code_review/pull_request_review/new.py",
     "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
     "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
