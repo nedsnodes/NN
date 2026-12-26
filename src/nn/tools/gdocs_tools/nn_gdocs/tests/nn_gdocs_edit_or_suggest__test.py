@@ -286,11 +286,13 @@ def test_the_other_edit_commands_are_direct_on_an_edit_doc_or_with_mode_edit(goo
     ],
     ids=lambda argv: argv[0],
 )
-def test_a_suggestion_command_only_suggests_on_an_edit_doc(google, run_command, argv) -> None:
-    doc = google.add(google.text(EDIT_HEADER), google.text(BODY))
+@pytest.mark.parametrize("header", [EDIT_HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_a_suggestion_command_only_suggests_on_any_doc(google, run_command, header, argv) -> None:
+    doc = google.add(google.text(header), google.text(BODY))
     result = run_command(argv[0], google.doc_id, *argv[1:])
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
-    _assert_only_suggested(doc, EDIT_HEADER + BODY)
+    _assert_reason(result.out, tag_suggested=False)
+    _assert_only_suggested(doc, header + BODY)
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -508,13 +510,35 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     assert "NEW" in doc.view() and "Owner: x" in doc.view()
 
 
-@pytest.mark.parametrize(("mode", "written"), [("edit", "EDIT"), ("suggest", "SUGGEST")])
-def test_a_doc_change_lists_mode_overrides_the_tag(google, run_mcp_tool, mode, written) -> None:
-    doc = google.add(google.text(HEADER if mode == "edit" else EDIT_HEADER), google.text(BODY))
+@pytest.mark.parametrize(
+    ("header", "mode", "written"),
+    [(HEADER, "edit", "EDIT"), (EDIT_HEADER, "suggest", "SUGGEST"), (HEADER, "suggest", "SUGGEST")],
+    ids=["edit_on_a_suggest_doc", "suggest_on_an_edit_doc", "suggest_on_a_suggest_doc"],
+)
+def test_a_doc_change_lists_mode_overrides_the_tag(google, run_mcp_tool, header, mode, written) -> None:
+    doc = google.add(google.text(header), google.text(BODY))
     before = doc.view()
     out = _apply(run_mcp_tool, google, TEXT_CHANGE, mode=mode)
     assert (out["output_state"], out["write_mode"]) == ("applied", written), out
+    _assert_reason(out, tag_suggested=False)
     assert ("beta" in doc.view(accepted=False)) == (mode == "suggest") and doc.view() == before.replace("beta", "NEW")
+
+
+@pytest.mark.parametrize(
+    ("header", "change", "written"),
+    [
+        (EDIT_HEADER, TEXT_CHANGE, "EDIT"),
+        (HEADER, HEADER_CHANGE, "EDIT"),
+    ],
+    ids=["edit_doc", "header_change"],
+)
+def test_a_change_list_without_a_suggestion_does_not_say_to_withdraw_one(google, run_mcp_tool, header, change, written) -> None:
+    doc = google.add(google.text(header), google.text(BODY))
+    doc.add_thread("comment", "comment.a", "The user")
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "applied" and not doc.suggestions, out
+    _assert_reason(out, tag_suggested=False)
+    assert out["write_mode"] == written, out
 
 
 # The #last_edit time.
