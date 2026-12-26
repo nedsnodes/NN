@@ -1327,7 +1327,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1987 | Apple II / DOS\n",
@@ -1414,7 +1423,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1987 | PC flight simulation\n",
@@ -1501,7 +1519,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1989 | PC\n",
@@ -1588,7 +1615,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1991 | Genesis / Mega Drive\n",
@@ -1675,7 +1711,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1992 | DOS\n",
@@ -1762,7 +1807,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1992 | DOS\n",
@@ -1865,7 +1919,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1992 | Sega Genesis / Mega Drive\n",
@@ -1952,7 +2015,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1994 | Original DOS game\n",
@@ -2055,7 +2127,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1995 | DOS\n",
@@ -2142,7 +2223,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "1998 | Windows\n",
@@ -2229,7 +2319,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2009 | PlayStation 3\n",
@@ -2316,7 +2415,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2010 | PlayStation 3\n",
@@ -2403,7 +2511,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2011 | PlayStation 3\n",
@@ -2490,7 +2607,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2011 / 2012 edition | PlayStation Vita\n",
@@ -2577,7 +2703,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2013 | PlayStation 3\n",
@@ -2664,7 +2799,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2014 | PlayStation 4\n",
@@ -2751,7 +2895,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2014 | PS4 · Left Behind\n",
@@ -2854,7 +3007,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2016 | PlayStation 4\n",
@@ -2957,7 +3119,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2017 | PlayStation 4\n",
@@ -3060,7 +3231,16 @@
                   "content": "\n",
                   "textStyle": {}
                  }
-                },
+                }
+               ]
+              }
+             },
+             {
+              "paragraph": {
+               "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+               },
+               "elements": [
                 {
                  "textRun": {
                   "content": "2020 | Desktop & mobile\n",

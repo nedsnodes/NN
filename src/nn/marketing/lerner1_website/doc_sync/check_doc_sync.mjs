@@ -25,6 +25,9 @@ assert.deepEqual(worker.workWithoutImageParagraphs(withImageParagraphs), data.wo
 const homepage = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const pageCards = [...homepage.matchAll(/<article class="game-card".*?<\/article>/gs)].map(match => match[0]);
 assert.equal(worker.workCards(worker.workWithoutImageParagraphs(data.work)), pageCards.join(''));
+// The first title cell as the Doc publishes it: paragraphs for the image, the title and the year.
+const title = [{text:'\n'}, {text:'Deep Space: Operation Copernicus', url:'https://www.lerner1.com/sources#game-11416'}, {text:'\n'}, {text:'1987 | Apple II / DOS\n'}];
+assert.equal(worker.workCards(worker.workWithoutImageParagraphs([[title, ...data.work[0].slice(1)]])), pageCards[0]);
 assert(worker.biographyText(data).startsWith('Edward (Ned) Lerner\n'));
 assert.equal((cards.match(/<article class="game-card"/g) || []).length, data.work.length);
 const edited = JSON.parse(JSON.stringify(data));
