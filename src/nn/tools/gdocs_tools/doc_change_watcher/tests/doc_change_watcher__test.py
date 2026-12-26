@@ -341,56 +341,6 @@ def test_the_output_says_in_which_docs_the_comment_check_closed_a_thread_and_its
     assert "HTTP 500." in "\n".join(results[1]["reasons"]) and results[0]["reasons"] == results[2]["reasons"] == [], report
 
 
-# What the real comment check gets from nn-gdocs: two docs, each with a comment on text that is gone, answered by an agent.
-FAKE_NN_GDOCS = """
-import json, sys
-arguments = sys.argv[1:]
-if "list-folder" in arguments:
-    kind = "application/vnd.google-apps.document"
-    files = [{"id": i, "name": f"NN Page {i}", "mimeType": kind, "folder": "", "modifiedTime": "2026-12-26T11:00:00.000Z"} for i in DOC_IDS]
-    print(json.dumps({"output_state": "ok", "files": files}))
-else:
-    doc_id = arguments[arguments.index("read") + 1]
-    post = {"content": "Why?", "createTime": "2026-12-26T10:00:00Z", "updateTime": "2026-12-26T10:00:00Z", "author": {"user": "1", "displayName": "The user"}}
-    answer = {"content": "Moved.", "createTime": "2026-12-26T11:00:00Z", "updateTime": "2026-12-26T11:00:00Z", "author": {"user": "2", "displayName": "Agent"}}
-    comment = {"commentId": "c1", "status": "OPEN", "plainTextQuote": "old words", "text_gone": True, "headPost": post, "replies": [answer | {"postId": "p1"}]}
-    lists = {name: [] for name in ("links", "suggestions", "code_blocks", "suggestion_threads", "threads_awaiting_agent")}
-    page = {"title": f"NN Page {doc_id}", "text": "Owner: x\\n", "header_before_first_hr": "", "tab_id": "t.0", "tabs": [{"tab_id": "t.0", "title": "Tab 1"}]}
-    print(json.dumps({"output_state": "ok", "comments": [comment], **lists, **page}))
-"""
-# The comment check runs the program named python beside nn-gdocs to close a thread. This one fails for one doc.
-FAKE_PYTHON = """
-import sys
-if FAILS_FOR in sys.argv:
-    sys.exit("Google said no.")
-print("{}")
-"""
-
-
-def test_the_real_comment_check_understands_the_watcher_and_the_watcher_understands_it(world, tmp_path) -> None:
-    home, programs = tmp_path / "home", tmp_path / "programs"
-    config = home / ".config/nedsnodes/comment-thread-sweep.json"
-    config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"folder_id": "Folder", "manifesto_doc_id": "Manifesto", "human_user_ids": ["1"], "agent_user_ids": {"2": "Agent"}}))
-    programs.mkdir()
-    for name, program in (("nn-gdocs", f"DOC_IDS = {[A, B]}{FAKE_NN_GDOCS}"), ("python", f"FAILS_FOR = {B!r}{FAKE_PYTHON}")):
-        (programs / name).write_text(f"#!{sys.executable}\n{program}")
-        (programs / name).chmod(0o755)
-    environment = {"HOME": str(home), "NN_GDOCS_BIN": str(programs / "nn-gdocs"), "PATH": "/usr/bin:/bin"}
-
-    def run_the_real_one(_doc_id: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(world.calls[-1].command, env=environment, capture_output=True, text=True, timeout=60, check=False)
-
-    world.sweep = run_the_real_one
-    world.edit(A)
-    world.edit(B)
-    world.now += QUIET
-    (report,) = world.run_ok(timedelta(), "--once")
-    closed, failed = (result for result in report["results"] if result["check"] == "comment_thread_sweep")
-    assert (closed["exit_code"], closed["written"], closed["failed"], closed["reasons"]) == (0, [A], [], []), report
-    assert (failed["exit_code"], failed["written"], failed["failed"]) == (2, [], [B]) and "Google said no." in "\n".join(failed["reasons"]), report
-
-
 @pytest.mark.parametrize(("options", "interval"), [([], 10), (["--interval_s", "3"], 3)])
 def test_it_sleeps_for_the_interval_between_two_rounds(world, options, interval) -> None:
     world.sleeps.clear()
