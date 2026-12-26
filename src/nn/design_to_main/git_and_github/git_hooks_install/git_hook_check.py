@@ -43,16 +43,17 @@ BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
 # Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
 TOKEN_START = rb"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
+TOKEN_SHAPES = (
+    ("GitHub token", rb"(?:gh[pour]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9_.-]{36,}|github_pat_[A-Za-z0-9_]{60,})"),
+    ("Google key or token", rb"(?:AIza[\w-]{35,}|AQ\.[\w-]{40,}|ya29\.[\w.-]{30,}|1//0[\w-]{30,}|GOCSPX-[\w-]{24,})"),
+    ("Anthropic key or token", rb"sk-ant-[\w-]{40,}"),
+    ("OpenAI key", rb"sk-(?:(?:proj|svcacct|admin)-[\w-]{40,}|[A-Za-z0-9]{40,})"),
+)
 SECRET_PATTERNS = (
     ("private key", re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
-    ("GitHub token", re.compile(TOKEN_START + rb"(?:gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9_.-]{36,}|github_pat_[A-Za-z0-9_]{60,})")),
-    (
-        "Google key or token",
-        re.compile(TOKEN_START + rb"(?:AIza[\w-]{35,}|AQ\.[\w-]{40,}|ya29\.[\w.-]{30,}|1//0[\w-]{30,}|GOCSPX-[\w-]{24,})"),
-    ),
-    ("Anthropic key or token", re.compile(TOKEN_START + rb"sk-ant-[\w-]{40,}")),
-    ("OpenAI key", re.compile(TOKEN_START + rb"sk-(?:(?:proj|svcacct|admin)-[\w-]{40,}|[A-Za-z0-9]{40,})")),
+    *((kind, re.compile(TOKEN_START + shape)) for kind, shape in TOKEN_SHAPES),
 )
+TOKEN_ANYWHERE = re.compile(b"|".join(shape for _, shape in TOKEN_SHAPES))
 HUNK_HEADER = re.compile(rb"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -222,12 +223,9 @@ def added_lines(commit: str, parent_count: int) -> Iterator[tuple[str, bytes]]:
             line_number = int(hunk[2])
 
 
-def without_secrets(text: str) -> str:
-    """The text with <secret> in place of each secret, as in a file named after its token."""
-    shown = text.encode(errors="replace")
-    for _, pattern in SECRET_PATTERNS:
-        shown = pattern.sub(b"<secret>", shown)
-    return shown.decode(errors="replace")
+def without_tokens(text: str) -> str:
+    """The text with <secret> in place of each token, as in the name of a file or a branch."""
+    return TOKEN_ANYWHERE.sub(b"<secret>", text.encode(errors="replace")).decode(errors="replace")
 
 
 def is_ancestor(older: str, newer: str) -> bool:
@@ -271,10 +269,11 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
         "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
         + "\n".join(dict.fromkeys(found))
         + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
-        "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing:\n"
+        "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:\n"
         f"  git reset --soft {before}\n"
-        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, then:\n"
-        "  git add FILES\n"
+        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, and rename a file that is named after it. Then:\n"
+        "  git add --update\n"
+        "  git add NEW_NAME, for each file you renamed\n"
         "  git commit\n"
         "with a message that doesn't hold it either, and push again. The git-and-github skill says more."
     )
@@ -293,7 +292,8 @@ def main() -> int:
                 refusal = (
                     f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager."
                 )
-            refusal = without_secrets(refusal) if refusal else push_refusal(agent_name, sys.argv[2], updates)
+            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates)
+            refusal = refusal and without_tokens(refusal)
         else:
             refusal = commit_refusal(hook, agent_name, (Path.home() / "NN-worktrees").resolve())
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
