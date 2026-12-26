@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,10 @@ class Drive:
         self.dry_run_answers: dict[str, dict[str, Any]] = {}  # replaces fields of what a dry run prints
         self.write_moves_the_time = True  # False: Drive's list still shows the time from before the write
         self.write_lands_but_fails = False
+        self.list_lags: dict[str, datetime] = {}  # the old times that the folder's list still shows
+        self.hidden: set[str] = set()  # docs that the folder's list doesn't show at the moment
+        self.just_before: dict[tuple[str, str], Callable[[], Any]] = {}  # what the user does before the next such call, by its name and doc
+        self.just_after: dict[tuple[str, str], Callable[[], Any]] = {}
         self.other_tabs: dict[str, dict[str, str]] = {}  # the text of each tab after the first, by doc and tab ID
         self.when_called: Callable[[], None] = lambda: None
         self.calls: list[tuple[str, str]] = []
@@ -70,17 +75,30 @@ class Drive:
 
     def __call__(self, arguments: list[str]) -> dict[str, Any]:
         self.when_called()
+        call = (arguments[0], arguments[1].removeprefix("id-"))
+        self.just_before.pop(call, lambda: None)()
+        answer = self._answer(arguments)
+        self.just_after.pop(call, lambda: None)()
+        return answer
+
+    def _answer(self, arguments: list[str]) -> dict[str, Any]:
         if arguments[0] == "list-folder":
             self._fail_if_told("list-folder", "")
-            stamp = {title: time.isoformat().replace("+00:00", "Z") for title, time in self.modified.items()}
+            stamp = {title: time.isoformat().replace("+00:00", "Z") for title, time in {**self.modified, **self.list_lags}.items()}
             return {
                 "files": [
                     {"id": f"id-{title}", "name": title, "mimeType": GOOGLE_DOC, "folder": folder, "modifiedTime": stamp[title]}
                     for title, folder in self.folders.items()
+                    if title not in self.hidden
                 ]
                 + [{"id": "id-sheet", "name": "sheet", "mimeType": "application/vnd.google-apps.spreadsheet", "folder": "tools", "modifiedTime": tag(START)}]
             }
         title = arguments[1].removeprefix("id-")
+        if arguments[0] == "probe-doc":
+            self._fail_if_told("probe", title)
+            if title not in self.texts:
+                raise DocsExportError("nn-gdocs exited 1: no such doc")
+            return {"document_id": arguments[1], "name": title, "modified_time": self.modified[title].isoformat().replace("+00:00", "Z")}
         if arguments[0] in ("read", "export"):
             self.calls.append(("get", title))
             self._fail_if_told("get", title)
@@ -632,6 +650,8 @@ def test_help_exits_0_and_prints_no_json(sweep: Sweep) -> None:
         ["--dry_run"],
         ["--post_problems"],
         ["--check_new_docs"],
+        ["--doc", "id-a__HLD"],
+        ["--apply", "--field", "owner", "--doc", "id-a__HLD", "--check_new_docs"],
     ],
 )
 def test_a_bad_argument_exits_2_and_prints_no_json(sweep: Sweep, arguments: list[str]) -> None:
@@ -696,6 +716,34 @@ def test_only_accepted_text_below_the_header_counts_as_an_edit(sweep: Sweep, cha
     code, output = sweep.run(*LAST_EDIT)
     assert (code, output["changed"], output["written"]) == (0, False, [])
     assert sweep.drive.texts == before
+
+
+DOC_LINK = "[words](https://docs.google.com/document/d/id-tools__AA/edit)"
+OTHER_DOC_LINK = "[words](https://docs.google.com/document/d/id-NN__AA/edit?tab=t.0#heading=h.1)"
+WRAPPED_DOC_LINK = f"[words](https://www.google.com/url?q={quote('https://docs.google.com/document/d/id-NN__AA/edit', safe='')}&sa=D)"
+SITE_LINK = "[words](https://example.com/one)"
+
+
+@pytest.mark.parametrize(
+    "before, after, counts",
+    [
+        ("words", DOC_LINK, False),
+        (DOC_LINK, "words", False),
+        (DOC_LINK, OTHER_DOC_LINK, False),
+        ("words", WRAPPED_DOC_LINK, False),
+        (DOC_LINK, DOC_LINK.replace("words", "new words"), True),
+        (SITE_LINK, SITE_LINK.replace("one", "two"), True),
+        ("words", SITE_LINK, True),
+        (DOC_LINK, SITE_LINK, True),
+        (SITE_LINK, SITE_LINK.replace("one", "?u=https://docs.google.com/document/d/id-NN__AA/edit"), True),
+    ],
+)
+def test_a_link_to_a_google_doc_is_no_edit_but_its_words_and_other_links_are(sweep: Sweep, before: str, after: str, counts: bool) -> None:
+    sweep.drive.add("a__HLD", page(text=f"See {before} and {SITE_LINK}."))
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text=f"See {after} and {SITE_LINK}."))
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, titles(output["written"])) == (0, ["a__HLD"] if counts else [])
 
 
 def test_without_a_line_only_text_below_the_header_lines_counts_as_an_edit(sweep: Sweep) -> None:
@@ -982,7 +1030,7 @@ def test_a_write_that_would_be_a_suggestion_is_refused_on_every_run(sweep: Sweep
     assert titles(sweep.run(*LAST_EDIT)[1]["written"]) == ["a__HLD"]
 
 
-@pytest.mark.parametrize("command", ["get", "dry run", "write"])
+@pytest.mark.parametrize("command", ["get", "probe", "dry run", "write"])
 def test_a_failure_in_one_doc_leaves_the_others_done_and_is_tried_again(sweep: Sweep, command: str) -> None:
     sweep.run(*LAST_EDIT)
     time = sweep.drive.edit("a__HLD", page(text="New."))
@@ -1040,6 +1088,214 @@ def test_a_damaged_state_file_is_kept_and_nothing_is_written(sweep: Sweep, damag
     before = dict(sweep.drive.texts)
     assert sweep.run(*BOTH)[0] == 2
     assert (sweep.state.read_bytes(), sweep.drive.texts, sweep.drive.called("write")) == (damage, before, [])
+
+
+# --apply: old records, --doc, and two runs at once
+
+OLD_TEXT = "See [tools__AA](https://docs.google.com/document/d/id-tools__AA/edit) and [this](https://example.com/one)."
+OLD_HASHES = {  # the four docs as the sweep recorded them when links to Google Docs still counted, a__HLD with OLD_TEXT
+    "NN__AA": ("nn-leader", "f06dce27b84e18ccb3c7e94a0679c279cd42027da23bcf1e1ca1f94e365ea420"),
+    "a__HLD": ("tools_manager", "caf878276c4aae66b641f32c8fdff9bec2f7e56600a114a2e7010cefe5c2eaf3"),
+    "agents_roster": ("nn-leader", "982f0767b6c8b9f02183b91617ed38ba1757a2d33468efd85174fe7b31370008"),
+    "tools__AA": ("tools_manager", "f06dce27b84e18ccb3c7e94a0679c279cd42027da23bcf1e1ca1f94e365ea420"),
+}
+
+
+@pytest.mark.parametrize(
+    "text, dated",
+    [(None, False), (OLD_TEXT, False), (OLD_TEXT.replace("See", "Read"), True), (OLD_TEXT.replace("id-tools__AA", "id-NN__AA"), True)],
+)
+def test_old_records_are_compared_once_by_the_old_rule(sweep: Sweep, text: str | None, dated: bool) -> None:
+    """With text None, Drive shows no change since the record. Otherwise the doc was modified, and its text is now this one."""
+    sweep.drive.add("a__HLD", page(text=OLD_TEXT))
+    old = {
+        f"id-{title}": {"modified_time": "2026-12-20T20:00:00Z", "owner_text": f"Owner: {owner}", "text_sha256": text_hash}
+        for title, (owner, text_hash) in OLD_HASHES.items()
+    }
+    sweep.state.write_text(json.dumps(old))
+    if text:
+        sweep.drive.edit("a__HLD", page(text=text))
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, output["docs_read"], output["docs_first_seen"], titles(output["written"])) == (0, 4, 0, ["a__HLD"] if dated else [])
+    sweep.run(*LAST_EDIT)
+    assert sweep.run(*LAST_EDIT)[1]["docs_read"] == 0
+    now = sweep.drive.texts["a__HLD"].replace("id-tools__AA", "id-agents_roster").replace("id-NN__AA", "id-agents_roster")
+    sweep.drive.edit("a__HLD", now, timedelta(days=3))
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
+
+
+def test_doc_limits_the_run_and_leaves_the_other_records(sweep: Sweep) -> None:
+    sweep.drive.add("b__HLD", page())
+    sweep.run(*BOTH)
+    others = {name: record for name, record in json.loads(sweep.state.read_text()).items() if name != "id-a__HLD"}
+    for title in ("a__HLD", "b__HLD"):
+        sweep.drive.edit(title, page("tools-manager", text="New."))
+    code, output = sweep.run(*BOTH, "--doc", "id-a__HLD")
+    assert (code, output["output_state"], titles(output["written"]), output["not_covered"], output["docs_read"]) == (0, "done", ["a__HLD"], [], 1)
+    records = json.loads(sweep.state.read_text())
+    assert {name: record for name, record in records.items() if name != "id-a__HLD"} == others
+    output = sweep.run(*BOTH)[1]
+    assert titles(output["written"]) == ["b__HLD"] and "not_covered" not in output
+
+
+def test_doc_records_only_the_docs_it_names(sweep: Sweep) -> None:
+    code, output = sweep.run(*LAST_EDIT, "--doc", "id-a__HLD", "--doc", "id-tools__AA")
+    assert (code, output["docs_first_seen"], output["written"]) == (0, 2, [])
+    assert sweep.run(*LAST_EDIT)[1]["docs_first_seen"] == 2
+
+
+def test_doc_sees_a_change_that_the_folders_list_does_not_show_yet(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    time = sweep.drive.edit("a__HLD", page(text="New."))
+    sweep.drive.list_lags["a__HLD"] = START
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
+    code, output = sweep.run(*LAST_EDIT, "--doc", "id-a__HLD")
+    assert (code, titles(output["written"])) == (0, ["a__HLD"])
+    assert sweep.drive.texts["a__HLD"] == page(edited=tag(time), text="New.")
+    for lags in ({"a__HLD": START}, {}):
+        sweep.drive.list_lags = lags
+        assert sweep.run(*LAST_EDIT)[1]["written"] == []
+
+
+def test_an_edit_after_a_doc_run_is_dated_when_the_list_has_caught_up(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text="New."))
+    sweep.drive.list_lags["a__HLD"] = START
+    assert titles(sweep.run(*LAST_EDIT, "--doc", "id-a__HLD")[1]["written"]) == ["a__HLD"]
+    time = sweep.drive.edit("a__HLD", sweep.drive.texts["a__HLD"].replace("New.", "Newer."), timedelta(days=2))
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
+    sweep.drive.list_lags.clear()
+    assert titles(sweep.run(*LAST_EDIT)[1]["written"]) == ["a__HLD"]
+    assert sweep.drive.texts["a__HLD"] == page(edited=tag(time), text="Newer.")
+
+
+@pytest.mark.parametrize("arguments", [(), ("--doc", "id-a__HLD")])
+def test_an_edit_after_the_docs_were_listed_is_dated_by_the_same_run(sweep: Sweep, arguments: tuple[str, ...]) -> None:
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text="New."))
+    second = timedelta(days=1, hours=5)
+    sweep.drive.just_before["export", "a__HLD"] = lambda: sweep.drive.edit("a__HLD", page(text="Newer."), second)
+    assert titles(sweep.run(*LAST_EDIT, *arguments)[1]["written"]) == ["a__HLD"]
+    assert sweep.drive.texts["a__HLD"] == page(edited=tag(START + second), text="Newer.")
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
+
+
+@pytest.mark.parametrize("arguments", [(), ("--doc", "id-a__HLD")])
+@pytest.mark.parametrize(
+    "before, moment",
+    [("new words", "after the export"), ("a comment", "after the export"), ("no record", "after the export"), ("new words", "before the write")],
+)
+def test_an_edit_after_the_export_is_found_by_the_next_run(sweep: Sweep, before: str, moment: str, arguments: tuple[str, ...]) -> None:
+    """The first of the two runs reads the doc because of new words or a comment, or because it has no record yet."""
+    if before != "no record":
+        sweep.run(*LAST_EDIT)
+        sweep.drive.edit("a__HLD", page(text="New." if before == "new words" else "Text."))
+    second = timedelta(days=1, hours=5)
+    hooks, call = (sweep.drive.just_after, "export") if moment == "after the export" else (sweep.drive.just_before, "change-list-apply")
+    hooks[call, "a__HLD"] = lambda: sweep.drive.edit("a__HLD", page(text="Newer."), second)
+    assert sweep.run(*LAST_EDIT, *arguments)[0] == 0
+    assert not hooks, "the edit was never made"
+    assert sweep.run(*LAST_EDIT)[0] == 0
+    text = sweep.drive.texts["a__HLD"]
+    match = re.search(r"#last_edit: (\S+)", text)
+    assert match and text == page(edited=match[1], text="Newer.")
+    assert datetime.strptime(match[1], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC) >= START + second - timedelta(minutes=2)
+    assert sweep.run(*LAST_EDIT)[1]["written"] == []
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_doc_keeps_the_record_of_a_doc_that_the_list_does_not_show(sweep: Sweep, named: bool) -> None:
+    sweep.drive.add("b__HLD", page())
+    sweep.run(*LAST_EDIT)
+    time = sweep.drive.edit("b__HLD", page(text="New."))
+    sweep.drive.hidden = {"b__HLD"}
+    assert sweep.run(*LAST_EDIT, "--doc", "id-a__HLD", *(("--doc", "id-b__HLD") if named else ()))[0] == 0
+    sweep.drive.hidden.clear()
+    output = sweep.run(*LAST_EDIT)[1]
+    assert (output["docs_first_seen"], titles(output["written"])) == (0, ["b__HLD"])
+    assert sweep.drive.texts["b__HLD"] == page(edited=tag(time), text="New.")
+
+
+def test_doc_reads_even_a_doc_whose_time_has_not_changed(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    assert sweep.run(*LAST_EDIT, "--doc", "id-a__HLD")[1]["docs_read"] == 1
+
+
+def test_an_id_that_the_sweep_does_not_cover_is_listed_and_is_no_error(sweep: Sweep) -> None:
+    sweep.drive.add("old__HLD", page("tools-manager"), "archived/tools")
+    sweep.drive.add("pad", page("tools-manager"), "tools")
+    outside = ["id-old__HLD", "id-pad", "id-sheet", "id-nowhere", "https://docs.google.com/document/d/id-tools__AA/edit"]
+    arguments = [part for doc in outside for part in ("--doc", doc)]
+    sweep.drive.edit("a__HLD", page("tools-manager"))
+    code, output = sweep.run(*BOTH, *arguments, "--doc", "id-a__HLD")
+    assert (code, output["output_state"], output["reasons"], titles(output["written"])) == (0, "done", [], ["a__HLD"])
+    assert sorted(output["not_covered"]) == sorted(outside)
+    code, output = sweep.run(*BOTH, *arguments)
+    assert (code, output["written"], output["docs_read"], sorted(output["not_covered"])) == (0, [], 0, sorted(outside))
+
+
+def test_doc_with_dry_run_changes_nothing(sweep: Sweep) -> None:
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text="New."))
+    records, texts = sweep.state.read_bytes(), dict(sweep.drive.texts)
+    planned = sweep.run(*LAST_EDIT, "--doc", "id-a__HLD", "--dry_run")[1]
+    assert (titles(planned["written"]), sweep.state.read_bytes(), sweep.drive.texts) == (["a__HLD"], records, texts)
+    assert sweep.run(*LAST_EDIT, "--doc", "id-a__HLD")[1]["written"] == planned["written"]
+
+
+@pytest.mark.parametrize("call", ["probe", "get"])
+def test_a_named_doc_that_cannot_be_read_is_an_error_and_is_tried_again(sweep: Sweep, call: str) -> None:
+    sweep.run(*LAST_EDIT)
+    for title in ("a__HLD", "tools__AA"):
+        sweep.drive.edit(title, page(text="New."))
+    sweep.drive.failures[call, "a__HLD"] = ["no access"] * 18
+    both = ("--doc", "id-a__HLD", "--doc", "id-tools__AA")
+    code, output = sweep.run(*LAST_EDIT, *both)
+    assert (code, titles(output["written"])) == (2, ["tools__AA"])
+    reason_with(output, "Not read: a__HLD")
+    sweep.drive.failures.clear()
+    code, output = sweep.run(*LAST_EDIT, *both)
+    assert (code, titles(output["written"])) == (0, ["a__HLD"])
+
+
+@pytest.mark.parametrize("first, second, waits", [((), (), True), (("--dry_run",), (), False), ((), ("--dry_run",), False)])
+def test_of_two_runs_at_once_the_second_waits_unless_one_is_a_dry_run(sweep: Sweep, first: tuple[str, ...], second: tuple[str, ...], waits: bool) -> None:
+    """The second run starts while the first one reads its doc. Each run is for a doc of its own."""
+    sweep.drive.add("b__HLD", page())
+    sweep.run(*LAST_EDIT)
+    for title in ("a__HLD", "b__HLD"):
+        sweep.drive.edit(title, page(text="New."))
+    options = [part for name in ("agents_config", "export_config", "settled_owners", "state") for part in (f"--{name}", str(sweep.paths[name]))]
+    codes: dict[str, int] = {}
+    waited: list[bool] = []
+
+    def run(doc: str, extra: tuple[str, ...], runner: Callable[[list[str]], dict[str, Any]]) -> None:
+        codes[doc] = run_doc_header_sweep_cli([*LAST_EDIT, "--doc", doc, *extra, *options], runner)
+
+    other = threading.Thread(target=run, args=("id-b__HLD", second, sweep.drive), daemon=True)
+
+    def start_the_other(arguments: list[str]) -> dict[str, Any]:
+        if arguments[0] in ("read", "export") and arguments[1] == "id-a__HLD" and not waited:
+            other.start()
+            other.join(0.3 if waits else 20)
+            waited.append(other.is_alive())
+        return sweep.drive(arguments)
+
+    run("id-a__HLD", first, start_the_other)
+    other.join(20)
+    sweep.capsys.readouterr()
+    assert (waited, codes) == ([waits], {"id-a__HLD": 0, "id-b__HLD": 0})
+    assert sorted(sweep.drive.called("write")) == [title for title, extra in (("a__HLD", first), ("b__HLD", second)) if not extra]
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, titles(output["written"])) == (0, [title for title, extra in (("a__HLD", first), ("b__HLD", second)) if extra])
+
+
+def test_a_real_run_locks_a_file_beside_the_state_file_and_a_dry_run_does_not(sweep: Sweep) -> None:
+    lock = sweep.state.with_suffix(".lock")
+    sweep.run(*LAST_EDIT, "--dry_run")
+    assert not lock.exists()
+    sweep.run(*LAST_EDIT)
+    assert lock.exists()
 
 
 # --post_problems
@@ -1796,7 +2052,8 @@ def write_fake_program(program: Path, drive: Drive) -> None:
     """An nn-gdocs that shows the drive as it is now, and refuses every change."""
     outputs = {"list-folder": drive(["list-folder", "F"])}
     for title in drive.texts:
-        outputs[f"id-{title}"] = {**drive(["read", f"id-{title}", "--link_addresses"]), **drive(["export", f"id-{title}", "--pending-suggestions", "apply"])}
+        calls = (["read", f"id-{title}", "--link_addresses"], ["export", f"id-{title}", "--pending-suggestions", "apply"], ["probe-doc", f"id-{title}"])
+        outputs[f"id-{title}"] = {name: value for call in calls for name, value in drive(call).items()}
     program.parent.mkdir(parents=True, exist_ok=True)
     program.write_text(FAKE_NN_GDOCS.format(python=sys.executable, outputs=outputs))
     program.chmod(0o755)
