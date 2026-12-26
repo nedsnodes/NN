@@ -158,11 +158,12 @@ def run(ned_box: NedBox, *arguments: str, **options) -> dict:
     else:
         assert given["reasons"] and given["bridge_session_id"] == ""
         assert stderr.startswith(NAME) and "Traceback" not in stderr
-        advice = " ".join(given["reasons"])
-        if given.get("dry_run"):
-            assert "retries" not in advice  # it made no request
-        else:
-            assert "retr" in advice and "user" in advice  # nothing retries it, and when to tell the user
+    if state in ("opened", "already_open") or given.get("dry_run"):
+        assert "advice" not in given and "retries" not in stderr + " ".join(given["reasons"])
+    else:
+        assert given["advice"] not in " ".join(given["reasons"])
+        for text in (given["advice"], stderr):
+            assert "retries" in text and "user" in text  # nothing retries it, and when to tell the user
     return given
 
 
