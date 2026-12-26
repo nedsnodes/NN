@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -134,9 +135,10 @@ def _run_timeline(
     include_unsettled: bool = False,
     state_file: Path | None = None,
     on_read: Any | None = None,
+    start: float = 0.0,
 ) -> tuple[int, list[dict[str, Any]], str]:
     """Drive ``watch_human_edits`` deterministically over a scripted timeline."""
-    clock = [0.0]
+    clock = [start]
     step_idx = [-1]
     reads = [0]
     current_state: dict[str, Any] = {
@@ -902,3 +904,156 @@ def test_one_human_saving_twice_before_the_flush_is_still_named() -> None:
         init_doc=_user_tasks_doc(),
     )
     assert [e["author"] for e in events if e["kind"] == "text"] == ["Human Reviewer"]
+
+
+# Answers that changed while no watcher was running. In these tests, run 1 starts at 1000, run 2 at 5000 and run 3 at 9000.
+
+UNMARKED = (False, None, None)
+
+
+def _answers(events: list[dict[str, Any]]) -> list[tuple[str, tuple[bool, float | None, float | None]]]:
+    """Each answer event's text and mark: recovered_at_start, unwatched_from and unwatched_until, the times in seconds."""
+
+    def seconds(value: str | None) -> float | None:
+        if value is None:
+            return None
+        at = datetime.fromisoformat(value)
+        assert at.utcoffset() == UTC.utcoffset(None)
+        return at.timestamp()
+
+    return [
+        (e["answer"], (e.get("recovered_at_start", False), seconds(e.get("unwatched_from")), seconds(e.get("unwatched_until"))))
+        for e in events
+        if e["kind"] == "answer"
+    ]
+
+
+def _watch(state_file: Path, start: float, doc: dict[str, Any], *steps: dict[str, Any], **options: Any) -> list[dict[str, Any]]:
+    """One run of the watcher, which is killed after its last step."""
+    options = {"init_user": _human_user()} | options
+    rc, events, _ = _run_timeline(list(steps), init_doc=doc, start=start, state_file=state_file, **options)
+    assert rc == 0
+    return events
+
+
+def _typed(at: float, version: str = "2", **doc: Any) -> dict[str, Any]:
+    return {"at": at, "version": version, "user": _human_user(), "doc": _user_tasks_doc(**doc)}
+
+
+@pytest.fixture
+def state_file(tmp_path: Path) -> Path:
+    return tmp_path / "watch-state.json"
+
+
+@pytest.mark.parametrize("before", ["", "No"], ids=["filled_in", "changed"])
+@pytest.mark.parametrize("last_editor", ["human", "agent"])
+def test_an_answer_that_changed_while_no_watcher_ran_is_marked(state_file: Path, before: str, last_editor: str) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(ans1=before), {"at": 1010.0})
+    user = _human_user() if last_editor == "human" else _agent_user()
+    events = _watch(state_file, 5000, _user_tasks_doc(ans1="Yes"), {"at": 5100.0}, {"at": 5300.0}, init_user=user)
+    assert _answers(events) == [("Yes", (True, 1010, 5000))]
+    assert events[0]["settled"] is True
+    assert events[0].get("coalesced_with_agent_edit", False) is (last_editor == "agent")
+
+
+def test_the_mark_is_on_unsettled_events_too(state_file: Path) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
+    steps = [{"at": 5010.0}, {"at": 5100.0}, {"at": 5300.0}]
+    events = _watch(state_file, 5000, _user_tasks_doc(ans1="Yes"), *steps, include_unsettled=True)
+    assert {e["settled"] for e in events} == {False, True}
+    assert set(_answers(events)) == {("Yes", (True, 1010, 5000))}
+
+
+@pytest.mark.parametrize("with_agent_edit", [False, True])
+def test_an_answer_that_a_stopped_watcher_saw_being_typed_is_not_marked(state_file: Path, with_agent_edit: bool) -> None:
+    typed = _typed(1010.0, ans1="Yes")
+    if with_agent_edit:
+        typed |= {"version": "3", "user": _agent_user()}
+    assert _watch(state_file, 1000, _user_tasks_doc(), typed) == []
+    events = _watch(state_file, 5000, _user_tasks_doc(ans1="Yes"), {"at": 5300.0})
+    assert _answers(events) == [("Yes", UNMARKED)]
+    assert events[0].get("coalesced_with_agent_edit", False) is with_agent_edit
+    assert _watch(state_file, 9000, _user_tasks_doc(ans1="Yes"), {"at": 9300.0}) == []
+
+
+def test_only_the_answers_that_changed_in_the_gap_are_marked(state_file: Path) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(), _typed(1010.0, ans1="Y", ans2="Seen"))
+    doc = _user_tasks_doc(ans1="Yes", ans2="Seen", ans3="New")
+    events = _watch(state_file, 5000, doc, {"at": 5300.0})
+    gap = (True, 1010, 5000)
+    assert sorted(_answers(events)) == [("New", gap), ("Seen", UNMARKED), ("Yes", gap)]
+
+
+@pytest.mark.parametrize("changed_again", ["no", "in_run_2", "in_the_next_gap", "in_run_3"])
+def test_a_marked_answer_keeps_its_mark_and_first_gap_until_it_settles(state_file: Path, changed_again: str) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
+    steps = [_typed(5020.0, ans1="Final")] if changed_again == "in_run_2" else [{"at": 5020.0}]
+    assert _watch(state_file, 5000, _user_tasks_doc(ans1="First"), *steps) == []
+    at_start_3 = "First" if changed_again in ("no", "in_run_3") else "Final"
+    steps = [_typed(9010.0, ans1="Final")] if changed_again == "in_run_3" else []
+    events = _watch(state_file, 9000, _user_tasks_doc(ans1=at_start_3), *steps, {"at": 9300.0})
+    assert _answers(events) == [("First" if changed_again == "no" else "Final", (True, 1010, 5000))]
+
+
+def test_the_mark_ends_when_the_answer_is_reported(state_file: Path) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
+    steps = [{"at": 5300.0}, _typed(5310.0, ans1="No"), {"at": 5600.0}]
+    events = _watch(state_file, 5000, _user_tasks_doc(ans1="Yes"), *steps)
+    assert _answers(events) == [("Yes", (True, 1010, 5000)), ("No", UNMARKED)]
+
+
+@pytest.mark.parametrize("failure", ["probe_error", "read_error"])
+def test_the_gap_starts_at_the_last_look_that_succeeded(state_file: Path, failure: str) -> None:
+    failed_look = _typed(1500.0, ans1="Yes") | {failure: RuntimeError("Google is down")}
+    _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0}, {"at": 1400.0}, failed_look)
+
+    def fails(_read: int, state: dict[str, Any]) -> None:
+        state["read_error"] = RuntimeError("Google is down")
+
+    rc, _, _ = _run_timeline([], init_doc=_user_tasks_doc(ans1="Yes"), start=5000, state_file=state_file, on_read=fails)
+    assert rc == 1
+    events = _watch(state_file, 9000, _user_tasks_doc(ans1="Yes"), {"at": 9300.0})
+    assert _answers(events) == [("Yes", (True, 1400, 9000))]
+
+
+def test_after_an_older_version_every_changed_answer_is_marked_without_a_start_of_the_gap(state_file: Path) -> None:
+    """An older version saved neither watched_until nor pending_answers, so nobody knows which answers it saw being typed."""
+    _watch(state_file, 1000, _user_tasks_doc(ans3="Old"), _typed(1010.0, ans1="Seen", ans3="Old"))
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    del state["watched_until"], state["pending_answers"]
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    events = _watch(state_file, 5000, _user_tasks_doc(ans1="Seen", ans2="New", ans3="Old"), {"at": 5300.0})
+    assert sorted(_answers(events)) == [("New", (True, None, 5000)), ("Seen", (True, None, 5000))]
+    assert events[0]["unwatched_from"] is None
+
+
+@pytest.mark.parametrize("renamed", ["in_the_gap", "in_run_2"])
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_new_title_changes_nothing_about_a_pending_answer(state_file: Path, renamed: str, marked: bool) -> None:
+    new = {"ans1": "Yes", "title1": "Task: merge three approved PRs (edited title)"}
+    if marked:
+        _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
+        assert _watch(state_file, 2000, _user_tasks_doc(ans1="Yes"), {"at": 2010.0}) == []
+    else:
+        assert _watch(state_file, 1000, _user_tasks_doc(), _typed(1010.0, ans1="Yes")) == []
+    if renamed == "in_the_gap":
+        events = _watch(state_file, 5000, _user_tasks_doc(**new), {"at": 5300.0})
+    else:
+        events = _watch(state_file, 5000, _user_tasks_doc(ans1="Yes"), _typed(5010.0, **new), {"at": 5300.0})
+    assert _answers(events) == [("Yes", (True, 1010, 2000) if marked else UNMARKED)]
+
+
+@pytest.mark.parametrize("pending", [[], {"item": "Yes"}, {"item": {}}, {"item": {"text": 1}}], ids=str)
+def test_a_state_file_with_broken_pending_answers_is_refused(state_file: Path, pending: Any) -> None:
+    _watch(state_file, 1000, _user_tasks_doc(), {"at": 1010.0})
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    state_file.write_text(json.dumps(state | {"pending_answers": pending}), encoding="utf-8")
+    rc, events, err = _run_timeline([], init_doc=_user_tasks_doc(), start=5000, state_file=state_file)
+    assert rc == 2 and err.startswith("nn-gdocs: ")
+    assert [e["kind"] for e in events] == ["error"] and "pending_answers" in events[0]["reasons"][0]
+
+
+def test_the_first_start_reports_no_answers(state_file: Path) -> None:
+    doc = _user_tasks_doc(ans1="Yes", ans2="No")
+    assert _watch(state_file, 1000, doc, {"at": 1300.0}, include_unsettled=True) == []
+    assert _watch(state_file, 5000, doc, {"at": 5300.0}, include_unsettled=True) == []
