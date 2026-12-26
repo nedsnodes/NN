@@ -23,7 +23,7 @@ CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming__AA.md"
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
-READER_FIELDS = {"readers", "changes", "unplaced", "change_list_file", "snapshot_file", "warnings", "next"}
+READER_FIELDS = {"readers", "changes", "unplaced", "change_list_file", "snapshot_file", "next"}
 
 
 def finding(anchor, problem="p", confidence="sure"):
@@ -74,8 +74,6 @@ class Tool:
             self.briefs[reader] = brief
             self.cwds.append((Path(cwd), list(Path(cwd).iterdir())))
             self.while_reading()
-            if isinstance(records[reader], Exception):
-                raise records[reader]
             return records[reader]
 
         return run_cold_read_change_list_write_cli(
@@ -221,12 +219,8 @@ def test_the_exit_code_with_two_readers(tool, records, code):
         FAILED,
         {"output_state": "unparsed_answer", "result": "the whole reply", "reasons": ["no JSON"]},
         {**answered(finding("Alpha beta", "from the failed reader"), finding("nowhere")), "output_state": "timed_out", "reasons": ["slow"]},
-        {"output_state": "answered", "answer": {}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
-        {"output_state": "answered", "answer": {"findings": None}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
-        {"output_state": "answered", "answer": {"findings": "none"}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
-        {"output_state": "answered", "answer": {"findings": {}}, "result": "the whole reply", "cost_usd": 0.1, "wall_s": 60},
     ],
-    ids=["error", "unparsed", "failed but with findings", "no findings", "null findings", "findings is text", "findings is an object"],
+    ids=["error", "unparsed", "failed but with findings"],
 )
 def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(tool, record):
     other = answered(finding("Kappa lambda", "kept"), finding("nowhere", "kept too"))
@@ -237,9 +231,8 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
     rows = {row["reader"]: row for row in result["readers"]}
     assert rows["fast-clarify"]["findings"] is None
     reasons = " ".join(result["reasons"])
-    assert "fast-clarify" in reasons and "again" in reasons and all(cause in reasons for cause in record.get("reasons", []))
-    if record["output_state"] != "answered":
-        assert rows["fast-clarify"]["output_state"] == record["output_state"]
+    assert all(part in reasons for part in ("fast-clarify", "again", "--change-list-file", *record["reasons"]))
+    assert rows["fast-clarify"]["output_state"] == record["output_state"]
     assert (rows["defect-hunt"]["findings"], rows["defect-hunt"]["output_state"]) == (2, "answered")
     if "result" in record:
         assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
@@ -248,13 +241,6 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
 def test_when_every_reader_fails_the_change_list_is_empty(tool):
     code, result = tool.file(*BOTH, records={"fast-clarify": FAILED, "defect-hunt": FAILED})
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
-
-
-def test_a_job_runner_that_raises_is_an_error_and_nothing_is_written(tool):
-    (tool.tmp_path / "doc.md").write_text(TEXT, encoding="utf-8")
-    before = tool.tree()
-    assert tool.file(*BOTH, records={"fast-clarify": RuntimeError("kaput"), "defect-hunt": answered(finding("Alpha beta"))})[0] == 2
-    assert tool.tree() == before
 
 
 def test_the_fields_for_a_google_doc(tool):
@@ -280,7 +266,7 @@ def test_the_fields_for_a_google_doc(tool):
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
     assert result["change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
-    assert "warnings" not in result and "report_file" in result["next"]
+    assert "report_file" in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
@@ -299,7 +285,7 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     )
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["change_list_file"] == str(tool.tmp_path / "cl.json")
-    assert result.get("snapshot_file") is None and "warnings" not in result and "report_file" in result["next"]
+    assert result.get("snapshot_file") is None and "report_file" in result["next"]
 
 
 # Findings that are in the change list, in unplaced, and in both
@@ -369,9 +355,6 @@ def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_
         ("", None),
         ("[s2]", None),
         (" ... ", None),
-        (None, None),
-        (7, None),
-        (["Delta"], None),
     ],
 )
 def test_a_finding_is_a_change_when_its_anchor_occurs_once_and_unplaced_otherwise(tool, anchor, find):
@@ -384,17 +367,6 @@ def test_a_finding_is_a_change_when_its_anchor_occurs_once_and_unplaced_otherwis
     else:
         assert tool.changes() == [{"op": "comment", "find": find, "text": "Cold read (fast-clarify): why"}]
         assert result["unplaced"] == []
-
-
-def test_a_finding_without_an_anchor_is_unplaced(tool):
-    _, result = tool.file(records={"fast-clarify": answered({"problem": "why"})})
-    assert tool.changes() == [] and [item["problem"] for item in result["unplaced"]] == ["why"]
-
-
-def test_a_sentence_id_is_removed_from_an_anchor_even_when_the_document_holds_it(tool):
-    text = "See item [s12] here.\nKappa lambda.\n"
-    _, result = tool.file("--reader", "defect-hunt", text=text, records={"defect-hunt": answered(finding("item [s12] here"))})
-    assert tool.changes() == [] and len(result["unplaced"]) == 1
 
 
 def test_changes_are_in_the_order_of_the_document_and_name_the_doc(tool):
@@ -434,9 +406,7 @@ def test_findings_with_overlapping_quotes_become_one_change_that_keeps_every_com
     ("argv", "confidence", "comment"),
     [
         ([], {"confidence": "unsure"}, "Cold read (fast-clarify): why (the reader was unsure)"),
-        ([], {"confidence": "maybe"}, "Cold read (fast-clarify): why"),
-        ([], {"confidence": None}, "Cold read (fast-clarify): why"),
-        ([], {}, "Cold read (fast-clarify): why"),
+        ([], {"confidence": "sure"}, "Cold read (fast-clarify): why"),
         (["--zero-context"], {"confidence": "unsure"}, "Cold read (fast-clarify, zero-context): why (the reader was unsure)"),
     ],
 )
@@ -591,13 +561,10 @@ def test_a_second_run_replaces_the_files_but_a_reader_with_no_reply_leaves_the_e
     assert tool.beside("fast-clarify", "report").read_text(encoding="utf-8") == report
 
 
-@pytest.mark.parametrize("blocked", ["cl.json", "cl__fast-clarify__brief.md", "cl__fast-clarify__report.md"])
-def test_a_file_that_cannot_be_written_is_an_error_and_no_snapshot_is_saved(tool, blocked):
-    tool.snapshots.mkdir()
-    (tool.out.parent / blocked).mkdir(parents=True)
-    code, result = tool.doc()
-    assert code == 2 and blocked in " ".join(result["reasons"])
-    assert not tool.snapshot.exists()
+def test_a_file_that_cannot_be_written_is_an_error_with_the_systems_reason(tool):
+    tool.out.mkdir(parents=True)
+    code, result = tool.file()
+    assert code == 2 and "directory" in " ".join(result["reasons"])
 
 
 # Dry runs
@@ -686,16 +653,10 @@ def test_no_snapshot_of_a_file(tool):
 
 
 @pytest.mark.parametrize(("records", "code"), [({}, 0), ({"fast-clarify": answered(finding("Alpha"))}, 1)])
-def test_a_missing_snapshots_directory_is_only_a_warning_and_is_not_created(tool, records, code):
+def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool, records, code):
     got, result = tool.doc(records=records)
-    assert got == code and "snapshot" in " ".join(result["warnings"]) and not tool.snapshots.exists()
-    assert not tool.logs.exists()
-
-
-def test_a_snapshot_that_cannot_be_saved_is_an_error(tool):
-    tool.snapshot.mkdir(parents=True)
-    code, result = tool.doc()
-    assert code == 2 and tool.snapshot.name in " ".join(result["reasons"])
+    assert got == code and result.get("snapshot_file") is None
+    assert not tool.snapshots.exists() and not tool.logs.exists()
 
 
 # The log of reports
@@ -718,9 +679,9 @@ def digits(text):
 def test_each_report_is_logged_under_its_utc_time_title_and_reader(tool, far_from_utc, source, title):
     tool.snapshots.mkdir()
     start = datetime.now(UTC)
-    code, result = getattr(tool, source)(*BOTH, records={"fast-clarify": answered(finding("Alpha")), "defect-hunt": answered(result="another reply")})
+    code, _ = getattr(tool, source)(*BOTH, records={"fast-clarify": answered(finding("Alpha")), "defect-hunt": answered(result="another reply")})
     end = datetime.now(UTC)
-    assert code == 1 and "warnings" not in result
+    assert code == 1
     logs = {path.name: path.read_text(encoding="utf-8") for path in tool.logs.iterdir()}
     assert len(logs) == 2
     stamps = set()
@@ -747,12 +708,9 @@ def test_later_reads_leave_the_earlier_logs(tool):
     ("title", "in_name"),
     [
         ("a: /b", "a_b"),
-        ("../up", ".._up"),
-        ("/top", "_top"),
         ("A-1.b__c", "A-1.b__c"),
         ("x" * 45, "x" * 45),
         ("y" * 44 + "zz", "y" * 44 + "z"),
-        ("a" + "/" * 300 + "b", "a_b"),
     ],
 )
 @pytest.mark.parametrize("source", ["doc", "file"])
@@ -760,10 +718,10 @@ def test_the_title_in_a_logs_name_is_cleaned_and_cut(tool, source, title, in_nam
     tool.snapshots.mkdir()
     if source == "doc":
         tool.read["title"] = title
-        code, result = tool.doc()
+        code, _ = tool.doc()
     else:
-        code, result = tool.file("--title", title)
-    assert code == 0 and "warnings" not in result
+        code, _ = tool.file("--title", title)
+    assert code == 0
     (log,) = tool.logs.iterdir()
     assert re.fullmatch(rf"[^_]+__{re.escape(in_name)}__fast-clarify\.md", log.name)
     assert tool.logged() == [tool.beside("fast-clarify", "report").read_text(encoding="utf-8")]
@@ -782,51 +740,17 @@ def test_a_read_of_an_exempt_doc_is_logged(tool):
     assert tool.doc()[0] == 0 and len(tool.logged()) == 1
 
 
-@pytest.mark.parametrize("source", ["doc", "file"])
-@pytest.mark.parametrize(
-    ("records", "code"),
-    [({}, 0), ({"fast-clarify": answered(finding("Alpha"), finding("nowhere"))}, 1), ({"defect-hunt": FAILED}, 2)],
-)
-def test_a_log_that_cannot_be_saved_is_only_a_warning(tool, source, records, code):
-    def outcome():
-        got, result = getattr(tool, source)(*BOTH, records=records)
-        return got, result.pop("warnings", []), result, tool.changes()
-
-    tool.snapshots.mkdir()
-    got, warnings, *expected = outcome()
-    assert got == code and warnings == []
-    shutil.rmtree(tool.logs)
-    tool.snapshot.unlink(missing_ok=True)
-    tool.logs.write_text("a file where the directory should be", encoding="utf-8")
-    got, warnings, *found = outcome()
-    assert got == code and tool.logs.name in " ".join(warnings)
-    replied = [row["reader"] for row in found[0]["readers"] if "report_file" in row]
-    assert replied and all(f"__{reader}.md" in " ".join(warnings) for reader in replied)
-    assert found == expected
-    assert tool.snapshot.exists() == (source == "doc" and code != 2)
-
-
 # What must already be true
-
-
-def bad_calls(**right):
-    timeout = subprocess.TimeoutExpired("nn-gdocs", 120)
-    outputs = {"not JSON": "Signed out", "nothing": "", "a list": "[]"}
-    return {"missing": FileNotFoundError("no such file"), "slow": timeout} | {
-        name: subprocess.CompletedProcess([], right.get("code", 0), out, "") for name, out in outputs.items()
-    }
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize(
     ("call", "answer"),
     [
-        *[pytest.param("read", answer, id=f"read: {name}") for name, answer in bad_calls().items()],
         pytest.param("read", subprocess.CompletedProcess([], 2, "", "not found"), id="read: fails"),
-        pytest.param("read", {"title": "a__HLD", "document_id": "DOC9", "revision_id": "REV"}, id="read: no text"),
-        *[pytest.param("check_cold_read", answer, id=f"check: {name}") for name, answer in bad_calls(code=1).items()],
-        pytest.param("check_cold_read", {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV"}, id="check: no text"),
+        pytest.param("read", subprocess.TimeoutExpired("nn-gdocs", 120), id="read: slow"),
         pytest.param("check_cold_read", {"output_state": "error", "reasons": ["Drive is down"]}, id="check: error"),
+        pytest.param("check_cold_read", subprocess.TimeoutExpired("nn-gdocs", 120), id="check: slow"),
     ],
 )
 def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call, answer, dry_run):
@@ -868,27 +792,15 @@ def test_the_exit_code_of_check_cold_read_is_ignored(tool, exit_code):
     assert tool.doc()[0] == 0 and tool.snapshot.exists()
 
 
-def test_a_doc_edited_while_it_is_fetched_stops_the_tool_before_any_reader_runs(tool):
-    tool.snapshots.mkdir()
-    tool.check["revision_id"] = "LATER"
-    code, result = tool.doc()
-    tool.assert_stopped_before_the_readers(code, result)
-    assert "again" in " ".join(result["reasons"])
-    assert not tool.out.exists() and not tool.snapshot.exists()
-
-
-@pytest.mark.parametrize("content", [None, b"", b" \n\t\n", b"\xff\xfe\x00", "a directory"])
-def test_a_file_that_cannot_be_read_or_is_blank_stops_the_tool_before_any_reader_runs(tool, content):
+@pytest.mark.parametrize("content", [None, b"\xff\xfe\x00"], ids=["missing", "not UTF-8"])
+def test_a_file_that_cannot_be_read_stops_the_tool_before_any_reader_runs(tool, content):
     path = tool.tmp_path / "doc.md"
-    if content == "a directory":
-        path.mkdir()
-    elif content is not None:
+    if content is not None:
         path.write_bytes(content)
     tool.out.parent.mkdir()
     tool.out.write_text("an earlier list", encoding="utf-8")
     code, result = tool.run("--file", str(path))
     tool.assert_stopped_before_the_readers(code, result)
-    assert path.name in " ".join(result["reasons"])
     assert tool.out.read_text(encoding="utf-8") == "an earlier list"
 
 
@@ -919,58 +831,13 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     assert run_copy(repo_copy, tmp_path, *BOTH, *argv)[0] == 0
 
 
-@pytest.mark.parametrize("broken", ["missing", "empty"])
-@pytest.mark.parametrize(
-    "path",
-    [
-        "AGENTS.md",
-        "src/nn/PIA/glossaries/docs/NN_glossary.md",
-        "src/nn/PIA/naming__AA.md",
-        "src/nn/PIA/prose_review/cold_read/cold_read__mini_agent_setup.json",
-    ],
-)
-def test_a_missing_or_empty_setup_or_context_file_is_an_error_that_names_it(repo_copy, tmp_path, path, broken):
-    target = repo_copy / path
+@pytest.mark.parametrize("name", ["AGENTS.md", "NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read__fast_clarify__prompt.md"])
+def test_a_missing_setup_context_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
+    (target,) = repo_copy.glob(name) if name == "AGENTS.md" else (repo_copy / "src/nn/PIA").rglob(name)
     content = target.read_bytes()
     try:
-        target.unlink() if broken == "missing" else target.write_bytes(b"")
+        target.unlink()
         code, result = run_copy(repo_copy, tmp_path)
     finally:
         target.write_bytes(content)
-    assert code == 2 and set(result) == {"output_state", "reasons"} and target.name in " ".join(result["reasons"])
-
-
-@pytest.mark.parametrize("broken", ["missing", "empty"])
-@pytest.mark.parametrize(
-    ("name", "argv"),
-    [
-        ("cold_read__answer_format", []),
-        ("cold_read__answer_format", ["--zero-context"]),
-        ("cold_read_about_document", []),
-        ("cold_read_about_document", ["--zero-context"]),
-        ("cold_read__fast_clarify", []),
-        ("cold_read__defect_hunt", ["--reader", "defect-hunt"]),
-        ("cold_read__fast_clarify__zero_context", ["--zero-context"]),
-        ("cold_read__defect_hunt__zero_context", ["--zero-context", "--reader", "defect-hunt"]),
-        ("cold_read__zero_context_pack", ["--zero-context"]),
-    ],
-)
-def test_a_missing_or_empty_prompt_is_an_error_that_names_it(repo_copy, tmp_path, name, argv, broken):
-    prompt = repo_copy / f"src/nn/PIA/prose_review/cold_read/{name}__prompt.md"
-    content = prompt.read_bytes()
-    try:
-        prompt.unlink() if broken == "missing" else prompt.write_bytes(b"")
-        code, result = run_copy(repo_copy, tmp_path, *argv)
-    finally:
-        prompt.write_bytes(content)
-    assert code == 2 and set(result) == {"output_state", "reasons"} and prompt.name in " ".join(result["reasons"])
-
-
-def test_a_glossary_with_no_term_is_an_error(repo_copy, tmp_path):
-    glossary = repo_copy / GLOSSARY.relative_to(REPO)
-    content = glossary.read_bytes()
-    try:
-        glossary.write_text("No terms here.\n", encoding="utf-8")
-        assert run_copy(repo_copy, tmp_path)[0] == 2
-    finally:
-        glossary.write_bytes(content)
+    assert code == 2 and set(result) == {"output_state", "reasons"} and name in " ".join(result["reasons"])

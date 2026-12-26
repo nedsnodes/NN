@@ -10,7 +10,7 @@ small model sometimes skips part of its instructions, and that says nothing abou
 steps or reads the results; the trial agent is only the subject, and its worktree's .claude/settings.local.json
 must pin it to Haiku.
 
-Isolation (NN Test Systems__hld §4.4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
+Isolation (end_to_end_test__HLD, section 4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
 SHA under test (default: origin/main); the test config (--config) names a test Drive folder and test
 scratchpad, which the trial agent's park, its helper and the resume daemon all use; the resume daemon runs in
 tmux session NAME-resume-daemon with its own state file, so the real one never sees the test's requests; one run at
@@ -20,8 +20,7 @@ The driver plays nn-leader's part on the test scratchpad. Before each park or ha
 line of the trial agent's handoff doc (Status and cursor) itself, then types the exact named_agent_park command
 into the agent's tmux session, so the agent only runs a command it was given and needs no scratchpad watcher.
 
-Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl, and a
-last-run stamp. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
+Results: one JSON line per run appended to ~/.local/state/nn-tests/named_agent_lifecycle.jsonl. On fail, no_answer or error, an alert file in ~/.local/state/nn-tests/alerts/ and one message to
 TEST_ALERT_RECIPIENT. On pass, nobody is told.
 
 Output is one JSON object on stdout. output_state: "pass" (every step passed), "fail" (a step failed: NN's
@@ -60,7 +59,6 @@ from nn.agent_systems.named_agents.send_named_agent_message import SEND_COMMAND_
 from nn.test_systems.test_run_record__common import (
     TEST_ALERT_KINDS,
     read_alert_scratchpad_id,
-    recorded_last_run_stamp,
     recorded_results_file,
     send_test_alert,
     write_test_result,
@@ -123,9 +121,6 @@ class EndToEndTestPaths:
 
     def results(self) -> Path:
         return recorded_results_file(self.results_folder, END_TO_END_TEST_SUITE)
-
-    def last_run_stamp(self) -> Path:
-        return recorded_last_run_stamp(self.results_folder, END_TO_END_TEST_SUITE)
 
     def lock(self) -> Path:
         return self.results_folder / f"{END_TO_END_TEST_SUITE}.lock"
@@ -367,7 +362,9 @@ def read_end_to_end_test_config(path: Path, name: str) -> dict:
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise EndToEndTestInputError(f"can't read the test config {path} ({error}); create it per NN Test Systems__hld §4.4") from error
+        raise EndToEndTestInputError(
+            f"can't read the test config {path} ({error}); it must be a JSON object with folder_id and scratchpad_id (the test Drive folder and test scratchpad) and an agents entry for {name}"
+        ) from error
     if not isinstance(config, dict):
         raise EndToEndTestInputError(f"the test config {path} holds a JSON {type(config).__name__}, not an object")
     missing = [key for key in ("folder_id", "scratchpad_id") if not isinstance(config.get(key), str) or not config[key]]
@@ -405,7 +402,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
         )
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
-        raise EndToEndTestInputError(f"no trial worktree {worktree}; create it per NN Named Agent Lifecycle__hld (Create)")
+        raise EndToEndTestInputError(f"no trial worktree {worktree}; create it as named_agent_lifecycle__HLD says")
     model_settings = worktree / ".claude" / "settings.local.json"
     try:
         model = json.loads(model_settings.read_text(encoding="utf-8")).get("model")
@@ -781,7 +778,7 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
 
 
 def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner) -> None:
-    """Append the results line and stamp; on fail, no_answer or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
+    """Append the results line; on fail, no_answer or error, write an alert file and tell TEST_ALERT_RECIPIENT."""
     alert = write_test_result(output, paths.results_folder, END_TO_END_TEST_SUITE)
     if alert is None:
         return

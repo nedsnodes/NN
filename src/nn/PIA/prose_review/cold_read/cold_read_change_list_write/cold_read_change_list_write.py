@@ -34,7 +34,7 @@ left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read late
 whether a new cold read is due. A doc it calls exempt gets no snapshot. The snapshot names the Claude session that ran
 the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; that hook later replaces the text with
 the doc's text after those fixes. Only a machine that has COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine
-starts a partial set of its own; without the folder the tool saves none and says so under warnings.
+starts a partial set of its own; without the folder the tool saves none.
 
 On such a machine each report, of a --file too, is also saved in the log of all cold reads, the folder cold_read_reports
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
@@ -42,8 +42,7 @@ docs that aren't public, so never put them in Git.
 
 The change list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the change list, 2 on any error,
-including a reader that failed, gave no findings list, or gave a finding without a problem in words (a lost answer is
-never a clean read).
+including a reader that failed (a lost answer is never a clean read).
 """
 
 from __future__ import annotations
@@ -74,8 +73,8 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
-from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
+from nn.common.prompt_file__common import read_prompt_file
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -145,21 +144,15 @@ class ColdReadAbout:
 
 def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str]:
     """Each term in the glossary's tables, in lower case, with its meaning. A row may name several forms: `NN_handoff, __handoff`."""
-    try:
-        text = glossary_file.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ColdReadChangeListWriteError(f"can't read the glossary {glossary_file}: {exc}; restore it from main") from exc
-    meanings = {
+    text = glossary_file.read_text(encoding="utf-8")
+    return {
         term.strip().lower(): meaning for terms, meaning in GLOSSARY_ROW.findall(text) for span in re.findall(r"`([^`]+)`", terms) for term in span.split(",")
     }
-    if not meanings:
-        raise ColdReadChangeListWriteError(f"found no terms in the glossary {glossary_file}; restore it from main")
-    return meanings
 
 
 def accepted_visible_text(text: str) -> str:
     """The visible text as it stands until its pending suggestions are accepted."""
-    return visible_text_from_gdocs_read(strip_inline_suggestions_to_base(text)[0])
+    return visible_text_from_gdocs_read(remove_suggestion_markers(text))
 
 
 def find_header(text: str, before_rule: str | None = None) -> str | None:
@@ -203,10 +196,7 @@ def build_about_document(about: ColdReadAbout) -> str:
     unknown = "the glossary doesn't define it"
     kind = f"{about.subtype}: {about.subtype_meaning or unknown}" if about.subtype else "its title names no subtype"
     tags = "\n".join(f"- {tag}: {meaning or unknown}" for tag, meaning in about.tag_meanings.items()) or "- it has no tags"
-    try:
-        return read_prompt_file(COLD_READ_ABOUT_DOCUMENT_FILE, title=about.title, kind=kind, header=about.header or "it has none", tags=tags)
-    except PromptFileError as exc:
-        raise ColdReadChangeListWriteError(str(exc)) from exc
+    return read_prompt_file(COLD_READ_ABOUT_DOCUMENT_FILE, title=about.title, kind=kind, header=about.header or "it has none", tags=tags)
 
 
 def visible_text_from_gdocs_read(text: str) -> str:
@@ -248,21 +238,12 @@ def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
 
 
 def read_reader_prompt(path: Path) -> str:
-    """A prompt's text as it stands, with no fields to fill (the answer format holds braces); an unusable file is an error naming it."""
-    try:
-        prompt = path.read_text(encoding="utf-8").rstrip()
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ColdReadChangeListWriteError(f"can't read {path}: {exc}; restore it from main or re-export its master") from exc
-    if not prompt:
-        raise ColdReadChangeListWriteError(f"{path} is empty; restore it from main or re-export its master")
-    return prompt
+    """A prompt's text as it stands, with no fields to fill (the answer format holds braces)."""
+    return path.read_text(encoding="utf-8").rstrip()
 
 
 def build_cold_read_zero_context_pack() -> MiniAgentContextPack:
-    try:
-        text = read_prompt_file(COLD_READ_ZERO_CONTEXT_PACK_FILE) + "\n"
-    except PromptFileError as exc:
-        raise ColdReadChangeListWriteError(str(exc)) from exc
+    text = read_prompt_file(COLD_READ_ZERO_CONTEXT_PACK_FILE) + "\n"
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
@@ -303,27 +284,15 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         raise ColdReadChangeListWriteError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
-    if data.get("revision_id") != target.revision_id:
-        raise ColdReadChangeListWriteError(f"{args.doc} was edited while the tool was fetching it; run the tool again when nobody is editing it")
     return {"doc_id": data["doc_id"], "title": target.title, "read_at": read_at, "revision_id": target.revision_id, "text": data["text"]}
 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
-        try:
-            text = args.file.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise ColdReadChangeListWriteError(f"can't read --file {args.file}: {exc}") from exc
-        if not text.strip():
-            raise ColdReadChangeListWriteError(f"--file {args.file} is empty; there is nothing to cold-read")
+        text = args.file.read_text(encoding="utf-8")
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
     data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text = visible_text_from_gdocs_read(data["text"])
-    if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
-        raise ColdReadChangeListWriteError(
-            f"--doc {args.doc} has no words in the tab that was read; check that it is the doc you meant. If its text is in another tab, "
-            "give that tab's URL as --doc; if it isn't written yet, write it first"
-        )
     return ColdReadTarget(
         text=text,
         doc=args.doc,
@@ -387,25 +356,6 @@ def build_change_list(findings_by_reader: dict[str, list[dict]], target: ColdRea
             change = {"op": "comment", "doc": target.doc, "find": change["find"], "text": change["text"]}
         changes.append(change)
     return changes, unplaced
-
-
-def is_usable_finding(finding: object) -> bool:
-    problem = finding.get("problem") if isinstance(finding, dict) else None
-    return isinstance(problem, str) and bool(problem.strip())
-
-
-def findings_from_record(record: dict) -> tuple[list[dict] | None, str]:
-    """The reader's findings and "", or None and why the reader failed. One unusable finding fails the reader: dropping it would lose an answer."""
-    if record.get("output_state") != "answered":
-        return None, "; ".join(record.get("reasons") or []) or "it gave no answer"
-    answer = record.get("answer")
-    findings = answer.get("findings") if isinstance(answer, dict) else None
-    if not isinstance(findings, list):
-        return None, "its answer has no findings list"
-    unusable = sum(not is_usable_finding(f) for f in findings)
-    if unusable:
-        return None, f"{unusable} of its {len(findings)} findings aren't an object with a problem in words"
-    return findings, ""
 
 
 def build_cold_read_change_list_write_parser() -> argparse.ArgumentParser:
@@ -475,44 +425,30 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
 
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
-    findings_by_reader, reader_rows, reasons, warnings = {}, [], [], []
+    findings_by_reader, reader_rows, reasons = {}, [], []
     read_at = datetime.now(UTC)
     for reader, record in records.items():
-        findings, why = findings_from_record(record)
-        output_state = "invalid_findings" if findings is None and record.get("output_state") == "answered" else record.get("output_state")
+        output_state = record.get("output_state")
+        findings = record["answer"]["findings"] if output_state == "answered" else None
         row = {
             "reader": reader,
             "output_state": output_state,
             "findings": None if findings is None else len(findings),
             "cost_usd": record.get("cost_usd"),
             "wall_s": record.get("wall_s"),
+            "brief_file": str(cold_read_brief_file(args.change_list_file, reader)),
         }
-        brief_file = cold_read_brief_file(args.change_list_file, reader)
-        try:
-            _write_mini_agent_file_atomically(brief_file, f"{pack.text.rstrip()}\n\n{briefs[reader]}")
-        except OSError as exc:
-            reasons.append(f"could not write the {reader} reader's brief to {brief_file}: {exc}; pick a writable --change-list-file and run again")
-        else:
-            row["brief_file"] = str(brief_file)
+        _write_mini_agent_file_atomically(cold_read_brief_file(args.change_list_file, reader), f"{pack.text.rstrip()}\n\n{briefs[reader]}")
         reply = record.get("result")
         if isinstance(reply, str) and reply.strip():
             report_file, report = cold_read_report_file(args.change_list_file, reader), build_cold_read_report(reader, target, reply)
+            _write_mini_agent_file_atomically(report_file, report)
             if snapshots_dir.is_dir():
-                log_file = cold_read_log_file(snapshots_dir, read_at, target.title, reader)
-                try:
-                    _write_mini_agent_file_atomically(log_file, report)
-                except OSError as exc:
-                    warnings.append(
-                        f"could not save the {reader} reader's report in the log, {log_file}: {exc}; the read still counts; tell prose_review_system_manager"
-                    )
-            try:
-                _write_mini_agent_file_atomically(report_file, report)
-            except OSError as exc:
-                reasons.append(f"could not write the {reader} reader's report to {report_file}: {exc}; pick a writable --change-list-file and run again")
-            else:
-                row["report_file"] = str(report_file)
+                _write_mini_agent_file_atomically(cold_read_log_file(snapshots_dir, read_at, target.title, reader), report)
+            row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None:
+            why = "; ".join(record.get("reasons") or []) or "it gave no answer"
             reasons.append(
                 f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --change-list-file, "
                 "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_system_manager."
@@ -520,19 +456,14 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         else:
             findings_by_reader[reader] = findings
     changes, unplaced = build_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
-    result = {**base, "readers": reader_rows, "changes": len(changes), "unplaced": unplaced}
-    try:
-        _write_mini_agent_file_atomically(args.change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        reasons.append(f"could not write the change list to {args.change_list_file}: {exc}; pick a writable --change-list-file and run again")
-    else:
-        result["change_list_file"] = str(args.change_list_file.resolve())
-    if target.doc and not snapshots_dir.is_dir():
-        warnings.append(
-            f"saved no snapshot of this read, because this machine has no {snapshots_dir}; nothing to do, unless this is ned-box: then tell prose_review_system_manager"
-        )
-    if warnings:
-        result["warnings"] = warnings
+    _write_mini_agent_file_atomically(args.change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
+    result = {
+        **base,
+        "readers": reader_rows,
+        "changes": len(changes),
+        "unplaced": unplaced,
+        "change_list_file": str(args.change_list_file.resolve()),
+    }
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
         saved = {
             **cold_read_text_snapshot,
@@ -541,14 +472,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "model": setup.model,
             "context": base["context"],
         }
-        try:
-            _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
-        except OSError as exc:
-            reasons.append(
-                f"could not save the cold-read snapshot {snapshot_file}: {exc}; make it writable and run again, or the doc will still count as not read"
-            )
-        else:
-            result["snapshot_file"] = str(snapshot_file)
+        _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
+        result["snapshot_file"] = str(snapshot_file)
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     check = (

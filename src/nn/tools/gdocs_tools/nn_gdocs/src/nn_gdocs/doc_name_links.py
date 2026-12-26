@@ -34,7 +34,6 @@ KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
 _TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
-_DOC_ID_IN_ADDRESS_RE = re.compile(r"https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
 _TERM_NOT_AFTER = r"(?<![\w/.\-#$])"
@@ -310,11 +309,6 @@ class DocNameLinker:
         if self._load_titles is None or not _may_be_title(words) or not url.startswith(_DOC_ADDRESS_START) or not SHORT_LINK_RE.fullmatch(f"[[{words}]]"):
             return False
         return [_address(doc_id) for doc_id in self._doc_ids_by_title.get(words, [])] == [url]
-
-    def is_link_to_its_title(self, words: str, url: str) -> bool:
-        """Whether the link's words are the title of the one NN doc that it leads to, however its address ends (as in /edit?usp=sharing)."""
-        match = _DOC_ID_IN_ADDRESS_RE.match(url)
-        return match is not None and self._load_titles is not None and _may_be_title(words) and self._doc_ids_by_title.get(words) == [match[1]]
 
     def write_out_short_links(self, text: str, *, markdown: bool = False) -> str:
         """The new text with each [[TITLE]] as [TITLE](address); in Markdown for Drive, code stays as it is.

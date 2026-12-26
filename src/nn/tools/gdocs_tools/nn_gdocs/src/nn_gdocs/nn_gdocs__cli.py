@@ -998,7 +998,7 @@ def build_parser() -> argparse.ArgumentParser:
     ln.add_argument(
         "--unattended",
         action="store_true",
-        help="For a program that runs this again and again: works on the first tab, never puts back a link that someone took off, and gives a link_state: "
+        help="For a program that runs this again and again: works on the first tab, also links a name again whose link someone took off, and gives a link_state: "
         "linked, nothing_to_link, or left_alone (exit 1) for a #suggest doc, a website doc or one outside the NN folder.",
     )
 
