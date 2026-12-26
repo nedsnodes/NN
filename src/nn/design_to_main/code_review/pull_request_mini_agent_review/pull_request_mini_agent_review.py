@@ -299,10 +299,8 @@ def check_pull_request_mini_agent_review_source_is_main(
     runner: Runner,
     nn_dir: Path,
     ref: str,
-    command: str = f"{PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT",
 ) -> None:
-    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref. command is what
-    the error tells the caller to run."""
+    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
@@ -314,7 +312,7 @@ def check_pull_request_mini_agent_review_source_is_main(
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {command}, "
+            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT, "
             "keeping your other options"
         )
 

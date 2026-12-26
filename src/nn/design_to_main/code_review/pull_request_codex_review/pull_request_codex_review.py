@@ -48,7 +48,6 @@ PULL_REQUEST_CODEX_REVIEW_TOOL = SecondFamilyReviewTool(
     github_login="nn-codex",
     agent="codex",
     reviewer=next(r for r in REVIEWERS if r.family == "gpt"),
-    posted_through="through the merge gate",
 )
 build_pull_request_codex_review_gh = build_second_family_review_gh  # code_review__contract promises this name
 
