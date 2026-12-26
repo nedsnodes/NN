@@ -1136,7 +1136,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (2, 0)
     (problem,) = output["new_docs"]["problems"]
     assert (problem["doc"], problem["doc_id"], problem["owner"], problem["expected_parent"]) == ("b__HLD", "id-b__HLD", "tools_manager", "tools__AA")
-    assert problem["missing"]
+    assert "doesn't link to it" in problem["missing"]
     (message,) = sweep.messages
     assert "send_named_agent_message" in message and "pia_manager" in message and "b__prompt" not in message
     assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
@@ -1200,7 +1200,9 @@ def test_a_doc_with_a_missing_or_wrong_parent_is_one_problem_each_and_all_go_in_
     code, output = check(sweep, after=SETTLED)
     problems = output["new_docs"]["problems"]
     assert (code, output["output_state"], titles(problems)) == (0, "done", ["none__HLD", "none__prompt", "plain__HLD", "wrong__HLD"])
-    assert {problem["expected_parent"] for problem in problems if problem["doc"] != "none__prompt"} == {"tools__AA"}
+    assert {problem["expected_parent"] for problem in problems} == {"tools__AA"}
+    for problem in problems:
+        assert ("no Parent" if problem["doc"].startswith("none__") else "is wrong or isn't a link") in problem["missing"]
     (message,) = sweep.messages
     assert all(link_to(problem["doc"], more="")[:-1] in message for problem in problems) and "none" in message.replace("none__", "")
     assert len(alerts(sweep)) == 4
@@ -1215,6 +1217,33 @@ def test_a_parent_that_is_only_to_be_decided_is_no_problem_if_it_is_an_nn_doc(sw
     check(sweep)
     problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
     assert {problem["doc"]: problem["expected_parent"] for problem in problems} == {"none__HLD": "", "outside__HLD": ""}
+
+
+def test_the_page_that_the_parent_names_must_link_to_the_doc(sweep: Sweep) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    new_docs(sweep, {"b__HLD": page(parent="a__HLD")})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", "a__HLD")
+    assert "doesn't link to it" in problem["missing"]
+
+
+def test_in_a_folder_of_no_subsystem_a_doc_without_a_parent_belongs_under_the_top_page(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__list": no_parent("nn-leader"), "b__prompt": no_parent("nn-leader")}, "agents")
+    problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert {problem["doc"]: problem["expected_parent"] for problem in problems} == {"b__list": "NN__AA", "b__prompt": "NN__AA"}
+    assert all("no Parent" in problem["missing"] for problem in problems)
+
+
+def test_a_new_doc_whose_parent_page_cannot_be_read_is_checked_by_the_next_run(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": page()})
+    sweep.drive.edit("tools__AA", sweep.drive.texts["tools__AA"])
+    sweep.drive.failures["get", "tools__AA"] = ["no access"] * 18
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"]["problems"], sweep.messages) == (2, [], [])
+    reason_with(output, "Not checked: b__HLD")
+    sweep.drive.failures.clear()
+    code, output = check(sweep)
+    assert (code, titles(output["new_docs"]["problems"])) == (0, ["b__HLD"])
 
 
 def test_pending_suggestions_count_in_the_doc_and_on_its_parent_page(sweep: Sweep) -> None:
@@ -1304,10 +1333,10 @@ def test_a_damaged_file_of_new_docs_is_kept_and_the_header_writes_stay_done(swee
     assert sweep.paths["new_docs_state"].read_bytes() == damage
 
 
-def test_no_new_docs_are_listed_when_the_header_writes_could_not_begin(sweep: Sweep) -> None:
+def test_new_docs_are_not_checked_when_the_header_writes_could_not_begin(sweep: Sweep) -> None:
     sweep.state.write_text("{")
     code, output = check(sweep)
-    assert (code, output["new_docs"], sweep.paths["new_docs_state"].exists()) == (2, {}, False)
+    assert (code, "new_docs" in output, sweep.paths["new_docs_state"].exists()) == (2, False, False)
 
 
 def test_a_dry_run_lists_the_problems_and_the_real_run_still_sends_them(sweep: Sweep) -> None:
