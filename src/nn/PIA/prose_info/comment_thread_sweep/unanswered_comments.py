@@ -11,6 +11,7 @@ repeat it; the next day's run does, for as long as nobody has answered.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,6 +30,7 @@ REPEAT_AFTER = timedelta(hours=20)
 NO_OWNER_RECIPIENT = "pia_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 SENDER = "comment_thread_sweep"
+NO_WORDS = {"comment": "(none, for example because the user reopened the thread)", "suggestion": "(none: it is a suggested edit)"}
 
 
 def is_overdue(time: str, now: datetime) -> bool:
@@ -39,12 +41,22 @@ def is_overdue(time: str, now: datetime) -> bool:
         return True
 
 
-def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, now: datetime) -> list[dict[str, str]]:
+def is_last_post_by_user(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> bool:
+    """threads_awaiting_agent only rules out the agents that nn-gdocs knows, so the last post could be a stranger's."""
+    key, id_key = ("comments", "commentId") if thread["kind"] == "comment" else ("suggestion_threads", "suggestionId")
+    for found in doc.get(key) or []:
+        if found.get(id_key) == thread["id"]:
+            last = (found.get("replies") or [found.get("headPost") or {}])[-1]
+            return (last.get("author") or {}).get("user") in human_user_ids
+    return False
+
+
+def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, human_user_ids: frozenset[str], now: datetime) -> list[dict[str, str]]:
     """doc is what nn-gdocs read printed."""
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
     # Until a suggested Owner is accepted, the present one stands.
-    header = parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]", "", text).replace("[-SUGGESTED_DEL:", ""))
+    header = parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]|\[-SUGGESTED_DEL:([^\]]*)\]", r"\1", text))
     return [
         {
             "doc_id": doc_id,
@@ -53,14 +65,14 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, no
             **{key: thread[key] for key in ("kind", "id", "on", "last_message", "time")},
         }
         for thread in doc.get("threads_awaiting_agent") or []
-        if is_overdue(thread["time"], now)
+        if is_overdue(thread["time"], now) and is_last_post_by_user(thread, doc, human_user_ids)
     ]
 
 
 def build_unanswered_message(threads: list[dict[str, str]]) -> str:
     lines = [
         f"- [{thread['doc_title']}](https://docs.google.com/document/d/{thread['doc_id']}/edit) (Owner: {thread['owner'] or 'none'}), "
-        f"{thread['kind']} {thread['id']}, waiting since {thread['time']}\n  On: {thread['on'] or '(no text)'}\n  The user's last words: {' '.join(thread['last_message'].split()) or '(a suggested edit without words)'}"
+        f"{thread['kind']} {thread['id']}, waiting since {thread['time']}\n  On: {thread['on'] or '(no text)'}\n  The user's last words: {' '.join(thread['last_message'].split()) or NO_WORDS[thread['kind']]}"
         for thread in threads
     ]
     return "\n".join(
@@ -109,16 +121,22 @@ def tell_owners_of_unanswered_threads(
             continue
         reported += found
         recent |= {thread["id"]: told_at for thread in found}
-        try:  # after each message: starting several parked owners can take longer than the job may run
-            state_path.parent.mkdir(parents=True, exist_ok=True)
+        # After each message: starting several parked owners can take longer than the job may run.
+        # The log holds the user's words, so only this account may read it.
+        log_path = state_path.with_suffix(".alerts.jsonl")
+        lines = "".join(json.dumps({"told_at": told_at, **thread}, ensure_ascii=False) + "\n" for thread in found)
+        try:
             write_file_atomically(state_path, json.dumps(recent, indent=1) + "\n", 0o600)
-            with state_path.with_suffix(".alerts.jsonl").open("a", encoding="utf-8") as log:
-                log.writelines(json.dumps({"told_at": told_at, **thread}, ensure_ascii=False) + "\n" for thread in found)
         except OSError as error:
-            errors.append(f"Couldn't save {state_path} or its log: {error}. The next run may repeat the message to {recipient}.")
+            errors.append(f"Couldn't save {state_path}: {error}. The next run may repeat the message to {recipient}.")
+        try:
+            with open(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as log:
+                log.write(lines)
+        except OSError as error:
+            errors.append(f"Couldn't write {log_path}: {error}. {recipient} was told about {', '.join(thread['id'] for thread in found)}.")
     return reported, errors
 
 
 if __name__ == "__main__":
-    sys.stderr.write("unanswered_comments: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep --apply --tell-owners\n")
+    sys.stderr.write("unanswered_comments: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep --apply --tell_owners\n")
     sys.exit(2)

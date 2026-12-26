@@ -25,7 +25,7 @@ thread if anything changed, posts an audit reply stamped from the real system cl
 active timezone (e.g. PST/PDT or UTC fallback), and caps closes per run at --max-close
 (default 20).
 
-The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell-owners`` sends them to the docs' owners.
+The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners.
 
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
@@ -666,7 +666,7 @@ def sweep_comment_threads(
         if warning := doc.get("threads_awaiting_agent_warning"):  # it can't tell agents from the user, so its list may be wrong
             unanswered_warnings.setdefault(str(warning), []).append(effective_title)
         else:
-            unanswered += find_unanswered_threads(doc, doc_id, effective_title, run_now)
+            unanswered += find_unanswered_threads(doc, doc_id, effective_title, config.human_user_ids, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
@@ -876,21 +876,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Resolve eligible threads after live pre-resolve re-check.",
     )
     parser.add_argument(
-        "--tell-owners",
+        "--tell_owners",
         action="store_true",
         help="With --apply: message the owner of each doc about the user's threads in it that nobody has answered.",
     )
     parser.add_argument(
-        "--unanswered-state",
+        "--unanswered_state",
         type=Path,
         default=DEFAULT_UNANSWERED_STATE_PATH,
-        help=f"With --tell-owners: the JSON file that remembers when each thread was reported (default: {DEFAULT_UNANSWERED_STATE_PATH}).",
+        help=f"With --tell_owners: the JSON file that remembers when each thread was reported (default: {DEFAULT_UNANSWERED_STATE_PATH}).",
     )
     parser.add_argument(
-        "--agents-config",
+        "--agents_config",
         type=Path,
         default=None,
-        help="With --tell-owners: the JSON file whose agents field names the live agents (default: ~/.config/nn-agents/nn-agents.json).",
+        help="With --tell_owners: the JSON file whose agents field names the live agents (default: ~/.config/nn-agents/nn-agents.json).",
     )
     parser.add_argument(
         "--nn-gdocs-bin",
@@ -909,7 +909,7 @@ def run_comment_thread_sweep_cli(
     # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
     args = parser.parse_args(argv)
     if args.tell_owners and not args.apply:
-        parser.error("--tell-owners goes with --apply; a dry run only lists the unanswered threads")
+        parser.error("--tell_owners goes with --apply; a dry run only lists the unanswered threads")
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     try:
