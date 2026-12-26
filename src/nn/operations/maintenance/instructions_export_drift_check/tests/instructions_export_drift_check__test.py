@@ -557,13 +557,11 @@ def test_a_detached_worktree_of_no_startable_agent_is_flagged(tmp_path):
     assert _flagged(_worktrees(tmp_path), PARKED, agents=("other",)) == ["detached"]
 
 
-@pytest.mark.parametrize("change", ["edited", "untracked", "committed"])
+@pytest.mark.parametrize("change", ["edited", "untracked"])
 def test_a_parked_worktree_the_refresh_will_not_move_is_flagged(tmp_path, change):
     folder = _worktrees(tmp_path)
     worktree = folder / "detached"
     (worktree / ("new.py" if change == "untracked" else "code.py")).write_text("x = 3\n")
-    if change == "committed":
-        _git(worktree, "commit", "--quiet", "-am", "local")
     assert _flagged(folder, PARKED) == ["detached"]
     assert refresh_named_agent_worktree(worktree) is False
 
@@ -966,10 +964,10 @@ def test_a_refused_run_gives_only_output_state_and_reasons(tmp_path, capsys):
     assert set(_mac_run(paths, _NnGdocs([], {}), ["--post-new"], capsys)[1]) == {"output_state", "reasons"}
 
 
-def _behind(tmp_path, capsys, now):
+def _behind(tmp_path, capsys, now, run=None):
     """Run the whole check at a time, and return the names of the worktrees it reports."""
     code = run_instructions_export_drift_check_cli(
-        [], paths=DriftPaths(home=tmp_path), run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
+        [], paths=DriftPaths(home=tmp_path), run=run or _NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
     )
     out = json.loads(capsys.readouterr().out)
     assert code in (0, 1), out["reasons"]
@@ -1012,6 +1010,62 @@ def test_which_files_of_main_count_as_rules(tmp_path, capsys, file, counts):
     _git(folder / "synced", "checkout", "--quiet", "--detach")
     _push_to_main(tmp_path, file, "new\n", MAIN_CHANGED)
     assert ("synced" in _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(hours=1))) is counts
+
+
+# --- worktrees that their agent's next start will update, a day after main's change ---
+
+
+def _behind_when_parked(tmp_path, capsys, name, *, gh=None, session=False):
+    """Run the whole check with this worktree's agent in CONFIG's agents. gh is its answer, or None if it must not be asked.
+    Returns whether the worktree is reported. The run must have no error."""
+    paths = _paths(tmp_path)
+    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {name: {}}}))
+    worktree = paths.worktrees_folder / name
+    commit = subprocess.run(["git", "-C", str(worktree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def run(argv, **kwargs):
+        if argv[0] == "tmux":
+            assert argv == ["tmux", "has-session", "-t", f"={name}"]
+            return subprocess.CompletedProcess(argv, 0 if session else 1, stdout="", stderr="" if session else f"can't find session: {name}\n")
+        if argv[0] == "gh":
+            assert gh is not None, "gh was asked about a commit that origin/main has"
+            assert argv[:-1] == ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls", "--jq"]
+            assert Path(kwargs["cwd"]) == worktree
+            if isinstance(gh, Exception):
+                raise gh
+            return subprocess.CompletedProcess(argv, gh[0], stdout=gh[1], stderr="gh: HTTP 502" if gh[0] else "")
+        return _NnGdocs([], {})(argv, **kwargs)
+
+    names = _behind(tmp_path, capsys, MAIN_CHANGED + timedelta(hours=25), run)
+    assert set(names) - {name} == {"detached", "edits-rules", "plain"} - {name}
+    return name in names
+
+
+@pytest.mark.parametrize(("session", "edited", "reported"), [(False, False, False), (True, False, True), (False, True, True)])
+def test_a_branch_without_a_commit_of_its_own_is_left_out_if_its_agent_is_parked_and_it_is_clean(tmp_path, capsys, session, edited, reported):
+    folder = _worktrees(tmp_path)
+    if edited:
+        (folder / "plain" / "code.py").write_text("x = 3\n")
+    assert _behind_when_parked(tmp_path, capsys, "plain", session=session) is reported
+
+
+@pytest.mark.parametrize("name", ["plain", "detached"])
+@pytest.mark.parametrize(
+    ("gh", "reported"),
+    [
+        ((0, "true\n"), False),
+        ((0, "false\n"), True),
+        ((1, ""), True),
+        (FileNotFoundError("gh"), True),
+        (subprocess.TimeoutExpired("gh", 15), True),
+    ],
+    ids=["merged", "not-merged", "fails", "missing", "times-out"],
+)
+def test_a_commit_that_main_lacks_counts_as_merged_only_if_gh_says_so(tmp_path, capsys, name, gh, reported):
+    worktree = _worktrees(tmp_path) / name
+    (worktree / "code.py").write_text("x = 3\n")
+    _git(worktree, "commit", "--quiet", "-am", "local")
+    assert _behind_when_parked(tmp_path, capsys, name, gh=gh) is reported
 
 
 # --- the titles that count, and the old ones that no longer do ---
