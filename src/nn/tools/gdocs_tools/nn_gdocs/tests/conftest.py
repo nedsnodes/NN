@@ -70,6 +70,10 @@ def _char(unit: str, *, text_style: dict[str, Any] | None = None, inserted_by: s
     }
 
 
+# A list item's own indent. It stays when the bullet is taken off, unless a write clears it.
+LIST_INDENT = {"indentStart": {"magnitude": 36, "unit": "PT"}, "indentFirstLine": {"magnitude": 18, "unit": "PT"}}
+
+
 def text(
     content: str, *, link: str | None = None, inserted_by: str | None = None, deleted_by: str | None = None, bullet: bool = False, style: str | None = None
 ) -> list[Token]:
@@ -78,7 +82,7 @@ def text(
     for token in tokens:
         if token["unit"] == "\n":
             token["bullet"] = bullet
-            token["paragraph_style"]["namedStyleType"] = style or "NORMAL_TEXT"
+            token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | (LIST_INDENT if bullet else {})
     return tokens
 
 
@@ -206,7 +210,8 @@ class FakeTab:
             paragraph["bullet"] = {"listId": "kix.list"}
         for suggestion, change in token["paragraph_changes"].items():
             if change["paragraph_style"] != token["paragraph_style"]:
-                state = {f"{name}Suggested": True for name, value in change["paragraph_style"].items() if token["paragraph_style"].get(name) != value}
+                old, new = token["paragraph_style"], change["paragraph_style"]
+                state = {f"{name}Suggested": True for name in sorted({*old, *new}) if old.get(name) != new.get(name)}
                 pending = {"paragraphStyle": copy.deepcopy(change["paragraph_style"]), "paragraphStyleSuggestionState": state}
                 paragraph.setdefault("suggestedParagraphStyleChanges", {})[suggestion] = pending
             if change["bullet"] != token["bullet"]:
@@ -297,6 +302,13 @@ class FakeDoc:
             found.append((" ".join(kinds) or "text", _join(units)))
             units = []
         return found
+
+    def indented_lines(self) -> list[str]:
+        """The words of the first tab's paragraphs that have an indent, with suggestions accepted."""
+        shown = copy.deepcopy(self)
+        shown._settle_all("deleted_by", "inserted_by", accept=True)
+        ends = [t for t in shown.tokens if t.get("unit") == "\n"]
+        return [words for end, (_, words) in zip(ends, shown.lines(), strict=True) if any(end["paragraph_style"].get(name) for name in LIST_INDENT)]
 
     def snapshot(self) -> str:
         """Everything a reader could notice about the doc, for "nothing was written"."""
@@ -458,10 +470,19 @@ class FakeDoc:
 
     def _do_updateParagraphStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         new = arguments.get("paragraphStyle", {})
-        self._change_paragraphs(arguments["range"], suggestion, lambda old: {"paragraph_style": old["paragraph_style"] | new})
+        fields = {name.split(".")[0] for name in arguments["fields"].split(",")}  # one that has no new value is cleared
+
+        def change(old: dict[str, Any]) -> dict[str, Any]:
+            kept = {name: value for name, value in old["paragraph_style"].items() if name not in fields and "*" not in fields}
+            return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
+
+        self._change_paragraphs(arguments["range"], suggestion, change)
 
     def _set_bullets(self, arguments: dict[str, Any], suggestion: str | None, bullet: bool) -> None:
-        self._change_paragraphs(arguments["range"], suggestion, lambda _old: {"bullet": bullet})
+        def change(old: dict[str, Any]) -> dict[str, Any]:
+            return {"bullet": bullet, "paragraph_style": old["paragraph_style"] | (LIST_INDENT if bullet else {})}
+
+        self._change_paragraphs(arguments["range"], suggestion, change)
 
     def _do_createParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         self._set_bullets(arguments, suggestion, True)
