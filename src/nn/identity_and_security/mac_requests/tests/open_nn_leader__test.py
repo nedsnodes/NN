@@ -140,6 +140,19 @@ def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
     assert len(mac.launchctl_calls()) == (0 if failure == "launchctl is missing" else 1)
 
 
+def test_a_launchctl_that_takes_too_long_is_a_failure_even_with_an_answer(mac: Mac) -> None:
+    mac.open_timeout = 1.0  # launchctl's limit too
+    mac.leader_answers.parent.mkdir(parents=True)
+    mac.launchctl_with(f"printf '%s\\n' {shlex.quote(answer())} >> {shlex.quote(str(mac.leader_answers))}\nexec sleep 20")
+    started = time.monotonic()
+    result = mac.run(REQUEST)
+    assert time.monotonic() - started < 15
+    assert (result.returncode, result.stdout) == (8, "")
+    assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines())
+    assert mac.outcomes() == ["accepted", "open-failed"]
+    assert len(mac.launchctl_calls()) == 1
+
+
 def test_the_accepted_line_is_written_before_launchctl_runs(mac: Mac) -> None:
     seen = mac.folder / "log-when-launchctl-ran"
     mac.launchctl_with(f"cp '{mac.log}' '{seen}'; exit 1")
