@@ -1993,15 +1993,28 @@ def test_unattended_has_nothing_to_link_in_a_doc_with_such_a_title(google, unatt
 
 @pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
 @pytest.mark.parametrize("words", [PLAIN, "Plain words.\n"], ids=["names", "nothing_to_link"])
-@pytest.mark.parametrize("why", ["suggest_doc", "website_doc", "outside_the_folder"])
+@pytest.mark.parametrize("why", ["suggest_doc", "website_doc", "outside_the_folder", "scratchpad", "scratchpad_archive"])
 def test_unattended_leaves_such_docs_alone(google, unattended, folder, why, words, options) -> None:
     google.add(google.text((SUGGEST if why == "suggest_doc" else "") + words), title=OWN_TITLE)
     if why == "website_doc":
         _configure(website_docs=["another", google.doc_id])
     if why == "outside_the_folder":
         keep_titles(google, TITLES)
+    if why == "scratchpad":
+        _configure(website_docs=["another"], scratchpad_id=google.doc_id)
+    if why == "scratchpad_archive":
+        google.docs[google.doc_id].title = "NN Scratchpad Archive 2026-12"
+        keep_titles(google, {**TITLES, google.doc_id: "NN Scratchpad Archive 2026-12"})
     unattended("left_alone", *options)
     assert not _record(google).exists()
+
+
+def test_unattended_links_names_in_a_doc_that_is_not_the_scratchpad_or_an_archive_of_it(google, unattended) -> None:
+    _configure(website_docs=["another"], scratchpad_id="PAD")
+    title = "Notes on NN Scratchpad Archive"
+    google.add(google.text(PLAIN), title=title)
+    keep_titles(google, {**TITLES, google.doc_id: title})
+    unattended("linked")
 
 
 @pytest.mark.parametrize("content", [None, "{", "[]", "{}", *(f'{{"website_docs": {value}}}' for value in ('"x"', "{}", "null", "[7]", '["x", null]'))])

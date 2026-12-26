@@ -58,6 +58,7 @@ class Call:
     at: datetime
     docs: list[str]
     command: list[str]
+    is_dry: bool  # whether a check was told to write nothing
 
 
 @dataclass
@@ -137,11 +138,12 @@ class World:
             raise
         if timeout_s != limit:
             self.wrong.append(f"{name} may take {timeout_s} s, not {limit}")
-        self.calls.append(Call(name, self.now, docs, command))
+        self.calls.append(Call(name, self.now, docs, command, "--dry_run" in command or "--dry-run" in command))
         return answer()
 
     def _understand(self, command: list[str]) -> tuple[str, list[str], int, Callable[[], SimpleNamespace]]:
         if command[0] == sys.executable:
+            command = [word for word in command if word != "--dry_run"]
             options = command[1 + len(HEADER_CHECK) :]
             if command[1 : 1 + len(HEADER_CHECK)] != HEADER_CHECK or set(options[::2]) != {"--doc"}:
                 raise ValueError("not the header check")
@@ -156,7 +158,7 @@ class World:
             (doc_id,) = arguments
             return name, [doc_id], 120, lambda: self.probe(doc_id) or self._probed(doc_id)
         if name == "link_doc_names":
-            (doc_id,) = set(arguments) - {"--unattended"}
+            (doc_id,) = set(arguments) - {"--unattended", "--dry-run"}
             if "--unattended" not in arguments:
                 raise ValueError("not --unattended")
             return name, [doc_id], 600, lambda: self.link(doc_id)
@@ -233,7 +235,7 @@ def new_world(tmp_path, capsys) -> Iterator[World]:
     yield world
     assert not world.wrong
     assert all(recipient == "tools_manager" for _, recipient, _ in world.messages)
-    runs = [call.at for call in world.checks()]
+    runs = [call.at for call in world.checks() if not call.is_dry]
     assert all(later - earlier >= MINUTE for earlier, later in pairwise(runs)), "two runs of the checks within a minute"
 
 
@@ -684,7 +686,19 @@ def test_a_run_takes_half_as_many_docs_as_there_are_writes_left_of_20(world, wri
         world.now += timedelta(milliseconds=10)
     world.run_in_parts(QUIET + 2 * ROUND, part and MINUTE)
     assert [call.docs for call in world.checks()] == ([many[:taken]] if taken else [])
+    assert len(world.messages) == (0 if taken else 1)  # only when fewer than 2 writes are left
     assert world.linked() == many[:taken]
+
+
+def test_docs_that_wait_only_for_the_next_run_give_no_message(world) -> None:
+    many = [f"IdMany{number:02}_0123456789-abcdefg" for number in range(11)]
+    for doc_id in many:
+        world.edit(doc_id)
+        world.now += timedelta(milliseconds=10)
+    world.run_ok(10 * MINUTE)
+    first, second = world.checks()
+    assert (first.docs, second.docs) == (many[:10], many[10:]) and is_soon(second.at - first.at - MINUTE)
+    assert world.messages == []
 
 
 @RESTARTS
@@ -793,12 +807,13 @@ def error_of(result: Result) -> str:
     return "\n".join(reasons)
 
 
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
 @pytest.mark.parametrize("content", ["", "{ not JSON", "[]", "{}", "null"])
-def test_a_state_file_that_cannot_be_used_is_an_error_and_stays_as_it_is(world, content) -> None:
+def test_a_state_file_that_cannot_be_used_is_an_error_and_stays_as_it_is(world, content, options) -> None:
     world.state.write_text(content)
     world.edit(A)
     world.now += QUIET
-    assert str(world.state) in error_of(world.run(5 * MINUTE))
+    assert str(world.state) in error_of(world.run(5 * MINUTE, *options))
     assert world.state.read_text() == content and world.checks() == [] and world.linked() == []
 
 
@@ -836,3 +851,115 @@ def test_a_second_watcher_on_the_same_state_file_stops_at_once(world) -> None:
     world.run_ok(5 * MINUTE)
     assert second[0].exit_code == 2 and second[0].stderr.strip(), second
     assert world.linked() == [A]  # the first one went on
+
+
+# --dry-run.
+
+
+def written_by(report: dict, check: str) -> list[str]:
+    return [doc_id for result in report["results"] if result["check"] == check for doc_id in result["written"]]
+
+
+@pytest.fixture
+def run_dry(world):
+    """Run one round with --dry-run, and check that it wrote, saved and sent nothing. Gives the exit code and the one object that it printed."""
+
+    def run(exit_code: int = 0) -> dict:
+        state, messages, calls = world.state.read_bytes(), list(world.messages), len(world.calls)
+        world.sleeps.clear()
+        result = world.run(HOUR, "--dry-run")
+        (report,) = result.reports
+        assert result.exit_code == exit_code, result
+        assert world.state.read_bytes() == state and world.messages == messages and world.sleeps == []
+        made = world.calls[calls:]
+        assert [call.name for call in made].count("list-changes") == 1
+        assert all(call.is_dry for call in made if call.name in ("header_check", "link_doc_names")), made
+        return report
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("by_header", "by_link"), [([], []), ([A], []), ([], [B]), ([A], [B]), ([A], [A])], ids=["nothing", "header", "link", "both", "both_in_one_doc"]
+)
+def test_a_dry_run_says_what_would_be_written_and_writes_nothing(world, run_dry, by_header, by_link) -> None:
+    world.header_check = lambda ids: reply(output_state="done", written=[{"doc": "x", "doc_id": doc_id} for doc_id in by_header], reasons=[])
+    world.link = lambda doc_id: reply(changed=doc_id in by_link, link_state="linked" if doc_id in by_link else "nothing_to_link")
+    world.edit(A)
+    world.edit(B)
+    world.now += QUIET
+    for _ in range(2):
+        report = run_dry()
+        assert report["dry_run"] is True and report["changed"] is bool(by_header or by_link), report
+        assert (written_by(report, "doc_header_sweep"), written_by(report, "link_doc_names")) == (by_header, by_link), report
+    world.calls.clear()
+    world.run_ok(timedelta(), "--once")  # the docs are still due
+    assert [(call.docs, call.is_dry) for call in world.checks()] == [([A, B], False)] and world.linked() == [A, B]
+
+
+def test_a_dry_run_without_a_ready_doc_prints_one_object_too(world, run_dry) -> None:
+    world.edit(A)
+    report = run_dry()
+    assert (report["dry_run"], report["changed"], report["docs"], report["results"]) == (True, False, [], []) and world.checks() == []
+
+
+def test_a_dry_run_makes_no_state_file(new_world) -> None:
+    new_world.edit(A)
+    new_world.now += QUIET
+    (report,) = new_world.run_ok(timedelta(), "--dry-run")
+    assert (report["dry_run"], report["changed"], report["docs"], report["results"]) == (True, False, [], [])
+    assert not new_world.state.exists() and new_world.checks() == []
+
+
+def test_a_dry_run_needs_no_right_to_write_the_state_file(world, run_dry) -> None:
+    world.edit(A)
+    world.now += QUIET
+    world.state.chmod(0o444)
+    world.state.parent.chmod(0o555)
+    try:
+        run_dry()
+    finally:
+        world.state.parent.chmod(0o755)
+    assert world.linked() == [A]
+
+
+@pytest.mark.parametrize("outage", OUTAGES)
+def test_a_dry_run_is_an_error_when_list_changes_fails_and_sends_no_message(world, run_dry, outage) -> None:
+    world.edit(A)
+    world.list_changes = OUTAGES[outage]
+    world.run_ok(50 * MINUTE)
+    world.now += 20 * MINUTE
+    report = run_dry(exit_code=2)
+    assert report["output_state"] == "error" and report["reasons"] and world.checks() == [], report
+    world.run_ok(MINUTE)
+    assert len(world.messages) == 1  # the watcher itself still sends it
+
+
+def test_a_dry_run_leaves_a_doc_at_its_limit_alone_and_sends_no_message(world, run_dry) -> None:
+    let_the_checks_write(world)
+    world.edit(A)
+    while len(world.checks()) < 3:
+        world.run_ok(MINUTE)
+        assert world.now < START + HOUR
+    assert world.messages == []
+    world.now += 3 * MINUTE
+    report = run_dry()
+    assert (report["changed"], report["docs"]) == (False, []) and len(world.checks()) == 3
+    world.run_ok(MINUTE)
+    assert len(world.messages) == 1
+
+
+def test_a_dry_run_works_beside_a_running_watcher(world) -> None:
+    world.edit(A)
+    reports = []
+
+    def look() -> None:
+        world.capsys.readouterr()
+        assert world.cli("--dry-run") == 0
+        reports.extend(json.loads(line) for line in world.capsys.readouterr().out.splitlines())
+
+    world.after(MINUTE, look)
+    world.run_ok(5 * MINUTE)
+    (report,) = reports
+    assert report["dry_run"] is True
+    assert [call.docs for call in world.checks()] == [[A]]  # the watcher went on
