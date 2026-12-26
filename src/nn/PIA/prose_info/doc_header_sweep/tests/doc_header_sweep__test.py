@@ -1663,6 +1663,101 @@ def test_a_handoffs_parent_is_checked_in_every_folder_and_before_the_folder(swee
     assert problem["expected_parent"] == "agents_roster"
 
 
+def in_git(path: str, before: str = "Exports To:") -> str:
+    """The words in a header that name the doc's Git path."""
+    return f" · {before} {path}"
+
+
+PIA_PATH = "src/nn/PIA/docs/b__HLD.md"
+GIT_FOLDER = "the Git path in its header belongs to"
+
+
+@pytest.mark.parametrize(
+    "folder, header, is_in, belongs_in, parent",
+    [
+        ("tools/docs", page(more=in_git(PIA_PATH)), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
+        ("tools/docs", page(more=in_git(PIA_PATH, "master of")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
+        ("", page(more=in_git(PIA_PATH)), "the top of the NN Drive folder", "the Drive folder PIA/docs/", "PIA__AA"),
+        (
+            "tools/docs",
+            no_parent().replace("\n", in_git("src/nn/b__HLD.md") + "\n", 1),
+            "the Drive folder tools/docs/",
+            "the top of the NN Drive folder",
+            "NN__AA",
+        ),
+        ("tools/docs", page(more=in_git("src/nn/tools/b__HLD.md")), "the Drive folder tools/docs/", "the Drive folder tools/", "tools__AA"),
+        ("tools", page(more=in_git("src/nn/tools/docs/b__HLD.md")), "the Drive folder tools/", "the Drive folder tools/docs/", "tools__AA"),
+        ("pia/docs", page(more=in_git(PIA_PATH)), "the Drive folder pia/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
+    ],
+)
+def test_a_new_doc_in_another_folder_than_its_git_path_names_is_a_problem(
+    sweep: Sweep, folder: str, header: str, is_in: str, belongs_in: str, parent: str
+) -> None:
+    add_pia(sweep.drive)
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    new_docs(sweep, {"b__HLD": header}, folder)
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["output_state"], output["new_docs"]["checked"]) == (0, "done", 1)
+    (problem,) = output["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", parent)
+    assert all(words in problem["missing"] for words in (GIT_FOLDER, is_in, belongs_in))
+    (message,) = sweep.messages
+    assert problem["missing"] in message and parent in message
+
+
+@pytest.mark.parametrize(
+    "folder, more",
+    [
+        ("tools/docs", in_git("src/nn/tools/docs/b__HLD.md")),
+        ("tools/docs", in_git("src/nn/tools/docs/b__HLD.md", "master of")),
+        ("tools/gdocs_tools", in_git("src/nn/tools/gdocs\\_tools/b\\_\\_HLD.md")),
+        ("", in_git("src/nn/b__HLD.md")),
+        ("tools/docs", in_git("README.md")),
+        ("tools/docs", in_git("docs/PIA/b__HLD.md")),
+        ("tools/docs", in_git(".agents/skills/b/SKILL.md", "master of")),
+        ("tools/docs", in_git("src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/b__HLD.md")),
+        ("tools/docs", f"\n\n---\n\nExports To: {PIA_PATH}"),
+    ],
+)
+def test_a_new_doc_in_the_folder_of_its_git_path_or_without_such_a_path_is_no_problem(sweep: Sweep, folder: str, more: str) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    new_docs(sweep, {"b__HLD": page(more=more)}, folder)
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> None:
+    """Each doc also has another problem, which is reported once the doc is in the right folder."""
+    add_pia(sweep.drive)
+    git = in_git(PIA_PATH)
+    docs = {
+        "none__HLD": (f"Owner: tools_manager{git} · Status: #raw · #edit\n\n---\n\nText.\n", "no Parent"),
+        "wrong__HLD": (page(more=git), "is wrong or isn't a link"),
+        "unlinked__HLD": (page(parent="PIA__AA", more=git), "doesn't link to it"),
+        HANDOFF: (page(parent="agents_roster", more=git), WRONG_FOLDER),
+    }
+    new_docs(sweep, {title: text for title, (text, _) in docs.items()})
+    set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
+    problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert titles(problems) == sorted(docs)
+    for problem in problems:
+        assert GIT_FOLDER in problem["missing"] and docs[problem["doc"]][1] not in problem["missing"]
+        assert problem["expected_parent"] == ("agents_roster" if problem["doc"] == HANDOFF else "PIA__AA")
+    sweep.drive.folders.update(dict.fromkeys(docs, "PIA/docs"))
+    problems = check(sweep, after=DAY)[1]["new_docs"]["problems"]
+    assert titles(problems) == sorted(docs)
+    for problem in problems:
+        assert docs[problem["doc"]][1] in problem["missing"] and GIT_FOLDER not in problem["missing"]
+
+
+def test_a_suggested_git_path_counts(sweep: Sweep) -> None:
+    add_pia(sweep.drive)
+    new_docs(sweep, {"b__prompt": page()})
+    sweep.drive.with_suggestions["b__prompt"] = page(more=in_git(PIA_PATH))
+    sweep.drive.edit("b__prompt", page())
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert GIT_FOLDER in problem["missing"]
+
+
 def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
     top = sweep.drive.texts.pop("NN__AA").partition(" · ")[2]
     for kept in (sweep.drive.folders, sweep.drive.modified):
