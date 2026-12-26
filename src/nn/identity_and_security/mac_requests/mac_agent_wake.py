@@ -156,7 +156,6 @@ def send_checked_request(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             encoding="utf-8",
-            errors="backslashreplace",  # the Mac may already have acted, so an unreadable byte must not hide its answer
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
