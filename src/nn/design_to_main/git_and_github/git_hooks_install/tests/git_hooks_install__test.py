@@ -586,11 +586,12 @@ def refused_for_a_secret(done: subprocess.CompletedProcess, *named: str, secret:
     return True
 
 
-def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, first: str | None = None) -> None:
-    """Follow the refusal's commands. first is the first commit that holds a secret, if only one can be meant."""
-    tip = machine.head(machine.worktree)
-    run_step(machine, done, r"git reset --soft [0-9a-f]+\^", machine.worktree)
-    assert first is None or machine.head(machine.worktree) == machine.git(machine.worktree, "rev-parse", f"{first}^").stdout.strip()
+def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *secret_commits: str) -> None:
+    """Follow the refusal's commands."""
+    tip, pushed = machine.head(machine.worktree), machine.remote()
+    run_step(machine, done, r"git reset --soft [0-9a-f]+(?![0-9a-f^~])", machine.worktree)
+    kept = machine.git(machine.worktree, "rev-list", "HEAD").stdout.split()
+    assert not set(secret_commits) & set(kept) and (not pushed or pushed in kept)
     assert not machine.git(machine.worktree, "diff", tip).stdout and not machine.git(machine.worktree, "diff", "--cached", tip).stdout
     for path in machine.worktree.iterdir():
         if path.is_file() and path.name != ".git":
@@ -662,13 +663,10 @@ def test_the_refusal_names_the_line_in_the_file(machine):
 
 
 def test_a_file_is_named_whatever_its_name_holds(machine):
-    names = ['quo"te.txt', "back\\slash.txt", "caf\u00e9.txt", "a -> b.txt"]
-    commit_files(machine, **dict.fromkeys(names, SECRET), **{f"{SECRET}.txt": SECRET})
-    done = machine.push(f"{ME}/task", check=False)
-    assert refused_for_a_secret(done, "<secret>.txt")
-    for name in names:
-        quoted = name.replace("\\", "\\\\").replace('"', '\\"')  # as git writes it
-        assert name in done.stderr or quoted in done.stderr
+    plain = ["caf\u00e9.txt", "a -> b.txt"]
+    quoted = {'quo"te.txt': r'"quo\"te.txt"', "back\\slash.txt": r'"back\\slash.txt"', "ta\tb.txt": r'"ta\tb.txt"'}
+    commit_files(machine, **dict.fromkeys([*plain, *quoted], SECRET), **{f"{SECRET}.txt": SECRET})
+    assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), *plain, *quoted.values(), "<secret>.txt")
 
 
 def test_a_branch_name_that_cannot_be_decoded_does_not_hide_a_secret(machine):
@@ -702,7 +700,8 @@ def test_every_kind_of_file_is_read_whatever_the_git_settings(machine, setting):
         machine.git(machine.worktree, "switch", "-q", "--orphan", f"{ME}/new")
     files = {"nul__bin": bytes(range(256)) + b"\n" + SECRET.encode() + b"\n\0", "marked__txt": SECRET, "converted__dat": SECRET, "plain__txt": SECRET}
     commit_files(machine, SECRET, **{".gitattributes": "marked.txt -diff\n*.dat diff=hide\n"}, **files)
-    assert refused_for_a_secret(machine.push(f"HEAD:refs/heads/{ME}/new", check=False), "commit message", *[name.replace("__", ".") for name in files])
+    done = machine.push(f"HEAD:refs/heads/{ME}/new", check=False)
+    assert refused_for_a_secret(done, "git reset --soft", "commit message", *[name.replace("__", ".") for name in files])
 
 
 def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine):
@@ -723,21 +722,27 @@ def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_taken_out_o
     commit_files(machine, b="x\n", c="x\n")
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done, first[:7], second[:7])
-    take_out_the_secret(machine, done, first)
+    take_out_the_secret(machine, done, first, second)
 
 
+@pytest.mark.parametrize("sides", [1, 2])
 @pytest.mark.parametrize("pushed_before", [False, True])
-def test_a_secret_on_a_merged_side_branch_can_be_taken_out_as_the_refusal_says(machine, pushed_before):
-    machine.git(machine.worktree, "switch", "-qc", f"{ME}/side")
-    commit = commit_files(machine, a=SECRET)
+def test_secrets_on_merged_side_branches_can_be_taken_out_as_the_refusal_says(machine, pushed_before, sides):
+    commits = []
+    for side in range(sides):
+        machine.git(machine.worktree, "switch", "-qc", f"{ME}/side{side}", "main")
+        commit_files(machine, **{f"clean{side}": "x\n"})
+        commits.append(commit_files(machine, **{f"side{side}": SECRET}))
     machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
     commit_files(machine, mine="x\n")
     if pushed_before:
         machine.push(f"{ME}/task")
-    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side", agent=ME)
+    for side in range(sides):
+        machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side{side}", agent=ME)
+        commit_files(machine, **{f"after{side}": "x\n"})
     done = machine.push(f"{ME}/task", check=False)
-    assert refused_for_a_secret(done, commit[:7], "a")
-    take_out_the_secret(machine, done)
+    assert refused_for_a_secret(done, *[commit[:7] for commit in commits], *[f"side{side}" for side in range(sides)])
+    take_out_the_secret(machine, done, *commits)
 
 
 def test_every_push_that_would_publish_a_secret_is_refused_whole_and_changes_nothing(machine):
