@@ -303,7 +303,7 @@ def build_named_agent_resumed_prompt_or_none(name: str, provenance: str) -> str 
 
 
 def build_named_agent_start_context_or_none(name: str, account: str, **options) -> str | None:
-    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the plain prompt.
+    """build_named_agent_start_context, or None after any unexpected failure, so the caller falls back to the prompt that tells the agent to do these reads itself.
 
     A resumed session falls back to the resume prompt with no entries, so it still learns that it crashed.
     """

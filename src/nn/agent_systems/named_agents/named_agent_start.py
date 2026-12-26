@@ -88,6 +88,7 @@ NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
 # The first prompt's opening line and its last line, which says the launch wrote it; masters in NN Agent Instructions.
 NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start__opening__prompt.md")
 NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_WITHOUT_PRELOAD_FILE = Path(__file__).with_name("named_agent_start__without_preload__prompt.md")
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
@@ -178,9 +179,17 @@ def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
         raise NamedAgentStartError(str(error)) from error
 
 
-def build_named_agent_first_prompt(name: str, previous_dialog_prompt: str | None = None) -> str:
+def read_named_agent_without_preload_prompt(name: str, account: str) -> str:
+    try:
+        return read_prompt_file(NAMED_AGENT_FIRST_PROMPT_WITHOUT_PRELOAD_FILE, name=name, account=account)
+    except PromptFileError as error:
+        raise NamedAgentStartError(str(error)) from error
+
+
+def build_named_agent_first_prompt_without_preload(name: str, account: str, previous_dialog_prompt: str | None = None) -> str:
+    """The first prompt when preloading failed: it tells the agent to do the start-up reads itself."""
     opening, provenance = read_named_agent_first_prompt_lines(name)
-    return "\n\n".join(filter(None, [opening, previous_dialog_prompt, provenance]))
+    return "\n\n".join(filter(None, [opening, read_named_agent_without_preload_prompt(name, account), previous_dialog_prompt, provenance]))
 
 
 def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str | None = None, session: SessionPlan | None = None) -> list[str]:
@@ -192,7 +201,7 @@ def build_named_agent_claude_command(name: str, instructions: Path, first_prompt
         "--append-system-prompt-file",
         str(instructions),
         *(session.claude_arguments() if session else []),
-        first_prompt or build_named_agent_first_prompt(name),
+        first_prompt or "\n\n".join(read_named_agent_first_prompt_lines(name)),
     ]
 
 
@@ -259,7 +268,9 @@ def start_named_agent(
     and run, without writing or starting anything.
     """
     check_named_agent_start_inputs(name, account, paths)
-    read_named_agent_first_prompt_lines(name)  # a broken prompt file stops the launch here, before anything is written
+    # A broken prompt file stops the launch here, before anything is written.
+    read_named_agent_first_prompt_lines(name)
+    read_named_agent_without_preload_prompt(name, account)
     # "=NAME" asks tmux for an exact match, so "nn" doesn't match a session "nn-leader".
     try:
         has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
@@ -409,7 +420,7 @@ def exec_named_agent_claude(
         is_resume=session is not None and session.is_resume,
         crashed_transcript=session.crashed_transcript if session else None,
         previous_dialog_prompt=previous_dialog_prompt,
-    ) or build_named_agent_first_prompt(name, previous_dialog_prompt)
+    ) or build_named_agent_first_prompt_without_preload(name, account, previous_dialog_prompt)
     command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
     execvpe(command[0], command, child_environment)
 
