@@ -366,6 +366,7 @@ def test_a_start_that_fails_is_not_opened_and_not_tried_twice(leader_mac: Leader
     leader_mac.failures["start"] = failure
     code, answer = leader_mac.job()
     assert (code, answer["output_state"]) == (2, "not_opened")
+    assert leader_mac.time - NOON < timedelta(seconds=5)  # it doesn't wait for a record
     assert len(leader_mac.starts) == (0 if isinstance(failure, FileNotFoundError) else 1)
 
 
@@ -376,13 +377,13 @@ def close_leader(leader_mac: LeaderMac) -> None:
     leader_mac.commands.clear()
 
 
-@pytest.mark.parametrize("fails", [True, False], ids=["failed starts", "good starts"])
-def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, fails: bool) -> None:
-    if fails:
-        leader_mac.failures["start"] = 1
+@pytest.mark.parametrize("failure", [1, subprocess.TimeoutExpired(["uv"], 75), None], ids=["failed starts", "starts that take too long", "good starts"])
+def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, failure: int | Exception | None) -> None:
+    if failure:
+        leader_mac.failures["start"] = failure
     for minutes in (0, 20, 40):
         leader_mac.time = NOON + timedelta(minutes=minutes)
-        assert leader_mac.job()[0] == (2 if fails else 0)
+        assert leader_mac.job()[0] == (2 if failure else 0)
         close_leader(leader_mac)
     assert len(leader_mac.starts) == 3
     leader_mac.failures.clear()
