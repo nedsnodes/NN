@@ -109,10 +109,33 @@ def _styled(content: str, *names: str) -> list[Token]:
     return [token | {"text_style": {name: copy.deepcopy(CODE_STYLE[name]) for name in names}} for token in text(content)]
 
 
+CODE_OR_LINK = re.compile(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)")
+EMPHASIS = {1: {"italic": True}, 2: {"bold": True}, 3: {"bold": True, "italic": True}}  # by the number of asterisks
+
+
+def _may_open(line: str, marks: re.Match[str], *, closes: bool = False) -> bool:
+    """CommonMark's rule for asterisks: whether they may open emphasis, or close it. In **`x`**s the last ones can't close it, so all stay as typed."""
+    before, after = line[: marks.start()][-1:] or " ", line[marks.end() :][:1] or " "
+    inside, outside = (before, after) if closes else (after, before)
+    return not inside.isspace() and (inside.isalnum() or not outside.isalnum())
+
+
 def _from_markdown_words(line: str) -> list[Token]:
-    """Text between backticks is code, [words](address) is a link, a backslash before a mark goes outside code, and the rest is typed."""
+    """Text between backticks is code, [words](address) is a link, and text between asterisks is bold or italic.
+
+    A backslash before a mark goes outside code, and the rest is typed.
+    """
+    taken = [found.span() for found in CODE_OR_LINK.finditer(line)]
+    marks = [m for m in re.finditer(r"(?<![\\*])\*{1,3}(?!\*)", line) if not any(start <= m.start() < end for start, end in taken)]
+    for number, opening in enumerate(marks):
+        for closing in marks[number + 1 :] if _may_open(line, opening) else []:
+            if closing[0] == opening[0] and _may_open(line, closing, closes=True):
+                inner = _from_markdown_words(line[opening.end() : closing.start()])
+                for token in inner:
+                    token["text_style"] |= EMPHASIS[len(opening[0])]
+                return [*_from_markdown_words(line[: opening.start()]), *inner, *_from_markdown_words(line[closing.end() :])]
     tokens, position = [], 0
-    for found in re.finditer(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)", line):
+    for found in CODE_OR_LINK.finditer(line):
         tokens += text(_without_backslashes(line[position : found.start()]))
         if found["code"]:
             tokens += _styled(found["code"], *CODE_STYLE)

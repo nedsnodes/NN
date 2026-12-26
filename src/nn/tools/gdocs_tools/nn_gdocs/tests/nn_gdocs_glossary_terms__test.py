@@ -450,7 +450,7 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("A tester, or test plan row.", "A {tester}, or {test plan row}."),
         ("read\\_it, \\#edit, read_it, #edit", "{read_it}, {#edit}, {read_it}, {#edit}"),
         ("src\\_tester, tester\\_x, \\#tester, tester\\-x, tester\\.py", "src_tester, tester_x, #tester, tester-x, tester.py"),
-        ("**tester** (tester) tester's", "**{tester}** ({tester}) {tester}'s"),
+        ("**tester** (tester) tester's", "{tester} ({tester}) {tester}'s"),
         ("`uv sync`tester", "{uv sync}tester"),
         ("tester`uv sync`", "tester{uv sync}"),
         ("`a tester b` `read\\_it`", "{a tester b} {read\\_it}"),
@@ -501,6 +501,26 @@ def test_create_judges_a_term_that_starts_with_an_escaped_mark_by_the_text_befor
     keep_terms([*TERMS, "__list"])
     doc, _ = create(f"See {line} now.\n\nThen tester.\n")
     assert shown(doc) == f"See {expected} now.\n\nThen {{tester}}.\n"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected", "emphasized"),
+    [
+        ("The **tester**s run", "The testers run", "tester"),
+        ("**tester**, x", "{tester}, x", "tester"),
+        ("pre**tester** x", "pretester x", "tester"),
+        ("a **test plan**7 x", "a test plan7 x", "test plan"),
+        ("The *tester*s run", "The testers run", "tester"),
+        ("(*tester*) x", "({tester}) x", "tester"),
+        ("***tester***s, ***test plan***", "testers, {test plan}", "testertest plan"),
+        ("The **a tester**s run", "The a testers run", "a tester"),
+        ("The **tester a**s run", "The {tester} as run", "tester a"),
+    ],
+)
+def test_create_keeps_asterisks_as_marks_around_a_term(google, terms, create, line, expected, emphasized) -> None:
+    doc, _ = create(f"{line}\n\nThen tester.\n")
+    assert shown(doc) == f"{expected}\n\nThen {{tester}}.\n"
+    assert "".join(t["unit"] for t in doc.tokens if t["kind"] == "char" and {"bold", "italic"} & set(t["text_style"])) == emphasized
 
 
 def test_create_leaves_a_code_block_as_google_makes_it(google, terms, create) -> None:
@@ -751,6 +771,37 @@ def test_a_term_that_replaces_a_link_is_green_only_without_the_link(google, term
     assert shown(doc) == f"See {expected} now\n"
 
 
+@pytest.fixture(params=["edit-replace", "suggest-replace", "change_list"])
+def replace_without_link(request, run_ok, apply):
+    """Replace text with --no-preserve-link, by each of the three ways."""
+
+    def run(find: str, new: str) -> dict:
+        if request.param == "change_list":
+            return apply({"op": "replace", "find": find, "text": new, "preserve_link": False})
+        return run_ok(request.param, "--find", find, "--replace", new, "--no-preserve-link")
+
+    return run
+
+
+@pytest.mark.parametrize("was_green", [True, False], ids=["green", "plain"])
+@pytest.mark.parametrize("rest", ["", " now"], ids=["paragraph_end", "mid_paragraph"])
+@pytest.mark.parametrize("found_as", ["tools__contract", "[[tools__contract]]"], ids=["words", "short_form"])
+def test_the_same_text_without_its_link_keeps_only_its_terms_green(google, terms, replace_without_link, was_green, rest, found_as) -> None:
+    contract = next(doc_id for doc_id, title in TITLES.items() if title == "tools__contract")
+    link = google.text("tools__contract", link=f"https://docs.google.com/document/d/{contract}/edit")
+    term = green(google, "tester") if was_green else google.text("tester")
+    doc = google.add(google.text("See "), link, google.text(" and "), term, google.text(f"{rest}\nEnd.\n"))
+    style_breaks(doc)
+    assert replace_without_link(f"See {found_as} and tester", "See tools__contract and tester")["changed"] is True
+    assert shown(doc, breaks_count=False) == f"See tools__contract and {{tester}}{rest}\nEnd.\n"
+
+
+def test_a_linked_term_replaced_with_itself_becomes_green_without_its_link(google, terms, replace_without_link) -> None:
+    doc = google.add(google.text("See "), google.text("tester", link=OTHER), google.text(" now\n"))
+    replace_without_link("tester", "tester")
+    assert shown(doc) == "See {tester} now\n"
+
+
 def test_the_same_text_is_not_written_although_it_holds_a_term(google, terms, replace) -> None:
     google.add(google.text("A tester now.\n"))
     assert replace("tester", "tester")["changed"] is False and google.writes_received == 0
@@ -829,6 +880,8 @@ def test_text_before_a_green_term_at_the_start_of_a_paragraph_is_ordinary(around
         ("tester", "runner", "A {runner} now"),
         ("tester", "a runner", "A a runner now"),
         ("tester", "test plan", "A {test plan} now"),
+        ("tester", "runner, #new_word", "A {runner, #new_word} now"),
+        ("tester", "tester, a runner", "A {tester}, a runner now"),
         ("tester", "tools__contract", f"A {LINKS['tools__contract']} now"),
         ("A tester", "Something", "Something now"),
         ("tester now", "runner", "A runner"),
@@ -836,7 +889,19 @@ def test_text_before_a_green_term_at_the_start_of_a_paragraph_is_ordinary(around
         ("ster", "xt", "A {text} now"),
         ("tester", "", "A  now"),
     ],
-    ids=["one_word", "with_a_space", "another_term", "a_name", "more_than_the_term", "from_the_term_on", "its_start", "its_end", "deleted"],
+    ids=[
+        "one_word",
+        "with_a_space",
+        "another_term",
+        "a_list",
+        "not_a_list",
+        "a_name",
+        "more_than_the_term",
+        "from_the_term_on",
+        "its_start",
+        "its_end",
+        "deleted",
+    ],
 )
 def test_text_that_replaces_a_green_term(around, terms, replace, find, new, expected) -> None:
     _, look = around("tester")
@@ -855,6 +920,31 @@ def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> Non
     _, look = around(code)
     insert(code, " tester tools__contract")
     assert look() == f"A {{{code} tester tools__contract}} now"
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("way", ["over_it", "below_it"])
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("tester, #new_word", "{tester, #new_word}"),
+        ("runner, walker, x", "{runner, walker, x}"),
+        ("runner,walker", "{runner,walker}"),
+        ("two words", "two words"),
+        ("tester, two words", "{tester}, two words"),
+        ("two words, tester", "two words, {tester}"),
+    ],
+)
+def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header, way, new, expected) -> None:
+    doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", "WORD"]), google.text("End.\n"))
+    start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 4]) == "WORD")
+    doc.tokens[start : start + 4] = green(google, "tester")
+    if way == "over_it":
+        apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
+    else:
+        apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
+    rows = f"one\n{expected}\n" if way == "over_it" else f"one\n{{tester}}\ntwo\n{expected}\n"
+    assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\n{rows}End.\n"
 
 
 @pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
