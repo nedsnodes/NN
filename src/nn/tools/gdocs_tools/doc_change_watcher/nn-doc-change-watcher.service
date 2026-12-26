@@ -1,0 +1,29 @@
+# Install on ned-box: copy this file and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-doc-change-watcher.service
+# After a merge that changes doc_change_watcher: pull ~/NN, then systemctl --user restart nn-doc-change-watcher.service. The checks it starts always run the code in ~/NN.
+[Unit]
+Description=NN docs: run the checks on a Google Doc soon after it changes (doc_change_watcher)
+OnFailure=nn-job-failure-alert@%N.service
+# After 5 crashes in an hour it stays stopped, and OnFailure tells maintenance_manager.
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/NN
+# User units get a minimal PATH without uv and claude.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.tools.gdocs_tools.doc_change_watcher
+Restart=on-failure
+RestartSec=30
+# Exit 2: it can't use its state file, or met an error it doesn't know. It must stay stopped until someone has looked.
+RestartPreventExitStatus=2
+# Only uv gets the signal, and passes it on, so the watcher sees it once. What is left after 30 seconds is killed, checks included.
+KillMode=mixed
+TimeoutStopSec=30
+MemoryMax=1G
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

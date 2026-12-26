@@ -14,7 +14,6 @@ import pytest
 
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
-    OLD_MASTER_TITLES,
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     run_plain_text_masters_export_cli,
@@ -24,8 +23,6 @@ HEADER = "Parent: [NN__AA](https://docs.google.com/document/d/AA/edit) · #edit\
 HEADER_LINK = {"text": "NN__AA", "url": "https://docs.google.com/document/d/AA/edit"}
 FILES = sorted(PLAIN_TEXT_MASTERS.values())
 TITLES = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
-OLD_TITLES = {path: OLD_MASTER_TITLES[title] for path, title in TITLES.items()}
-SKILL = next(path for path in FILES if TITLES[path] not in OLD_TITLES[path])  # its old title doesn't hold the new one
 GATE_FILES = [path for path in FILES if path.startswith(tuple(GATE_FILE_PREFIXES))]
 OTHER_FILES = [path for path in FILES if path not in GATE_FILES]
 ONE, TWO = OTHER_FILES[0], OTHER_FILES[-1]
@@ -53,9 +50,6 @@ class Setup:
         self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x"} for path in FILES]
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
-
-    def rename(self, path: str, title: str) -> None:
-        next(entry for entry in self.folder if entry["id"] == IDS[path])["name"] = title
 
     def nn_gdocs(self, argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
         self.calls.append([str(part) for part in argv])
@@ -137,43 +131,26 @@ def test_check_and_dry_run_together_are_a_bad_argument(setup: Setup) -> None:
     assert setup.capsys.readouterr().out == ""
 
 
-# Old and new titles
+# Titles
 
 
-def test_each_master_has_an_old_and_a_new_title_that_no_other_master_has() -> None:
-    assert set(OLD_MASTER_TITLES) == set(PLAIN_TEXT_MASTERS)
-    assert not [title for title in PLAIN_TEXT_MASTERS if " " in title]
-    assert len({*OLD_MASTER_TITLES, *OLD_MASTER_TITLES.values()}) == 2 * len(FILES)
-
-
-@pytest.mark.parametrize("renamed", [[], FILES[::2]])
-def test_a_master_is_found_under_its_old_title_too(setup: Setup, renamed: list[str]) -> None:
-    for path in FILES:
-        setup.docs[path] = doc(f"text of {path}\n")
-        if path not in renamed:
-            setup.rename(path, OLD_TITLES[path])
-    assert setup.run()[1]["files"] == FILES
-    assert setup.snapshot() == {path: f"text of {path}\n".encode() for path in FILES}
-    assert setup.run("--check")[0] == 0
-
-
-@pytest.mark.parametrize("title", [f"NN {TITLES[SKILL]}", OLD_TITLES[SKILL].removeprefix("NN "), f"{OLD_TITLES[SKILL]} (copy)"])
+@pytest.mark.parametrize(
+    "title",
+    [
+        "NN merge SKILL.md__instructions",
+        "NN merge_skill__instructions",
+        "merge skill__instructions",
+        "Merge_skill__instructions",
+        "merge_skill__instructions (copy)",
+    ],
+)
 def test_a_title_that_is_only_like_a_masters_is_not_the_master(setup: Setup, title: str) -> None:
+    master = "merge_skill__instructions"
     setup.folder.append({"id": "ID_OTHER", "name": title, "folder": "x"})
     assert setup.run()[0] == 0
-    setup.folder = [entry for entry in setup.folder if entry["id"] != IDS[SKILL]]
+    setup.folder = [entry for entry in setup.folder if entry["name"] != master]
     reason = setup.error_with_nothing_written()
-    assert "no doc titled" in reason and (TITLES[SKILL] in reason or SKILL in reason)
-
-
-@pytest.mark.parametrize("first, second", [(OLD_TITLES, TITLES), (TITLES, OLD_TITLES), (OLD_TITLES, OLD_TITLES)])
-@pytest.mark.parametrize("path", [SKILL, FILES[-1]])
-def test_two_docs_under_a_masters_two_titles_are_an_error(setup: Setup, path: str, first: dict[str, str], second: dict[str, str]) -> None:
-    setup.rename(path, first[path])
-    setup.docs["ID_SECOND"] = setup.docs[path]  # the same text, so only the titles are wrong
-    setup.folder.append({"id": "ID_SECOND", "name": second[path], "folder": "elsewhere"})
-    reason = setup.error_with_nothing_written()
-    assert "docs titled" in reason and (TITLES[path] in reason or path in reason)
+    assert "no doc titled" in reason and (master in reason or PLAIN_TEXT_MASTERS[master] in reason)
 
 
 # The text it writes
@@ -227,7 +204,7 @@ def missing_doc(setup: Setup, path: str) -> None:
 
 
 def second_doc_with_the_title(setup: Setup, path: str) -> None:
-    setup.docs["ID_SECOND"] = doc("another text\n")
+    setup.docs["ID_SECOND"] = setup.docs[path]  # the same text, so only the title is wrong
     setup.folder.append({"id": "ID_SECOND", "name": TITLES[path], "folder": "elsewhere"})
 
 
@@ -276,15 +253,6 @@ def test_one_bad_master_is_named_with_its_problem_and_no_file_changes(
     reason = setup.error_with_nothing_written(*arguments)
     assert words in reason
     assert path in reason or TITLES[path] in reason
-
-
-@pytest.mark.parametrize("problem", [problem for problem in PROBLEMS if problem not in (missing_doc, second_doc_with_the_title)])
-def test_an_error_about_a_master_with_its_old_title_names_the_new_one_or_the_file(setup: Setup, problem: Callable[[Setup, str], None]) -> None:
-    setup.rename(SKILL, OLD_TITLES[SKILL])
-    problem(setup, SKILL)
-    reason = setup.error_with_nothing_written()
-    assert PROBLEMS[problem] in reason
-    assert TITLES[SKILL] in reason or SKILL in reason
 
 
 STDERR_END = "no access " * 30  # 300 characters
