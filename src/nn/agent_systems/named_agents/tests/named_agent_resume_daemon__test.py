@@ -984,7 +984,7 @@ def test_the_default_caps_allow_three_agents_at_once_and_300_seconds_between_two
     assert 330 <= second <= 390 and sorted(daemon.names()) == sorted([*AGENTS, again])
 
 
-@pytest.mark.parametrize(("key", "limit"), [("max_starts_per_hour_per_agent", 4), ("max_starts_per_hour_total", 12), ("max_starts_per_day_total", 200)])
+@pytest.mark.parametrize(("key", "limit"), [("max_starts_per_hour_per_agent", 4), ("max_starts_per_hour_total", 12), ("max_starts_per_day_total", 300)])
 def test_the_default_limits_on_starts(daemon, key, limit):
     """Every read finds a new entry, and every agent parks at once."""
     others = {"max_starts_per_hour_per_agent": 1_000, "max_starts_per_hour_total": 1_000, "max_starts_per_day_total": 1_000}
