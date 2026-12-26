@@ -301,7 +301,9 @@ def check_citation(
         output["reasons"].extend(f"the quote isn't in what was read, but a part couldn't be read: {part}" for part in findings.unread)
     else:
         output["output_state"] = "not_found"
-        output["reasons"].append("The source doesn't contain these words now. Look at it yourself before you rely on the citation.")
+        left_out = [*([f"messages from before {since}"] if since else []), *(["messages that the user didn't write"] if only_user else [])]
+        searched = f"The source, without {' and '.join(left_out)}," if left_out else "The source"
+        output["reasons"].append(f"{searched} doesn't contain these words now. Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
         if GITHUB_URL_RE.match(source):
@@ -309,7 +311,7 @@ def check_citation(
         if findings.is_session:
             output["reasons"].append(
                 "In a session the tool doesn't search the user's answers to the question tool, their reasons for rejecting a tool call, "
-                "what the agent sent with SendMessage, or messages that the session never read."
+                "what the agent sent with SendMessage, the names of slash commands, or messages that the session never read."
             )
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
