@@ -33,7 +33,7 @@ OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
 CODE = "src/nn/design_to_main"
 CODE_FILES = {
     ".agents/skills/merge/SKILL.md": "# Merge skill\n",
-    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\n",
+    f"{CODE}/code_review/review.py": "MAX_ROUNDS = 3\nprint(args, 2 ** 3)\n",
     f"{CODE}/merge/docs/merge.md": "# Merging\n",
     "src/nn/agent_systems/mini_agents/mini_agent_start/start.py": "START = 1\n",
 }
@@ -624,6 +624,7 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
         (cite(section="Nowhere", quote="Every tool"), "does not contain the quote"),
         (cite(quote="Every tool uses a code above 2"), "does not contain the quote"),
         (cite(quote="...tool uses a code above..."), None),
+        (cite(quote="\u00a0...\ttool uses a code above\t...\u00a0"), None),
         (cite(quote="No tool uses a cod"), "does not contain the quote"),
         (cite(quote="o tool uses a code..."), "does not contain the quote"),
         (cite(), None),
@@ -826,9 +827,12 @@ def test_the_code_review_expert_reads_its_own_files_and_asks_its_own_manager(wor
     (warning,) = output["warnings"]
     assert "unverified citation" in warning and "no quote to check" in warning
     assert output["passed_on"] is True and "code_review_system_manager" in world.spawned[0][1:]
-    others = [cite(quoted["doc"], "MAX_ROUNDS", quote=quote) for quote in ("max_rounds = 3", "`MAX_ROUNDS` = 3", "MAX_ROUNDS = 3.")]
+    others = [
+        cite(quoted["doc"], "MAX_ROUNDS", quote=quote)
+        for quote in ("max_rounds = 3", "`MAX_ROUNDS` = 3", "MAX_ROUNDS = 3.", "*args", "`args`", "**", "...\targs\u00a0...")
+    ]
     world.answer = answer("answered", *others)
-    assert [citation["verified"] for citation in world.ask("q")[1]["citations"]] == [False, False, True]
+    assert [citation["verified"] for citation in world.ask("q")[1]["citations"]] == [False, False, True, False, False, True, True]
     world.commit({f"{CODE}/other/other.py": "LEFT_OUT = 4\n", f"{CODE}/code_review/review.py": "MAX_ROUNDS = 4\n"})
     assert world.refresh()[1]["changed_files"] == [f"M {CODE}/code_review/review.py"]
     world.commit({f"{CODE}/merge/new.py": "NEW = 1\n", f"{CODE}/code_review/review.py": None})

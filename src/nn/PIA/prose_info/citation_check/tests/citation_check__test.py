@@ -95,6 +95,7 @@ NOT_THE_SAME = {  # in prose and in any other file
     "the end of a longer number": ("5", "at most 15 of them"),
     "the start of a decimal number": ("5", "it costs 5.50 today"),
     "the end of a decimal number": ("50", "it costs 5.50 today"),
+    "the start of a decimal number with its dot": ("costs 5.", "it costs 5.50 today"),
     "a word cut before an accented letter": ("caf", "the caf\u00e9 here"),
     "a longer quote than the source": ("No tool uses it", "No tool"),
     "an empty source": ("No tool", ""),
@@ -145,6 +146,14 @@ def test_capitals_marks_and_links_count_outside_prose(quote: str, source: str) -
 def test_words_with_their_marks_are_found_outside_prose(quote: str, source: str) -> None:
     ((start, end),) = find_quote(quote, source, is_prose=False)
     assert source[start:end].split() == quote.split()
+
+
+@pytest.mark.parametrize("is_prose", [True, False])
+@pytest.mark.parametrize(
+    "quote, source", [("urlsafe_b64encode", "x = base64.urlsafe_b64encode(y)"), ("is 5.", "The limit is 5. No more"), ("is 5.", "The limit is 5.")]
+)
+def test_a_dot_beside_a_digit_only_joins_numbers(quote: str, source: str, is_prose: bool) -> None:
+    assert [source[start:end] for start, end in find_quote(quote, source, is_prose=is_prose)] == [quote]
 
 
 @pytest.mark.parametrize("is_prose", [True, False])
@@ -306,6 +315,25 @@ def test_a_spot_in_a_page_has_its_words_path_line_and_heading(tmp_path: Path) ->
 def test_marks_and_brackets_outside_the_quoted_words_are_beside_them(tmp_path: Path, text: str, words: str, before: str, after: str) -> None:
     (spot,) = check_file(write(tmp_path / "page.md", text), "No tool")["spots"]
     assert (spot["words"], spot["before"], spot["after"]) == (words, before, after)
+
+
+def test_a_heading_has_no_link_addresses(tmp_path: Path) -> None:
+    text = "## See [the page](https://a.example/x)\nNo tool.\n"
+    for output in (check_file(write(tmp_path / "page.md", text), "No tool"), Doc(Tab(text)).check("No tool")):
+        assert output["spots"][0]["heading"] == "See the page"
+
+
+@pytest.mark.parametrize("commit", [False, True])
+def test_a_file_is_searched_where_nn_gdocs_is_not_installed(repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, commit: bool) -> None:
+    git_program = shutil.which("git")
+    assert git_program
+    (tmp_path / "programs").mkdir()
+    (tmp_path / "programs/git").symlink_to(git_program)
+    monkeypatch.setenv("PATH", str(tmp_path / "programs"))  # the home folder is empty too, so there is no nn-gdocs anywhere
+    page = repo[0] / "docs/page.md"
+    quote, more = ("No tool then", {"commit": repo[1]}) if commit else ("Every tool now", {})
+    assert check_citation(str(page), quote, **more)["output_state"] == "found"
+    assert check_citation(str(page), "Nobody wrote this", **more)["output_state"] == "not_found"
 
 
 @pytest.mark.parametrize("fence", ["```", "~~~", "```python"])
@@ -499,6 +527,11 @@ def test_every_tab_is_searched_and_named() -> None:
     assert Doc(first, second).check("The last words are")["output_state"] == "not_found"
 
 
+def test_a_link_as_google_workspace_writes_it_is_a_link_to_a_doc() -> None:
+    link = f"https://docs.google.com/a/example.com/document/d/{DOC_ID}/edit"
+    assert Doc(Tab("No tool.\n")).check("No tool", link)["output_state"] == "found"
+
+
 THREADS = {
     "a comment": (
         {"comments": (comment("C1", post("Ned", "Say: No **tool** uses it.", "2026-12-20T09:00:00Z"), post("nn-claude", "Done.")),)},
@@ -530,6 +563,13 @@ def test_a_spot_in_a_thread_says_who_wrote_it_when_and_where(threads: dict[str, 
     assert (spot["words"], spot["comment_id"], spot["author"], spot["attached_to"]) == ("No **tool** uses", thread_id, "Ned", on)
     assert spot["time"].startswith("2026-12-20T09:00:00") and DOC_ID in spot["link"]
     assert (spot["before"].split(), spot["after"].split()) == (["Say:"], ["it."])
+
+
+def test_the_words_a_thread_is_attached_to_are_not_html_escaped() -> None:
+    escaped, plain = "the user&#39;s &quot;rule&quot; &lt;a&gt; &amp;amp;", 'the user\'s "rule" <a> &amp;'
+    threads = (comment("C1", post("Ned", "No tool."), on=escaped),)
+    doc = Doc(Tab("x\n"), comments=threads, suggestion_threads=(suggestion_thread("suggest.1", f"Add: {escaped}", post("Ned", "No tool.")),))
+    assert {spot["comment_id"]: spot["attached_to"] for spot in doc.check("No tool")["spots"]} == {"C1": plain, "suggest.1": f"Add: {plain}"}
 
 
 def test_spots_in_threads_come_after_those_in_the_text_and_count_towards_the_ten() -> None:
@@ -722,6 +762,16 @@ def test_the_command_searches_a_file_at_a_commit(capsys: pytest.CaptureFixture[s
     page = str(repo[0] / "docs/page.md")
     assert command(capsys, Doc(), page, "--quote", "No tool", "--commit", repo[1])[0] == 0
     assert command(capsys, Doc(), page, "--quote", "No tool")[0] == 1
+
+
+@pytest.mark.parametrize("on_stdin", [True, False])
+def test_as_a_real_process_a_quote_that_is_not_utf_8_is_an_error(tmp_path: Path, on_stdin: bool) -> None:
+    page, quote = write(tmp_path / "page.md", "No tool.\n"), b"No tool \xff"
+    words = [sys.executable, "-m", "nn.PIA.prose_info.citation_check", str(page), "--quote", "-" if on_stdin else quote]
+    done = subprocess.run(words, check=False, input=quote if on_stdin else b"", capture_output=True, timeout=60)
+    output = json.loads(done.stdout)
+    assert (done.returncode, output["output_state"], output["quote"], bool(output["reasons"])) == (2, "error", None, True)
+    assert done.stderr.strip() and b"Traceback" not in done.stderr
 
 
 def test_as_a_real_process_a_missing_file_gives_no_traceback(tmp_path: Path) -> None:
