@@ -1007,10 +1007,11 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
 ChangeMode = Literal["auto", "edit", "suggest"]
 _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
-# Ends the mode_reason of a write in which the doc's tag made a suggestion.
+# Ends the mode_reason when the doc's tag chose suggestions, also when none was made, as in a dry run. Google can join a new
+# suggestion to the one beside it, which may be another agent's.
 CHECK_FOR_PAC = (
-    "If a change is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, withdraw its suggestion with delete-suggestion "
-    "and make the change with --mode edit."
+    "If a change is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, make it with --mode edit instead. If it was already "
+    "suggested, first withdraw that suggestion with delete-suggestion, but if the suggestion also holds other changes, leave it as it is."
 )
 
 
