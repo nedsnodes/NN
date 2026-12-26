@@ -462,14 +462,16 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
-    in_heading: bool = False
     paragraph_start: int = -1
     named_style: str = ""  # of the paragraph, such as HEADING_2
-    first_line_style: str | None = None  # the style that a first line with others after it needs, if not the paragraph's
-    keeps_last_line_style: bool = False  # the last line takes the place of this heading's text, so it stays this heading
+    replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
+
+    @property
+    def in_heading(self) -> bool:
+        return self.named_style in _HEADING_STYLES
 
 
 def paragraph_at(
@@ -488,8 +490,6 @@ def paragraph_at(
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 continue
             in_table = "table" in block
-            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
-            in_heading = named_style in _HEADING_STYLES
             blocks = _code_block_ranges(body)
             # A code block's closing edge can start the paragraph below the block; that paragraph's text starts after it.
             at_start = index == start or (index == start + 1 and any(last == start for _, last in blocks))
@@ -497,10 +497,8 @@ def paragraph_at(
                 at_start=at_start,
                 at_text_end=index == end - 1,
                 bulleted=isinstance(el["paragraph"].get("bullet"), dict),
-                in_heading=in_heading,
                 paragraph_start=start,
-                named_style=named_style,
-                first_line_style="NORMAL_TEXT" if in_heading and at_start and index < end - 1 else None,
+                named_style=str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or ""),
                 in_table=in_table,
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
                 fence=_open_fence_at(body, index),
