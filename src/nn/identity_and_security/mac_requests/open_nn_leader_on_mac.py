@@ -7,7 +7,7 @@ job open nn-leader (nn_leader_open_job.py), unless it is open already, in tmux o
 nn-leader goes separately, with SendMessage, to "bridge:" and the bridge_session_id.
 
 It prints one JSON object with output_state, bridge_session_id (nn-leader's Remote Control session, or "" if it has none)
-and reasons; after a failed request also advice, which is apart from reasons because the wake hook gives its own.
+and reasons; after a failed request, warnings say what to do, apart from reasons because the wake hook gives its own advice.
 output_state is opened or already_open (exit 0), refused (exit 1: ned-box or the Mac refused the request), or
 not_opened or error (exit 2). not_opened means "not confirmed". Asking again is safe, since an open nn-leader is never
 opened twice. --dry-run checks ned-box's own setup and sends nothing: opened then means only that the request could be sent.
@@ -25,7 +25,6 @@ from nn.identity_and_security.mac_requests.mac_agent_wake import send_checked_re
 
 PROGRAM = "open_nn_leader_on_mac"
 TIMEOUT_SECONDS = 138.0  # longer than the forced command waits for the Mac's job
-# send_checked_request's own reasons speak of a wake, and may say to tell nn-leader.
 FAILURE_ADVICE = "Nothing retries this: run open_nn_leader_on_mac again later. If it fails the same way, tell the user, because nn-leader may be closed."
 _EXIT_BY_STATE = {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}
 
@@ -76,7 +75,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
     exit_code = _EXIT_BY_STATE[str(result["output_state"])]
     if exit_code:
         if not dry_run:
-            result["advice"] = FAILURE_ADVICE
+            result["warnings"] = [FAILURE_ADVICE]
         said = [*result["reasons"], *([] if dry_run else [FAILURE_ADVICE])]
         print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in said)}", file=err)
     print(json.dumps(result), file=out)
