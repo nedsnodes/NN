@@ -6,7 +6,9 @@ Claude Code writes the records and can change their form. What this module reads
 sessions, from versions 2.1.337 to 2.1.358:
 - A message that starts a turn is a line of type "user". One that arrived during a turn is an "attachment" of type "queued_command".
 - origin.kind says who wrote it: "human", "peer" (another agent) or "task-notification". A line without an origin, such as a tool's
-  result or a reminder, is nobody's message. "queue-operation" lines repeat messages without an origin.
+  result or a reminder, is nobody's message, except a slash command: the user typed what stands in its <command-args>.
+- "queue-operation" lines repeat messages without an origin. A message that the session never read stands only there, and isn't searched.
+- An "assistant" line from the model "<synthetic>" is Claude Code's own text, such as an API error.
 - named_agent_start's launch text has the origin "human", like the user's own words.
 """
 
@@ -22,7 +24,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
-from nn.agent_systems.named_agents.named_agent_transcript_links import NN_PROJECT_PATTERN, build_transcript_link_name
+from nn.agent_systems.named_agents.named_agent_transcript_links import NN_PROJECT_PATTERN, UNNAMED, build_transcript_link_name
 from nn.PIA.prose_info.citation_check.citation_check__common import MAX_SPOTS, CitationCheckError, Findings, Spot, describe_spot, refuse_empty_quote
 from nn.PIA.prose_info.citation_check.quote_match import find_quote
 
@@ -32,6 +34,7 @@ _LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.
 _APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PASTED_RE = re.compile(r"<pasted_content\b.*?(?:</pasted_content[^>]*>|\Z)", re.DOTALL)
 _SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
+_COMMAND_RE = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
 _MESSAGE_MARKS = ('"type":"user"', '"type":"assistant"', '"queued_command"')
 
 
@@ -56,10 +59,13 @@ class _Message(NamedTuple):
 # --- Which records ---
 
 
-def list_former_names(agent: str, agent_renames: Path) -> set[str]:
+def list_former_names(agent: str, agent_renames: Path, findings: Findings) -> set[str]:
     """The agent's name and those it had before. Each line of the file is DATE OLD NEW."""
     names = {agent}
-    lines = [line.split() for line in agent_renames.read_text(encoding="utf-8").splitlines()] if agent_renames.is_file() else []
+    if not agent_renames.is_file():
+        findings.unread.append(f"the sessions under former names, because there is no file {agent_renames}")
+        return names
+    lines = [line.split() for line in agent_renames.read_text(encoding="utf-8").splitlines()]
     for _ in lines:
         names |= {fields[1] for fields in lines if len(fields) == 3 and fields[2] in names}
     return names
@@ -75,15 +81,15 @@ def list_records(source: str, folders: SessionFolders, findings: Findings) -> li
     if SESSION_ID_RE.fullmatch(source):
         wanted = {source}
     else:
-        for path in transcripts:  # a session gets its link when the next agent starts
-            if path.stem in link_names or not NN_PROJECT_PATTERN.fullmatch(path.parent.name):
+        for path in transcripts:  # a session gets its link, or its name in it, when the next agent starts
+            if f"__{UNNAMED}__" not in link_names.get(path.stem, f"__{UNNAMED}__") or not NN_PROJECT_PATTERN.fullmatch(path.parent.name):
                 continue
             try:
                 if name := build_transcript_link_name(path):
                     link_names[path.stem] = name
             except OSError as error:
                 findings.unread.append(f"{path}: {error.strerror}")
-        names = list_former_names(source, folders.agent_renames)
+        names = list_former_names(source, folders.agent_renames, findings)
         wanted = {session for session, name in link_names.items() if name.split("__")[1] in names}
     newest: dict[str, Path] = {}
     for path in [*transcripts, *(folders.links / name for session, name in link_names.items() if session in wanted)]:
@@ -105,7 +111,7 @@ def join_text(content: Any) -> str:
 def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | None:
     """The message in one line of a record, or None if the line has none."""
     attachment = entry.get("attachment") or {}
-    if entry.get("isSidechain"):
+    if entry.get("isSidechain") or (entry.get("message") or {}).get("model") == "<synthetic>":
         return None
     if entry.get("type") == "assistant":
         text, origin = join_text((entry.get("message") or {}).get("content")), agent
@@ -115,6 +121,8 @@ def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | Non
         text, origin = join_text(attachment.get("prompt")), (attachment.get("origin") or {}).get("kind")
     else:
         return None
+    if origin is None and entry.get("type") == "user" and (command := _COMMAND_RE.match(text)):
+        text, origin = command[1], "human"
     if origin == "human":
         while reminder := _APP_REMINDER_RE.match(text):  # the app puts these before the user's words
             text = text[reminder.end() :]
@@ -153,7 +161,7 @@ def is_before(time: str, since: date) -> bool:
 
 def search_sessions(source: str, quote: str, since: date | None, only_user: bool, folders: SessionFolders) -> Findings:
     refuse_empty_quote(quote, is_prose=True)
-    findings = Findings()
+    findings = Findings(is_session=True)
     records = list_records(source, folders, findings)
     if not records:
         raise CitationCheckError(f"there is no file {source}, and no record on this machine of a session or an agent with that name")

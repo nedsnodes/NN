@@ -301,6 +301,8 @@ def check_citation(
         output["reasons"].append("The source doesn't contain these words now. Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
             output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
+        if findings.is_session:
+            output["reasons"].append("The tool doesn't search messages that a session received but never read.")
         if findings.if_accepted:
             output["if_accepted"] = findings.if_accepted[:MAX_SPOTS]
             output["reasons"].append("It would contain them if the pending suggestions listed in if_accepted were accepted.")
