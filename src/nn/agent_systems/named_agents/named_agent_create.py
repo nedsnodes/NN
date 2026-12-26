@@ -21,7 +21,8 @@ again:
   5. creates "NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history); skipped for an agent with session notes, such as a coder;
   6. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
-     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs;
+     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs
+     (leave HANDOFF-DOC-ID out for an agent with session notes, which has no handoff doc);
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
      backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
@@ -296,7 +297,9 @@ def create_named_agent(
 
     def add_worktree() -> None:
         run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
-        paths.session_record(name).unlink(missing_ok=True)  # a new agent never resumes an earlier one of the same name
+        # A new agent never resumes an earlier one of the same name, nor gets its session note.
+        paths.session_record(name).unlink(missing_ok=True)
+        paths.session_list(name).unlink(missing_ok=True)
         run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
 
     step(f"add worktree {worktree} on origin/main", not worktree.exists(), add_worktree)
@@ -378,7 +381,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--instructions-md",
         type=Path,
-        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
+        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID (not for an agent with session notes, such as a coder, which has no handoff doc) and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
     )
     parser.add_argument(
         "--config",
