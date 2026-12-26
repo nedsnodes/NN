@@ -87,7 +87,7 @@ def connection_failure_reasons(stderr: str, destination: str, not_done: str) -> 
         ]
     return [
         f"Couldn't reach the Mac at {destination}, so {not_done}: {stderr.strip() or 'ssh exited 255'}.",
-        "The Mac may be asleep or off the network. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it again later.",
+        "The Mac may be asleep or off the network.",
     ]
 
 
@@ -118,9 +118,12 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
         if agent == "nn-leader":
             reasons.append("To open nn-leader, run: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac")
         return {**result, "output_state": "refused", "reasons": reasons}
-    return send_checked_request(
+    result = send_checked_request(
         result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
     )
+    if result["output_state"] == "not_woken":  # here, not in send_checked_request: nothing retries the other two commands
+        result["reasons"] = [*result["reasons"], "named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it again later."]
+    return result
 
 
 def send_checked_request(
