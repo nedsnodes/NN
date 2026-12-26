@@ -3,7 +3,8 @@
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
 $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped; the reserved blocker
-ID user, meaning "waits on the user's answer", always blocks), optionally only those of
+IDs user, meaning "waits on the user's answer", and event, meaning "waits on what the row's next step names",
+always block), optionally only those of
 one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
@@ -47,8 +48,9 @@ AGENT_TASK_STATES = (
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", "agent_task_dropped")
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
-# Reserved #blocked_by ID for "waits on the user's answer" (NN Agent Tasks__hld §2): always blocks, never a task ID.
-AGENT_TASK_BLOCKER_USER = "user"
+# Reserved #blocked_by IDs (NN Agent Tasks__hld §2), which always block and are never task IDs: "waits on the user's answer",
+# and "waits on something else outside the table, such as another agent, a merge or a date".
+AGENT_TASK_RESERVED_BLOCKERS = ("user", "event")
 # "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "nn_savings", "nn_cost", "next step")
@@ -208,9 +210,10 @@ def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
     if duplicates:
         raise AgentTasksError(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
-    if AGENT_TASK_BLOCKER_USER in ids:
-        raise AgentTasksError(f'"{AGENT_TASK_BLOCKER_USER}" is reserved for #blocked_by (waits on the user) and cannot be a task ID. Rename that task.')
-    known = {*ids, AGENT_TASK_BLOCKER_USER}
+    for reserved in AGENT_TASK_RESERVED_BLOCKERS:
+        if reserved in ids:
+            raise AgentTasksError(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
+    known = {*ids, *AGENT_TASK_RESERVED_BLOCKERS}
     for task in tasks:
         for blocker in task.blocked_by:
             if blocker == task.task_id:
@@ -238,10 +241,10 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
     blocking: dict[str, list[str]] = {task.task_id: [] for task in tasks}
     for task in open_tasks:
         for blocker in task.blocked_by:
-            if blocker != AGENT_TASK_BLOCKER_USER:
+            if blocker not in AGENT_TASK_RESERVED_BLOCKERS:
                 blocking[blocker].append(task.task_id)
     open_blockers = {
-        task.task_id: [b for b in task.blocked_by if b == AGENT_TASK_BLOCKER_USER or by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks
+        task.task_id: [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or by_id[b].state not in AGENT_TASK_CLOSED_STATES] for task in open_tasks
     }
     candidates = [
         task for task in open_tasks if (owner is None or task.owner == owner) and (pickable_by is None or agent_task_is_pickable_by(task, pickable_by))
@@ -267,7 +270,9 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
             }
         )
     if unpriced:
-        result.warnings.append(f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step.")
+        result.warnings.append(
+            f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step, unless it is a small job that was only waiting."
+        )
     if not result.tasks:
         whose = f"owner {owner}" if owner else f"{pickable_by} to take" if pickable_by else "any owner"
         blocked = [t for t in candidates if open_blockers[t.task_id]]
