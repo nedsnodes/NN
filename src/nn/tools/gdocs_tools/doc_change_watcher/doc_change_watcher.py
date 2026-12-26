@@ -185,13 +185,14 @@ class DocChangeWatcher:
 
     def _note_changes(self) -> None:
         token = self._state.page_token
-        _, answer = self._ask("list-changes", *(["--since", token] if token else []))
+        exit_code, answer = self._ask("list-changes", *(["--since", token] if token else []))
+        if exit_code != 0:
+            raise NoAnswerError(f"nn-gdocs list-changes: {'; '.join(answer.get('reasons') or ['no reason given'])}")
         for change in answer["changes"]:
             doc_id = change["doc_id"]
-            if change.get("removed") or change["trashed"]:
+            if change.get("removed") or change["trashed"] or change["title"].startswith(_TEST_DOC_PREFIXES):
                 self._state.due.pop(doc_id, None)
-                continue
-            if change["mime_type"] == _GOOGLE_DOC_MIME_TYPE and not change["title"].startswith(_TEST_DOC_PREFIXES):
+            elif change["mime_type"] == _GOOGLE_DOC_MIME_TYPE:
                 self._note_modified(doc_id, change["modified_time"])
         self._state.page_token = answer["next_token"]
 
@@ -277,7 +278,7 @@ class DocChangeWatcher:
         self._report(
             {
                 "at": format_time(self._now()),
-                **({"dry_run": True, "changed": any(r.written for r in results)} if self._dry_run else {}),
+                **({"output_state": "ok", "dry_run": True, "changed": any(r.written for r in results)} if self._dry_run else {}),
                 "docs": docs,
                 "results": [
                     {"check": r.check, "exit_code": r.exit_code, "written": r.written, "failed": sorted(r.failed), "reasons": r.reasons} for r in results
@@ -337,7 +338,7 @@ class DocChangeWatcher:
             self._message(
                 "unreachable",
                 f"For the last hour or longer, since {self._state.unreachable_since}, it couldn't ask Google which docs changed. The last error: {why}. It goes on trying, "
-                f"and then catches up on the changes since. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says. If instead the error says that the page token is invalid, stop nn-doc-change-watcher.service, delete {self._state_path} and start the service: it then starts from now, and docs that changed before are checked only after their next edit.",
+                f"and then catches up on the changes since. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says. If instead the error is HTTP 400 from drive.changes.list, Google no longer accepts the saved page token: stop nn-doc-change-watcher.service, delete {self._state_path} and start the service: it then starts from now, and docs that changed before are checked only after their next edit.",
             )
 
     def _message(self, kind: str, text: str) -> None:

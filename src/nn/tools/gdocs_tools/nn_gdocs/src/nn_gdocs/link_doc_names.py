@@ -176,7 +176,7 @@ def _names_in_paragraph(
         name = placed(link)
         context = text_snippet(text, len(words(0, link.utf16_start)), len(name.title))
         to_link.append(_NameToLink(start, end, link.url, context, name))
-    return to_link, [name for link in linked if names.is_short_link((name := placed(link)).title, link.url)]
+    return to_link, [name for link in linked if names.is_link_to_its_title((name := placed(link)).title, link.url)]
 
 
 def _find_names(body: list[dict[str, Any]], names: DocNameLinker) -> tuple[list[_NameToLink], list[_PlacedName]]:
