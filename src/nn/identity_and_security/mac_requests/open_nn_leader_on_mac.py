@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
-from nn.identity_and_security.mac_requests.mac_agent_wake import send_checked_request
+from nn.identity_and_security.mac_requests.mac_request_send import send_checked_request
 
 PROGRAM = "open_nn_leader_on_mac"
 TIMEOUT_SECONDS = 138.0  # longer than the forced command waits for the Mac's job

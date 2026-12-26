@@ -7,7 +7,7 @@ or a bare document ID. The doc opens at its top: a tab or heading in the link is
 dropped. Use it when the user asks to see a doc, since it puts a page on their
 screen.
 
-Only the document ID is sent, as `open ID`, the way mac_agent_wake sends a wake.
+Only the document ID is sent, as `open ID`.
 The Mac's ssh forced command, mac_request_from_ned_box_forced_command.py, checks
 and logs it, builds the link from it and opens that. Its check of the ID runs here
 first, so an ID the Mac would refuse is refused before any connection is made.
@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
-from nn.identity_and_security.mac_requests.mac_agent_wake import send_checked_request
+from nn.identity_and_security.mac_requests.mac_request_send import send_checked_request
 
 PROGRAM = "open_doc_on_mac"
 _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}

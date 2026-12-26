@@ -1,24 +1,7 @@
-"""Wake an NN agent that runs on the user's Mac, so it reads the scratchpad.
-
-Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.mac_agent_wake AGENT
-
-where AGENT is agy; open_nn_leader_on_mac is for nn-leader. The Mac's ssh forced command,
-mac_request_from_ned_box_forced_command.py, rewrites that agent's wake file,
-~/.local/state/nn-agents/wake/AGENT, with the time; the agent's session waits on
-the file and reads the scratchpad when it changes. named_agent_resume_daemon
-runs this when a scratchpad entry names a Mac agent.
+"""Send one checked request from ned-box to the user's Mac, for open_doc_on_mac and open_nn_leader_on_mac.
 
 The request goes over ssh with the key ~/.ssh/id_ed25519_mac_side_action, which
-the Mac admits for that forced command only. This program checks the request
-with the forced command's own function first, so a request the Mac would
-refuse is refused here, with the same reason, before any connection is made.
-
-It prints one JSON object whose output_state is woken (exit 0: the Mac printed
-its wake acknowledgement for that agent), refused (exit 1: ned-box or the Mac
-refused the request), not_woken (exit 2: the Mac couldn't be reached, didn't
-answer in time, couldn't write the file, exited 0 without the
-acknowledgement, or failed without the forced command's own refusal) or error (exit 2),
-with the reasons in a reasons list.
+the Mac admits only for its forced command, mac_request_from_ned_box_forced_command.py.
 
 The Mac's ssh destination (LOGIN@HOST) is the key "mac_ssh_destination" in
 ~/.config/nn-agents/nn-agents.json on ned-box. It has no default, so NN's public
@@ -32,25 +15,16 @@ import json
 import os
 import re
 import subprocess
-import sys
-from collections.abc import Sequence
 from pathlib import Path
-from typing import TextIO
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
-PROGRAM = "mac_agent_wake"
 AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 # Give the Mac by mDNS name: the router assigns its address by DHCP, and the address changes.
 MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"
 MAC_SIDE_ACTION_KEY = Path.home() / ".ssh" / "id_ed25519_mac_side_action"
 SSH_EXIT_CONNECTION_FAILED = 255
 SSH_TIMEOUT_SECONDS = 60.0
-
-EXIT_WOKEN = 0
-EXIT_REFUSED = 1
-EXIT_NOT_WOKEN = 2
-_EXIT_BY_STATE = {"woken": EXIT_WOKEN, "refused": EXIT_REFUSED, "not_woken": EXIT_NOT_WOKEN, "error": EXIT_NOT_WOKEN}
 
 
 def ssh_command(request: str, destination: str, ssh_program: str = "ssh") -> list[str]:
@@ -105,28 +79,6 @@ def read_mac_ssh_destination(config_path: Path) -> str:
     if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-]\S*@[^\s@]+", destination):
         raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
     return destination
-
-
-def wake_mac_agent(agent: str) -> dict[str, object]:
-    """Send one wake; return the JSON result, whose output_state is woken, refused, not_woken or error."""
-    request = f"{forced_command.WAKE_VERB} {agent}"
-    result: dict[str, object] = {"output_state": "not_woken", "agent": agent, "request": request, "reasons": []}
-    try:
-        forced_command.wake_agent_name(request)
-    except forced_command.RequestRefused as refusal:
-        reasons = [f"No request was sent, because {refusal}."]
-        if agent == "nn-leader":
-            reasons.append("To open nn-leader, run: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac")
-        return {**result, "output_state": "refused", "reasons": reasons}
-    result = send_checked_request(
-        result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
-    )
-    if result["output_state"] == "error":
-        result["reasons"] = [*result["reasons"], "Tell nn-leader."]
-    elif result["output_state"] == "not_woken":
-        advice = "If these reasons name something to fix, tell nn-leader. named_agent_resume_daemon retries its own wakes; if you ran mac_agent_wake by hand, run it once more after the fix, or later."
-        result["reasons"] = [*result["reasons"], advice]
-    return result
 
 
 def send_checked_request(
@@ -187,25 +139,3 @@ def send_checked_request(
     if not forced_command_answered:
         reasons.append("The Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
     return {**result, "reasons": [*reasons, *mac_said]}
-
-
-def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments in (["--help"], ["-h"]):
-        print(__doc__, file=out)
-        return 0
-    if len(arguments) != 1:
-        print(f"{PROGRAM}: usage: {PROGRAM} AGENT, naming one of {', '.join(forced_command.WAKE_AGENT_NAMES)}", file=err)
-        return EXIT_NOT_WOKEN
-    try:
-        result = wake_mac_agent(arguments[0])
-    except Exception as exc:  # noqa: BLE001 - top-level CLI boundary (NN Tool Writing__runbook §3)
-        result = {"output_state": "error", "agent": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
-    if result["output_state"] != "woken":
-        print(f"{PROGRAM}: {result['output_state']}: {' '.join(str(reason) for reason in result['reasons'])}", file=err)
-    print(json.dumps(result), file=out)
-    return _EXIT_BY_STATE[str(result["output_state"])]
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wake agy, open nn-leader, or open a Google Doc in the browser on this Mac, at ned-box's request.
+"""Open nn-leader, or open a Google Doc in the browser, on this Mac, at ned-box's request.
 
 Usage: SSH_ORIGINAL_COMMAND='<request>' /usr/bin/python3 -I ~/NN/src/nn/identity_and_security/mac_requests/mac_request_from_ned_box_forced_command.py
 
@@ -11,25 +11,7 @@ SSH_ORIGINAL_COMMAND. The request is never handed to a shell. sshd runs it with
 the Mac's /usr/bin/python3 (3.9), outside uv, so it imports only the standard
 library and uses no syntax newer than 3.9.
 
-THE THREE ACCEPTED SHAPES. The first:
-
-    wake agy
-
-- The verb is exactly `wake`, followed by exactly one word. Any name but agy's, in
-  WAKE_AGENT_NAMES, and nn-leader's (the third shape) is refused.
-- The agent's wake file, WAKE_DIRECTORY_UNDER_HOME/<agent> under the Mac's
-  home, is replaced with one holding the current UTC time: written to a temp
-  file in the same folder, then moved over it with os.replace, so a failed
-  write leaves the old file whole. The agent's own session waits on that file
-  and reads the scratchpad when it changes. THE READER CONTRACT: a waiter
-  stat-polls the path (its modification time or content) and never watches
-  the file itself (kqueue, fswatch), since each wake is a new file. No word of the request reaches the file's
-  contents; the name only picks one of the fixed paths.
-- Once the file is written, stdout carries the line `WAKE_ACK <agent>`, so
-  ned-box can tell a real wake from an exit 0 by anything else (an old forced
-  command, or a key line without one).
-
-The second:
+THE TWO ACCEPTED SHAPES. The first:
 
     open <document ID>
 
@@ -39,7 +21,7 @@ The second:
 - OPEN_PROGRAM gets an argument list, with no shell, and opens the link in BROWSER,
   which isn't the Mac's default browser. When it exits 0, stdout carries `OPEN_ACK <ID>`.
 
-The third:
+The second:
 
     wake nn-leader
 
@@ -48,8 +30,7 @@ The third:
   program waits for the answer that the job adds to its file. When nn-leader is
   open, stdout carries that answer, a JSON line, and then OPEN_NN_LEADER_ACK.
 
-So the most this program can do is rewrite one fixed file under the
-Mac's home with the time, start that one job, and show any Google Doc, whoever wrote it, in the
+So the most this program can do is start that one job, and show any Google Doc, whoever wrote it, in the
 browser where the user is signed in, which may come to the front.
 
 Every request, accepted or refused, is appended to REQUEST_LOG_PATH, so the
@@ -59,10 +40,10 @@ nothing.
 
 Output is plain text and the exit status below, not NN's usual JSON and 0/1/2
 (NN Tool Writing__runbook §3): this runs under sshd on the Mac's Python 3.9,
-and its callers, mac_agent_wake, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
+and its callers, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests, are the JSON CLIs.
 
-Exit status: 0 woken, opened or already open; 2 refused (even when the refusal could not be logged,
-which stderr then says); 3 the request could not be logged, so nothing was done; 6 the wake file could not be written; 7 the doc could not be opened; 8 nn-leader is not known to be open.
+Exit status: 0 opened or already open; 2 refused (even when the refusal could not be logged,
+which stderr then says); 3 the request could not be logged, so nothing was done; 7 the doc could not be opened; 8 nn-leader is not known to be open.
 """
 
 import json
@@ -70,17 +51,12 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 PROGRAM = "mac-request-from-ned-box-forced-command"
 REQUEST_LOG_PATH = Path.home() / ".claude" / "mac-window-opened-for-ned-box.log"
-WAKE_VERB = "wake"
-WAKE_AGENT_NAMES = ("agy",)
-WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
-WAKE_ACK = "nn-wake-ack"
 OPEN_VERB = "open"
 GOOGLE_DOC_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,100}")
 GOOGLE_DOC_URL_START = "https://docs.google.com/document/d/"
@@ -95,10 +71,8 @@ OPEN_NN_LEADER_ANSWERS_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "nn
 OPEN_NN_LEADER_TIMEOUT_SECONDS = 125
 LAUNCHCTL_PROGRAM = "/bin/launchctl"
 
-EXIT_WOKEN = 0
 EXIT_REFUSED = 2
 EXIT_LOG_UNUSABLE = 3
-EXIT_WAKE_FAILED = 6
 EXIT_OPEN_FAILED = 7
 EXIT_NN_LEADER_NOT_OPEN = 8
 
@@ -108,20 +82,7 @@ class RequestRefused(Exception):
 
 
 def utc_stamp():
-    # Microseconds, so two wakes within one second still change a wake file's content.
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def wake_agent_name(request):
-    """The agent a wake request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
-    if request is None:
-        raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
-    words = request.split(" ")
-    if words[0] != WAKE_VERB:
-        raise RequestRefused(f"the request does not start with {WAKE_VERB!r} or {OPEN_VERB!r}, the only verbs this key may use")
-    if len(words) != 2 or words[1] not in WAKE_AGENT_NAMES:
-        raise RequestRefused(f"{WAKE_VERB} takes exactly one agent name, one of {', '.join(WAKE_AGENT_NAMES)}")
-    return words[1]
 
 
 def google_doc_id(request):
@@ -141,22 +102,6 @@ def append_to_request_log(outcome, request):
     except OSError as error:
         return str(error)
     return None
-
-
-def replace_wake_file(wake_file, text):
-    """Write text to a temp file beside wake_file, then move it over wake_file; on failure the old file stays whole."""
-    handle, temp_path = tempfile.mkstemp(prefix=f".{wake_file.name}.", dir=str(wake_file.parent))
-    try:
-        with os.fdopen(handle, "w") as temp:
-            temp.write(text)
-        os.chmod(temp_path, 0o644)
-        os.replace(temp_path, str(wake_file))
-    except BaseException:
-        try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
-        raise
 
 
 def open_google_doc(request, doc_id):
@@ -236,18 +181,18 @@ def main():
         print(__doc__)
         return 0
     request = os.environ.get("SSH_ORIGINAL_COMMAND")
-    doc_id = agent = None
+    doc_id = None
     try:
-        if request is not None and request.split(" ")[0] == OPEN_VERB:
+        if request is None:
+            raise RequestRefused("no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+        if request != OPEN_NN_LEADER_REQUEST:
             doc_id = google_doc_id(request)
-        elif request != OPEN_NN_LEADER_REQUEST:
-            agent = wake_agent_name(request)
     except RequestRefused as refusal:
         log_error = append_to_request_log("refused", request)
         print(f"{PROGRAM}: nothing was done, because {refusal}.", file=sys.stderr)
         print(
-            f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}, {OPEN_NN_LEADER_REQUEST}, or {OPEN_VERB} <Google Docs document ID>; "
-            "on ned-box, mac_agent_wake, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
+            f"Send exactly: {OPEN_NN_LEADER_REQUEST}, or {OPEN_VERB} <Google Docs document ID>; "
+            "on ned-box, open_nn_leader_on_mac and open_doc_on_mac in nn.identity_and_security.mac_requests send them.",
             file=sys.stderr,
         )
         if log_error:
@@ -260,28 +205,7 @@ def main():
         return EXIT_LOG_UNUSABLE
     if doc_id:
         return open_google_doc(request, doc_id)
-    if request == OPEN_NN_LEADER_REQUEST:
-        return open_nn_leader(request)
-    wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
-    try:
-        wake_file.parent.mkdir(parents=True, exist_ok=True)
-        replace_wake_file(wake_file, utc_stamp() + "\n")
-    except OSError as error:
-        log_error = append_to_request_log("wake-failed", request)
-        print(f"{PROGRAM}: {agent} was not woken, because its wake file {wake_file} could not be written: {error}.", file=sys.stderr)
-        print("Tell the user this error; the agent will not see new scratchpad entries until it is woken by hand.", file=sys.stderr)
-        if log_error:
-            print(f"The failure could not be added to the request log {REQUEST_LOG_PATH}: {log_error}", file=sys.stderr)
-        return EXIT_WAKE_FAILED
-    log_error = append_to_request_log("woken", request)
-    print(f"{PROGRAM}: woke {agent} on the Mac by rewriting {wake_file}")
-    print(f"{WAKE_ACK} {agent}")
-    if log_error:
-        print(
-            f"{PROGRAM}: {agent} was woken, but the outcome could not be added to the request log {REQUEST_LOG_PATH}: {log_error}. Tell the user this error.",
-            file=sys.stderr,
-        )
-    return EXIT_WOKEN
+    return open_nn_leader(request)
 
 
 if __name__ == "__main__":
