@@ -6,7 +6,6 @@ import argparse
 import datetime as dt
 import json
 import math
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -53,6 +52,7 @@ from nn_gdocs.human_edits_watch import (
     resolve_ignored_accounts,
     watch_human_edits,
 )
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -100,7 +100,7 @@ def _edit_write_mode(mode: str) -> str:
 
 
 def _default_folder(explicit: str | None) -> str | None:
-    return explicit or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return explicit or nn_folder()
 
 
 # auth status warns when a refresh token has fewer hours left than this (two days' notice).
@@ -461,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="List files in a shared Google Drive folder and the folders below it.",
         description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
-    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
     # check-table-widths
     twc = sub.add_parser(
@@ -473,7 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if none, 1 if any (or folder not found), 2 on error."
         ),
     )
-    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    twc.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
     twc.add_argument(
         "--max-width",
         type=float,
@@ -506,7 +506,7 @@ def build_parser() -> argparse.ArgumentParser:
         "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
         "to the NN doc with that title, also in text that you write. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
     )
-    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder (NN_GDOCS_DEFAULT_FOLDER), such as 'NN Glossary'.")
+    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
     rd.add_argument(
         "--include-closed",
@@ -720,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ea.add_argument("doc", help="Document ID or URL.")
     ea.add_argument("--archive-title-prefix", required=True, help="Archive docs are titled 'PREFIX YYYY-MM-DD', by their first entry's date.")
-    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: NN_GDOCS_DEFAULT_FOLDER).")
+    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: the NN folder).")
     ea.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS, help="Move only entries older than this (default: %(default)g).")
     ea.add_argument(
         "--hold-header",
@@ -774,7 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cr.add_argument("--title", required=True, help="Document title.")
     cr_place = cr.add_mutually_exclusive_group()
-    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to NN_GDOCS_DEFAULT_FOLDER).")
+    cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
     cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
     cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
     cr.add_argument(
@@ -1063,7 +1063,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Move one doc to Drive Trash. Refuses unless the calling account owns it, created it and is its only "
             "editor in Drive's revision history, and it is in My Drive (not a shared drive). Drive keeps trashed "
-            "files restorable for 30 days. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset), at any depth, it also refuses unless the title starts "
+            "files restorable for 30 days. Inside the NN folder (refused if none is set), at any depth, it also refuses unless the title starts "
             "with 'NN Test \u2014' or '[EXP COPY]', unless the user approved the trash (--approved-by-user with --expect-title). "
             "A doc of yours already in the trash reports trashed with changed false. "
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."

@@ -8,9 +8,12 @@ requestId, so each request is counted once, using its last record.
 Context filled after a request is its whole input: input_tokens +
 cache_creation_input_tokens + cache_read_input_tokens. Subagent requests
 (isSidechain) have their own context, so they count toward tokens spent but
-not toward context. A compaction is a system record with subtype
-compact_boundary. The transcript doesn't report the context window, so window
-is None; the A/B runner supplies it.
+not toward context. Claude Code keeps them in files of their own, in a folder
+beside the transcript (SESSION-ID/subagents/, at any depth); older versions
+wrote them in the transcript itself. A forked subagent's file repeats a request
+of its parent, which is counted once, as the parent's. A compaction is a
+system record with subtype compact_boundary. The transcript doesn't report the
+context window, so window is None; the A/B runner supplies it.
 
 A session forked with --resume <base> --fork-session starts with a copy of the
 base session's records. Pass since (the fork's start time) to count only
@@ -38,26 +41,30 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     compactions = 0
     timestamps: list[str] = []
     cutoff = parse_since(since)
+    main_keys: set[tuple[str, str]] = set()  # every request in the transcript, even before since
     for number, record in read_log_lines(path):
+        where = f"{path}:{number}"
+        request = _usage_request(record, where)
+        if request:
+            main_keys.add(_request_key(record, where))
         stamp = record.get("timestamp")
-        if is_before(stamp, cutoff, f"{path}:{number}"):
+        if is_before(stamp, cutoff, where):
             continue
         if stamp:
             timestamps.append(stamp)
         if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
             compactions += 1
-        message = record.get("message")
-        if record.get("type") != "assistant" or not isinstance(message, dict) or not isinstance(message.get("usage"), dict) or not message["usage"]:
-            continue
-        if message.get("model") == "<synthetic>":  # Claude Code's own placeholder after an API error, not a model call
-            continue
-        key = (message.get("id") or f"line-{number}", record.get("requestId") or "")
-        requests[key] = {
-            "usage": message["usage"],
-            "model": message.get("model") or "",
-            "sidechain": bool(record.get("isSidechain")),
-            "where": f"{path}:{number}",
-        }
+        if request:
+            requests[_request_key(record, where)] = request
+    for subagent_log in sorted(path.with_suffix("").glob("subagents/**/agent-*.jsonl")):
+        for number, record in read_log_lines(subagent_log):
+            where = f"{subagent_log}:{number}"
+            if is_before(record.get("timestamp"), cutoff, where):
+                continue
+            request = _usage_request(record, where)
+            key = _request_key(record, where)
+            if request and key not in main_keys:
+                requests[key] = request | {"sidechain": True}
     if not timestamps:
         raise HarnessLogError(f"{path}: no timestamps{f' at or after {since}' if since else ''}; can't time the session")
     if not requests:
@@ -104,3 +111,24 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
         window=None,
         source_log=str(path),
     )
+
+
+def _usage_request(record: dict, where: str) -> dict | None:
+    """The usage of a model request, or None if the record isn't one."""
+    message = record.get("message")
+    if record.get("type") != "assistant" or not isinstance(message, dict) or not isinstance(message.get("usage"), dict) or not message["usage"]:
+        return None
+    if message.get("model") == "<synthetic>":  # Claude Code's own placeholder after an API error, not a model call
+        return None
+    return {
+        "usage": message["usage"],
+        "model": message.get("model") or "",
+        "sidechain": bool(record.get("isSidechain")),
+        "where": where,
+    }
+
+
+def _request_key(record: dict, where: str) -> tuple[str, str]:
+    message = record.get("message")
+    message_id = message.get("id") if isinstance(message, dict) else None
+    return (message_id or where, record.get("requestId") or "")
