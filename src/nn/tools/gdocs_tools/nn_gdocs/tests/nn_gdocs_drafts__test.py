@@ -263,7 +263,7 @@ def test_a_draft_is_applied_once_and_never_overwritten(google, run_command, draf
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     before = doc.snapshot()
     again = run_command("doc_draft_apply", str(file))
-    assert again.exit_code == 2 and "applied already" in again.reasons and doc.snapshot() == before, again
+    assert again.exit_code == 2 and "was sent already" in again.reasons and doc.snapshot() == before, again
 
 
 def test_a_line_that_someone_removed_does_not_come_back_among_lines_like_it(google, run_command, draft) -> None:
@@ -469,7 +469,7 @@ def test_a_write_without_a_clear_answer_is_not_made_twice(google, run_command, d
     assert run_command("doc_draft_apply", str(file)).exit_code == 2
     google.write_failure = None
     again = run_command("doc_draft_apply", str(file))
-    assert again.exit_code == 2 and "applied already" in again.reasons and doc.text().count("and more") == 1, again
+    assert again.exit_code == 2 and "was sent already" in again.reasons and doc.text().count("and more") == 1, again
 
 
 @pytest.mark.parametrize("beside", ["", "Some new text.\n"])
@@ -975,3 +975,102 @@ def test_what_replaces_the_last_line_has_its_own_style(google, run_command, draf
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied", result
     assert [line for line in doc.lines(accepted=True) if line[1]][-2:] == [("bullet", "one"), last], doc.lines(accepted=True)
+
+
+@pytest.mark.parametrize("theirs", ["Alpha - one\n", ""])
+def test_a_moved_line_with_a_dash_in_it_and_a_new_mark_is_neither_lost_nor_put_back(google, run_command, draft, monkeypatch, theirs) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    words = "Alpha - one" if theirs else "Alpha - [[no_such_doc__AA]]"
+    doc = google.add(google.text(HEADER + f"Bravo\n{words}\nCharlie\nDelta\nEcho\n"))
+    file = draft()
+    _edit(file, (f"{words}\nCharlie\nDelta\n", f"Charlie\nDelta\n## {words}\n"))
+    if theirs:
+        doc.someone_deletes(theirs)
+    result = run_command("doc_draft_apply", str(file))
+    assert doc.text().count(words) == (0 if theirs else 1), (result, doc.text())
+    assert result.out["conflicts" if theirs else "not_made"], result
+
+
+@pytest.mark.parametrize(
+    ("new", "kind", "words"),
+    [
+        ("- Ask Anna tomorrow, by mail.", "bullet", "Ask Anna tomorrow, by mail."),
+        ("- Do ask Anna today, by mail.", "bullet", "Do ask Anna today, by mail."),
+        ("## Ask Anna tomorrow, by mail.", "h2", "Ask Anna tomorrow, by mail."),
+        ("- Tell Anna today, by mail.", "bullet", "Tell Anna today, by mail."),
+        ("## Ask Anna today, by mail. Now", "h2", "Ask Anna today, by mail. Now"),
+        ("### Ask Anna, by mail.", "h3", "Ask Anna, by mail."),
+    ],
+)
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER])
+def test_a_new_mark_and_new_words_leave_the_other_words_alone(google, run_command, run_mcp_tool, draft, header, new, kind, words) -> None:
+    doc = google.add(google.text(header + "Above.\nAsk Anna today, by "), google.text("mail", link="mailto:a@example.com"), google.text(".\nBelow.\n"))
+    _comment_on(google, run_mcp_tool, "Anna")
+    file = draft()
+    _edit(file, ("Ask Anna today, by mail.", new))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and (kind, words) in doc.lines(accepted=True), (result, doc.lines(accepted=True))
+    assert "mailto:a@example.com" in doc.view() and "{Anna: " in doc.view(), doc.view()
+    assert ("text", "Below.") in doc.lines(accepted=True), doc.lines(accepted=True)
+
+
+def test_ends_list_with_other_words_is_refused(google, run_mcp_tool) -> None:
+    google.add(google.text(HEADER), google.text("Plan\n", bullet=True), google.text("End.\n"))
+    change = {"op": "replace", "find": "- Plan", "text": "Plans", "ends_list": True}
+    result = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert result["output_state"] == "refused" and "second call" in str(result["reasons"]), result
+
+
+def test_a_word_that_moved_within_a_line_to_a_place_that_is_refused_stays(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    doc = google.add(google.text(HEADER + "Above.\nBudget 12 approved.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Budget 12 approved.", "Budget approved. See [[no_such_doc__AA]] for 12."), ("Below.", "Now below."))
+    result = run_command("doc_draft_apply", str(file))
+    assert "Budget 12 approved.\nNow below." in doc.text() and "Budget 12 approved." in str(result.out["not_made"]), (result, doc.text())
+
+
+def test_a_row_that_changed_beside_a_deleted_one_is_told_by_its_first_cell(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["k", "s"], ["a", "ready"], ["b", "waiting for review"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| a | ready |\n| b | waiting for review |\n", "| b | ready |\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "a\nready\nb\nready\n" in doc.text(), (result, doc.text())
+
+
+def test_short_lines_that_only_get_marks_keep_their_comments(google, run_command, run_mcp_tool, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above it.\nQ\nZ\nBelow it.\n"))
+    _comment_on(google, run_mcp_tool, "Z")
+    file = draft()
+    _edit(file, ("\nQ\nZ\n", "\n#### Q\n#### Z\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert [("h4", "Q"), ("h4", "Z")] == doc.lines()[2:4] and "{Z: " in doc.view(), (doc.lines(), doc.view())
+
+
+def test_a_moved_line_that_someone_made_a_heading_is_there_once(google, run_command, run_mcp_tool, draft) -> None:
+    doc = google.add(google.text(HEADER + "Alpha\nBravo\nCharlie\nDelta\n"))
+    file = draft()
+    _edit(file, ("Alpha\nBravo\nCharlie\n", "Bravo\nCharlie\nAlpha\n"))
+    change = {"op": "replace", "find": "Alpha", "text": "## Alpha"}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    result = run_command("doc_draft_apply", str(file))
+    assert doc.text().count("Alpha") == 1 and result.out["conflicts"], (result, doc.lines())
+
+
+def test_a_moved_line_does_not_mix_with_one_that_was_deleted(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nSome pending end.\n\nPlain words number six stand here.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Some pending end.\n\nPlain words number six stand here.\n", "Plain words number six stand here.\n\n"))
+    doc.someone_inserts("end.", "THEIR ")
+    result = run_command("doc_draft_apply", str(file))
+    assert "Plain words number six stand here.\n" in doc.text() and "THEIR" in doc.text(), (result, doc.text())
+
+
+def test_a_mark_has_only_its_own_suggestion_ids(google, run_mcp_tool) -> None:
+    google.add(google.text(SUGGEST_HEADER + "Above.\nPlan\nEnd.\n"))
+    changes = [{"op": "insert_before", "find": "Plan", "text": "Intro "}, {"op": "replace", "find": "Plan", "text": "## Plan"}]
+    result = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    first, second = (set(change["suggestion_ids"]) for change in result["changes"])
+    assert first and second and not first & second, result

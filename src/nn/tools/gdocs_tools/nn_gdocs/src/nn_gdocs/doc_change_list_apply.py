@@ -81,7 +81,7 @@ from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, Wr
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
 CHANGE_OPS = ("replace", "insert_after", "insert_before", "append", "comment", "reply", "table_row_insert", "table_cell_set")
 _PARAGRAPH_CLIP = 240
-_LINE_MARK_RE = re.compile(r"#{1,6} |- ")
+_LINE_MARK_RE = re.compile(r"^(?:#{1,6} |- )")
 
 
 @dataclass
@@ -410,6 +410,12 @@ def plan_doc_changes(
                     # A heading loses its last spaces. Words that look like a link, [words](address), are the doc's own if only a mark is new.
                     is_same_text = plain == words or bool(headings) and plain.rstrip(" ") == words.rstrip(" ")
                     is_same_text = is_same_text and not links or _LINE_MARK_RE.sub("", text, count=1) == words
+                    if is_same_text and place.takes_headings and text.startswith("#") and "\n" not in words and (mark := _LINE_MARK_RE.match(text)):
+                        headings = {0: len(mark[0]) - 1}  # also when more of the paragraph follows
+                    if ends_list and not is_same_text:
+                        reason = "ends_list works only when the words stay the same. Change the words first, and make the item normal text in a second call"
+                        plan.results.append(_refuse(i, op, "invalid", reason))
+                        continue
                     changes_kind = at_start and is_same_text and change.get("preserve_link", True) and bool(list_lines or headings or ends_list)
                     if changes_kind:
                         # Only the kind of paragraph changes, so its words stay, with the comments and links on them.
@@ -786,7 +792,10 @@ def _apply_in_one_mode(
                 last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
                 new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
-                if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
+                styles = [any(kind in request for kind in PARAGRAPH_REQUESTS) for request in loc.requests]
+                if all(styles):  # none of the words beside it are its own
+                    new_ids = set()
+                if any(styles):
                     new_ids |= {sid for start, end, ids in restyled if (start < last or start == last == first) and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:

@@ -41,7 +41,7 @@ from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictEr
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _TOKEN_RE = re.compile(r"\[\[[^\[\]\n]+\]\]|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|\w+|\s+|[^\w\s]")
 _LINK_TOKEN_RE = re.compile(r"\[\[.+\]\]|\[.+\]\(.+\)")
-_MARK_RE = re.compile(r"#{1,6} |- ")
+_MARK_RE = re.compile(r"^(?:#{1,6} |- )")
 _ROW_RE = re.compile(r"\|.*\|\s*")
 _RULE_ROW_RE = re.compile(r"\|(\s*:?-{2,}:?\s*\|)+\s*")
 _ANCHOR_LENGTH = 60
@@ -175,30 +175,38 @@ def _likeness(old: str, new: str) -> float:
     return match.ratio() if match.real_quick_ratio() >= _LEAST_LIKENESS and match.quick_ratio() >= _LEAST_LIKENESS else 0.0
 
 
-def _pair_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool]) -> list[tuple[int, int]]:
+def _pair_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool], moved: set[str]) -> list[tuple[int, int]]:
     """Say which old line became which new one: the pairs, in the order of both, that are the most alike taken together.
 
     A heading or list item, which marked is true for, becomes plain text only with the same words: otherwise it is removed, and the text added.
+    A line in moved is elsewhere in the other version, so it is no other line's new text. A table row goes first with one that has the same first cell.
     """
 
     def likeness(before: str, after: str, is_marked: bool) -> float:
         if not before.strip() or not after.strip() or _is_row(before) != _is_row(after) or _is_rule_row(before) != _is_rule_row(after):
             return 0.0
+        if _words(before) == _words(after):
+            return 1.0
+        if before in moved or after in moved:
+            return 0.0
         if is_marked and not _MARK_RE.match(after) and _MARK_RE.sub("", before, count=1) != after:
             return 0.0
         alike = _likeness(before, after)
-        return alike if alike >= _LEAST_LIKENESS or len(old) != 1 or len(new) != 1 else _LEAST_LIKENESS
+        if alike < _LEAST_LIKENESS and (len(old) != 1 or len(new) != 1):
+            return 0.0
+        has_same_key = _is_row(before) and _row_cells(before)[0] == _row_cells(after)[0] != ""
+        return max(alike, _LEAST_LIKENESS) ** 2 + has_same_key  # squared, because one close match is worth more than two poor ones
 
     scores = [[likeness(before, after, is_marked) for after in new] for before, is_marked in zip(old, marked, strict=True)]
     best = [[0.0] * (len(new) + 1) for _ in range(len(old) + 1)]  # best[i][j] is for the lines from old i and new j on
     for i in reversed(range(len(old))):
         for j in reversed(range(len(new))):
-            paired = scores[i][j] + best[i + 1][j + 1] if scores[i][j] >= _LEAST_LIKENESS else 0.0
+            paired = scores[i][j] + best[i + 1][j + 1] if scores[i][j] else 0.0
             best[i][j] = max(paired, best[i + 1][j], best[i][j + 1])
     pairs: list[tuple[int, int]] = []
     i = j = 0
     while i < len(old) and j < len(new):
-        if scores[i][j] >= _LEAST_LIKENESS and best[i][j] == scores[i][j] + best[i + 1][j + 1]:
+        if scores[i][j] and best[i][j] == scores[i][j] + best[i + 1][j + 1]:
             pairs.append((i, j))
             i, j = i + 1, j + 1
         elif best[i][j] == best[i + 1][j]:
@@ -211,9 +219,11 @@ def _pair_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool]) 
 def _changed_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool] = ()) -> list[tuple[int, int, int, int]]:
     """The changed parts, with each changed line on its own: one line that became another, one that was removed, or lines that were added."""
     marked = marked or [False] * len(old)
+    changed = _changed_parts(old, new)
+    moved = {line for a1, a2, _, _ in changed for line in old[a1:a2]} & {line for _, _, b1, b2 in changed for line in new[b1:b2]}
     parts: list[tuple[int, int, int, int]] = []
-    for a1, a2, b1, b2 in _changed_parts(old, new):
-        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2], marked[a1:a2])}
+    for a1, a2, b1, b2 in changed:
+        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2], marked[a1:a2], moved)}
         taken = b1
         for n in range(a1, a2):
             if n not in became:
@@ -243,8 +253,8 @@ def merge_texts(
     # Its mark may have changed too, and other lines may read the same.
     changed = [{_words(line) for b1, b2, _, _, side in parts if side == n for line in base[b1:b2] if line.strip()} for n in (0, 1)]
     removed = {_words(line) for b1, b2, s1, s2, _ in parts if s1 == s2 for line in base[b1:b2]}
-    in_base, in_theirs = (Counter(map(_words, lines)) for lines in (base, theirs))
-    gone = {line for line in changed[0] & changed[1] & removed if in_theirs[line] < in_base[line]} if are_lines else set()
+    fewer = {_words(line) for line in Counter(base) - Counter(theirs)}
+    gone = changed[0] & changed[1] & removed & fewer if are_lines else set()
     merged: list[str] = []
     clashes: list[tuple[list[str], list[str], list[str]]] = []
     done = 0
@@ -357,8 +367,8 @@ class _ChangeFinder:
         self.last_insert = end if op == "insert_after" else None
         self.last_before = first if op == "insert_before" else None
 
-    def change_words(self, old: DraftLine, new: str) -> None:
-        """Change only the words that differ, so that links, formatting and comments on the others stay."""
+    def change_words(self, old: DraftLine, new: str, *, mark: str = "") -> None:
+        """Change only the words that differ, so that links, formatting and comments on the others stay. A new mark goes in front of the first words."""
         tokens = _TOKEN_RE.findall(old.text)
         offsets = [0]
         for token in tokens:
@@ -373,8 +383,14 @@ class _ChangeFinder:
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
+        if mark and (parts[0][0] or parts[0][2] == parts[0][3]):  # no new words come first, so only the paragraph changes
+            unchanged = next((a1 for a1, *_ in parts if a1), len(tokens))
+            first = DraftLine(old.text[: offsets[unchanged]], old.at[: offsets[unchanged]])
+            self._add("replace", first.start, first.words, mark + new, text=mark + first.words)
+            mark = ""
         for a1, a2, b1, b2 in parts:
-            text, op = "".join(new_tokens[b1:b2]), "replace"
+            text, op = mark + "".join(new_tokens[b1:b2]), "replace"
+            mark = ""
             if a1 == a2 and a1:
                 a1, op = a1 - 1, "insert_after"
             elif a1 == a2:
@@ -402,7 +418,10 @@ class _ChangeFinder:
             )
         elif new[len(mark) :] == old.text[len(old.mark) :]:  # only the mark differs, so the words, their links and comments stay
             self._add("replace", old.start, old.words, new, text=mark + old.words, **({} if mark else {"ends_list": True}))
-        else:
+        elif mark == LIST_MARKER or _TOKEN_RE.findall(new[len(mark) :])[:1] == _TOKEN_RE.findall(old.text[len(old.mark) :])[:1]:
+            cut = len(old.mark)
+            self.change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[len(mark) :], mark=mark)
+        else:  # a heading mark is only read in front of words that stay, or of a whole paragraph
             had_link = any(_LINK_TOKEN_RE.fullmatch(t) for t in _TOKEN_RE.findall(old.text))
             self._add("replace", old.start, old.words, new, text=new, **({"preserve_link": False} if had_link else {}))
 
@@ -505,7 +524,7 @@ class _ChangeFinder:
             self._add_rows(above, new[:rows])
         rest = new[rows:]
         if table := [line for line in rest if _is_row(line)]:
-            self.not_made(table[0], "A new table can't be added this way. Ask tools_manager, or make the doc again with nn-gdocs create --from-md.")
+            self.not_made(table[0], "A new table can't be added this way. Ask tools_manager to add it.")
         return [line for line in rest if not _is_row(line)]
 
     def _add_rows(self, above: DraftLine, rows: list[str]) -> None:
@@ -596,6 +615,14 @@ def _loses_words(old: str, new: str) -> bool:
     return bool(Counter(re.findall(r"\w+", old)) - Counter(re.findall(r"\w+", new)))
 
 
+def _moves_words(old: str, new: str) -> bool:
+    """Whether words that were taken out at one place of a line are among those put in at another."""
+    before, after = _TOKEN_RE.findall(old), _TOKEN_RE.findall(new)
+    parts = _changed_parts(before, after)
+    out, put_in = ([set(re.findall(r"\w+", "".join(words))) for words in side] for side in zip(*((before[a:b], after[c:d]) for a, b, c, d in parts)))
+    return any(words & others for n, words in enumerate(out) for m, others in enumerate(put_in) if n != m)
+
+
 def find_draft_changes(
     raw: dict[str, Any],
     lines: list[DraftLine],
@@ -623,6 +650,9 @@ def find_draft_changes(
         finder.removed = set().union(*removed) - kept
         failures: list[tuple[list[tuple[int, int, int, int]], bool]] = []  # each stretch where a part failed, and whether new lines did
         made: list[tuple[int, list[tuple[int, int, int, int]], bool]] = []  # each part's stretch, with the number of changes up to its end
+        failed: set[int] = set()
+        torn = {a1: _moves_words(old[a1], new[b1]) for parts in stretches for a1, a2, b1, b2 in parts if a1 < a2 and b1 < b2 and a1 not in kept}
+        ends: list[tuple[int, int]] = []  # the number of changes up to the end of each changed line
         for parts in stretches:
             for a1, a2, b1, b2 in parts:
                 reported = len(finder.found.not_made)
@@ -631,16 +661,22 @@ def find_draft_changes(
                 elif b1 < b2 and a1 not in kept:
                     finder.change_line(a1, new[b1])
                 made.append((len(finder.found.changes), parts, a1 == a2))
+                if a1 < a2 and b1 < b2:
+                    ends.append((len(finder.found.changes), a1))
                 if len(finder.found.not_made) > reported:
                     failures.append((parts, a1 == a2))
+                    if torn.get(a1) and a1 < a2:
+                        failed.add(a1)
         if finder.found.changes:  # what the plan will refuse isn't made either
             plan = plan_doc_changes(raw, finder.found.changes, mode="edit" if is_edit else "suggest", tab_id=tab_id, tab_id_only=tab_id_only, names=names)
             for result in plan.results:
                 if result["status"] != "would_apply":
+                    line = next((n for end, n in ends if result["index"] < end), None)
+                    if line is not None and torn.get(line):
+                        failed.add(line)
                     last, stretch = next((end, parts) for end, parts, _ in made if result["index"] < end)
                     # New lines below a changed line can be in one change with it.
                     failures.append((stretch, any(is_new for end, parts, is_new in made if end == last and parts is stretch)))
-        failed: set[int] = set()
         for parts, new_lines_failed in failures:
             texts = _changed_texts(parts, old, new)
             texts = texts.union(*(group for group in together if group & texts))
@@ -737,7 +773,10 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         + " --dir NEW-FOLDER"
     )
     if base.get("applied"):
-        raise ValueError(f"{draft} was applied already. For more changes, save a new draft: {save_again}")
+        raise ValueError(
+            f"{draft} was sent already. If that run ended without a clear answer, its changes may or may not be in the doc. Save a new draft for more changes, "
+            f"or to check for the old ones and make those that are missing: {save_again}"
+        )
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
@@ -777,7 +816,11 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     ]
     # The change list gives the reason for each change that it refused itself.
     refused = [c for c in result["changes"] if c["index"] < len(found.changes) and "reason" in c]
-    not_made = [*found.not_made, *({"line": found.changes[c["index"]].get("text", "").strip("\n"), "reason": c["reason"]} for c in refused)]
+
+    def line_of(change: dict[str, Any]) -> str:
+        return " | ".join(change["cells"]) if "cells" in change else (change["text"] or change["find"]).strip("\n")
+
+    not_made = [*found.not_made, *({"line": line_of(found.changes[c["index"]]), "reason": c["reason"]} for c in refused)]
     state = result["output_state"]
     if state in ("applied", "refused") and reasons:
         state = "partly_applied" if result["changed"] else "refused"
