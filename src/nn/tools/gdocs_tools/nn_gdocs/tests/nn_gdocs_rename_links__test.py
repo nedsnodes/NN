@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import sys
 from pathlib import Path
 
 import httpx
@@ -121,6 +123,19 @@ def test_a_link_with_a_suggestion_of_another_format_or_address_stays(google, add
     assert changed_docs(result.out) == [(PAGE, "a page", address(PAGE), 1)] and result.out["docs_failed"] == []
     [left] = result.out["links_left"]
     assert (left["document_id"], left["words"], left["new_title"]) == (PAGE, OLD, NEW) and left["why"]
+
+
+def test_only_a_deletion_inside_a_link_keeps_it_as_it_is(google, add, target, link, run_command) -> None:
+    deleted_in_link = google.text(" edition", link=URL, deleted_by="suggest.1")
+    deleted_after_link = google.text(" and more", deleted_by="suggest.2")
+    first = [google.text(EDIT_HEADER + "See "), link(), deleted_in_link]
+    doc = add(PAGE, "a page", *first, google.text(", then "), link(), deleted_after_link, google.text(".\n"))
+    result = run_command("rename", TARGET, "--title", NEW)
+    assert (result.state, result.exit_code, target.title) == ("renamed", 0, NEW), result
+    assert doc.view(accepted=False).endswith(f"\nSee [{OLD} edition]({URL}), then [{NEW}]({URL}) and more.\n")
+    assert [token for token in doc.tokens if token.get("deleted_by")] == deleted_in_link + deleted_after_link
+    assert changed_docs(result.out) == [(PAGE, "a page", address(PAGE), 1)]
+    assert result.out["links_left"] == result.out["docs_failed"] == []
 
 
 def test_the_scratchpad_archives_and_docs_outside_the_nn_folder_stay(google, add, target, link, run_command) -> None:
@@ -245,7 +260,7 @@ def write_list(folder: Path, changes: object, name: str = "renames.json") -> str
     return str(path)
 
 
-def test_changes_renames_the_others_when_one_is_refused(google, add, target, link, run_command, tmp_path) -> None:
+def test_changes_renames_the_others_when_one_is_refused(google, add, target, link, run_command, monkeypatch) -> None:
     second, third = add(SECOND, "second__page"), add(THIRD, "third__page")
     links = [link(), google.text(", "), link("second__page", address(SECOND)), google.text(", "), link("third__page", address(THIRD))]
     page = add(PAGE, "a page", *links, google.text("\n"))
@@ -254,7 +269,8 @@ def test_changes_renames_the_others_when_one_is_refused(google, add, target, lin
         {"doc": SECOND, "title": "refused__page", "expect_title": "another title"},
         {"doc": address(THIRD), "title": "fresh__page"},
     ]
-    result = run_command("rename", "--changes", write_list(tmp_path, changes))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(changes).encode())))
+    result = run_command("rename", "--changes", "-")
     assert (result.state, result.exit_code, result.out["changed"]) == ("unfinished", 1, True), result
     renames = [(r["output_state"], r["changed"], r["document_id"]) for r in result.out["renames"]]
     assert renames == [("renamed", True, TARGET), ("refused", False, SECOND), ("renamed", True, THIRD)]
@@ -272,6 +288,15 @@ def test_the_state_of_changes_when_a_rename_is_refused_or_fails(google, target, 
     change = {"doc": TARGET, "title": NEW} | ({} if failure else {"expect_title": "another title"})
     result = run_command("rename", "--changes", write_list(tmp_path, [change]))
     assert (result.state, result.exit_code, result.out["changed"], target.title) == (state, exit_code, False, OLD), result
+
+
+@pytest.mark.parametrize(("others", "state"), [([], "refused"), ([{"doc": TARGET, "title": NEW}], "unfinished")], ids=["alone", "beside_another"])
+def test_the_state_of_changes_when_a_doc_is_not_there(target, run_command, tmp_path, others, state) -> None:
+    result = run_command("rename", "--changes", write_list(tmp_path, [{"doc": SECOND, "title": "fresh__page"}, *others]))
+    assert (result.state, result.exit_code, result.out["changed"]) == (state, 1, bool(others)), result
+    missing, *done = result.out["renames"]
+    assert (missing["output_state"], missing["changed"], missing["document_id"]) == ("not_found", False, SECOND) and missing["reasons"]
+    assert [r["output_state"] for r in done] == ["renamed" for _ in others] and target.title == (NEW if others else OLD)
 
 
 def test_changes_finishes_the_links_of_the_others_when_a_rename_ends_in_an_error(google, add, target, page, run_command, tmp_path) -> None:
