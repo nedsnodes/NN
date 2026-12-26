@@ -16,6 +16,7 @@ from nn_gdocs import google_docs_client
 from nn_gdocs import nn_gdocs_mcp_server as mcp_server
 from nn_gdocs.doc_text_index import TextRange, find_text_range, render_document_markdown
 from nn_gdocs.google_docs_client import (
+    FULL_DOC_MIN_CHARS,
     GoogleDocsClient,
     build_append_requests,
     build_delete_suggestion_requests,
@@ -39,6 +40,8 @@ from nn_gdocs.google_docs_client import (
 from nn_gdocs.human_edits_watch import IgnoredAccounts
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
+    ApiPreconditionError,
+    DocFullError,
     RenameRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
@@ -342,6 +345,7 @@ def test_list_folder_pagination_and_create_doc_multipart() -> None:
         if request.method == "GET" and request.url.path == "/drive/v3/files":
             assert request.url.params["supportsAllDrives"] == "true"
             assert request.url.params["includeItemsFromAllDrives"] == "true"
+            assert request.url.params["orderBy"] == "createdTime"
             if request.url.params.get("pageToken") == "p2":
                 return httpx.Response(200, json={"files": [{"id": "f2", "name": "Two"}]})
             return httpx.Response(
@@ -3816,3 +3820,26 @@ def test_link_text_on_a_suggest_doc_skips_a_pending_copy_of_its_target() -> None
     accepted = raw["body"]["content"][2]
     assert sent[0]["requests"][0]["updateTextStyle"]["range"]["startIndex"] == accepted["startIndex"]
     assert sent[0]["writeControl"]["writeMode"] == "SUGGEST"
+
+
+@pytest.mark.parametrize(("size", "error"), [(FULL_DOC_MIN_CHARS + 10, DocFullError), (500, ApiPreconditionError)])
+def test_append_names_a_full_doc_only_when_the_doc_is_large(monkeypatch: pytest.MonkeyPatch, size: int, error: type[Exception]) -> None:
+    class _Creds:
+        valid = True
+        token = "fake-token"
+
+    monkeypatch.setattr("nn_gdocs.google_docs_client.load_credentials", lambda _account, **_options: _Creds())
+    paragraph = {"startIndex": 1, "endIndex": size, "paragraph": {"elements": [{"startIndex": 1, "endIndex": size, "textRun": {"content": "x\n"}}]}}
+    refusal = {"error": {"code": 400, "message": "Precondition check failed.", "status": "FAILED_PRECONDITION"}}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"documentId": "DOC", "revisionId": "r1", "body": {"content": [paragraph]}})
+        return httpx.Response(400, json=refusal)
+
+    with GoogleDocsClient(account="claude", http_client=httpx.Client(transport=httpx.MockTransport(answer))) as client, pytest.raises(error) as caught:
+        client.append_text("DOC", text="\nan entry")
+    assert caught.type is error
+    if error is DocFullError:
+        message = str(caught.value)
+        assert "Nothing was appended" in message and "is full" in message and "move old text to another doc" in message

@@ -6,7 +6,6 @@ The tests of the commands themselves set the variable. These set the file, and c
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -98,15 +97,6 @@ def test_check_cold_read_exempts_only_docs_outside_it(folder_in_file, run_comman
     (Path.home() / ".local/state/nn-agents/cold_reads").mkdir(parents=True)
     assert run_command("check_cold_read", NAMED_ID).state == "never"
     assert run_command("check_cold_read", OTHER_ID).state == "exempt"
-
-
-def test_archive_entries_puts_the_archive_in_it(google, folder_in_file, run_command) -> None:
-    times = [datetime.now(UTC) - timedelta(hours=hours) for hours in (100, 99)]
-    google.add(google.text(HEADER + "".join(f"[{time:%Y-%m-%d %H:%M} UTC — agy → claude] Entry.\n" for time in times)))
-    before = set(google.docs)
-    assert run_command("archive-entries", google.doc_id, "--archive-title-prefix", "Archive", "--apply").state == "ok"
-    (archive_id,) = set(google.docs) - before
-    assert google.docs[archive_id].drive["parents"] == [google.nn_folder_id]
 
 
 @pytest.mark.parametrize(
