@@ -148,10 +148,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         "output_state": "nothing_to_run",
         "dry_run": dry_run,
         "base_sha": start,
-        "changed_files": len(set(changed)),
+        "changed_file_count": len(set(changed)),
         "all_tests": bool(everything),
         "test_files": tests,
-        "test_files_in_nn": sum(map(is_test, files)),
+        "nn_test_file_count": sum(map(is_test, files)),
         "nn_gdocs_tests": nn_gdocs,
         "reasons": everything,
     }
