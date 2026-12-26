@@ -17,6 +17,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +37,9 @@ from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIREC
 
 WAIT = timedelta(minutes=30)
 DONE = "done"
-# An escaped character, a code block or inline code; its delimiters are longer when the code holds backquotes.
-_ESCAPE_OR_CODE_RE = re.compile(
-    r"\\(?P<escaped>.)|^(?P<fence>```+)[^\n]*\n.*?^(?P=fence)|(?<!`)(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)", re.MULTILINE | re.DOTALL
-)
+# An escaped character, or inline code; its delimiters are longer when the code holds backquotes. An export writes a code block as
+# inline code too, line by line, and escapes typed backquotes, so it never has a fenced block.
+_ESCAPE_OR_CODE_RE = re.compile(r"\\(?P<escaped>.)|(?<!`)(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)")
 
 
 def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
@@ -91,7 +91,7 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
     elif parent and doc.subtype not in SPECIAL_SUBTYPES:
         first_tab = export_tab(parent.doc_id)
         other_tabs = (export_tab(parent.doc_id, tab["tab_id"]) for tab in first_tab.get("skipped_tabs") or [])
-        if any(doc.doc_id in find_linked_doc_ids(tab["markdown"]) for tab in (first_tab, *other_tabs)):
+        if any(doc.doc_id in find_linked_doc_ids(tab["markdown"]) for tab in chain([first_tab], other_tabs)):
             return None
         expected, missing = parent.name, "its parent page doesn't link to it"
     else:
