@@ -180,9 +180,15 @@ def _save_copy(copies_dir: Path, doc_id: str, doc_title: str, threads: dict[Thre
             os.fsync(file.fileno())
         same = json.loads(path.read_text(encoding="utf-8")) == copy
     except (OSError, ValueError) as exc:
-        raise _StopRunError({"error": f"The copy {path} couldn't be saved and read back, so nothing in this doc was deleted: {exc}"}) from exc
+        raise _StopRunError(
+            {
+                "error": f"The copy {path} couldn't be saved and read back, so nothing in this doc was deleted: {exc}. The run stopped here. Check the disk and --copies-dir, then run it again."
+            }
+        ) from exc
     if not same:
-        raise _StopRunError({"error": f"The copy {path} doesn't read back the same, so nothing in this doc was deleted."})
+        raise _StopRunError(
+            {"error": f"The copy {path} doesn't read back the same, so nothing in this doc was deleted. The run stopped here. Tell prose_info_manager."}
+        )
     return path
 
 
@@ -197,7 +203,7 @@ def _make_deleter(nn_gdocs_bin: str, account: str | None) -> Callable[[str, Thre
         account_args = ["--account", account] if account else []
         command = [nn_gdocs_bin, *account_args, "delete-dead-threads", doc_id, f"--{kind}-id", thread_id, "--not-newer-than", newest.isoformat()]
         try:
-            done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=_DELETE_TIMEOUT_S)
+            done = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace", timeout=_DELETE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return "unknown", f"nn-gdocs gave no answer in {_DELETE_TIMEOUT_S:g} seconds"
         except OSError as exc:
@@ -212,6 +218,13 @@ def _make_deleter(nn_gdocs_bin: str, account: str | None) -> Callable[[str, Thre
             return "unknown", f"nn-gdocs gave no clear result (exit {done.returncode}): {said}"
 
     return _delete
+
+
+def _next_step(doc_id: str) -> str:
+    return (
+        f"The run stopped here, so later docs weren't swept. Run it again with --dry-run --doc {doc_id} to see what is left, then with --apply. "
+        "If it stops the same way again, tell prose_info_manager."
+    )
 
 
 def _read(run_gdocs: Callable[[list[str]], Any], doc_id: str) -> tuple[dict[str, Any], dict[ThreadKey, dict[str, Any]]]:
@@ -252,25 +265,37 @@ def _delete_in_doc(
             unclear = key, reason or status
             break
 
-    unclear_problem = [{"id": unclear[0][1], "error": f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}"}] if unclear else []
+    unclear_problem = (
+        [{"id": unclear[0][1], "error": f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}. {_next_step(doc_id)}"}]
+        if unclear
+        else []
+    )
     try:
         doc_after, after = _read(run_gdocs, doc_id)
     except SweepError as exc:
         run.unsettled = unclear is not None and unclear[0] in may_be_gone
-        unread = {"error": f"the doc couldn't be read again after the deletions, so it is unchecked: {exc}"}
+        unread = {"error": f"the doc couldn't be read again after the deletions, so it is unchecked: {exc}. {_next_step(doc_id)}"}
         raise _StopRunError(*unclear_problem, unread) from exc
 
     if unclear and unclear[0] in may_be_gone and unclear[0] not in after:
         run.deleted.append(records[unclear[0]])
     still_there = [key for key in said_deleted if key in after]
     run.deleted[:] = [r for r in run.deleted if r["doc_id"] != doc_id or (r["kind"], r["id"]) not in still_there]
-    problems = [{"id": thread_id, "error": f"nn-gdocs said that {thread_id} was deleted, but it is still there"} for _, thread_id in still_there]
+    problems = [
+        {"id": thread_id, "error": f"nn-gdocs said that {thread_id} was deleted, but it is still there. {_next_step(doc_id)}"} for _, thread_id in still_there
+    ]
     problems += unclear_problem
     lost = [thread_id for kind, thread_id in before if (kind, thread_id) not in after and (kind, thread_id) not in may_be_gone]
     if lost:
-        problems.append({"error": f"threads that this run didn't delete are gone: {', '.join(lost)}"})
+        problems.append(
+            {
+                "error": f"threads that this run didn't delete are gone: {', '.join(lost)}. The run stopped here. Tell prose_info_manager before you run it with --apply again."
+            }
+        )
     if doc_after["text"] != doc["text"]:
-        problems.append({"error": "the doc's text changed during the deletions; someone may have edited it at that moment"})
+        problems.append(
+            {"error": f"the doc's text changed during the deletions; someone may have edited it at that moment. Check its latest edits. {_next_step(doc_id)}"}
+        )
     if problems:
         raise _StopRunError(*problems)
 
@@ -371,7 +396,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--doc", dest="docs", action="append", metavar="ID_OR_URL", help="Only this doc; may be repeated (default: every doc in the folder).")
     parser.add_argument("--max-delete", default=str(DEFAULT_MAX_DELETE), help=f"The most threads to delete in one run (default: {DEFAULT_MAX_DELETE}).")
     parser.add_argument("--min-age-hours", default="0", help="Keep a thread with a post or edit newer than this (default: 0).")
-    parser.add_argument("--copies-dir", type=Path, default=DEFAULT_COPIES_DIR, help=f"Where to save the copies (default: {DEFAULT_COPIES_DIR}).")
+    parser.add_argument("--copies-dir", default=str(DEFAULT_COPIES_DIR), help=f"Where to save the copies (default: {DEFAULT_COPIES_DIR}).")
     parser.add_argument("--folder", help="Drive folder ID (default: folder_id in the config).")
     parser.add_argument("--account", "-a", help="nn-gdocs account (default: NN_GDOCS_ACCOUNT).")
     parser.add_argument(
@@ -396,6 +421,8 @@ def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
             min_age_hours = math.nan
         if not (math.isfinite(min_age_hours) and min_age_hours >= 0):
             raise SweepError(f"--min-age-hours must be a finite number of at least 0, not {args.min_age_hours!r}")
+        if not args.copies_dir.strip():  # it would mean the current folder, which may be the public repo
+            raise SweepError("--copies-dir must not be empty")
         config = load_sweep_config(args.config, folder_override=args.folder)
         nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
         run_gdocs = make_gdocs_runner(nn_gdocs_bin, account=args.account)
@@ -409,7 +436,7 @@ def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
                 apply=args.apply,
                 max_delete=max_delete,
                 min_age_hours=min_age_hours,
-                copies_dir=args.copies_dir,
+                copies_dir=Path(args.copies_dir),
                 run_gdocs=run_gdocs,
                 delete=_make_deleter(nn_gdocs_bin, args.account),
             )
@@ -429,7 +456,9 @@ def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
     for error in run.errors:
         print(f"{_TOOL_NAME}: {error['doc_title']}: {error['error']}", file=sys.stderr)
     lists = {name: getattr(run, name) for name in ("dead", "capped", "deleted", "not_deleted", "kept", "errors")}
-    refused = any(item["status"] == "refused" for item in run.not_deleted)
+    refused = [item["id"] for item in run.not_deleted if item["status"] == "refused"]
+    if refused:
+        print(f"{_TOOL_NAME}: nn-gdocs refused {', '.join(refused)}; not_deleted says why", file=sys.stderr)
     output = {
         "output_state": "error" if run.errors else "refused" if refused else "swept",
         **base,
