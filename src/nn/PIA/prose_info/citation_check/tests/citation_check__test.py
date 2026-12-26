@@ -827,7 +827,8 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
     }
     for path, texts in lines.items():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(f"{line}\n" for line in texts))
+        cut_off = tool_result(quoted)[:-5]  # the session is still writing its last line
+        path.write_text("".join(f"{line}\n" for line in texts) + cut_off)
 
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
     done = subprocess.run(["bash", "-c", shell_command], check=False, env=env, capture_output=True, text=True, timeout=60)
