@@ -85,8 +85,12 @@ def build_find_command(folder: str, target: Path) -> str:
 
 def save_changed_files(folder: str, target: Path, run: Runner, now: datetime) -> int:
     script = (
-        f'set -o pipefail; list=$(mktemp) && trap \'rm -f "$list"\' EXIT && {build_find_command(folder, target)} -print0 > "$list" && '
-        # A file may vanish before tar reads it. If one grows meanwhile, tar exits 1, and the next pack has the rest.
+        f'set -o pipefail; list=$(mktemp) && trap \'rm -f "$list"\' EXIT && {build_find_command(folder, target)} -print0 > "$list" || exit 1; '
+        # A file may vanish before tar reads it, so tar ignores what it can't read. A file that is there but can't be read
+        # must stop the pack, because the next packs would leave it out too.
+        'unreadable=$(find -files0-from "$list" -not -readable -print 2>/dev/null); '
+        'if [ -n "$unreadable" ]; then echo "no permission to read $unreadable" >&2; exit 1; fi; '
+        # If a file grows while tar reads it, tar exits 1, and the next pack has the rest.
         f'if [ -s "$list" ]; then {{ nice {TAR} --ignore-failed-read --null -T "$list" -cf - || [ $? -eq 1 ]; }} | {COMPRESS}; fi'
     )
     return save_pack(script, target / f"{now.astimezone(UTC).strftime(PACK_TIME)}.tar.zst", run)
@@ -114,7 +118,7 @@ def run_ned_box_records_fetch(home: Path, run: Runner, now: datetime, apply: boo
             reasons.append(f"couldn't {'save' if apply else 'list'} {NED_BOX}:{what} ({type(error).__name__}: {error}); the next run tries again")
 
     def list_changed_files(folder: str) -> int:
-        count = int(run_on_ned_box(f"{build_find_command(folder, target / folder)} -printf x | wc -c", run))
+        count = int(run_on_ned_box(f"set -o pipefail; {build_find_command(folder, target / folder)} -printf x | wc -c", run))
         if count:
             planned.append(f"save a pack of {count} files of {folder}")
         return 0
