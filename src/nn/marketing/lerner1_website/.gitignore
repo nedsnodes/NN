@@ -1,0 +1,5 @@
+/build/
+/public/
+/doc_sync/_worker.js
+/pages/assets/*.jpg
+/pages/assets/*.png
