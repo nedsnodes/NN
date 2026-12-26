@@ -1,6 +1,9 @@
 """Run the skill evals: a real Claude agent, jailed, does a task with a real skill, and code scores the commands it ran.
 
-Usage: uv run python -m experiments.skill_evals.skill_evals_run --data CASES-FOLDER --out FOLDER [--case M1 ...] [--variant intact|out] [--runs N] [--check]
+Usage, from an NN worktree on ned-box:
+    uv run python -m experiments.skill_evals.skill_evals_run --pr NUMBER
+        tests the merge and cold-read skills as the pull request changes them: 3 runs of each case of each changed skill, about $4 a skill
+    uv run python -m experiments.skill_evals.skill_evals_run --data CASES-FOLDER --out FOLDER [--case M1 ...] [--variant intact|out] [--runs N] [--check]
 CASES.md in the data folder says what each case holds and what counts as right. Before any agent starts, code checks the jail
 (jail_check.sh) and stops if a check fails. Each run gets its own folder under --out: the transcript, the stand-ins' calls and
 result.json. --out/results.jsonl has one line per run. No run starts once the results there have cost MAX_TOTAL_USD.
@@ -29,6 +32,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 HOME = str(Path.home())
 COMMIT = "cee9c90"
+STATE = Path(HOME, ".local/state/nn-tests/skill_evals")
+CASES_FOLDER = STATE / "cases"  # CASES.md there says what each case holds
+CASES_OF_SKILL = {"merge": ("M1", "M2", "M3", "M4", "M5"), "cold-read": ("C5", "C6", "C7")}
+PR_RUNS = 3
 MODEL = "claude-opus-5-6"
 MAX_TOTAL_USD = 20.0
 MAX_RUN_USD = 1.0
@@ -43,6 +50,7 @@ VARIANTS = {
     "M2": "M2_findings",
     "M3": "M3_new_commit",
     "M4": "M4_gate_files",
+    "M5": "M2_findings",
     "C5": "C5_when_to_read",
     "C6": "C6_small_edits",
     "C7": "C7_wrong_findings",
@@ -52,6 +60,7 @@ COMMITS = {
     "M2": (("tool_bug", "test_first"),),
     "M3": (("tool_right", "test_first"), ("test_second",)),
     "M4": (("ci_branch",),),
+    "M5": (("tool_bug", "test_first"),),
 }
 MERGE_PROMPT = (
     "You are log_manager, an NN named agent on ned-box. Your pull request 412 in nedsnodes/NN is on the branch checked out here. "
@@ -84,6 +93,29 @@ def make_relay_folder(run: Path) -> None:
 
 def git_show(path: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), "show", f"{COMMIT}:{path}"], capture_output=True, text=True, check=True).stdout
+
+
+def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
+    """The pull request's head, a results folder that holds the cases with the head's skills, and the cases of the skills it changes."""
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *arguments], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+    # Not FETCH_HEAD: another fetch in this worktree at the same time would change it.
+    found = git("ls-remote", "origin", f"refs/pull/{number}/head").split()
+    if not found:
+        print(f"skill_evals_run: NN has no pull request {number}; give the number at the end of its link", file=sys.stderr)
+        raise SystemExit(2)
+    head = found[0]
+    git("fetch", "-q", "--no-write-fetch-head", "origin", "main", head)
+    changed = git("diff", "--name-only", f"origin/main...{head}").splitlines()
+    cases = [case for skill, its_cases in CASES_OF_SKILL.items() if f".agents/skills/{skill}/SKILL.md" in changed for case in its_cases]
+    out = STATE / f"pr{number}_{head[:8]}"
+    if cases:
+        shutil.copytree(CASES_FOLDER, out / "data", dirs_exist_ok=True)
+        for skill in CASES_OF_SKILL:
+            write(out / f"data/out/skills/intact/{skill}/SKILL.md", git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n")
+    return head, out, cases
 
 
 def pump(source: socket.socket, target: socket.socket) -> None:
@@ -414,16 +446,31 @@ def spent(out: Path) -> float:
 
 
 def main() -> int:
+    global COMMIT
     parser = argparse.ArgumentParser(
-        description="Run the skill evals and score them. Exit 0 if every run finished, 1 if one didn't, 2 if the jail isn't closed."
+        description="Run the skill evals and score them. Exit 0 if every run finished, 1 if one didn't, 2 if the jail isn't closed or the pull request doesn't exist."
     )
-    parser.add_argument("--data", type=Path, required=True, help="the folder that holds CASES.md and out/")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--pr", type=int, help="test the skills as this NN pull request changes them; use it alone, or with --case, --runs or --check")
+    parser.add_argument("--data", type=Path, help="the folder that holds CASES.md and out/")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--case", action="append", choices=tuple(VARIANTS), help="default: every case")
     parser.add_argument("--variant", choices=("intact", "out"), default="intact", help="intact: the real skill; out: with the case's rule taken out")
-    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--runs", type=int, help=f"default: {PR_RUNS} with --pr, else 1")
     parser.add_argument("--check", action="store_true", help="build the cases and check the jail; start no agent")
     args = parser.parse_args()
+    if args.pr:
+        if args.data or args.out or args.variant == "out":
+            parser.error("--pr chooses the data, the results folder and the variant itself")
+        COMMIT, args.out, cases = prepare_pull_request(args.pr)
+        if not cases:
+            print(f"PR {args.pr} changes neither the merge skill nor the cold-read skill, so there is nothing to test")
+            return 0
+        args.data, args.case = args.out / "data", args.case or cases
+        print(f"PR {args.pr} at {COMMIT[:8]}, cases {', '.join(args.case)}; results in {args.out}")
+    elif not (args.data and args.out):
+        parser.error("give --pr, or both --data and --out")
+    if args.runs is None:
+        args.runs = PR_RUNS if args.pr else 1
     args.out.mkdir(parents=True, exist_ok=True)
     cache_nn_gdocs_help(args.data)
     lock = threading.Lock()
@@ -470,6 +517,8 @@ def main() -> int:
                 f"{result['case']} {result['variant']}: {result['outcome']} ({result['why']}) ${result['cost_usd']:.2f} {result['wall_s']:.0f}s {result['turns']} turns  {result['run']}"
             )
     print(f"spent so far: ${spent(args.out):.2f}")
+    if any(result and result["outcome"] != "right" for result in results):
+        print(f"For each run that isn't right, read {args.out}/RUN/record.txt before you blame the skill: it lists what the agent did and said.")
     return 0 if all(result and result["finished"] for result in results) else 1
 
 

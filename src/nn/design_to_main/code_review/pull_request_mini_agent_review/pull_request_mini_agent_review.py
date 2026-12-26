@@ -123,6 +123,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
 PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
 HANDLE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
+# What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
+CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
 
 # What a review's two passes add up to; logged once per review.
 PASS_TOTAL_KEYS = (
@@ -297,10 +299,8 @@ def check_pull_request_mini_agent_review_source_is_main(
     runner: Runner,
     nn_dir: Path,
     ref: str,
-    command: str = f"{PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT",
 ) -> None:
-    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref. command is what
-    the error tells the caller to run."""
+    """Raise unless nn_dir's src/nn (tracked files as they are on disk, and no untracked ones) matches ref."""
     source = PULL_REQUEST_MINI_AGENT_REVIEW_SOURCE_PATH
     try:
         proc = runner(["git", "-C", str(nn_dir), "diff", "--quiet", ref, "--", source], capture_output=True, text=True, check=False, timeout=60)
@@ -312,7 +312,7 @@ def check_pull_request_mini_agent_review_source_is_main(
     if proc.returncode == 1 or untracked:
         raise PullRequestMiniAgentReviewError(
             f"the NN code this tool runs from ({nn_dir}/{source}) differs from {ref}, and its verdict gates merging; nothing was run or "
-            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {command}, "
+            f"posted. Run main's copy from your worktree: git -C ~/NN pull --ff-only, then {PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND} NUMBER --gdocs-account ACCOUNT, "
             "keeping your other options"
         )
 
@@ -557,9 +557,16 @@ def review_pull_request_with_mini_agent(
             log_entry["verdict"] = None
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
             result.warnings += [warning] if warning else []
+            what_failed = "; ".join(problems)[:500]
+            if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
+                raise PullRequestMiniAgentReviewError(
+                    "the merge gate isn't signed in to Claude, so nn-review1 can't review any PR until the user signs it in again: tell nn-leader now. "
+                    "This is the gate's own sign-in, so signing in as yourself doesn't help; merge_gate_install.py says how it is made. "
+                    f"Nothing was posted: {what_failed}"
+                )
             raise PullRequestMiniAgentReviewError(
-                f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {'; '.join(problems)[:500]}. "
-                f"Run this again once; if it fails the same way, tell code_review_system_manager on the scratchpad"
+                f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {what_failed}. "
+                "Run this again once; if it fails the same way, tell code_review_system_manager"
             )
         if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
             answer["output_state"] = "request_changes"  # the prompt's rule; the findings, not the label, decide
@@ -680,7 +687,12 @@ def run_pull_request_mini_agent_review_cli(
     )
     parser.add_argument("--config", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_CONFIG_PATH, help="nn-agents config holding scratchpad_id")
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
-    parser.add_argument("--replay-head", type=parse_commit_sha, metavar="SHA", help="review this commit of the PR, post and log nothing, and print the run")
+    parser.add_argument(
+        "--replay-head",
+        type=parse_commit_sha,
+        metavar="SHA",
+        help="review this commit of the PR, post and log nothing, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
+    )
     parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --replay-head: claude's effort (default: claude's own default)")
     args = parser.parse_args(argv)
     if args.effort and not args.replay_head:

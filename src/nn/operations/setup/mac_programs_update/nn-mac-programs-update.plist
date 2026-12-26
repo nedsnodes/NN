@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder and __UV__ with the absolute path of uv
+(command -v uv), save it as ~/Library/LaunchAgents/com.nedsnodes.nn-mac-programs-update.plist, then run
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-mac-programs-update.plist
+It runs daily at 06:50 local time, or when the Mac next wakes. PATH needs Homebrew's folder, for npm and node.
+The frozen flag keeps uv from rewriting uv.lock in ~/NN, the read-only checkout that is only fast-forwarded.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nedsnodes.nn-mac-programs-update</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__UV__</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>--project</string>
+    <string>__HOME__/NN</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nn.operations.setup.mac_programs_update</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>50</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/.local/state/nn-agents/mac-programs-update.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.local/state/nn-agents/mac-programs-update.log</string>
+</dict>
+</plist>

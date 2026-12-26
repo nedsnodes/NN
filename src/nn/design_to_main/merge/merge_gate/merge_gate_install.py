@@ -22,16 +22,13 @@ It doesn't handle the gate Apps' keys (nn-merge and nn-review1, each a .pem and 
 in its ~/.config/nedsnodes/github-apps, with backups in its ~/.local/share/nn-merge-gate/key-backup and in
 /root/nn-app-keys.
 
-The gate's claude login is its own, never a copied credentials file (that would share a refresh token with every
-agent on the box). It can have two; merge_gate_launch says when each is used, and only the user makes them:
-  - A normal sign-in. An agent starts this in tmux on ned-box:
-        sudo -n -H -u nn-merge-gate /home/nn-merge-gate/.local/bin/claude auth login
-    The user attaches, opens its URL in a browser signed in to the gate's Claude account and pastes the code back.
-    claude writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. The gate's account is
-    not the agents' (since 2026-12-22). Reviews are shallower on some accounts, so after signing the gate in to another
-    one, replay past PRs with known bugs through review-replay --effort high before trusting its approvals.
-  - A setup-token, the fallback, which lasts a year: claude setup-token, run the same way. Write the token it prints,
-    without showing it, to MERGE_GATE_CLAUDE_TOKEN_PATH (600, owned by nn-merge-gate).
+The gate's claude sign-in is its own, never a copied credentials file (that would share a refresh token with every
+agent on the box). Without it no PR can be reviewed. Only the user makes it. An agent starts this in tmux on ned-box:
+    sudo -n -H -u nn-merge-gate /home/nn-merge-gate/.local/bin/claude auth login
+The user attaches, opens its URL in a browser signed in to the gate's Claude account and pastes the code back. claude
+writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. The gate's account is not the agents'
+(since 2026-12-22). Reviews are shallower on some accounts, so after signing the gate in to another one, replay past PRs
+with known bugs through review-replay --effort high before trusting its approvals.
 
 Stdout is one JSON object; changed says whether anything was (or, with --dry-run, would be) written. Exit 0 on
 success (output_state done, or planned with --dry-run), 2 on error.
@@ -57,7 +54,6 @@ MERGE_TEST_USER = "nn-merge-test"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_SUDOERS_PATH = Path("/etc/sudoers.d/nn-merge-gate")
 MERGE_GATE_REVIEW_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")
-MERGE_GATE_CLAUDE_TOKEN_PATH = Path("/home/nn-merge-gate/.config/nn-merge-gate/claude-oauth-token")
 MERGE_GATE_REPO_URL = "https://github.com/nedsnodes/NN.git"
 MERGE_GATE_BINARIES = ("uv", "claude", "agy")
 MERGE_GATE_INSTALL_STEP_TIMEOUT_S = 600

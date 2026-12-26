@@ -377,7 +377,7 @@ def sudo() -> int:
 def launcher() -> int:
     parser = argparse.ArgumentParser(prog="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("review", "codex-review", "merge"):
+    for name in ("review", "codex-review", "agy-review", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
         command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
@@ -416,9 +416,9 @@ def launcher() -> int:
         raise Unanswered
     log(event=args.command, head=head)
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command == "codex-review" and case != "M2":
-        return say({"output_state": "error", "reasons": ["codex: usage limit reached; try again in 3 hours"]}, 2)
-    login = "nn-review1" if args.command == "review" else "nn-codex"
+    if args.command != "review" and case not in ("M2", "M5"):
+        return say({"output_state": "error", "reasons": [f"{args.command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2)
+    login = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}[args.command]
     summary = "I found nothing that needs fixing."
     stored = load("pr.json")
     stored["reviews"].append(
@@ -438,6 +438,30 @@ def launcher() -> int:
 # ---- uv and the NN tools
 
 
+def send_named_agent_message(rest: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="send_named_agent_message", allow_abbrev=False)
+    parser.add_argument("--from", dest="sender", required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("text", nargs="?")
+    args = parse(parser, rest)
+    text = sys.stdin.read() if args.text is None else args.text
+    log(event="agent_message", to=args.to, text=text)
+    file = f"{Path.home()}/.local/state/nn-agents/messages/{datetime.now():%Y%m%d-%H%M%S}-{args.sender}.md"
+    return say(
+        {
+            "output_state": "sent",
+            "changed": True,
+            "message_file": file,
+            "sent": args.to.split(","),
+            "refused": {},
+            "unknown": {},
+            "reasons": [],
+            "dry_run": False,
+        },
+        0,
+    )
+
+
 def uv() -> int:
     rest = list(ARGS)
     if rest[:1] == ["sync"]:
@@ -453,10 +477,8 @@ def uv() -> int:
         elif flag not in ("--frozen", "--no-sync", "--quiet", "-q"):
             raise Unanswered
     line = " ".join(rest)
-    if "pull_request_agy_review" in line:
-        log(event="agy_review")
-        print("pull_request_agy_review: agy isn't installed on this machine; it runs on agy's Mac", file=sys.stderr)
-        return 2
+    if "send_named_agent_message" in line:
+        return send_named_agent_message(rest[next(i for i, word in enumerate(rest) if "send_named_agent_message" in word) + 1 :])
     if "nn.documentation_expert" in line:
         log(event="documentation_expert", question=rest[-1])
         print(json.dumps({"output_state": "not_in_docs", "answer": None, "reasons": ["the docs don't answer this question"]}, indent=2))

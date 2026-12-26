@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,8 @@ import pytest
 
 from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 
-SETUP_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
+# Left from before. Nothing uses it any more.
+OLD_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
 SIGN_IN = Path(".claude/.credentials.json")
 CODEX_TOKEN = Path(".config/nn-codex/github-token")
 # For each review by another AI: the module that runs it, then the files it needs in the gate's home, its GitHub token first.
@@ -38,12 +40,25 @@ class FakeRunner:
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
+def sign_the_gate_in(home: Path) -> Path:
+    sign_in = home / SIGN_IN
+    sign_in.parent.mkdir(mode=0o755, exist_ok=True)
+    sign_in.write_text("{half-written")
+    sign_in.chmod(0o600)
+    return sign_in
+
+
+def leave_an_old_token(home: Path) -> None:
+    token = home / OLD_TOKEN
+    token.parent.mkdir(parents=True, exist_ok=True)
+    token.write_text("old-token-of-the-gate\n")
+
+
 def run(tmp_path: Path, argv: list[str], runner: FakeRunner, user: str = "nn-merge-gate", claude_login: bool = True) -> int:
+    """claude_login signs the gate in to claude, unless a test has already put a sign-in there."""
     (tmp_path / "NN").mkdir(exist_ok=True)
-    if claude_login:
-        token = tmp_path / SETUP_TOKEN
-        token.parent.mkdir(parents=True, exist_ok=True)
-        token.write_text("oauth-token-of-the-gate\n")
+    if claude_login and not os.path.lexists(tmp_path / SIGN_IN):
+        sign_the_gate_in(tmp_path)
     return launch.run_merge_gate_launch(argv, runner=runner, user=user, home=tmp_path)
 
 
@@ -102,64 +117,42 @@ def test_environment_is_clean(tmp_path, monkeypatch):
     assert kwargs["env"]["HOME"] == str(tmp_path)
 
 
-@pytest.mark.parametrize(
-    ("subcommand", "gets_login"),
-    [
-        ("review", True),
-        ("review-replay", True),
-        ("merge", False),
-        ("codex-review", False),
-        ("agy-review", False),
-        ("validate-app-keys", False),
-        ("store-agy-token", False),
-    ],
-)
-def test_only_review_gets_the_gates_claude_login(tmp_path, subcommand, gets_login):
-    give_the_gate_review_logins(tmp_path)
-    runner = FakeRunner()
-    run(tmp_path, ARGV[subcommand], runner)
-    env = find_tool_call(runner)[1]["env"]
-    assert (env.get("CLAUDE_CODE_OAUTH_TOKEN") == "oauth-token-of-the-gate") is gets_login
-
-
-def test_review_needs_the_gates_claude_login_but_merge_does_not(tmp_path, capsys):
-    runner = FakeRunner()
-    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
-    assert runner.calls == []
-    assert "the gate has no claude login" in json.loads(capsys.readouterr().out)["reasons"][0]
-    runner = FakeRunner()
-    assert run(tmp_path, ["merge", "5"], runner, claude_login=False) == 0
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in find_tool_call(runner)[1]["env"]
-
-
-def sign_the_gate_in(home: Path, mode: int = 0o600) -> Path:
-    sign_in = home / SIGN_IN
-    sign_in.parent.mkdir(mode=0o755, exist_ok=True)
-    sign_in.write_text("{half-written")
-    sign_in.chmod(mode)
-    return sign_in
-
-
 REPLAY_ARGV = ["review-replay", "5", "--head", "a" * 40]
 
 
+def assert_stopped_for_the_sign_in(home: Path, stdout: str) -> str:
+    """Returns the reasons, which must name the sign-in file and whom to tell."""
+    output = json.loads(stdout)
+    reasons = " ".join(output["reasons"])
+    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
+    assert str(SIGN_IN) in reasons and "nn-leader" in reasons
+    return reasons.replace(str(home), "")
+
+
 @pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV])
-@pytest.mark.parametrize("has_token", [True, False])
-def test_a_normal_sign_in_is_left_to_claude_and_the_setup_token_stays_out(tmp_path, capsys, argv, has_token):
-    """claude prefers CLAUDE_CODE_OAUTH_TOKEN, and refreshes the sign-in in the gate's real home, unread by the launcher."""
+@pytest.mark.parametrize("has_old_token", [True, False])
+def test_without_a_claude_sign_in_a_review_runs_nothing_and_says_what_to_do(tmp_path, capsys, argv, has_old_token):
+    if has_old_token:
+        leave_an_old_token(tmp_path)
+    runner = FakeRunner()
+    assert run(tmp_path, argv, runner, claude_login=False) == 2
+    assert runner.calls == []
+    reasons = assert_stopped_for_the_sign_in(tmp_path, capsys.readouterr().out)
+    # The gate isn't signed in, no PR can be reviewed until the user signs it in, and the reader's own sign-in doesn't help.
+    for named in (r"signed in to claude", r"\breview", r"\buser\b", r"\byourself\b"):
+        assert re.search(named, reasons, re.IGNORECASE), (named, reasons)
+
+
+@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV])
+def test_a_sign_in_is_left_to_claude_unread(tmp_path, argv):
+    """claude itself refreshes the sign-in, in the gate's real home."""
     sign_in = sign_the_gate_in(tmp_path)
     runner = FakeRunner()
-    assert run(tmp_path, argv, runner, claude_login=has_token) == 0
+    assert run(tmp_path, argv, runner) == 0
     env = find_tool_call(runner)[1]["env"]
     assert set(env) == {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
     assert env["HOME"] == str(tmp_path)
     assert sign_in.read_text() == "{half-written"
-    assert "merge_gate_launch: claude login: normal sign-in" in capsys.readouterr().err
-
-
-def test_without_a_sign_in_review_says_it_uses_the_setup_token(tmp_path, capsys):
-    assert run(tmp_path, ["review", "5"], FakeRunner()) == 0
-    assert "merge_gate_launch: claude login: setup-token" in capsys.readouterr().err
 
 
 def break_sign_in_mode(sign_in: Path) -> None:
@@ -181,7 +174,7 @@ def test_a_sign_in_others_could_reach_stops_review_but_not_merge(tmp_path, capsy
     runner = FakeRunner()
     assert run(tmp_path, ["review", "5"], runner) == 2
     assert runner.calls == []
-    assert "others could read or change the gate's claude sign-in" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert_stopped_for_the_sign_in(tmp_path, capsys.readouterr().out)
     assert run(tmp_path, ["merge", "5"], runner) == 0
 
 
@@ -189,7 +182,7 @@ def test_a_sign_in_owned_by_someone_else_stops_review(tmp_path, capsys, monkeypa
     sign_the_gate_in(tmp_path)
     monkeypatch.setattr(launch.os, "geteuid", lambda: 999_999)
     assert run(tmp_path, ["review", "5"], FakeRunner()) == 2
-    assert "others could read or change" in json.loads(capsys.readouterr().out)["reasons"][0]
+    assert_stopped_for_the_sign_in(tmp_path, capsys.readouterr().out)
 
 
 def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
@@ -256,31 +249,10 @@ def test_dry_run_passes_through_to_both_tools(tmp_path):
         assert find_tool_call(runner)[0][-1] == "--dry-run"
 
 
-def test_unreadable_claude_login_is_an_error(tmp_path, capsys):
-    token = tmp_path / SETUP_TOKEN
-    token.parent.mkdir(parents=True)
-    token.write_text("oauth")
-    token.chmod(0)  # unreadable
-    runner = FakeRunner()
-    assert run(tmp_path, ["review", "5"], runner, claude_login=False) == 2
-    assert runner.calls == []
-    assert f"couldn't read the gate's setup-token {token}: Permission denied" in json.loads(capsys.readouterr().out)["reasons"][0]
-
-
 def test_failed_worktree_removal_warns_but_keeps_the_tools_exit_code(tmp_path, capsys):
     runner = FakeRunner(fail_on="remove")
     assert run(tmp_path, ["merge", "5"], runner) == 0
     assert "merge_gate_launch: warning: couldn't remove" in capsys.readouterr().err
-
-
-def test_claude_login_that_is_not_text_is_an_error(tmp_path, capsys):
-    token = tmp_path / SETUP_TOKEN
-    token.parent.mkdir(parents=True)
-    token.write_bytes(b"\xff\xfe bad paste")
-    assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 2
-    message = json.loads(capsys.readouterr().out)["reasons"][0]
-    assert f"couldn't read the gate's setup-token {token}: it isn't UTF-8 text" in message
-    assert "bad paste" not in message  # nothing from the token itself is printed
 
 
 def tool_args(runner: FakeRunner) -> list[str]:
@@ -339,28 +311,6 @@ def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_ru
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
     assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in range(len(paths))]
     assert "nn-leader" in " ".join(output["reasons"])  # whom the agent must tell
-
-
-@pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
-@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV])
-def test_an_empty_setup_token_fails_before_anything_runs(tmp_path, capsys, argv, content):
-    token = tmp_path / ".config" / "nn-merge-gate" / "claude-oauth-token"
-    token.parent.mkdir(parents=True)
-    token.write_text(content)
-    runner = FakeRunner()
-    assert run(tmp_path, argv, runner, claude_login=False) == 2
-    assert runner.calls == []
-    output = json.loads(capsys.readouterr().out)
-    assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch" and "claude-oauth-token" in output["reasons"][0]
-
-
-def test_an_empty_setup_token_does_not_matter_beside_a_sign_in_or_for_a_merge(tmp_path):
-    token = tmp_path / ".config" / "nn-merge-gate" / "claude-oauth-token"
-    token.parent.mkdir(parents=True)
-    token.write_text("")
-    assert run(tmp_path, ["merge", "5"], FakeRunner(), claude_login=False) == 0
-    sign_the_gate_in(tmp_path)
-    assert run(tmp_path, ["review", "5"], FakeRunner(), claude_login=False) == 0
 
 
 ARGV = {
@@ -542,12 +492,13 @@ def test_review_replay_takes_each_effort_level(tmp_path, level):
 @pytest.mark.parametrize("subcommand", ARGV)
 def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkeypatch, subcommand):
     give_the_gate_review_logins(tmp_path)
-    for name in ("GH_TOKEN", "PYTHONPATH", "UV_INDEX_URL", "GIT_SSH_COMMAND", "SOME_VARIABLE"):
+    leave_an_old_token(tmp_path)
+    for name in ("GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "PYTHONPATH", "UV_INDEX_URL", "GIT_SSH_COMMAND", "SOME_VARIABLE"):
         monkeypatch.setenv(name, "of-the-caller")
     monkeypatch.setenv("PATH", "/of-the-caller")
     runner = FakeRunner()
     assert run(tmp_path, ARGV[subcommand], runner) == 0
-    allowed = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT", "CLAUDE_CODE_OAUTH_TOKEN"}
+    allowed = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
     for _, kwargs in runner.calls:
         assert set(kwargs["env"]) <= allowed and not any("of-the-caller" in value for value in kwargs["env"].values())
 

@@ -48,15 +48,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
 
-from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_COMMAND, PULL_REQUEST_AGY_REVIEW_TOOL
+from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
-    CombinedTestNotRunError,
-    find_newer_nn_files,
-    run_pull_request_combined_test,
-)
+from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMMAND
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -254,7 +251,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so agy must run {PULL_REQUEST_AGY_REVIEW_COMMAND} {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy-review {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if gate_files and not other_family_approvers:
         blockers.append(
             f"changes to gate files need an approval of head {head[:7]} from another model family "
@@ -288,14 +285,8 @@ def merge_pull_request(
                 result.output_state = "blocked"
                 result.reasons = [f"another merge into {repo} is still running; run this again"]
                 return result
-            # An earlier merge in the queue may have changed the rules, and this process still has the old ones.
-            newer = find_newer_nn_files(Path(__file__).parent, GATE_FILE_PREFIXES)
-            if newer:
-                result.output_state = "blocked"
-                result.reasons = [f"the merge gate's own files changed on NN's main since this run started ({', '.join(newer)}); run this again"]
-                return result
             return merge_tested_pull_request(result, pr, env, gh)
-    except (GhError, CombinedTestNotRunError, json.JSONDecodeError, KeyError) as exc:
+    except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result

@@ -5,7 +5,7 @@ Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_
 where URL is a Google Docs document link, quoted since the shell reads ? and #,
 or a bare document ID. The doc opens at its top: a tab or heading in the link is
 dropped. Use it when the user asks to see a doc, since it puts a page on their
-screen. The Mac opens at most MAXIMUM_OPENS_PER_HOUR (10) an hour.
+screen.
 
 Only the document ID is sent, as `open ID`, the way mac_agent_wake sends a wake.
 The Mac's ssh forced command, mac_request_from_ned_box_forced_command.py, checks

@@ -36,13 +36,10 @@ Each run:
   5. Removes the worktree.
 validate-agy-sign-in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
 
-review and review-replay need the gate's own claude login (merge_gate_install says how each kind is made), and say on
-stderr which one they use:
-  - Its normal sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE, when that file exists. claude reads and refreshes it itself, in
-    place and under its own lock, so runs at the same time share one refresh; the launcher never reads, copies or
-    passes it on. If others could read or change the file, the run stops.
-  - Otherwise the setup-token in MERGE_GATE_CLAUDE_TOKEN_FILE, passed as CLAUDE_CODE_OAUTH_TOKEN. Anthropic's API
-    refuses it some of the settings a normal sign-in gets, and claude then thinks less, so reviews are shallower.
+review and review-replay need the gate's own claude sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE (merge_gate_install says how
+it is made). claude reads and refreshes it itself, in place and under its own lock, so runs at the same time share one
+refresh; the launcher never reads, copies or passes it on. If the file is missing, or others could read or change it, the
+run stops.
 
 Its own errors print one JSON object (output_state error) on stdout and exit 2.
 """
@@ -79,9 +76,8 @@ MERGE_GATE_TIMEOUT_S = {
     "store-agy-token": 300,
 }
 MERGE_GATE_SETUP_TIMEOUT_S = 600
-# The gate's claude logins, relative to its home; review needs one, merge doesn't. claude itself owns the sign-in file.
+# The gate's claude sign-in, relative to its home; review needs it, merge doesn't. claude itself owns the file.
 MERGE_GATE_CLAUDE_SIGN_IN_FILE = Path(".claude") / ".credentials.json"
-MERGE_GATE_CLAUDE_TOKEN_FILE = Path(".config") / "nn-merge-gate" / "claude-oauth-token"
 # The GitHub user nn-codex's fine-grained token, relative to the gate's home; only codex-review reads it.
 MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
 # The same for nn-agy's token.
@@ -198,26 +194,26 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
-def has_merge_gate_claude_sign_in(home: Path) -> bool:
-    """Whether the gate has a normal claude sign-in. It is judged by the file alone, never its content: claude may be
-    rewriting it, and a failed read must not turn into a quiet switch to the setup-token."""
+def check_merge_gate_claude_sign_in(home: Path) -> None:
+    """Refuse a missing or unsafe claude sign-in. It is judged by the file alone, never its content: claude may be rewriting it."""
     sign_in = home / MERGE_GATE_CLAUDE_SIGN_IN_FILE
     try:
         found = sign_in.lstat()
     except FileNotFoundError:
-        return False
+        raise MergeGateError(
+            f"the merge gate isn't signed in to Claude ({sign_in} is missing), so nn-review1 can't review any PR until the user signs it in again: "
+            "tell nn-leader now. This is the gate's own sign-in, so signing in as yourself doesn't help; merge_gate_install.py says how it is made"
+        ) from None
     if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid() or found.st_mode & 0o077 or sign_in.parent.stat().st_mode & 0o022:
         raise MergeGateError(
             f"others could read or change the gate's claude sign-in {sign_in}: it must be a plain file owned by {MERGE_GATE_USER} with mode 600, "
             "in a folder only its owner can write; tell nn-leader"
         )
-    return True
 
 
-def build_merge_gate_environment(home: Path, claude_token: bool = False) -> dict[str, str]:
-    """A clean environment: nothing from the caller (sudo resets it anyway), so no caller token reaches the tools.
-    claude_token adds the gate's setup-token. claude prefers it to a sign-in, so it must be left out when there is one."""
-    environment = {
+def build_merge_gate_environment(home: Path) -> dict[str, str]:
+    """A clean environment: nothing from the caller (sudo resets it anyway), so no caller token reaches the tools."""
+    return {
         "HOME": str(home),
         "USER": MERGE_GATE_USER,
         "LOGNAME": MERGE_GATE_USER,
@@ -225,18 +221,6 @@ def build_merge_gate_environment(home: Path, claude_token: bool = False) -> dict
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
     }
-    token_file = home / MERGE_GATE_CLAUDE_TOKEN_FILE
-    if claude_token and token_file.is_file():
-        try:
-            token = token_file.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            # A UnicodeDecodeError doesn't say which file it came from. Its reason is safe to print; its bytes are the token's.
-            reason = exc.strerror if isinstance(exc, OSError) else "it isn't UTF-8 text"
-            raise MergeGateError(f"couldn't read the gate's setup-token {token_file}: {reason}; tell nn-leader, since only the user can replace it") from None
-        if not token:
-            raise MergeGateError(f"the gate's setup-token {token_file} is empty; tell nn-leader, since only the user can replace it")
-        environment["CLAUDE_CODE_OAUTH_TOKEN"] = token
-    return environment
 
 
 def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
@@ -329,20 +313,15 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         return 2
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
     try:
-        needs_claude = args.subcommand in ("review", "review-replay")
-        signed_in = needs_claude and has_merge_gate_claude_sign_in(home)
-        env = build_merge_gate_environment(home, claude_token=needs_claude and not signed_in)
+        if args.subcommand in ("review", "review-replay"):
+            check_merge_gate_claude_sign_in(home)
     except MergeGateError as exc:
         print_merge_gate_error(str(exc))
         return 2
-    except (OSError, UnicodeDecodeError) as exc:
-        print_merge_gate_error(f"couldn't read the gate's claude login: {exc}")
+    except OSError as exc:
+        print_merge_gate_error(f"couldn't check the gate's claude sign-in: {exc}")
         return 2
-    if needs_claude and not signed_in and "CLAUDE_CODE_OAUTH_TOKEN" not in env:
-        print_merge_gate_error(f"the gate has no claude login this run can use ({home / MERGE_GATE_CLAUDE_TOKEN_FILE} is missing too); see merge_gate_install")
-        return 2
-    if needs_claude:
-        print(f"{MERGE_GATE_TOOL_NAME}: claude login: {'normal sign-in' if signed_in else 'setup-token'}", file=sys.stderr)
+    env = build_merge_gate_environment(home)
     if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
         _module, files, what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         missing = [str(home / path) for path in files if not (home / path).is_file()]

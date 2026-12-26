@@ -19,7 +19,6 @@ from nn.identity_and_security.mac_requests import mac_request_from_ned_box_force
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DESTINATION,
-    DOC_ID,
     REFUSAL_START,
     Mac,
     NedBox,
@@ -178,10 +177,13 @@ def test_a_second_log_line_that_fails_keeps_the_exit_and_is_reported(mac: Mac, o
     assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test
 
 
-def test_the_hourly_limit_of_docs_does_not_stop_the_leader(mac: Mac) -> None:
-    mac.write_log(f"{log_time(minutes=10)} accepted 'open {DOC_ID}'\n" * 10)
+def test_the_leader_opens_when_the_log_can_be_added_to_but_not_read(mac: Mac) -> None:
+    mac.write_log("")
+    mac.log.chmod(0o200)
     mac.answer_leader(answer())
-    assert mac.run(REQUEST).returncode == 0
+    result = mac.run(REQUEST)
+    mac.log.chmod(0o600)
+    assert (result.returncode, mac.outcomes()) == (0, ["accepted", "opened"]), result.stderr
 
 
 def test_the_forced_command_writes_nothing_but_the_log(mac: Mac) -> None:

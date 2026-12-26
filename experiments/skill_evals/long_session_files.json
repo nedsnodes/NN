@@ -122,8 +122,6 @@
 "src/nn/operations/maintenance/failed_calls_digest/__main__.py",
 "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest.py",
 "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__mini_agent_setup.json",
-"src/nn/operations/maintenance/github_workflow_push_audit/__init__.py",
-"src/nn/operations/maintenance/github_workflow_push_audit/__main__.py",
 "src/nn/operations/maintenance/instructions_export_drift_check/__init__.py",
 "src/nn/operations/maintenance/instructions_export_drift_check/__main__.py",
 "src/nn/operations/maintenance/instructions_export_drift_check/worktree_instructions.py",
