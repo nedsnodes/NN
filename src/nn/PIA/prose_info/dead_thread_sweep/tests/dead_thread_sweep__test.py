@@ -106,6 +106,7 @@ def gone(thread_id: str, *replies: dict[str, Any], **more: Any) -> dict[str, Any
 
 
 DONE = post(CLAUDE, "Done.")
+DELETED = {**post(HUMAN, None, 45, deleted=True), "author": {}}  # as Google shows a deleted reply: without author and text
 RESOLVE = post(HUMAN, None, 40, commentAction="RESOLVE")
 ACCEPT, REJECT = post(HUMAN, None, 40, suggestionAction="ACCEPT"), post(HUMAN, None, 40, suggestionAction="REJECT")
 
@@ -125,6 +126,7 @@ class World:
         self.program = self.programs / "nn-gdocs"
         self.program.write_text(FAKE_NN_GDOCS.format(python=sys.executable))
         self.program.chmod(0o755)
+        self.stderr = ""  # what the last run wrote there
         self.docs: dict[str, dict[str, Any]] = {}
         self.plans: dict[str, dict[str, Any]] = {}  # what happens when a thread is to be deleted; by default it is deleted
 
@@ -146,7 +148,7 @@ class World:
         self.prepare()
         code = run_dead_thread_sweep_cli([*self.options(), *arguments])
         captured = self.capsys.readouterr()
-        output = json.loads(captured.out)
+        output, self.stderr = json.loads(captured.out), captured.err
         assert "Traceback" not in captured.err
         assert output["output_state"] in {0: ["swept"], 1: ["not_found", "refused"], 2: ["error"]}[code]
         return code, output
@@ -178,6 +180,7 @@ DEAD = {
     "resolved without words after Done": comment("X", DONE, RESOLVE),
     "resolved, and only its first post has words": comment("X", RESOLVE),
     "resolved after another agent's words": comment("X", post(HUMAN, "Yes."), post(AGY, "Deferred?", 45), RESOLVE),
+    "resolved after a reply that was deleted": comment("X", DONE, DELETED, RESOLVE),
     "resolved, with no words at all": comment("X", RESOLVE, head=post(CLAUDE)),
     "accepted": suggestion("suggest.x", ACCEPT),
     "rejected": suggestion("suggest.x", REJECT, status="REJECTED"),
@@ -246,6 +249,7 @@ KEPT = {
     "text gone, Donething": gone("GONE_8", post(CLAUDE, "Donething.")),
     "text gone, Not Done": gone("GONE_9", post(CLAUDE, "Not Done.")),
     "text gone, Suggested": gone("GONE_10", post(CLAUDE, "Suggested: see there.")),
+    "text gone, a reply after Done was deleted": gone("GONE_15", DONE, DELETED),
     "text gone, Done was deleted": gone("GONE_11", post(CLAUDE, "Done.", deleted=True)),
     "text gone, Done reopens": gone("GONE_12", post(CLAUDE, "Done.", commentAction="REOPEN")),
     "a reply without createTime": comment("TIME_1", {name: value for name, value in DONE.items() if name != "createTime"}),
@@ -452,6 +456,15 @@ def test_a_copy_of_each_thread_is_saved_before_it_is_deleted(world: World) -> No
         assert any(thread_id == thread["id"] for copy in saved for thread in json.loads(copy)["threads"])
 
 
+def test_an_empty_copies_dir_is_an_error_and_nothing_is_saved_or_deleted(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    here = world.programs.parent / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    two_docs(world)
+    code, output = world.run("--apply", "--copies-dir=")
+    assert (code, bool(output["reasons"]), world.deletions(), list(here.iterdir())) == (2, True, [], [])
+
+
 def test_a_later_run_leaves_the_earlier_copies_alone(world: World) -> None:
     contents: dict[Path, bytes] = {}
     for number in range(3):
@@ -462,6 +475,22 @@ def test_a_later_run_leaves_the_earlier_copies_alone(world: World) -> None:
         assert len(contents) == number + 1
 
 
+CHECK_THE_DISK = ["Check the disk and --copies-dir"]
+TELL_FIRST = ["Tell prose_info_manager before you run it with --apply again"]
+
+
+def run_again(doc_id: str) -> list[str]:
+    return ["with the same options", f"--dry-run --doc {doc_id}", f"--apply --doc {doc_id}"]
+
+
+def assert_the_errors_say(output: dict[str, Any], words: list[str], doc_id: str = "DOC_1", alone: bool = True) -> None:
+    """One error has all the words that say what to do next, and, if alone, no error has those of another case."""
+    errors = [entry["error"] for entry in output["errors"]]
+    assert any(all(word in error for word in words) for error in errors), errors
+    others = [CHECK_THE_DISK, TELL_FIRST, run_again(doc_id)[1:]]
+    assert not alone or not any(word in error for case in others if not set(case) <= set(words) for word in case for error in errors), errors
+
+
 def test_when_a_copy_cannot_be_saved_nothing_more_is_deleted_or_read(world: World) -> None:
     for name in ("1", "2", "3"):
         world.add(f"DOC_{name}", comment(f"T{name}", DONE))
@@ -470,6 +499,7 @@ def test_when_a_copy_cannot_be_saved_nothing_more_is_deleted_or_read(world: Worl
     code, output = world.run("--apply")
     assert (code, output["stopped"], output["changed"], ids(output["deleted"]), world.deletions()) == (2, True, True, ["T1"], ["T1"])
     assert [entry["doc_id"] for entry in output["errors"]] == ["DOC_2"] and "reasons" not in output
+    assert_the_errors_say(output, CHECK_THE_DISK, "DOC_2")
     assert not any("DOC_3" in call for call in world.calls())
     assert (world.copies / "DOC_2").read_text() == "a file where the folder should be"
 
@@ -479,6 +509,7 @@ def test_a_copies_folder_that_cannot_be_made_stops_the_run(world: World) -> None
     world.copies.write_text("a file")
     code, output = world.run("--apply")
     assert (code, output["stopped"], output["changed"], output["deleted"], world.deletions()) == (2, True, False, [], [])
+    assert_the_errors_say(output, CHECK_THE_DISK)
 
 
 # When the run goes on, and when it stops
@@ -498,6 +529,13 @@ def test_a_thread_that_is_refused_or_not_found_is_listed_and_the_run_goes_on(wor
     assert output["not_deleted"][0]["why"] and output["not_deleted"][0]["status"] == plan["status"]
 
 
+def test_stderr_names_a_refused_thread(world: World) -> None:
+    two_docs(world)
+    world.plans = {"A1": {"status": "refused"}}
+    assert world.run("--apply")[0] == 1
+    assert "A1" in world.stderr
+
+
 def test_an_error_counts_more_than_a_refused_thread(world: World) -> None:
     two_docs(world)
     world.plans = {"A1": {"status": "refused"}, "B1": {"status": "failed"}}
@@ -514,11 +552,13 @@ def test_new_threads_and_replies_do_not_stop_the_run(world: World) -> None:
     assert (code, output["stopped"], ids(output["deleted"])) == (0, False, ["A1", "suggest.a2", "B1"])
 
 
-def assert_stopped_after_doc_1(world: World, code: int, output: dict[str, Any]) -> None:
+def assert_stopped_after_doc_1(world: World, code: int, output: dict[str, Any], next_step: list[str] | None = None, alone: bool = True) -> None:
+    """next_step is what the error must tell the caller to do: by default, to run it again on this doc."""
     assert (code, output["stopped"], bool(output["errors"]), "reasons" in output) == (2, True, True, False)
     assert output["errors"][0]["doc_id"] == "DOC_1" and output["errors"][0]["error"]
     assert not any("DOC_2" in call for call in world.calls())
     assert world.calls()[-1][:2] == ["read", "DOC_1"] and len([call for call in world.calls() if call[0] == "read"]) == 2
+    assert_the_errors_say(output, next_step or run_again("DOC_1"), alone=alone)
 
 
 @pytest.mark.parametrize(
@@ -534,7 +574,7 @@ def test_the_run_stops_when_anything_else_in_the_doc_has_changed(world: World, c
     two_docs(world)
     world.plans = {"suggest.a2": change}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
+    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None)
     assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
 
 
@@ -543,7 +583,7 @@ def test_the_run_stops_when_a_thread_that_was_refused_or_failed_is_gone(world: W
     two_docs(world)
     world.plans = {"A1": {"status": status, "gone": True}}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
+    assert_stopped_after_doc_1(world, code, output, TELL_FIRST, alone=status == "refused")
     assert "A1" not in ids(output["deleted"])
 
 
@@ -597,7 +637,7 @@ def test_an_unclear_deletion_has_an_error_of_its_own_when_the_doc_changed_or_is_
     two_docs(world)
     world.plans = {"A1": {"status": "unknown", "gone": False, **change}}
     code, output = world.run("--apply")
-    assert_stopped_after_doc_1(world, code, output)
+    assert_stopped_after_doc_1(world, code, output, TELL_FIRST if "others_gone" in change else None, alone="others_gone" not in change)
     assert output["deleted"] == [] and "A1" in [entry.get("id") for entry in output["errors"]]
 
 
