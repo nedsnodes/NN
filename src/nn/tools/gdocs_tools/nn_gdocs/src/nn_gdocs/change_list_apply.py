@@ -45,6 +45,7 @@ from nn_gdocs.doc_text_index import (
     paragraph_at,
     resolve_write_mode,
     select_tab,
+    short_links_as_words,
     text_around,
     text_snippet,
 )
@@ -224,6 +225,14 @@ def plan_doc_changes(
         elif not isinstance(text, str) or (op not in ("replace", "table_cell_set") and not text):
             plan.results.append(_refuse(i, op, "invalid", 'text must be a string, non-empty except for replace and table_cell_set, where "" deletes'))
             continue
+        typed_text = text
+        if names and op not in ("comment", "reply"):
+            try:
+                text = names.write_out_short_links(text) if isinstance(text, str) else text
+                cells = [names.write_out_short_links(c) for c in cells] if op == "table_row_insert" else cells
+            except ValueError as exc:
+                plan.results.append(_refuse(i, op, "invalid", str(exc)))
+                continue
         if op == "append":
             appends.append((i, text))
             plan.results.append({"index": i, "op": op, "status": "would_apply"})
@@ -248,7 +257,14 @@ def plan_doc_changes(
             if op == "table_cell_set":
                 find = str(change.get("row_key") or "")
                 found = _plan_table_cell_set(
-                    body, change, i, write_mode=write_mode, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts, find_names_at=find_names_at
+                    body,
+                    {**change, "text": text},
+                    i,
+                    write_mode=write_mode,
+                    is_edit=is_edit,
+                    tab=resolved_tab,
+                    char_starts=char_starts,
+                    find_names_at=find_names_at,
                 )
                 if isinstance(found, dict):
                     plan.results.append(found)
@@ -298,7 +314,7 @@ def plan_doc_changes(
                     at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
                     place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
                     is_same = replace_changes_nothing(
-                        find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
+                        find, typed_text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
                     reqs = build_replace_requests(
                         target,
@@ -308,7 +324,7 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_no_names if text == find else find_names_at(*span),
+                        find_names=find_no_names if typed_text in (find, short_links_as_words(find)) else find_names_at(*span),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
@@ -429,6 +445,7 @@ def _plan_table_cell_set(
     op, key, column = "table_cell_set", change.get("row_key"), change.get("column")
     if not isinstance(key, str) or not key.strip() or not isinstance(column, str) or not column.strip():
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
+    same = lambda typed, read: read.strip() in (typed.strip(), short_links_as_words(typed).strip())
     hits = []
     for el in body:
         rows = (el.get("table") or {}).get("tableRows") or []
@@ -437,21 +454,21 @@ def _plan_table_cell_set(
         headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
         for row in rows[1:]:
             cells = row.get("tableCells") or []
-            if cells and _cell_text(cells[0], is_edit=is_edit)[0].strip() == key.strip():
+            if cells and same(key, _cell_text(cells[0], is_edit=is_edit)[0]):
                 hits.append((headers, cells))
     if not hits:
         return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
     headers, cells = hits[0]
-    cols = [k for k, h in enumerate(headers) if h.lower() == column.strip().lower()]
+    cols = [k for k, h in enumerate(headers) if same(column.lower(), h.lower())]
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
     old, starts, ends, old_links = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
     expect = change.get("expect")
-    if expect is not None and (not isinstance(expect, str) or old_body.strip() != expect.strip()):
+    if expect is not None and (not isinstance(expect, str) or not same(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
     nothing_to_write = {"index": i, "op": op, "status": "would_apply"}
@@ -461,8 +478,8 @@ def _plan_table_cell_set(
     if old_body:
         target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
         find_names = find_names_at(target.start_index, target.end_index)
-        if new_plain == old_body and not links:
-            new_links = find_names(new_plain, links)
+        if new_plain == old_body:
+            new_links = [*links, *find_names(new_plain, links)]
             new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
             if new_urls == [(link or {}).get("url") for link in old_links[: len(old_body)]]:
                 return nothing_to_write

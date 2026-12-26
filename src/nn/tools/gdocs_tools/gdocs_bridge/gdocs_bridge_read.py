@@ -357,7 +357,7 @@ def fetch_doc_via_nn_gdocs_cli(
     cmd = [exe]
     if account:
         cmd.extend(["--account", account])
-    cmd.extend(["read", doc_id_or_url])
+    cmd.extend(["read", doc_id_or_url, "--link-addresses"])
     if tab_id:
         cmd.extend(["--tab", tab_id])
 
