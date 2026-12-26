@@ -230,16 +230,48 @@ def test_what_follows_the_address_of_a_comment_is_not_taken_into_it(end: str) ->
     assert rewrite(f"See ({address}{end} Next").text == f"See (PR [Add a door]({address}){end} Next"
 
 
+# An address with a # or a ? part, and one that ends in its number
+ADDRESSES = [f"{SITE}/pull/12#issuecomment-5", f"{SITE}/pull/12?diff=split", f"{SITE}/pull/12"]
+
+
 @pytest.mark.parametrize("mark", ["**", "_", "~~", ">", '"', "'", "`"])
-@pytest.mark.parametrize("address", [f"{SITE}/pull/12", f"{SITE}/pull/12#issuecomment-5"])
+@pytest.mark.parametrize("address", ADDRESSES)
 def test_a_mark_after_an_address_is_not_taken_into_it(address: str, mark: str) -> None:
     assert rewrite(f"See {address}{mark} Next").text == f"See PR [Add a door]({address}){mark} Next"
 
 
-@pytest.mark.parametrize("mark", ["**", "_", "~~", '"', "'"])
-@pytest.mark.parametrize("address", [f"{SITE}/pull/12", f"{SITE}/pull/12#issuecomment-5"])
-def test_marks_around_an_address_stay_around_the_citation(address: str, mark: str) -> None:
-    assert rewrite(f"See {mark}{address}{mark}.").text == f"See {mark}PR [Add a door]({address}){mark}."
+@pytest.mark.parametrize("after", ["|Next|", "\u2014and so on", "'s end", "~~(old)", "**bold", "<br>Next"])
+@pytest.mark.parametrize("address", ADDRESSES)
+def test_a_mark_with_a_word_right_behind_it_is_not_taken_into_the_address(address: str, after: str) -> None:
+    assert rewrite(f"See {address}{after}").text == f"See PR [Add a door]({address}){after}"
+
+
+def test_a_slash_after_the_address_of_a_comment_leaves_that_address_whole() -> None:
+    address = f"{SITE}/pull/12#issuecomment-5"
+    assert rewrite(f"See {address}/ Next").text in (f"See PR [Add a door]({address})/ Next", f"See PR [Add a door]({address}/) Next")
+
+
+@pytest.mark.parametrize("address", [f"{SITE}/pull/12_extra", f"{SITE}/pull/12\u00e9"])
+def test_a_number_with_a_letter_behind_it_is_another_address(address: str) -> None:
+    result = rewrite(f"See {address} and PR 12.")
+    assert (result.text, len(result.rewrites)) == (f"See {address} and {PR}.", 1)
+
+
+@pytest.mark.parametrize("part", ["?id=MDE4Ok5v==", "?source=release_", "#issuecomment-5"])
+@pytest.mark.parametrize("words", ["#12", "12", "its address"])
+def test_a_link_keeps_its_address_whatever_that_ends_in(words: str, part: str) -> None:
+    address = f"{SITE}/pull/12{part}"
+    assert rewrite(f"See [{address if words == 'its address' else words}]({address}).").text == f"See PR [Add a door]({address})."
+
+
+@pytest.mark.parametrize("mark", ["**", "_", "__", "~~", '"', "'"])
+@pytest.mark.parametrize("address", [*ADDRESSES, f"{SITE}/issues/7", f"{SITE}/commit/{HASH}"])
+def test_marks_around_an_address_stay_and_a_second_run_changes_nothing(address: str, mark: str) -> None:
+    citation = {f"{SITE}/issues/7": GHI, f"{SITE}/commit/{HASH}": COMMIT}.get(address, f"PR [Add a door]({address})")
+    first = rewrite(f"See {mark}{address}{mark}.")
+    assert first.text == f"See {mark}{citation}{mark}."
+    second = rewrite(first.text)
+    assert (second.output_state, second.text) == ("pass", first.text)
 
 
 @pytest.mark.parametrize(
