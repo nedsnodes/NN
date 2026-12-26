@@ -359,12 +359,41 @@ def test_it_checks_only_what_the_experts_session_holds(new_world: World) -> None
     assert (new_world.home / "state.json").read_bytes() == state
 
 
-def test_since_checks_an_older_change_again_and_records_the_new_commit(world: World) -> None:
-    first, head = world.checks()["checked_commit"], world.git("rev-parse", "HEAD")
-    world.check("--apply")
-    code, output = world.check("--apply", "--since", first)
-    assert (code, output["output_state"], output["from_commit"], output["to_commit"], len(world.asked)) == (0, "checked", first, head, 2)
+def test_since_posts_what_it_finds_but_an_ordinary_run_still_checks_after_its_own_last_commit(world: World) -> None:
+    since, own, head = world.git("rev-parse", "HEAD"), world.checks()["checked_commit"], world.change()
+    before = (world.home / "checks.json").read_bytes()
+    world.answer = [finding()]
+    code, output = world.check("--apply", "--since", since)
+    assert (code, output["from_commit"], output["to_commit"], statuses(output), len(world.comments())) == (0, since, head, ["posted"], 1)
+    assert (world.home / "checks.json").read_bytes() == before and [saved["status"] for saved in world.recorded()] == ["posted"]
+    code, output = world.check("--apply")
+    assert (code, output["from_commit"], output["to_commit"], statuses(output), len(world.asked)) == (0, own, head, ["dropped"], 2)
     assert world.checks()["checked_commit"] == head
+
+
+def test_since_before_any_ordinary_run_leaves_that_one_the_first(new_world: World) -> None:
+    since = new_world.git("rev-parse", "HEAD")
+    new_world.change()
+    assert new_world.check("--apply", "--since", since)[1]["output_state"] == "checked"
+    assert new_world.checks() == {}
+    assert (new_world.check("--apply")[1]["output_state"], len(new_world.asked)) == ("current", 1)
+
+
+def test_since_with_a_change_of_the_manifest_alone_records_no_commit(world: World) -> None:
+    since, before = world.git("rev-parse", "HEAD"), world.checks()
+    world.commit({}, new_field=1)
+    world.refresh()
+    assert (world.check("--apply", "--since", since)[0], world.asked, world.checks()) == (0, [], before)
+
+
+def test_an_unknown_commit_is_an_error_before_a_waiting_finding_is_posted(world: World) -> None:
+    world.answer, world.comment_exit, world.lands = [finding()], 1, False
+    assert statuses(world.check("--apply")[1]) == ["waiting"]
+    world.comment_exit, world.lands = 0, True
+    world.posted.clear()
+    before = world.everything_in_home()
+    assert world.check("--apply", *unknown_commit(world))[0] == 2
+    assert (world.posted, world.comments(), world.everything_in_home()) == ([], [], before)
 
 
 def test_the_copy_is_started_like_the_one_for_a_question_and_leaves_no_transcript(world: World) -> None:
@@ -586,10 +615,31 @@ def test_a_quote_that_contains_an_earlier_one_or_is_in_it_is_a_repeat(world: Wor
     assert len(world.posted) == len(world.comments()) == 1
 
 
-def test_a_finding_that_was_dropped_makes_the_next_one_a_repeat_too(world: World) -> None:
-    world.answer = [finding(other_quote="Nobody wrote this."), finding()]
-    assert_dropped(world, "repeat", 1)
-    assert world.posted == []
+@pytest.mark.parametrize("wrong", [{"other_quote": "Nobody wrote this."}, {"quote": f"{QUOTE} or 3"}], ids=str)
+@pytest.mark.parametrize("together", [True, False])
+def test_a_finding_with_a_wrong_quote_does_not_hide_a_right_one(world: World, wrong: dict[str, str], together: bool) -> None:
+    bad = {**finding(problem="A problem with a wrong quote."), **wrong}
+    world.answer = [bad, finding()] if together else [bad]
+    if not together:
+        assert_dropped(world, "not_in_files")
+        world.change()
+        world.answer = [finding()]
+    code, output = world.check("--apply")
+    assert (code, statuses(output)[-1], len(world.comments())) == (0, "posted", 1)
+    assert "A problem with a wrong quote." not in world.asked[-1]["prompt"]
+
+
+def test_a_finding_that_was_dropped_for_another_reason_makes_the_next_one_a_repeat(world: World) -> None:
+    doc_id, text, suggestions = LIVE["the quote is gone"]
+    now, world.docs[doc_id] = world.docs[doc_id], world.doc("page", text, suggestions)
+    world.answer = [finding("a code above 2", problem="An outdated problem.")]
+    assert_dropped(world, "changed_in_live_doc")
+    world.docs[doc_id] = now
+    world.change()
+    world.answer = [finding(), finding("No tool uses")]  # the second is only in the first, which is a repeat itself
+    assert_dropped(world, "repeat", 0)
+    assert "An outdated problem." in world.asked[-1]["prompt"]
+    assert ["repeat" in saved["why"] for saved in world.recorded()] == [False, True, True] and world.posted == []
 
 
 def test_the_same_words_in_another_doc_or_after_a_quote_of_marks_alone_are_no_repeat(world: World) -> None:
