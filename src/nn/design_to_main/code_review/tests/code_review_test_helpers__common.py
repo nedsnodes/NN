@@ -21,6 +21,7 @@ REPO = "nedsnodes/NN"
 NUMBER = 7
 HEAD = "a" * 40
 OTHER_SHA = "b" * 40
+REVIEW_URL = f"https://github.com/{REPO}/pull/{NUMBER}#pullrequestreview-1"
 DIFF_LIMIT_BYTES = 200_000
 SMALL_DIFF = b"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x = 0\n+x = 1\n"
 SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
@@ -160,10 +161,11 @@ class FakeGitHub:
         self.posts.append(post)
         if self.post_problem != "refused":
             state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[post["event"]]
-            self.reviews.append(github_review(self.login, self.user_type, state, post["body"], "2026-12-20T10:00:00Z"))
+            review = github_review(self.login, self.user_type, state, post["body"], "2026-12-20T10:00:00Z")
+            self.reviews.append(review | {"html_url": REVIEW_URL})
         if self.post_problem:
             raise PullRequestReviewError("gh failed: HTTP 502")
-        return json.dumps({"html_url": "https://github.com/nedsnodes/NN/pull/7#pullrequestreview-1"}).encode()
+        return json.dumps({"html_url": REVIEW_URL}).encode()
 
     def assert_only_read(self) -> None:
         for call in self.calls:
