@@ -114,7 +114,10 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
     try:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
-        return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
+        reasons = [f"No request was sent, because {refusal}."]
+        if agent == "nn-leader":
+            reasons.append("To open nn-leader, run: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac")
+        return {**result, "output_state": "refused", "reasons": reasons}
     return send_checked_request(
         result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
     )
