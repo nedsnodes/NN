@@ -1,9 +1,16 @@
-"""Auto-resolve human Google Docs comment threads that meet all four safety conditions.
+"""Resolve Google Docs comment threads that are finished: the user's that meet all four safety conditions, and any on text that is gone.
 
 Plain code; only --tell_owners uses a model, to deliver its messages. Scans Google Docs inside the configured NN Drive folder in
 deterministic order, always skipping the read-only manifesto by configured doc ID
 (and title). Dry-run is the default; pass ``--apply`` to resolve threads.
-Touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
+doc_change_watcher runs it on each doc soon after an edit, and a daily timer on all docs.
+
+A thread whose text is gone from the doc (nn-gdocs's text_gone) is resolved as soon as its last post is an agent's and has no question mark.
+In a thread that the user started, that post must also start with Done, Suggested or Deferred. Resolving can be undone, so it is safe
+minutes after an edit; dead_thread_sweep deletes agents' resolved threads a day later. If the last post does ask something, the thread stays
+open and is listed in questions_on_gone_text; --tell_owners tells the doc's owner.
+
+Otherwise it touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
   1. The final reply is an agent reply (not a REOPEN/system action, not deleted) whose
      stripped text starts with case-sensitive "Done" or "Suggested" followed by word
      boundary/punctuation. A "Suggested" reply must name at least one suggest.<id>, so
@@ -15,9 +22,7 @@ Touches ONLY OPEN threads started by a configured human user where ALL 4 conditi
   3. No human reply, REOPEN, or post-Done edit of the head comment or a human reply
      occurred after that agent Done or Suggested reply.
   4. At least 48 hours have elapsed since max(last_agent_reply.createTime,
-     latest named suggestion ACCEPT reply createTime), OR nn-gdocs reports text_gone for the
-     comment (the text it is attached to is no longer in the doc) and the final reply asks
-     nothing.
+     latest named suggestion ACCEPT reply createTime).
 
 Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, which reads the thread again and refuses one whose
 status or last reply no longer fits (it doesn't look for later edits of other posts), posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
@@ -45,7 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
-from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import find_unanswered_threads, tell_owners_of_unanswered_threads
+from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import build_question_on_gone_text, find_unanswered_threads, tell_owners_of_unanswered_threads
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
 DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
@@ -57,9 +62,12 @@ _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
 # nn-gdocs refuses to resolve the user's threads; the user approved this sweep doing it (2026-12-08), through this module alone.
 _RESOLVE_COMMAND = "comment_thread_sweep_resolve"
+AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"  # the resolve module refuses any other
+QUESTION_ON_GONE_TEXT = "last_post_has_a_question_mark"
 _RESOLVE_MODULE = "nn_gdocs.comment_thread_sweep_resolve"
 
 _STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
+_GONE_TEXT_PREFIX_RE = re.compile(r"(?:Done|Suggested|Deferred)\b")
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
 _PROSE_SUGGESTION_RE = re.compile(r"\bsuggest(?:ed|ion|ions)\b", re.IGNORECASE)
 
@@ -196,7 +204,6 @@ def _format_audit_reply(
     named_suggestions: list[str],
     age_hours: float,
     min_age_hours: float,
-    qualified_by: str,
 ) -> str:
     run_ts = format_wall_timestamp(run_now)
     reply_ts = format_wall_timestamp(last_reply_dt)
@@ -204,16 +211,68 @@ def _format_audit_reply(
         suggestion_clause = f"all named suggestions accepted ({', '.join(named_suggestions)})"
     else:
         suggestion_clause = "no suggestions named"
-    if qualified_by == "text_gone":
-        age_clause = f"and the text this comment was on is gone from the doc ({age_hours:.1f}h elapsed)"
-    else:
-        age_clause = f"and {age_hours:.1f}h elapsed (>= {min_age_hours:g}h)"
     return (
-        f"Auto-resolved by comment-thread-sweep ({run_ts}): last agent reply "
+        f"{AUDIT_REPLY_PREFIX} ({run_ts}): last agent reply "
         f"({agent_handle}, {reply_ts}) starts with {status_word}, {suggestion_clause}, "
-        f"no human reply since, {age_clause}. "
+        f"no human reply since, and {age_hours:.1f}h elapsed (>= {min_age_hours:g}h). "
         "Reopen anytime if anything still needs attention."
     )
+
+
+def _sorted_posts(comment: dict[str, Any]) -> list[dict[str, Any]]:
+    """The first post, then the replies in the order they were written."""
+    replies = sorted(comment.get("replies") or [], key=lambda reply: (datetime.fromisoformat(reply["createTime"]), str(reply.get("postId") or "")))
+    return [comment.get("headPost") or {}, *replies]
+
+
+def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str | None:
+    """Why a thread whose text is gone must stay open, or None if it is finished."""
+    posts = _sorted_posts(comment)
+    last = posts[-1]
+    if last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
+        return "last_post_deleted_or_changed_the_state"
+    if _author_user_id(last) not in config.agent_user_ids:
+        return "last_post_not_by_an_agent"
+    written = datetime.fromisoformat(last["createTime"])
+    if any(
+        _author_user_id(post) not in config.agent_user_ids and post.get("updateTime") and datetime.fromisoformat(post["updateTime"]) > written for post in posts
+    ):
+        return "edited_after_the_last_post"
+    text = str(last.get("content") or "").strip()
+    if "?" in text:
+        return QUESTION_ON_GONE_TEXT
+    if _author_user_id(posts[0]) not in config.agent_user_ids and not _GONE_TEXT_PREFIX_RE.match(text):
+        return "last_post_not_done_suggested_or_deferred"
+    return None
+
+
+def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str, Any], config: SweepConfig, now: datetime) -> tuple[str, dict[str, Any]]:
+    """Like evaluate_thread, for an open thread of the user's or an agent's whose text is gone from the doc."""
+    posts = _sorted_posts(comment)
+    record = {
+        "doc_id": doc_id,
+        "doc_title": doc_title,
+        "comment_id": str(comment.get("commentId") or ""),
+        "quote_preview": _preview(comment.get("plainTextQuote")),
+    }
+    if why := _why_open_on_gone_text(comment, config):
+        return "skipped", {**record, "skip_reasons": [why]}
+    last = posts[-1]
+    written = datetime.fromisoformat(last["createTime"])
+    agent = config.agent_user_handles[_author_user_id(last)]
+    return "eligible", {
+        **record,
+        "head_preview": _preview(posts[0].get("content")),
+        "last_agent_author": agent,
+        "last_reply_post_id": str(last.get("postId") or "") if len(posts) > 1 else None,
+        "last_reply_time": last["createTime"],
+        "last_reply_preview": _preview(last.get("content")),
+        "named_suggestions": [],
+        "age_hours": round((now - written).total_seconds() / 3600.0, 2),
+        "qualified_by": "text_gone",
+        "audit_reply": f"{AUDIT_REPLY_PREFIX} ({format_wall_timestamp(now)}): the text this comment was on is gone from the doc, and the last post "
+        f"({agent}, {format_wall_timestamp(written)}) asks nothing. Reopen anytime if anything still needs attention.",
+    }
 
 
 def evaluate_thread(
@@ -230,8 +289,8 @@ def evaluate_thread(
     """Evaluate a single OPEN comment thread.
 
     Returns ``(kind, record)`` where ``kind`` is:
-      - ``"ignore"``: resolved thread or agent-authored thread (out of scope)
-      - ``"eligible"``: human thread meeting all 4 conditions
+      - ``"ignore"``: resolved thread, or agent-authored thread whose text is still there (out of scope)
+      - ``"eligible"``: human thread meeting all 4 conditions, or a finished thread whose text is gone
       - ``"skipped"``: human (or unknown-author) open thread failing one or more conditions
     """
     if comment.get("status") != "OPEN":
@@ -242,8 +301,9 @@ def evaluate_thread(
     comment_id = str(comment.get("commentId") or "").strip()
     quote_preview = _preview(comment.get("plainTextQuote"))
 
+    text_gone = comment.get("text_gone") is True
     if head_user in config.agent_user_ids:
-        return "ignore", {}
+        return _evaluate_thread_on_gone_text(doc_id, doc_title, comment, config, now) if text_gone else ("ignore", {})
 
     if head_user not in config.human_user_ids:
         return (
@@ -356,15 +416,14 @@ def evaluate_thread(
     if any(_PROSE_SUGGESTION_RE.search(_prose_after_ids(text)) for text in agent_tail_texts):
         reasons.append("unverifiable_suggestion_mention")
 
-    # Condition 4: at least min_age_hours elapsed since anchor_time, or the commented text is gone and the reply asks nothing.
+    # Condition 4: at least min_age_hours elapsed since anchor_time.
     anchor_dt = max([last_reply_dt, *accept_dts])
     age_hours = (now - anchor_dt).total_seconds() / 3600.0
-    qualified_by = "age"
-    if age_hours < min_age_hours and comment.get("text_gone") is True and "?" not in last_content:
-        qualified_by = "text_gone"
-    elif age_hours < min_age_hours:
+    if age_hours < min_age_hours:
         reasons.append(f"too_recent:{age_hours:.1f}h<{min_age_hours:g}h")
 
+    if reasons and text_gone and _why_open_on_gone_text(comment, config) is None:
+        return _evaluate_thread_on_gone_text(doc_id, doc_title, comment, config, now)
     if reasons:
         return (
             "skipped",
@@ -386,7 +445,6 @@ def evaluate_thread(
         named_suggestions=named_suggestions,
         age_hours=age_hours,
         min_age_hours=min_age_hours,
-        qualified_by=qualified_by,
     )
     return (
         "eligible",
@@ -402,7 +460,7 @@ def evaluate_thread(
             "last_reply_preview": _preview(last_content),
             "named_suggestions": named_suggestions,
             "age_hours": round(age_hours, 2),
-            "qualified_by": qualified_by,
+            "qualified_by": "age",
             "audit_reply": audit_reply,
         },
     )
@@ -477,6 +535,7 @@ def sweep_comment_threads(
     docs_scanned = 0
     human_open_threads = 0
     unanswered: list[dict[str, str]] = []
+    questions_on_gone_text: list[dict[str, str]] = []
 
     for doc_id, doc_title in docs_to_scan:
         if _is_skipped_doc(doc_id, doc_title, config):
@@ -509,12 +568,12 @@ def sweep_comment_threads(
             )
             if kind == "ignore":
                 continue
+            human_open_threads += _author_user_id(comment.get("headPost") or {}) in config.human_user_ids
             if kind == "skipped":
-                if "unknown_head_author" not in record.get("skip_reasons", []):
-                    human_open_threads += 1
                 skipped.append(record)
+                if comment.get("text_gone") is True and _why_open_on_gone_text(comment, config) == QUESTION_ON_GONE_TEXT:
+                    questions_on_gone_text.append(build_question_on_gone_text(doc, doc_id, effective_title, comment, _sorted_posts(comment)[-1]))
                 continue
-            human_open_threads += 1
             if len(candidates) < max_close:
                 candidates.append(record)
             else:
@@ -525,6 +584,7 @@ def sweep_comment_threads(
             doc_id = cand["doc_id"]
             doc_title = cand["doc_title"]
             comment_id = cand["comment_id"]
+            last_reply = ["--last_reply_post_id", cand["last_reply_post_id"]] if cand["last_reply_post_id"] else []  # none: nobody has replied
             try:
                 run_gdocs(
                     [
@@ -532,8 +592,7 @@ def sweep_comment_threads(
                         doc_id,
                         "--comment_id",
                         comment_id,
-                        "--last_reply_post_id",
-                        cand["last_reply_post_id"],
+                        *last_reply,
                         "--text",
                         cand["audit_reply"],
                     ]
@@ -561,8 +620,10 @@ def sweep_comment_threads(
             "skipped": len(skipped),
             "errors": len(errors),
             "unanswered": len(unanswered),
+            "questions_on_gone_text": len(questions_on_gone_text),
         },
         "unanswered": unanswered,
+        "questions_on_gone_text": questions_on_gone_text,
         "told": [],
         "candidates": candidates,
         "capped_candidates": capped_candidates,
@@ -577,9 +638,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.PIA.prose_info.comment_thread_sweep",
         description=(
-            "Auto-resolve open human comment threads in the NN Drive folder that meet all "
-            "four safety conditions (Done or Suggested reply, accepted suggestions, no human activity "
-            "since, and either >= 48h elapsed or the commented text gone from the doc). Dry-run is the default; pass --apply to resolve. "
+            "Resolve finished comment threads in the NN Drive folder: the user's that have a Done or Suggested reply, accepted "
+            "suggestions and no human activity for 48 hours, and the user's and agents' on text that is gone from the doc, if an agent's "
+            "last post asks nothing. Dry-run is the default; pass --apply to resolve. "
             "Exit 0 if the sweep completed cleanly, 1 if a requested --doc was not found "
             "in the folder, 2 on usage error, bad config, API failure, or partial failure."
         ),
@@ -634,7 +695,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tell_owners",
         action="store_true",
-        help="Message the owner of each doc about the user's threads in it that nobody has answered. Without --apply, only list who would be told.",
+        help="Message the owner of each doc about the user's threads in it that nobody has answered, and about questions on text that is gone. "
+        "Without --apply, only list who would be told.",
     )
     parser.add_argument(
         "--unanswered_state",
@@ -683,7 +745,7 @@ def run_comment_thread_sweep_cli(
         )
         if args.tell_owners:
             told, problems = tell_owners_of_unanswered_threads(
-                result["unanswered"],
+                result["unanswered"] + result["questions_on_gone_text"],
                 args.agents_config or WakePaths().config,
                 args.unanswered_state,
                 run_time,

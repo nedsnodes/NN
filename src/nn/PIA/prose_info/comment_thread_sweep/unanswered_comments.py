@@ -1,15 +1,17 @@
-"""Tell each doc's owner which of the user's comments and suggestions in it nobody has answered.
+"""Tell each doc's owner which of the user's comments and suggestions in it nobody has answered, and which questions are on text that is gone.
 
 A thread counts when it is open, its last post is the user's, and that post is more than WAIT old. nn-gdocs read already lists the open
 threads whose last post isn't an agent's (threads_awaiting_agent). It posts nothing in the docs.
 Finding them takes no model. Each message does: send_named_agent_message runs a short headless claude, and starts the owner if it is parked.
 
 Each owner gets one message per run. The state file keeps when each thread was last reported, so that a second run on the same day doesn't
-repeat it; the next day's run does, for as long as nobody has answered.
+repeat it; the next day's run does, for as long as nobody has answered. An agent's question on text that is gone is reported once,
+and again only if it is still there after FORGET_AFTER.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -31,6 +33,7 @@ FORGET_AFTER = timedelta(days=30)
 NO_OWNER_RECIPIENT = "pia_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 SENDER = "comment_thread_sweep"
+QUESTION_ON_GONE_TEXT = "question_on_gone_text"
 NO_WORDS = {"comment": "(none, for example because the user reopened the thread)", "suggestion": "(none: it is a suggested edit)"}
 
 
@@ -46,17 +49,35 @@ def find_users_last_post(thread: dict[str, str], doc: dict[str, Any], human_user
     return None
 
 
-def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, human_user_ids: frozenset[str], now: datetime) -> list[dict[str, str]]:
-    """doc is what nn-gdocs read printed."""
+def read_owner(doc: dict[str, Any]) -> str:
+    """The owner that the doc's header names. doc is what nn-gdocs read printed."""
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
     # Until a suggested Owner is accepted, the present one stands.
-    header = parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]|\[-SUGGESTED_DEL:([^\]]*)\]", r"\1", text))
+    return parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]|\[-SUGGESTED_DEL:([^\]]*)\]", r"\1", text)).owner
+
+
+def build_question_on_gone_text(doc: dict[str, Any], doc_id: str, doc_title: str, comment: dict[str, Any], last_post: dict[str, Any]) -> dict[str, str]:
+    return {
+        "doc_id": doc_id,
+        "doc_title": doc_title,
+        "owner": read_owner(doc),
+        "kind": QUESTION_ON_GONE_TEXT,
+        "id": comment["commentId"],
+        "on": " ".join(html.unescape(comment.get("plainTextQuote") or "").split()),
+        "last_message": last_post.get("content") or "",
+        "time": last_post["createTime"],
+    }
+
+
+def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, human_user_ids: frozenset[str], now: datetime) -> list[dict[str, str]]:
+    """doc is what nn-gdocs read printed."""
+    owner = read_owner(doc)
     return [
         {
             "doc_id": doc_id,
             "doc_title": doc_title,
-            "owner": header.owner,
+            "owner": owner,
             **{key: thread[key] for key in ("kind", "id", "on")},
             "last_message": post.get("content") or "",
             "time": post.get("createTime") or "",
@@ -64,6 +85,32 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, hu
         for thread in doc.get("threads_awaiting_agent") or []
         if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and now - datetime.fromisoformat(post["createTime"]) > WAIT
     ]
+
+
+def build_message(threads: list[dict[str, str]]) -> str:
+    questions = [thread for thread in threads if thread["kind"] == QUESTION_ON_GONE_TEXT]
+    unanswered = [thread for thread in threads if thread["kind"] != QUESTION_ON_GONE_TEXT]
+    parts = [*([build_unanswered_message(unanswered)] if unanswered else []), *([build_questions_message(questions)] if questions else [])]
+    return "\n\n".join(parts)
+
+
+def build_questions_message(threads: list[dict[str, str]]) -> str:
+    lines = [
+        f"- [{thread['doc_title']}](https://docs.google.com/document/d/{thread['doc_id']}/edit) (Owner: {thread['owner'] or 'none'}), "
+        f"comment {thread['id']}, asked {thread['time']}\n  On: {thread['on']}\n  The question: {' '.join(thread['last_message'].split())}"
+        for thread in threads
+    ]
+    return "\n".join(
+        [
+            "In these Google Docs threads an agent asks something, but the text they were on is gone from the doc, so the user may never see the question.",
+            "",
+            *lines,
+            "",
+            "If the question still matters, ask it again on text that is in the doc now. Then reply in the old thread, starting with Done",
+            "and without a question mark: comment_thread_sweep then resolves it.",
+            f"You get this once, because you own the doc, or because it has no live owner. If the owner is {LEADER}, please pass it on.",
+        ]
+    )
 
 
 def build_unanswered_message(threads: list[dict[str, str]]) -> str:
@@ -94,7 +141,7 @@ def tell_owners_of_unanswered_threads(
     told = {thread_id: time for thread_id, time in told.items() if ages[thread_id] < FORGET_AFTER}
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
-        if ages.get(thread["id"], REPEAT_AFTER) >= REPEAT_AFTER:
+        if ages.get(thread["id"], FORGET_AFTER) >= (FORGET_AFTER if thread["kind"] == QUESTION_ON_GONE_TEXT else REPEAT_AFTER):
             owner = normalize_agent_name(thread["owner"])
             recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
@@ -111,9 +158,9 @@ def tell_owners_of_unanswered_threads(
     if dry_run:
         return [thread for _, found in ordered for thread in found], []
     for recipient, found in ordered:
-        outcome = run_send_named_agent_message(SENDER, recipient, build_unanswered_message(found), run)
+        outcome = run_send_named_agent_message(SENDER, recipient, build_message(found), run)
         if not outcome.reached:
-            errors.append(f"{recipient} may not have been told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
+            errors.append(f"{recipient} may not have been told about {len(found)} threads: {outcome.problem}. The next run tries again.")
             continue
         reported += found
         told |= {thread["id"]: told_at for thread in found}
