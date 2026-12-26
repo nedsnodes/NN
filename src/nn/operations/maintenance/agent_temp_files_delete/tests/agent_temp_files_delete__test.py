@@ -226,6 +226,22 @@ def test_last_reading_is_not_a_change(box: NedBox) -> None:
     assert box.deleted(100) == ["one"]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any folder")
+@pytest.mark.parametrize("mode", [0o000, 0o300, 0o600], ids=["closed", "unlistable", "unsearchable"])
+def test_recent_change_in_a_folder_that_cannot_be_read_is_not_missed(box: NedBox, mode: int) -> None:
+    box.due("one", "two")
+    inner = box.claude_tmp / "one/work"
+    os.utime(inner / "file", (box.at(99).timestamp(),) * 2)  # after the snapshot, too
+    inner.chmod(mode)
+    try:
+        _, output = box.check(100)
+        assert "two" in output["deleted"]
+    finally:
+        for folder in box.claude_tmp.glob("*one/work"):
+            folder.chmod(0o700)
+    assert (inner / "file").exists()
+
+
 def test_empty_folder_is_never_due(box: NedBox) -> None:
     (box.claude_tmp / "one").mkdir()
     _set_changed(box.claude_tmp / "one", box.at(-6000))
