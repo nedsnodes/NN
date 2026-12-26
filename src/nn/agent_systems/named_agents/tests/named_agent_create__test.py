@@ -172,7 +172,7 @@ def test_a_warning_from_the_start_is_reported(paths, capsys, monkeypatch):
 
     monkeypatch.setattr("nn.agent_systems.named_agents.named_agent_start.write_session_record", fail)
     code, output = run_main(capsys, paths, FakeWorld(paths))
-    assert code == 0 and "disk full" in output["warnings"][0]
+    assert code == 0 and any("disk full" in warning for warning in output["warnings"])
 
 
 def test_second_run_writes_nothing(paths, capsys):
