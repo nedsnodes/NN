@@ -16,7 +16,7 @@ Output is one JSON object on stdout: output_state "sent" (every recipient's sess
 proof that its agent read it), "not_sent" (at least one refused; see refused) or "error" (at least one unknown; see
 sent, refused and unknown). Exit 0 for sent, 1 for not_sent, 2 for error. --dry-run writes, starts and sends
 nothing. It reports not_sent if a recipient has no tmux session here and can't be started here, or else would_start
-(exit 2, since it can't tell) if one is parked: the real send starts it, or is refused if a start cap is reached.
+(exit 2, since it can't tell) if one is parked: the real send starts it.
 """
 
 from __future__ import annotations
@@ -214,10 +214,7 @@ def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, w
             f"{name} would be refused: it has no tmux session here, and it isn't in {wake_paths.config}'s agents or named_agent_resume_daemon isn't running."
             for name in unreachable
         ]
-        + [
-            f"{name} is parked. A real send starts it first, and is refused if a start cap is reached or the start fails; this dry run doesn't check the caps."
-            for name in startable
-        ],
+        + [f"{name} is parked. A real send starts it first, and is refused if the start fails." for name in startable],
     }
 
 

@@ -849,15 +849,9 @@ def is_alert(command):
 @pytest.mark.parametrize(
     "failure", [{}, {"error": FileNotFoundError("PY")}, {"error": subprocess.TimeoutExpired("PY", 1)}], ids=["exits 1", "can't run", "hangs"]
 )
-def test_an_alert_that_fails_becomes_a_scratchpad_entry(ready, helper, failure):
+def test_an_alert_that_fails_is_only_logged(ready, helper, failure):
     ready.answers.append(fail(is_alert, **failure))
-    assert helper()[0] == 2  # the turn never ends
-    assert [sender for sender, _ in ready.posts] == [PARK]
-
-
-def test_when_the_entry_fails_too_it_is_only_logged(ready, helper):
-    ready.answers.append(fail(lambda command: is_alert(command) or "entry-post" in command))
-    code, lines = helper()
+    code, lines = helper()  # the turn never ends
     assert code == 2 and lines and NAME in ready.tmux
 
 
@@ -867,11 +861,11 @@ def test_when_the_entry_fails_too_it_is_only_logged(ready, helper):
 @pytest.mark.parametrize(("platform", "notified"), [("linux", False), ("darwin", True)])
 def test_a_failed_park_shows_a_notification_only_on_a_mac(ready, platform, notified):
     lines = []
-    assert report_named_agent_park_helper_failure(NAME, 'it "broke"', ready.park_paths, "claude", ready.run, lines.append, platform=platform) == 2
+    assert report_named_agent_park_helper_failure(NAME, 'it "broke"', ready.park_paths, ready.run, lines.append, platform=platform) == 2
     assert [command[0] for command in ready.commands].count("osascript") == notified and len(ready.alerts) == 1
 
 
 def test_a_notification_that_cannot_be_shown_does_not_stop_the_alert(ready):
     ready.answers.append(fail(is_program("osascript"), error=FileNotFoundError("osascript")))
-    assert report_named_agent_park_helper_failure(NAME, "x", ready.park_paths, "claude", ready.run, lambda line: None, platform="darwin") == 2
+    assert report_named_agent_park_helper_failure(NAME, "x", ready.park_paths, ready.run, lambda line: None, platform="darwin") == 2
     assert len(ready.alerts) == 1

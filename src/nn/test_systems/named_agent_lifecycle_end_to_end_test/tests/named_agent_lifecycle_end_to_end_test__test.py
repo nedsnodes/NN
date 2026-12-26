@@ -784,7 +784,7 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     options = build_named_agent_resume_daemon_parser().parse_args(arguments)
     assert str(options.config) == str(paths.checkout.parent / "test.json") and options.account == "other"
     assert f"{options.state_file}.wake-requests" == _requests_folder(send)
-    assert not options.once and not options.dry_run
+    assert not options.once
 
 
 @pytest.mark.parametrize(

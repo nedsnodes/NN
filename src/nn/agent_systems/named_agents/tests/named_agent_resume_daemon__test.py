@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import dataclasses
 import io
 import json
 import os
-import re
 import subprocess
 import threading
 from pathlib import Path
@@ -26,7 +24,7 @@ from nn.agent_systems.named_agents.named_agent_resume_daemon import (
     run_named_agent_resume_daemon_cli,
 )
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentAlreadyRunningError, NamedAgentStartError, NamedAgentStartPaths, start_named_agent
-from nn.agent_systems.named_agents.send_named_agent_alert import AlertRoute, build_alert_command
+from nn.agent_systems.named_agents.send_named_agent_alert import build_alert_command
 
 GIT_AUTHOR_ALREADY_SET = {"extensions.worktreeConfig": "true", "user.name": "mac-claude", "user.email": "1+mac-claude@users.noreply.github.com"}
 
@@ -52,32 +50,19 @@ def _make_start_paths(tmp_path: Path, agents: list[str], account: str = "mac-cla
     return paths
 
 
-def _make_config(
-    agents: list[str],
-    *,
-    max_live: int = 3,
-    max_per_agent: int = 4,
-    max_total: int = 12,
-    max_daily: int = 40,
-    cooldown: float = 300.0,
-) -> ResumeDaemonConfig:
+def _make_config(agents: list[str]) -> ResumeDaemonConfig:
     return ResumeDaemonConfig(
         scratchpad_id="DOC_SCRATCHPAD",
         nn_gdocs_account="claude",
-        agents={name: ManagedAgentSpec(name=name, github_account="mac-claude", harness="claude") for name in agents},
-        max_live_sessions=max_live,
-        max_starts_per_hour_per_agent=max_per_agent,
-        max_starts_per_hour_total=max_total,
-        max_starts_per_day_total=max_daily,
-        cooldown_seconds=cooldown,
+        agents={name: ManagedAgentSpec(name=name, github_account="mac-claude") for name in agents},
     )
 
 
 def _in_process_start(paths: NamedAgentStartPaths, run: Any) -> Any:
     """The daemon's starter, run in this process against the test's paths and fake tmux."""
 
-    def start(name: str, github_account: str, *, dry_run: bool) -> list[str]:
-        return start_named_agent(name, github_account, paths, run=run, dry_run=dry_run).tmux_command
+    def start(name: str, github_account: str) -> list[str]:
+        return start_named_agent(name, github_account, paths, run=run).tmux_command
 
     return start
 
@@ -116,11 +101,9 @@ def _drive_daemon(
     on_step: Any | None = None,
     state_file: Path | None = None,
     once: bool = False,
-    dry_run: bool = False,
     alert_after_errors: int = 3,
     alerts: list[tuple[str, str]] | None = None,
     wake_mac: Any | None = None,
-    **extra: Any,
 ) -> tuple[int, list[dict[str, Any]], str]:
     idx = [0]
     clock_idx = [0]
@@ -157,13 +140,11 @@ def _drive_daemon(
             interval=1.0,
             alert_after_errors=alert_after_errors,
             once=once,
-            dry_run=dry_run,
-            state_file=state_file,
+            state_file=state_file or paths.state_folder / "daemon.json",
             out=out_buf,
             err=err_buf,
             sleep=fake_sleep,
             wall_time=lambda: time_seq[clock_idx[0]],
-            **extra,
         )
     except _Done:
         rc = 0
@@ -179,17 +160,21 @@ def test_alerter_starts_the_alert_in_the_background_and_notifies_macos_only_on_d
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     err_buf = io.StringIO()
-    route = AlertRoute(Path("/cfg.json"), "DOC_1", "/bin/nn-gdocs", "claude")
-    darwin_alerter = make_resume_daemon_alerter(route, run=fake_run, platform="darwin", err=err_buf)
+    config = Path("/cfg.json")
+    darwin_alerter = make_resume_daemon_alerter(config, run=fake_run, platform="darwin", err=err_buf)
     darwin_alerter("Resume daemon failed", "tmux crashed")
     expected = build_alert_command(
-        "named-agent-resume-daemon", "Resume daemon failed: tmux crashed", route, about="", detach=Path.home() / ".local/state/nn-agents/named-agent-alerts.log"
+        "named-agent-resume-daemon",
+        "Resume daemon failed: tmux crashed",
+        config,
+        about="",
+        detach=Path.home() / ".local/state/nn-agents/named-agent-alerts.log",
     )
     assert calls[0] == expected
     assert calls[1][0] == "osascript" and "tmux crashed" in calls[1]
 
     calls.clear()
-    linux_alerter = make_resume_daemon_alerter(route, run=fake_run, platform="linux", err=err_buf)
+    linux_alerter = make_resume_daemon_alerter(config, run=fake_run, platform="linux", err=err_buf)
     linux_alerter("Resume daemon failed", "tmux crashed")
     assert calls == [expected]
 
@@ -204,48 +189,13 @@ MAC_INIT = "[2026-12-10 17:00 PST — nn-leader → agy] Historical entry.\n"
 MAC_STEP = MAC_INIT + "[2026-12-10 17:10 PST — agent_systems_manager → agy, nn-leader, tools_manager] Real entry.\n"
 
 
-def test_mac_agents_load_from_config_and_may_not_repeat_a_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mac_agents_load_from_config(tmp_path: Path) -> None:
     cfg_path = tmp_path / "nn-agents.json"
-    monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", cfg_path)
     base = {"scratchpad_id": "DOC", "agents": {"tools_manager": {"github_account": "nn-claude"}}}
     cfg_path.write_text(json.dumps({**base, "mac_agents": ["agy"]}), encoding="utf-8")
     assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ("agy",)
     cfg_path.write_text(json.dumps(base), encoding="utf-8")
     assert load_named_agent_resume_daemon_config(cfg_path).mac_agents == ()
-    for mac_agents, match in [
-        ("agy", "must be a list"),
-        ([1], "must be a list"),
-        (["bad name!"], "invalid mac_agents name"),
-        (["Tools-Manager"], "not one the Mac.s forced command wakes"),
-        (["agy", "agy"], "already listed"),
-        (["AGY"], "not one the Mac's forced command wakes"),
-        (["codex"], "not one the Mac's forced command wakes"),
-        (["nn-leader"], "nn-leader"),
-        (["agy", "nn-leader"], "nn-leader"),
-    ]:
-        cfg_path.write_text(json.dumps({**base, "mac_agents": mac_agents}), encoding="utf-8")
-        with pytest.raises(NamedAgentResumeDaemonError, match=match):
-            load_named_agent_resume_daemon_config(cfg_path)
-
-
-def test_an_agent_in_both_agents_and_mac_agents_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg_path = tmp_path / "nn-agents.json"
-    monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", cfg_path)
-    payload = {"scratchpad_id": "DOC", "agents": {"AGY": {"github_account": "nn-claude"}}, "mac_agents": ["agy"]}
-    cfg_path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(NamedAgentResumeDaemonError, match="already listed"):
-        load_named_agent_resume_daemon_config(cfg_path)
-
-
-def test_mac_agents_are_refused_in_any_config_but_the_default_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mod, "DEFAULT_NN_AGENTS_CONFIG_PATH", tmp_path / "nn-agents.json")
-    other = tmp_path / "nn-agents__test.json"
-    base = {"scratchpad_id": "DOC", "agents": {"tools_manager": {"github_account": "nn-claude"}}}
-    other.write_text(json.dumps({**base, "mac_agents": ["agy"]}), encoding="utf-8")
-    with pytest.raises(NamedAgentResumeDaemonError, match="allowed only in"):
-        load_named_agent_resume_daemon_config(other)
-    other.write_text(json.dumps({**base, "mac_agents": []}), encoding="utf-8")
-    assert load_named_agent_resume_daemon_config(other).mac_agents == ()
 
 
 def test_an_entry_naming_mac_agents_wakes_each_over_ssh_and_starts_no_tmux_session_for_them(tmp_path: Path) -> None:
@@ -303,18 +253,6 @@ def test_each_wake_the_mac_refuses_is_dropped_and_alerted(tmp_path: Path) -> Non
     assert [(e["kind"], e.get("kept_pending")) for e in events if e["agent"] == "agy"] == [("wake_failed", False), ("wake_failed", False)]
     assert len(alerts) == 2
     assert json.loads(state_file.read_text(encoding="utf-8"))["pending_wakes"] == {}
-
-
-def test_a_dry_run_plans_the_mac_wake_without_running_it(tmp_path: Path) -> None:
-    cfg = _mac_config(["tools_manager"], ("agy",))
-    paths = _make_start_paths(tmp_path, ["tools_manager"])
-    calls: list[str] = []
-    rc, events, _ = _drive_daemon([MAC_INIT, MAC_STEP], config=cfg, paths=paths, tmux=_FakeTmuxRunner(), wake_mac=calls.append, dry_run=True)
-    assert rc == 0
-    assert calls == []
-    assert [e["planned_actions"] for e in events if e["kind"] == "woke" and e["agent"] == "agy"] == [
-        ["run nn.identity_and_security.mac_requests.mac_agent_wake agy"]
-    ]
 
 
 @pytest.mark.parametrize(
@@ -505,213 +443,12 @@ def test_the_real_mac_agent_wake_cli_drives_the_daemons_drop_or_retry(tmp_path: 
     assert caught.value.retry is retry
 
 
-class _FakeCodexReviewProcess:
-    def __init__(self, stdout: Any, output: str) -> None:
-        self.stdout, self.output, self.done, self.killed = stdout, output, False, False
-
-    def poll(self) -> int | None:
-        if self.done:
-            self.stdout.write(self.output)
-            self.output = ""
-            return 0
-        self.done = True  # finishes by the next tick
-        return None
-
-    def terminate(self) -> None:
-        self.killed = True
-
-    def kill(self) -> None:
-        self.killed = True
-
-    def wait(self, timeout: float | None = None) -> int:
-        return -15
-
-
-def _codex_config(agents: list[str]) -> ResumeDaemonConfig:
-    return dataclasses.replace(_make_config(agents), codex_review=True)
-
-
-def test_an_entry_to_codex_runs_its_review_and_posts_the_result_to_the_sender(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
-    tmux = _FakeTmuxRunner({"agent_systems_manager"})
-    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
-    asked = base + "\n[2026-12-11 12:01 PST — agent_systems_manager → codex] please review PR 151"
-    commands: list[list[str]] = []
-    processes: list[_FakeCodexReviewProcess] = []
-    posts: list[tuple[str, str]] = []
-
-    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
-        commands.append(command)
-        processes.append(_FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve", "review_url": "https://github.com/r/1"})))
-        return processes[-1]
-
-    state_file = tmp_path / "state.json"
-    rc, events, _ = _drive_daemon(
-        [base, asked, asked, asked],
-        config=_codex_config(["agent_systems_manager"]),
-        paths=paths,
-        tmux=tmux,
-        state_file=state_file,
-        post_codex_review=lambda to, text: posts.append((to, text)),
-        spawn_codex_review_process=spawn,
-    )
-    assert rc == 0
-    assert commands == [["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "codex-review", "151", "--repo", "nedsnodes/NN"]]
-    assert [to for to, _ in posts] == ["agent_systems_manager"] and "approve. codex APPROVED the head. https://github.com/r/1" in posts[0][1]
-    assert [e["kind"] for e in events if e["kind"].startswith("codex")] == ["codex_review_queued", "codex_review_started", "codex_review_done"]
-    assert json.loads(state_file.read_text())["codex_reviews"] == []
-
-
-def test_a_queued_codex_review_survives_a_restart_and_a_running_one_is_stopped_at_exit(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
-    tmux = _FakeTmuxRunner({"agent_systems_manager"})
-    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
-    asked = base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"
-    processes: list[_FakeCodexReviewProcess] = []
-
-    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
-        processes.append(_FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve"})))
-        processes[-1].poll = lambda: None  # never finishes
-        return processes[-1]
-
-    state_file = tmp_path / "state.json"
-    common = {"config": _codex_config(["agent_systems_manager"]), "paths": paths, "tmux": tmux, "state_file": state_file}
-    _drive_daemon([base, asked, asked], post_codex_review=lambda *_: None, spawn_codex_review_process=spawn, **common)
-    assert processes[0].killed
-    saved = json.loads(state_file.read_text())["codex_reviews"]
-    assert [(item["number"], item["requester"], item["attempts"]) for item in saved] == [(7, "agy", 1)]
-
-    reruns: list[list[str]] = []
-    posts: list[tuple[str, str]] = []
-
-    def spawn_done(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
-        reruns.append(command)
-        return _FakeCodexReviewProcess(stdout, json.dumps({"output_state": "already_reviewed", "reasons": ["nn-codex already reviewed it"]}))
-
-    _drive_daemon([asked, asked, asked, asked], post_codex_review=lambda to, text: posts.append((to, text)), spawn_codex_review_process=spawn_done, **common)
-    assert len(reruns) == 1 and posts[0][0] == "agy" and "already_reviewed. nn-codex already reviewed it" in posts[0][1]
-
-
-def test_without_codex_review_an_entry_to_codex_does_nothing(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
-    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
-
-    def spawn(*_args: Any) -> Any:
-        raise AssertionError("no review should start")
-
-    rc, events, _ = _drive_daemon(
-        [base, base + "\n[2026-12-11 12:01 PST — agy → codex] PR 7"],
-        config=_make_config(["agent_systems_manager"]),
-        paths=paths,
-        tmux=_FakeTmuxRunner({"agent_systems_manager"}),
-        spawn_codex_review_process=spawn,
-    )
-    assert rc == 0 and not [e for e in events if e["kind"].startswith("codex")]
-
-
-def test_codex_review_config_and_state_are_checked(tmp_path: Path) -> None:
-    config_path = tmp_path / "nn-agents.json"
-    base = {"scratchpad_id": "DOC", "agents": {"agy": {"github_account": "nn-agy"}}}
-    config_path.write_text(json.dumps({**base, "codex_review": True}))
-    assert mod.load_named_agent_resume_daemon_config(config_path).codex_review is True
-    for bad, message in (
-        ({**base, "codex_review": "yes"}, "'codex_review' must be true or false"),
-        ({**base, "codex_review": True, "agents": {"codex": {"github_account": "nn-codex"}}}, "can't also be in agents"),
-    ):
-        config_path.write_text(json.dumps(bad))
-        with pytest.raises(NamedAgentResumeDaemonError, match=message):
-            mod.load_named_agent_resume_daemon_config(config_path)
-
-    state_file = tmp_path / "state.json"
-    good = {"version": 1, "scratchpad_id": "DOC", "codex_reviews": [], "codex_review_timestamps": [1.0]}
-    state_file.write_text(json.dumps(good))
-    assert mod._load_resume_daemon_state(state_file, "DOC").codex_review_timestamps == [1.0]
-    for bad in (
-        {**good, "codex_reviews": [{"repo": "evil/x"}]},
-        {**good, "codex_review_timestamps": ["x"]},
-        {**good, "codex_review_timestamps": [float("nan")]},
-    ):
-        state_file.write_text(json.dumps(bad))
-        with pytest.raises(NamedAgentResumeDaemonError, match="Corrupt state file"):
-            mod._load_resume_daemon_state(state_file, "DOC")
-
-
-def test_the_scratchpad_poster_posts_as_its_sender_and_raises_on_failure() -> None:
-    calls: list[list[str]] = []
-
-    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess:
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0 if len(calls) == 1 else 1, "", "quota")
-
-    post = mod.make_scratchpad_poster("nn-gdocs", "claude", "DOC", sender="codex-review", run=run)
-    post("agy", "line one\nline two")
-    assert calls[0] == ["nn-gdocs", "--account", "claude", "entry-post", "DOC", "--from", "codex-review", "--to", "agy", "line one line two"]
-    with pytest.raises(NamedAgentResumeDaemonError, match="quota"):
-        post("agy", "again")
-
-
-def test_an_entry_to_codex_posted_while_the_daemon_was_down_is_reviewed_at_startup(tmp_path: Path) -> None:
-    paths = _make_start_paths(tmp_path, ["agent_systems_manager"])
-    base = "[2026-12-11 12:00 PST — nn-leader → agent_systems_manager] hello"
-    asked = base + "\n[2026-12-11 12:01 PST — agy → codex] review PR 9"
-    state_file = tmp_path / "state.json"
-    state_file.write_text(
-        json.dumps({"version": 1, "scratchpad_id": "DOC_SCRATCHPAD", "seen_header_counts": {"[2026-12-11 12:00 PST — nn-leader → agent_systems_manager]": 1}})
-    )
-    commands: list[list[str]] = []
-    posts: list[tuple[str, str]] = []
-
-    def spawn(command: list[str], stdout: Any, stderr: Any) -> _FakeCodexReviewProcess:
-        commands.append(command)
-        return _FakeCodexReviewProcess(stdout, json.dumps({"output_state": "approve", "review_url": "https://github.com/r/9"}))
-
-    _drive_daemon(
-        [asked, asked, asked, asked],
-        config=_codex_config(["agent_systems_manager"]),
-        paths=paths,
-        tmux=_FakeTmuxRunner({"agent_systems_manager"}),
-        state_file=state_file,
-        post_codex_review=lambda to, text: posts.append((to, text)),
-        spawn_codex_review_process=spawn,
-    )
-    assert [c[6] for c in commands] == ["9"] and posts[0][0] == "agy"
-    saved = json.loads(state_file.read_text())
-    assert saved["codex_reviews"] == [] and saved["seen_header_counts"]["[2026-12-11 12:01 PST — agy → codex]"] == 1
-
-
-def test_mac_wakes_go_on_while_the_daily_cap_holds_tmux_starts(tmp_path: Path) -> None:
-    cfg = dataclasses.replace(_mac_config(["tools_manager"], ("agy",)), max_starts_per_day_total=1)
-    paths = _make_start_paths(tmp_path, ["tools_manager"])
-    tmux = _FakeTmuxRunner()
-    woken: list[str] = []
-    alerts: list[tuple[str, str]] = []
-    t1 = MAC_INIT + "[2026-12-10 17:10 PST — nn-leader → tools_manager] First.\n"
-    t2 = t1 + "[2026-12-10 17:11 PST — nn-leader → tools_manager] Second.\n"
-    t3 = t2 + "[2026-12-10 17:12 PST — nn-leader → agy] For the Mac.\n"
-
-    def park(step: int, fake_tmux: _FakeTmuxRunner) -> None:
-        fake_tmux.sessions.discard("tools_manager")
-
-    rc, events, _ = _drive_daemon(
-        [MAC_INIT, t1, t2, t3, t3],
-        config=cfg,
-        paths=paths,
-        tmux=tmux,
-        on_step=park,
-        wake_mac=woken.append,
-        alerts=alerts,
-    )
-    assert rc == 0 and tmux.started_order == ["tools_manager"] and woken == ["agy"]
-    assert [e["agent"] for e in events if e.get("reason") == "daily_cap_reached"] == ["tools_manager"] and len(alerts) == 1
-
-
 # --- The promises in section 4 of agent_systems__contract, through the functions that it names.
 
 ACCOUNT = "test-account"
 AGENTS = ("a", "b", "c", "d")
 EPOCH = 1_800_000_000  # the daemon's clock when the test's clock says 0
 OLD = "[2026-12-08 15:00 PST — x → a, b, c, d] here before the daemon\n"
-HOUR, DAY = 3_600, 86_400
 START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 
 
@@ -727,7 +464,6 @@ class Daemon:
         self.scratchpad = OLD
         self.down = False  # reads of the scratchpad fail
         self.reads = 0
-        self.suspended = 0.0  # seconds that the wall clock is ahead of box.now
         self.failing: set[str] = set()  # the agents that can't be started
         self.starts: list[tuple[float, str]] = []
         self.events: list[dict] = []
@@ -735,10 +471,7 @@ class Daemon:
         self.state_file = box.folder / "daemon" / "state.json"
         self.state_file.parent.mkdir()
         self.requests = Path(f"{self.state_file}.wake-requests")
-        self.caps()
-
-    def caps(self, **caps) -> None:
-        self.box.write_config(agents={name: {"github_account": ACCOUNT} for name in AGENTS}, resume_daemon=caps)
+        box.write_config(agents={name: {"github_account": ACCOUNT} for name in AGENTS})
 
     def read(self) -> str:
         self.reads += 1
@@ -746,18 +479,17 @@ class Daemon:
             raise NamedAgentResumeDaemonError("no network")
         return self.scratchpad
 
-    def start(self, name, account, dry_run):
+    def start(self, name, account):
         assert account == ACCOUNT
         if name in self.box.tmux:
             raise NamedAgentAlreadyRunningError(f"{name} is running")
         if name in self.failing:
             raise NamedAgentStartError("tmux failed")
-        if not dry_run:
-            self.starts.append((self.box.now + self.suspended, name))
-            self.box.tmux.add(name)
+        self.starts.append((self.box.now, name))
+        self.box.tmux.add(name)
         return ["tmux", "new-session", "-d", "-s", name]
 
-    def run(self, until, *, state=True, **options):
+    def run(self, until, **options):
         """Returns the exit code, or None if the daemon ran until the test stopped it."""
 
         def stop():
@@ -768,8 +500,8 @@ class Daemon:
         try:
             return run_named_agent_resume_daemon(
                 config=load_named_agent_resume_daemon_config(self.box.config), read_scratchpad=self.read, start=self.start, run=self.box.run,
-                alert=lambda title, message: self.alerts.append((title, message)), state_file=self.state_file if state else None, out=out, err=io.StringIO(),
-                sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now + self.suspended, **options,
+                alert=lambda title, message: self.alerts.append((title, message)), state_file=self.state_file, out=out, err=io.StringIO(),
+                sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now, **options,
             )  # fmt: skip
         except KeyboardInterrupt:
             return None
@@ -780,10 +512,6 @@ class Daemon:
     def post(self, moment, text) -> None:
         self.box.at(moment, lambda: setattr(self, "scratchpad", self.scratchpad + text))
 
-    def suspend(self, moment, seconds) -> None:
-        """The machine sleeps, and the wall clock is that much later when it wakes. It saves a test from running through a long wait."""
-        self.box.at(moment, lambda: setattr(self, "suspended", self.suspended + seconds))
-
     def park(self, moment, name) -> None:
         self.box.at(moment, lambda: self.box.tmux.discard(name))
 
@@ -791,7 +519,7 @@ class Daemon:
         """A message's request to start name."""
 
         def write():
-            content = {"name": name, "sender": sender, "expires_at": EPOCH + self.box.now + self.suspended + lasts}
+            content = {"name": name, "sender": sender, "expires_at": EPOCH + self.box.now + lasts}
             (self.requests / f"{request}.request.json").write_text(json.dumps(content))
 
         self.box.at(moment, write)
@@ -846,7 +574,6 @@ def test_an_agents_own_entry_and_an_alert_start_no_one(daemon, sender):
 
 
 def test_an_entry_that_a_running_agent_got_does_not_start_it_later(daemon):
-    daemon.caps(cooldown_seconds=0)
     daemon.box.tmux.add("a")
     daemon.post(10, entry(1, "a"))
     daemon.park(50, "a")
@@ -863,7 +590,6 @@ def test_archiving_or_editing_old_entries_starts_no_one(daemon):
 
 
 def test_a_second_entry_with_the_same_header_counts_as_new(daemon):
-    daemon.caps(cooldown_seconds=0)
     daemon.post(10, entry(1, "a", text="first"))
     daemon.park(50, "a")
     daemon.post(70, entry(1, "a", text="second, in the same minute"))
@@ -878,20 +604,9 @@ def test_with_a_state_file_entries_that_came_while_the_daemon_was_down_count(dae
     assert daemon.names() == ["a"] and daemon.kinds() == ["woke"]
 
 
-def test_without_a_state_file_every_run_is_a_first_run(daemon):
-    daemon.run(100, state=False)
-    daemon.scratchpad += entry(1, "a")
-    daemon.run(200, state=False)
-    assert daemon.starts == []
-    daemon.post(210, entry(2, "a"))
-    daemon.run(300, state=False)
-    assert daemon.names() == ["a"]
-
-
 @pytest.mark.parametrize("error", [OSError("tmux hiccup"), KeyError("nobody expected this")])
 def test_a_daemon_that_ends_right_after_a_start_does_not_start_that_agent_again(daemon, error):
     """tmux breaks for every command after the first start, and the daemon is then restarted."""
-    daemon.caps(cooldown_seconds=0)
     daemon.run(20)
     daemon.scratchpad += entry(1, "a, b")
 
@@ -939,7 +654,6 @@ def test_an_entry_for_an_ended_agent_waits_until_its_helper_is_gone(daemon, help
 
 
 def test_a_start_that_fails_for_an_entry_is_alerted_and_not_tried_again(daemon):
-    daemon.caps(cooldown_seconds=0)
     daemon.failing.add("a")
     daemon.post(10, entry(1, "a, b"))
     daemon.box.at(50, daemon.failing.clear)
@@ -949,144 +663,13 @@ def test_a_start_that_fails_for_an_entry_is_alerted_and_not_tried_again(daemon):
 
 
 def test_an_agent_that_turns_out_to_run_already_is_no_failure(daemon):
-    def start(name, account, dry_run):
+    def start(name, account):
         raise NamedAgentAlreadyRunningError(f"{name} is running")
 
     daemon.start = start
     daemon.post(10, entry(1, "a"))
     assert daemon.run(200) is None
     assert daemon.alerts == [] and "wake_failed" not in daemon.kinds()
-
-
-# --- caps
-
-
-def test_max_live_sessions_counts_every_running_agent_of_the_config(daemon):
-    daemon.caps(max_live_sessions=2)
-    daemon.box.tmux |= {"a", "not-in-the-config"}
-    daemon.post(10, entry(1, "b") + entry(2, "c"))
-    daemon.park(100, "a")
-    daemon.run(300)
-    assert daemon.starts == [(30, "b"), (120, "c")]
-    assert daemon.told() == [("woke", "ok", "b", None), ("deferred", "ok", "c", "max_live_sessions"), ("woke", "ok", "c", None)]
-
-
-def test_the_default_caps_allow_three_agents_at_once_and_300_seconds_between_two_starts_of_one(daemon):
-    daemon.post(10, entry(1, "a, b, c, d"))
-    daemon.run(80)
-    first = daemon.names()
-    assert len(first) == len(set(first)) == 3
-    again = first[0]
-    daemon.box.tmux.clear()
-    daemon.scratchpad += entry(2, again)
-    daemon.run(1_000)
-    [_, second] = [moment for moment, name in daemon.starts if name == again]
-    assert 330 <= second <= 390 and sorted(daemon.names()) == sorted([*AGENTS, again])
-
-
-@pytest.mark.parametrize(("key", "limit"), [("max_starts_per_hour_per_agent", 4), ("max_starts_per_hour_total", 12), ("max_starts_per_day_total", 300)])
-def test_the_default_limits_on_starts(daemon, key, limit):
-    """Every read finds a new entry, and every agent parks at once."""
-    others = {"max_starts_per_hour_per_agent": 1_000, "max_starts_per_hour_total": 1_000, "max_starts_per_day_total": 1_000}
-    del others[key]
-    daemon.caps(cooldown_seconds=0, **others)
-
-    def next_message():
-        daemon.box.tmux.clear()
-        daemon.scratchpad += entry(len(daemon.scratchpad) % 400, "a")
-        daemon.box.at(daemon.box.now + 10, next_message)
-
-    daemon.box.at(5, next_message)
-    daemon.run(HOUR - 100, interval=10, state=False)
-    assert len(daemon.starts) == limit
-
-
-@pytest.mark.parametrize(
-    ("caps", "reason", "second_start"),
-    [
-        ({"cooldown_seconds": 300}, "cooldown", 330),
-        ({"cooldown_seconds": 45.5}, "cooldown", 90),
-        ({"cooldown_seconds": 0, "max_starts_per_hour_per_agent": 1}, "rate_limited_agent", 30 + HOUR),
-        ({"cooldown_seconds": 0, "max_starts_per_hour_total": 1}, "rate_limited_total", 30 + HOUR),
-        ({"cooldown_seconds": 0, "max_starts_per_day_total": 1}, "daily_cap_reached", 30 + DAY),
-    ],
-)
-@pytest.mark.parametrize("restart", [False, True], ids=["", "with a restart"])
-def test_a_start_over_a_cap_waits_and_happens_when_the_cap_allows_it(daemon, caps, reason, second_start, restart):
-    daemon.caps(**caps)
-    daemon.post(10, entry(1, "a"))
-    daemon.park(35, "a")
-    daemon.post(40, entry(2, "a"))
-    if restart:
-        daemon.run(75)
-    asleep = max(0, second_start - 400)
-    daemon.suspend(100, asleep)
-    daemon.run(second_start + 200 - asleep)
-    [(first, _), (second, _)] = daemon.starts
-    assert first == 30 and second_start <= second <= second_start + 30
-    blocked = [told for told in daemon.told() if told[0] == "blocked"]
-    assert set(blocked) == {("blocked", "refused", "a", reason)}
-    if not restart:
-        assert len(blocked) == 1  # once for each entry and reason
-        assert len(daemon.alerts) == (reason == "daily_cap_reached")
-
-
-def test_starts_by_hand_do_not_count_for_the_limits_on_starts(daemon):
-    daemon.caps(max_starts_per_hour_per_agent=1, max_starts_per_hour_total=1, max_starts_per_day_total=1)
-    daemon.run(20)
-    daemon.box.tmux.add("a")
-    daemon.run(80)
-    daemon.box.tmux.clear()
-    daemon.post(90, entry(1, "a"))
-    daemon.run(200)
-    assert daemon.names() == ["a"]
-
-
-ONE_START = [{key: 1} for key in ("max_starts_per_hour_per_agent", "max_starts_per_hour_total", "max_starts_per_day_total")]
-
-
-@pytest.mark.parametrize("caps", [{"cooldown_seconds": 300}, *ONE_START], ids=str)
-def test_a_start_that_failed_does_not_count_for_the_caps(daemon, caps):
-    daemon.caps(**{"cooldown_seconds": 0, **caps})
-    daemon.failing.add("a")
-    daemon.post(10, entry(1, "a"))
-    daemon.box.at(40, daemon.failing.clear)
-    daemon.post(50, entry(2, "a"))
-    daemon.run(200)
-    assert daemon.starts == [(60, "a")]
-
-
-@pytest.mark.parametrize("caps", ONE_START, ids=str)
-def test_a_start_for_a_message_counts_for_the_limits_on_starts(daemon, caps):
-    daemon.caps(cooldown_seconds=0, **caps)
-    daemon.ask(5, "a")
-    daemon.box.at(15, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
-    daemon.park(20, "a")
-    daemon.post(40, entry(1, "a"))
-    daemon.run(500)
-    assert daemon.names() == ["a"] and daemon.kinds() == ["woke", "blocked"]
-
-
-def test_the_cooldown_counts_from_a_start_for_a_message_too(daemon):
-    daemon.ask(5, "a")
-    daemon.box.at(15, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
-    daemon.park(20, "a")
-    daemon.post(40, entry(1, "a"))
-    daemon.run(500)
-    [(first, _), (second, _)] = daemon.starts
-    assert first <= 7 and first + 300 <= second <= first + 330
-    assert [told[3] for told in daemon.told() if told[0] == "blocked"] == ["cooldown"]
-
-
-def test_the_daily_cap_is_alerted_and_reported_once_in_24_hours(daemon):
-    daemon.caps(max_starts_per_day_total=1, cooldown_seconds=0)
-    daemon.post(10, entry(1, "a"))
-    daemon.post(100, entry(2, "b"))
-    daemon.post(200, entry(3, "c"))
-    daemon.suspend(300, DAY - 1_000)
-    daemon.run(900)
-    assert daemon.names() == ["a"] and len(daemon.alerts) == 1
-    assert daemon.kinds().count("blocked") == 1
 
 
 # --- outages
@@ -1156,7 +739,7 @@ def test_tmux_that_cannot_run_ends_the_daemon_only_in_its_first_pass(daemon, err
     assert daemon.run(500) == 2
 
 
-# --- once and dry-run
+# --- once
 
 
 def test_once_reports_what_it_did_or_that_there_was_nothing(daemon):
@@ -1167,34 +750,16 @@ def test_once_reports_what_it_did_or_that_there_was_nothing(daemon):
     assert daemon.kinds() == ["seeded", "idle", "woke"] and daemon.names() == ["a"] and daemon.box.now < 1
 
 
-@pytest.mark.parametrize(
-    ("options", "kinds"),
-    [({}, []), ({"dry_run": True}, ["seeded"]), ({"once": True}, ["seeded", "idle"]), ({"once": True, "dry_run": True}, ["seeded", "seeded"])],
-    ids=["neither", "dry-run", "once", "both"],
-)
-def test_seeded_is_printed_only_with_once_or_dry_run_and_idle_only_with_once(daemon, options, kinds):
-    for until in (100, 200):
-        daemon.run(until, **options)
-        if options == {"dry_run": True}:
-            break
-    assert daemon.kinds() == kinds
-
-
-def test_a_dry_run_starts_no_one_writes_nothing_and_alerts_no_one(daemon):
-    daemon.run(50)
-    daemon.scratchpad += entry(1, "a") + entry(2, "b")
-    daemon.failing.add("b")
-    outage(daemon, 100, 1_000)
-    before = daemon.box.files_and_contents()
-    daemon.run(1_100, dry_run=True)
-    assert daemon.starts == [] and daemon.alerts == [] and daemon.box.files_and_contents() == before
-    assert ("woke", "ok", "a", None) in daemon.told()
+def test_seeded_and_idle_are_printed_only_with_once(daemon):
+    daemon.run(100)
+    daemon.run(200)
+    assert daemon.kinds() == []
 
 
 # --- requests from messages
 
 
-def test_a_request_starts_its_agent_within_about_a_second_even_in_an_outage_and_a_cooldown(daemon):
+def test_a_request_starts_its_agent_within_about_a_second_even_in_an_outage(daemon):
     daemon.post(10, entry(1, "a"))
     daemon.park(35, "a")
     outage(daemon, 40, 400)
@@ -1215,15 +780,16 @@ def test_two_requests_and_an_entry_for_one_agent_start_it_once(daemon):
     assert daemon.names() == ["a"] and replies == [None, None] and "wake_refused" not in daemon.kinds()
 
 
-def test_a_start_for_a_message_also_serves_an_entry_that_waits_for_the_cooldown(daemon):
+def test_an_entry_and_a_message_that_wait_for_the_same_closing_agent_start_it_once(daemon):
+    daemon.box.tmux.add("a-park")
     daemon.post(10, entry(1, "a"))
-    daemon.park(35, "a")
-    daemon.post(40, entry(2, "a"))
-    daemon.ask(100, "a")
-    daemon.box.at(110, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))
-    daemon.park(120, "a")
-    daemon.run(1_000)
-    assert daemon.names() == ["a", "a"] and 100 <= daemon.starts[1][0] <= 102
+    daemon.ask(40, "a")
+    daemon.park(100, "a-park")
+    daemon.box.at(110, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
+    daemon.park(115, "a")
+    daemon.run(500)
+    [(moment, name)] = daemon.starts
+    assert name == "a" and 100 <= moment <= 102 and daemon.kinds()[0] == "deferred"
 
 
 def test_a_request_whose_agent_ends_again_at_once_is_refused_and_starts_it_only_once(daemon):
@@ -1245,10 +811,10 @@ def test_a_request_that_its_sender_withdrew_starts_no_one(daemon):
     """Both senders give up while the daemon is busy with the first start."""
     start = daemon.start
 
-    def slow_start(name, account, dry_run):
+    def slow_start(name, account):
         for file in daemon.requests.glob("*.request.json"):
             file.unlink()
-        return start(name, account, dry_run)
+        return start(name, account)
 
     daemon.start = slow_start
     daemon.ask(5, "a", "r1")
@@ -1313,28 +879,6 @@ def test_a_request_whose_start_fails_is_refused_with_the_reason(daemon):
     assert "tmux failed" in daemon.reason() and ("wake_refused", "refused", "a") in [told[:3] for told in daemon.told()]
 
 
-@pytest.mark.parametrize(
-    ("caps", "minutes"),
-    [({"max_starts_per_hour_per_agent": 1}, 60), ({"max_starts_per_hour_total": 1}, 60), ({"max_starts_per_day_total": 1}, 24 * 60), ({"max_live_sessions": 1}, None)],
-)  # fmt: skip
-def test_a_request_over_a_cap_is_refused_at_once_and_not_kept(daemon, caps, minutes):
-    daemon.caps(**caps)
-    daemon.ask(5, "a", "r1")
-    daemon.box.at(7.5, lambda: (daemon.requests / "r1.request.json").unlink(missing_ok=True))  # its sender got through
-    if minutes:
-        daemon.park(8, "a")
-    daemon.ask(10, "a" if minutes else "b", "r2")
-    daemon.box.at(12, lambda: setattr(daemon, "answered", daemon.reason("r2")))
-    daemon.box.at(13, lambda: (daemon.requests / "r2.request.json").unlink(missing_ok=True))
-    daemon.park(14, "a")
-    daemon.suspend(100, minutes * 60 - 400 if minutes else 0)
-    daemon.run(1_000)
-    assert daemon.answered and daemon.names() == ["a"]
-    if minutes:
-        assert re.search(rf"\b({minutes}|{minutes - 1}) min", daemon.answered)
-    assert [told[:3] for told in daemon.told() if told[0] == "wake_refused"] == [("wake_refused", "refused", "a" if minutes else "b")]
-
-
 def run_the_hook_beside(daemon, name):
     """Asks for name at 5 seconds through the message hook's own function. The hook and the daemon take turns, one second each. Returns the hook's results."""
     hooks_turn, daemons_turn = threading.Semaphore(0), threading.Semaphore(0)
@@ -1392,12 +936,11 @@ def test_the_daemon_records_its_process_id_while_it_serves_requests(daemon):
     assert seen == [str(os.getpid())] and not (daemon.requests / "daemon.pid").exists()
 
 
-@pytest.mark.parametrize("options", [{"once": True}, {"dry_run": True}, {"state": False}], ids=["once", "dry-run", "no state file"])
-def test_these_runs_serve_no_requests(daemon, options):
+def test_once_serves_no_requests(daemon):
     daemon.requests.mkdir()
     daemon.ask(0, "a")
     daemon.box.sleep(0)
-    daemon.run(50, **options)
+    daemon.run(50, once=True)
     assert daemon.starts == [] and not (daemon.requests / "daemon.pid").exists() and daemon.reason() is None
 
 
@@ -1409,27 +952,11 @@ BAD_CONFIGS = {
     "empty scratchpad_id": {"scratchpad_id": ""},
     "scratchpad_id not text": {"scratchpad_id": 5},
     "no agents": {"agents": None},
-    "empty agents": {"agents": {}},
     "agents not an object": {"agents": ["a"]},
     "a bad name": {"agents": {"_a": {"github_account": ACCOUNT}}},
-    "a helper's name": {"agents": {"a-park": {"github_account": ACCOUNT}}},
-    "a helper's name in capitals": {"agents": {"a-PARK": {"github_account": ACCOUNT}}},
     "an agent that isn't an object": {"agents": {"a": ACCOUNT}},
     "an agent with no account": {"agents": {"a": {}}},
     "a bad account": {"agents": {"a": {"github_account": "../x"}}},
-    "an unknown harness": {"agents": {"a": {"github_account": ACCOUNT, "harness": "codex"}}},
-    "a github_app that isn't true or false": {"agents": {"a": {"github_account": ACCOUNT, "github_app": "yes"}}},
-    "an unknown key of an agent": {"agents": {"a": {"github_account": ACCOUNT, "typo": 1}}},
-    "an unknown cap": {"resume_daemon": {"typo": 1}},
-    "caps that aren't an object": {"resume_daemon": [1]},
-    "a negative cooldown": {"resume_daemon": {"cooldown_seconds": -1}},
-    "a cooldown in words": {"resume_daemon": {"cooldown_seconds": "300"}},
-    "mac_agents outside the default file": {"mac_agents": ["m"]},
-    **{
-        f"{key}={value!r}": {"resume_daemon": {key: value}}
-        for key in ("max_live_sessions", "max_starts_per_hour_per_agent", "max_starts_per_hour_total", "max_starts_per_day_total")
-        for value in (0, -1, 1.5, "3", True)
-    },
 }
 
 
@@ -1441,8 +968,7 @@ def cli(daemon):
     def start_process(command):
         if command[1:3] == ["-m", START_MODULE]:
             daemon.processes.append(command[3:])
-            if "--dry-run" not in command:
-                daemon.box.tmux.add(command[3])
+            daemon.box.tmux.add(command[3])
             return subprocess.CompletedProcess(command, 0, json.dumps({"output_state": "started", "tmux_command": ["tmux"], "warnings": [], "reasons": []}), "")
 
     daemon.box.answers.append(start_process)
@@ -1450,10 +976,10 @@ def cli(daemon):
     program.write_text("")
     program.chmod(0o755)
 
-    def run_cli(*options, state=True, program=program):
+    def run_cli(*options, program=program):
         out, err = io.StringIO(), io.StringIO()
         daemon.box.docs["SCRATCHPAD"] = daemon.scratchpad
-        arguments = ["--config", str(daemon.box.config), *(["--state-file", str(daemon.state_file)] if state else ["--no-state-file"])]
+        arguments = ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
         arguments += [*(["--nn-gdocs-bin", str(program)] if program else []), *options]
         code = run_named_agent_resume_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
@@ -1494,16 +1020,6 @@ def test_the_command_starts_an_agent_in_a_new_process(daemon, cli):
     code, events, _ = cli("--once")
     assert code == 0 and [event["kind"] for event in events] == ["woke"] and events[0]["agent"] == "a"
     assert daemon.processes == [["a", ACCOUNT]]
-
-
-def test_a_dry_run_of_the_command_says_whom_it_would_start_and_starts_no_one(daemon, cli):
-    cli("--once")
-    daemon.scratchpad += entry(1, "a")
-    before = daemon.box.files_and_contents()
-    code, events, _ = cli("--once", "--dry-run")
-    assert code == 0 and [(event["kind"], event["output_state"], event["agent"]) for event in events] == [("woke", "ok", "a")]
-    assert all("--dry-run" in process for process in daemon.processes) and daemon.box.tmux == set()
-    assert daemon.box.files_and_contents() == before and daemon.box.alerts == []
 
 
 def test_a_start_that_takes_over_180_seconds_has_failed(daemon, cli, monkeypatch):
@@ -1556,22 +1072,24 @@ def test_a_start_process_that_finds_the_agent_running_is_no_failure(daemon, cli)
     assert code == 0 and "wake_failed" not in [event["kind"] for event in events] and daemon.box.alerts == []
 
 
-def test_an_alert_that_fails_becomes_a_scratchpad_entry(daemon, cli):
+@pytest.mark.parametrize("failure", [2, FileNotFoundError("python"), subprocess.TimeoutExpired("python", 30)], ids=["exits 2", "can't run", "hangs"])
+def test_an_alert_that_fails_does_not_stop_the_daemon(daemon, cli, failure):
+    tried = []
+
+    def respond(command):
+        if START_MODULE in command:
+            return subprocess.CompletedProcess(command, 2, "", "failed")
+        if "nn.agent_systems.named_agents.send_named_agent_alert" in command:
+            tried.append(command)
+            if isinstance(failure, Exception):
+                raise failure
+            return subprocess.CompletedProcess(command, failure, "", "failed")
+
     cli("--once")
     daemon.scratchpad += entry(1, "a")
-    failing = (START_MODULE, "nn.agent_systems.named_agents.send_named_agent_alert")
-    daemon.box.answers.insert(0, lambda command: subprocess.CompletedProcess(command, 2, "", "failed") if len(command) > 2 and command[2] in failing else None)
-    cli("--once")
-    assert [sender for sender, _ in daemon.box.posts] == ["named-agent-resume-daemon"]
-
-
-@pytest.mark.parametrize("option", [["--interval", "0"], ["--interval", "-1"], ["--interval", "nan"], ["--alert-after-errors", "0"]])
-def test_an_invalid_value_of_an_option_exits_2(cli, option):
-    try:
-        code = cli("--once", *option)[0]
-    except SystemExit as error:
-        code = error.code
-    assert code == 2
+    daemon.box.answers.insert(0, respond)
+    code, events, err = cli("--once")
+    assert code == 0 and [event["kind"] for event in events] == ["wake_failed"] and len(tried) == 1 and err
 
 
 @pytest.mark.parametrize("arguments", [["--unknown"], ["--interval", "soon"], ["--interval"], ["extra"]])
@@ -1589,11 +1107,19 @@ def test_help_exits_0(daemon):
     assert exit_info.value.code == 0
 
 
-@pytest.mark.parametrize("content", ["{", "[]", "", '{"scratchpad_id": "ANOTHER"}', '{"scratchpad_id": "SCRATCHPAD", "seen_header_counts": []}'])
+@pytest.mark.parametrize("content", ["{", "[]", "", '{"scratchpad_id": "SCRATCHPAD", "seen_header_counts": []}'])
 def test_a_damaged_state_file_is_an_error_and_is_kept(daemon, cli, content):
     daemon.state_file.write_text(content)
     assert_error(cli("--once"))
     assert daemon.state_file.read_text() == content
+
+
+def test_a_state_file_of_another_scratchpad_is_an_error_that_names_it_and_is_kept(daemon, cli):
+    content = '{"scratchpad_id": "ANOTHER", "seen_header_counts": {}, "pending_wakes": {}}'
+    daemon.state_file.write_text(content)
+    result = cli("--once")
+    assert_error(result)
+    assert "ANOTHER" in result[2] and daemon.state_file.read_text() == content
 
 
 def test_a_state_file_that_cannot_be_written_is_an_error(daemon, cli):
@@ -1654,10 +1180,3 @@ def test_ctrl_c_exits_130(daemon, cli):
 
     daemon.box.answers.append(interrupt)
     assert cli()[0] == 130
-
-
-@pytest.mark.parametrize("options", [["--once"], ["--once", "--dry-run"]])
-def test_without_a_state_file_the_command_writes_nothing(daemon, cli, options):
-    before = daemon.box.files_and_contents()
-    code, events, _ = cli(*options, state=False)
-    assert (code, [event["kind"] for event in events]) == (0, ["seeded"]) and daemon.box.files_and_contents() == before
