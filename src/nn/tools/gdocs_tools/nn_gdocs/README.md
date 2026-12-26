@@ -77,7 +77,7 @@ OAuth token JSON files are OS-independent. On a headless Linux server:
 
 Each agent runs the same local MCP server binary, locked to its own Gmail identity via `NN_GDOCS_ACCOUNT` (and defaulting folder listing / doc creation to `NN_GDOCS_DEFAULT_FOLDER`; without that variable, the command and the server use `folder_id` in `~/.config/nn-agents/nn-agents.json`, and the variable set to nothing means no folder). Optional env vars:
 - `NN_GDOCS_CONFIG_DIR`: custom config/token directory (default `~/.config/nn-gdocs`).
-- `NN_GDOCS_EXPORT_DIR`: enables writing exported Markdown files over MCP strictly inside this directory (when unset, `gdocs_export_md` returns Markdown inline only).
+- `NN_GDOCS_EXPORT_DIR`: enables writing exported Markdown files over MCP strictly inside this directory (when unset, `gdocs_export_md` returns Markdown inline only). `gdocs_trash` with `junk` or `approved_by_user` doesn't use it: it always saves the text of the doc's first tab in `~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/`, unless the title is a throwaway one.
 
 ### Antigravity (`~/.gemini/config/mcp_config.json`)
 ```json
