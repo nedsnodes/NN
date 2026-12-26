@@ -10,7 +10,6 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
+from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_visible_text
 from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -441,10 +441,14 @@ def price_new_model_calls(transcript: Path, source_transcript: Path | None) -> f
 
 
 def normalize_for_match(text: str) -> str:
-    """Lowercase, with Markdown escapes, emphasis marks and runs of whitespace removed, so a quote matches its source."""
-    text = text.replace("\\", "").replace("*", "").replace("`", "")
-    text = re.sub(r"[‘’]", "'", re.sub(r"[“”]", '"', text))
-    return re.sub(r"\s+", " ", text).strip().lower()
+    """The text as citation_check compares it."""
+    return show_visible_text(text, is_prose=True).text
+
+
+def file_contains_quote(quote: str, path: str, text: str) -> bool:
+    """Whether the file holds the quote as whole words. The dots may stand for what the expert left out at either end."""
+    is_prose = path.endswith(".md")
+    return bool(find_quote(quote.strip("*`\\.… \n"), text, is_prose=is_prose))
 
 
 def list_headings(text: str) -> list[str]:
@@ -463,9 +467,9 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     if not doc or ".." in Path(doc).parts or not path.is_file():
         return [f"cites {doc or 'no doc'}, which is not in the corpus"]
     text = path.read_text(encoding="utf-8")
-    quote = normalize_for_match(str(citation.get("quote", ""))).strip(".… ")
-    if quote:
-        return [] if quote in normalize_for_match(text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
+    quote = str(citation.get("quote", ""))
+    if normalize_for_match(quote).strip(".… "):
+        return [] if file_contains_quote(quote, doc, text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
     if path.suffix != ".md":
         return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))

@@ -32,6 +32,7 @@ from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agen
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, is_named_agent
 from nn.agent_systems.named_agents.send_named_agent_message import TOOL_NAME as SEND_TOOL_NAME
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.PIA.prose_info.citation_check.quote_match import find_quote
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import OWNER_RE, normalize_agent_name
 from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH, DRIVE_ONLY_SUFFIX, DocsExportError, load_export_config, resolve_nn_gdocs_bin
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
@@ -42,6 +43,7 @@ from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DocumentationExpertPaths,
     Runner,
     build_claude_arguments,
+    file_contains_quote,
     fingerprint_expert,
     has_compact_boundary,
     hold_lock,
@@ -105,17 +107,11 @@ def split_quote(quote: str) -> list[list[tuple[str, bool]]]:
 
 
 def find_in_live_text(piece: str, live_text: str, *, whole_cell: bool = False) -> str | None:
-    """The live text's own spelling of piece, or None. A 5 isn't found in 15, or, as a whole cell, in "5 or 10"."""
-
-    def pattern(word: str) -> str:
-        # split_quote took every * out, and some of them, as in ~/NN-worktrees/*, are the doc's own.
-        return r"\**".join("['‘’]" if c in "'‘’" else '["“”]' if c in '"“”' else re.escape(c) for c in word)
-
-    words = r"\**\s[\s*]*".join(pattern(word) for word in piece.split())
-    start = r"\|[\s*]*" if whole_cell else r"(?<!\w)" if re.match(r"\w", piece) else ""
-    end = r"[\s*]*\|" if whole_cell else r"(?!\w)" if re.search(r"\w$", piece) else ""
-    match = re.search(f"{start}({words}){end}", live_text, re.IGNORECASE)
-    return match.group(1) if match else None
+    """The live text's own spelling of piece, or None. As a whole cell, 5 isn't found in "5 or 10"."""
+    for start, end in find_quote(piece, live_text, is_prose=True):
+        if not whole_cell or (re.search(r"\|[\s*]*$", live_text[:start]) and re.match(r"[\s*]*\|", live_text[end:])):
+            return live_text[start:end]
+    return None
 
 
 def find_longest_match(quote: str, text: str) -> str | None:
@@ -279,12 +275,8 @@ def ask_for_findings(check: _Check, state: dict, prompt: str) -> list[Finding]:
 def why_dropped(check: _Check, finding: Finding, commit: str, corpus_files: set[str], earlier: list[Finding]) -> str | None:
     """not_in_files or repeat, which need no Google Doc; or None."""
     for doc_key, quote_key in (("doc", "quote"), ("other_doc", "other_quote")):
-        quote = normalize_for_match(finding[quote_key])
-        if (
-            finding[doc_key] not in corpus_files
-            or not quote
-            or quote not in normalize_for_match(read_file_at_commit(check.paths, commit, finding[doc_key], check.run))
-        ):
+        path = finding[doc_key]
+        if path not in corpus_files or not file_contains_quote(finding[quote_key], path, read_file_at_commit(check.paths, commit, path, check.run)):
             return "not_in_files"
     quote = normalize_for_match(finding["quote"])
     for other in earlier:
