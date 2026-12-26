@@ -1,0 +1,22 @@
+#!/bin/sh
+# ask_docs "QUESTION": ask documentation-expert one question about NN's docs. The short form of documentation_expert_ask,
+# with the same arguments, output and exit codes. On any machine but ned-box, it runs there through ssh.
+# Install it once on each machine: ln -s ~/NN/src/nn/PIA/prose_info/documentation_expert/ask_docs.sh ~/.local/bin/ask_docs
+if [ "$(hostname -s)" = ned-box ]; then
+    exec ~/.local/bin/uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "$@"
+fi
+
+# ssh hands the remote shell one string, so quote each argument, or that shell would run a question's $ and backticks.
+arguments=
+stdin_option=-n
+for argument in "$@"; do
+    [ "$argument" = - ] && stdin_option=
+    arguments="$arguments '$(printf %s "$argument" | sed "s/'/'\\\\''/g")'"
+done
+ssh $stdin_option -o BatchMode=yes -o ConnectTimeout=10 ned-box "~/.local/bin/ask_docs$arguments"
+exit_code=$?
+[ $exit_code = 255 ] || exit $exit_code
+reason="ssh to ned-box failed, so documentation-expert wasn't reached. Search the docs yourself (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on."
+echo "ask_docs: $reason" >&2
+echo "{\"output_state\": \"error\", \"reasons\": [\"$reason\"], \"warnings\": []}"
+exit 2

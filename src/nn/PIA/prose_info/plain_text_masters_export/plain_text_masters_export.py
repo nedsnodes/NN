@@ -42,6 +42,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_skill__instructions": ".agents/skills/cold-read/SKILL.md",
     "call_agent_skill__instructions": ".agents/skills/call-agent/SKILL.md",
     "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
+    "ask_docs_skill__instructions": ".agents/skills/ask-docs/SKILL.md",
     "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
     "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
