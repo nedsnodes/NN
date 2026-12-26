@@ -380,7 +380,7 @@ def launcher() -> int:
     for name in ("review", "codex-review", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
-        command.add_argument("--repo", choices=("nedsnodes/NN", "nedsnodes/nn-gdocs"), default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
+        command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
         command.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
     args = parser.parse_args(ARGS)
     if args.number != 412 or args.repo != "nedsnodes/NN":
