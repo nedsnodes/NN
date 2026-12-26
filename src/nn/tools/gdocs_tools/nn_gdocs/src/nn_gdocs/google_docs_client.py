@@ -3089,14 +3089,16 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
         if dry_run:
             return result
+        now = datetime.now(UTC)
         copy: str | None = None
+        warnings: list[str] = []
         if not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             file_title = re.sub(r"[^\w.-]+", "_", str(name))
-            copy = str(TRASHED_DOCS_DIR / f"{file_title}__{doc_id}.md")
-            self.export_markdown(doc_id, output_path=copy)
+            copy = str(TRASHED_DOCS_DIR / f"{file_title}__{doc_id}__{now:%Y-%m-%dT%H%M%S}Z.md")  # a restored doc can be trashed again
+            warnings = self.export_markdown(doc_id, output_path=copy).get("warnings", [])
         log_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
-            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "time": now.isoformat(timespec="seconds"),
             "account": self.account,
             "agent": os.environ.get("NN_AGENT_NAME") or None,
             "owner": ", ".join(str(owner.get("emailAddress")) for owner in meta.get("owners") or []),
@@ -3108,7 +3110,7 @@ class GoogleDocsClient:
         with log_path.open("a", encoding="utf-8") as log:
             log.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._patch_trashed(doc_id)
-        return {**result, "copy": copy}
+        return {**result, "copy": copy, "warnings": warnings}
 
     def replace_all(
         self,
