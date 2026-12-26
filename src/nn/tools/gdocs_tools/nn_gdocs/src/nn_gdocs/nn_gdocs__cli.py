@@ -23,7 +23,6 @@ from nn_gdocs.agent_oauth_tokens import (
 )
 from nn_gdocs.check_table_widths import check_table_widths
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
-from nn_gdocs.coordination_doc_entries_archive import DEFAULT_ARCHIVE_MAX_CHARS, DEFAULT_MIN_AGE_HOURS, archive_entries
 from nn_gdocs.coordination_doc_entries_watch import WatchState, watch
 from nn_gdocs.coordination_doc_entries_watch import default_state_file_path as default_watch_state_file_path
 from nn_gdocs.coordination_doc_entry_post import (
@@ -721,31 +720,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate inputs and print the formatted header JSON without appending to the doc.",
     )
 
-    # archive-entries
-    ea = sub.add_parser(
-        "archive-entries",
-        help="Move a coordination doc's old dated entries to archive docs (previews unless --apply).",
-        description=(
-            "Move a coordination doc's oldest dated entries to the newest archive doc in a folder, titled 'PREFIX YYYY-MM-DD', starting a new "
-            "one when it is full. Entries are copied as plain text, read back, and only then deleted from the doc. Stops at the first entry that "
-            "is too young, held, the doc's newest, or has a pending suggestion or an open comment. Previews unless --apply. "
-            "Exit 0 if done (or nothing to move), 1 if the doc or folder was not found, 2 on usage, auth or API error or if it stopped partway."
-        ),
-    )
-    ea.add_argument("doc", help="Document ID or URL.")
-    ea.add_argument("--archive-title-prefix", required=True, help="Archive docs are titled 'PREFIX YYYY-MM-DD', by their first entry's date.")
-    ea.add_argument("--folder", help="Folder ID or URL of the archive docs (default: the NN folder).")
-    ea.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS, help="Move only entries older than this (default: %(default)g).")
-    ea.add_argument(
-        "--hold-header",
-        dest="hold_headers",
-        action="append",
-        default=[],
-        help="Keep the entry with this exact [header] and every later one (repeatable).",
-    )
-    ea.add_argument("--archive-max-chars", type=int, default=DEFAULT_ARCHIVE_MAX_CHARS, help="Start a new archive doc past this size (default: %(default)s).")
-    ea.add_argument("--apply", action="store_true", help="Move the entries (default: only print what would move).")
-
     # export
     ex = sub.add_parser(
         "export",
@@ -772,7 +746,7 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument(
         "--drive-export",
         action="store_true",
-        help="Use legacy Drive API text/markdown export instead of Docs API export (incompatible with --tab or --pending-suggestions apply).",
+        help="Use legacy Drive API text/markdown export instead of Docs API export. It merges pending suggestions into the text (incompatible with --tab or --pending-suggestions apply).",
     )
     ex.add_argument(
         "--unescape",
@@ -927,7 +901,6 @@ def build_parser() -> argparse.ArgumentParser:
     # doc_change_list_apply
     ca = sub.add_parser(
         "doc_change_list_apply",
-        aliases=["change-list-apply"],  # its name until 2026-12-26
         help="Apply a batch of replace/insert/append/comment/reply changes in one read, one pinned write, and one verify.",
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
@@ -1360,7 +1333,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
-        elif args.command in ("doc_change_list_apply", "change-list-apply"):
+        elif args.command == "doc_change_list_apply":
             changes = _load_json_list(args.changes)
             out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)
@@ -1435,22 +1408,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if report["reasons"]:
                 print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
             return {"renamed": 0, "would_rename": 0, "error": 2}.get(report["output_state"], 1)
-        elif args.command == "archive-entries":
-            folder = _default_folder(args.folder)
-            if not folder:
-                parser.error("Pass --folder or set NN_GDOCS_DEFAULT_FOLDER.")
-            _print_json(
-                archive_entries(
-                    client,
-                    args.doc,
-                    folder=folder,
-                    title_prefix=args.archive_title_prefix,
-                    min_age_hours=args.min_age_hours,
-                    hold_headers=args.hold_headers,
-                    archive_max_chars=args.archive_max_chars,
-                    apply=args.apply,
-                )
-            )
         elif args.command == "trash":
             if (args.approved_by_user is None and args.junk is None) != (args.expect_title is None):
                 parser.error("--expect-title goes with --junk or --approved-by-user, and each of them needs it.")

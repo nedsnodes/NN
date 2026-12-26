@@ -14,7 +14,7 @@ from typing import Any
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
 
 REPO, NUMBER, COMMIT = "nedsnodes/nn-gdocs", 52, "a717baf573a5c4ce631ef6c17282b7a1275e4fb2"
-PR_FIELDS = "number,title,url,isDraft,headRefOid,author,reviews"
+PR_FIELDS = "number,title,url,isDraft,headRefName,headRefOid,author,reviews"
 SHA = re.compile(r"[0-9a-f]{40}")
 UNREACHABLE = re.compile(
     r"HTTP (429|5\d\d)|rate limit|error connecting to|dial tcp|lookup .* on |timeout|timed out|connection (reset|refused)|no such host|\bEOF\b|TLS handshake",
@@ -65,6 +65,7 @@ def _check_pull_request(pr: dict[str, Any]) -> None:
     _require(
         isinstance(pr.get("isDraft"), bool) and _is_SHA(pr.get("headRefOid")) and _has_login(pr.get("author")), at + "isDraft, headRefOid and author.login"
     )
+    _require(isinstance(pr.get("headRefName"), str) and pr["headRefName"], at + "headRefName, the branch")
     _require(
         all(_has_login(review.get("author")) and "oid" in (review.get("commit") or {}) for review in pr["reviews"]),
         at + "author.login and commit.oid on every review",

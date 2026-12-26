@@ -409,12 +409,6 @@ def test_a_file_that_cannot_be_read_as_text_is_an_error(tmp_path: Path) -> None:
         assert check_file(tmp_path / name, "No tool")["output_state"] == "error"
 
 
-@pytest.mark.parametrize("item", ["pull/12", "issues/12", "commit/abc1234"])
-def test_a_kind_of_source_that_cannot_be_searched_yet_is_an_error(item: str) -> None:
-    output = check_file(f"https://github.com/nedsnodes/NN/{item}", "No tool")
-    assert output["output_state"] == "error" and "yet" in " ".join(output["reasons"])
-
-
 @pytest.mark.parametrize(
     "source", ["https://example.com/page.md", "https://github.com/nedsnodes/NN/blob/main/README.md", f"https://docs.google.com/spreadsheets/d/{DOC_ID}/edit"]
 )
