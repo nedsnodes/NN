@@ -312,7 +312,7 @@ class FakeLifecycle:
             return subprocess.CompletedProcess(cmd, 2, "", "HTTP 503")
         sub = cmd[3]
         if sub == "list-folder":
-            return ok(json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__handoff"}]}))
+            return ok(json.dumps({"files": [{"id": "STATE", "name": f"{NAME}__handoff"}]}))
         if sub == "read":
             if cmd[4] == "STATE":
                 return ok(json.dumps({"text": self.state_text, "revision_id": "R"}))
@@ -513,7 +513,7 @@ def test_a_name_without_trial_suffix_is_refused(paths, capsys) -> None:
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "nn-leader")
     (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "nn-leader__instructions.md")
     _write_config(paths, agents={"nn-leader": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "NN nn-leader__handoff"}]})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "nn-leader__handoff"}]})
     world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
     out = _input_error(paths, capsys, world, "--name", "nn-leader")
     assert out["reasons"] and out["failed_step"] == "preflight"
@@ -524,7 +524,7 @@ def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
     (paths.worktrees_folder / NAME).rename(paths.worktrees_folder / "other-trial")
     (paths.instructions_folder / f"{NAME}__instructions.md").rename(paths.instructions_folder / "other-trial__instructions.md")
     _write_config(paths, agents={"other-trial": {"github_account": "mac-claude"}})
-    listing = json.dumps({"files": [{"id": "STATE", "name": "NN other-trial__handoff"}]})
+    listing = json.dumps({"files": [{"id": "STATE", "name": "other-trial__handoff"}]})
     world = FakeLifecycle(override=_when(lambda c: "list-folder" in c, _answer(0, listing)))
     code, out = _run(paths, world, capsys, "--name", "other-trial", "--dry-run")
     assert (code, out["output_state"]) == (0, "pass"), out
@@ -682,8 +682,14 @@ def _is_tool(module: str):
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "resume"),
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "resume"),
         (_when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": []}))), "error", "preflight"),
+        # A doc with the old title doesn't count.
         (
-            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"NN {NAME}__handoff"} for i in "AB"]}))),
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": "STATE", "name": f"NN {NAME}__handoff"}]}))),
+            "error",
+            "preflight",
+        ),
+        (
+            _when(lambda c: "list-folder" in c, _answer(0, json.dumps({"files": [{"id": i, "name": f"{NAME}__handoff"} for i in "AB"]}))),
             "error",
             "preflight",
         ),
