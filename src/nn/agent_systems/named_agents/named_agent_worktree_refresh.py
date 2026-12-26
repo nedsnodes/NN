@@ -7,6 +7,7 @@ GitHub (such as no network), leaves the worktree as it was, so the agent still s
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from collections.abc import Callable
@@ -27,10 +28,11 @@ def did_worktree_commits_reach_main(worktree: Path, run: Callable[..., subproces
         if ancestor.returncode == 0:
             return True
         head = run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=GIT_WORKTREE_REFRESH_COMMAND_TIMEOUT_S).stdout.strip()
-        is_merged = 'any(.[]; .merged_at != null and .base.ref == "main")'
-        command = ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}/pulls", "--jq", is_merged]
+        command = ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}/pulls"]
         answer = run(command, cwd=worktree, capture_output=True, text=True, timeout=GITHUB_TIMEOUT_S)
-        return answer.returncode == 0 and answer.stdout.strip() == "true"
+        if answer.returncode != 0:
+            return False
+        return any(pull_request["merged_at"] and pull_request["base"]["ref"] == "main" for pull_request in json.loads(answer.stdout))
     except (OSError, subprocess.TimeoutExpired):
         return False
 
