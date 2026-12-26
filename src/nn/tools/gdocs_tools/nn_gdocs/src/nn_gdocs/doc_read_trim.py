@@ -1,7 +1,7 @@
 """Trim a read_doc result to what the caller asked for, so MCP reads don't flood agent context.
 
 A full read_doc result repeats a lot: every comment and suggestion thread,
-resolved ones included, plus a links list whose URLs are already inline in the
+closed ones included, plus a links list whose URLs are already inline in the
 text. Measured on NN Glossary, a 20 KB doc came back as a 151 KB result. An
 agent pays for that on every later turn of its session, because the result
 stays in context.
@@ -25,6 +25,8 @@ from nn_gdocs.doc_text_index import fence_after
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
+
+_THREAD_KEYS = ("comments", "suggestion_threads")
 
 HEADING = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
 
@@ -61,19 +63,33 @@ def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str,
     return waiting
 
 
+def drop_closed_threads(result: dict[str, Any], *, include_closed: bool = False) -> dict[str, Any]:
+    """Return a full read_doc result with only its open threads, and closed_threads_left_out just before its text."""
+    kept = {k: [t for t in v if include_closed or _is_open(t)] if k in _THREAD_KEYS else v for k, v in result.items()}
+    left_out = _count_closed(result) - _count_closed(kept)
+    ordered: dict[str, Any] = {}
+    for key, value in kept.items():
+        if key == "text":
+            ordered["closed_threads_left_out"] = left_out
+        ordered[key] = value
+    return ordered
+
+
 def trim_doc_read(
     result: dict[str, Any],
     *,
     include_comments: bool = False,
     include_suggestions: bool = False,
     include_links: bool = False,
+    include_closed: bool = False,
     section: str | None = None,
     outline_only: bool = False,
     tail_chars: int | None = None,
 ) -> dict[str, Any]:
     """Return a copy of a read_doc result holding only what was asked for, plus counts.
 
-    Comments and suggestion threads, when included, are the open ones only.
+    Comments and suggestion threads, when included, are the open ones only, unless include_closed is set.
+    closed_threads_left_out counts the doc's closed threads that the returned dict doesn't hold.
     threads_awaiting_agent always covers the whole doc, however the text is narrowed.
     section, outline_only and tail_chars are mutually exclusive; section matches
     the first heading whose title contains it (ignoring case) and returns that
@@ -116,20 +132,22 @@ def trim_doc_read(
             trimmed["code_blocks"] = result["code_blocks"]
 
     if include_comments:
-        trimmed["comments"] = [_without_html(c) for c in open_comments]
+        trimmed["comments"] = [_without_html(c) for c in (result.get("comments", []) if include_closed else open_comments)]
     if include_suggestions:
+        threads = result.get("suggestion_threads", []) if include_closed else open_threads
         if section is not None or tail_chars is not None:
             # A narrowed read returns only the suggestions shown in its text, and the threads for them.
             window = trimmed.get("text", "")
             # Rendering drops a run's trailing newline from inside the [+SUGGESTED_INS:...] marker, so match without it.
             inline = [s for s in inline if (s.get("text") or "").rstrip("\n") and s["text"].rstrip("\n") in window]
             ids = {i for s in inline for i in s.get("ids", [])}
-            open_threads = [t for t in open_threads if t.get("suggestionId") in ids]
+            threads = [t for t in threads if t.get("suggestionId") in ids]
             trimmed["suggestions_note"] = "only the suggestions in the returned text; counts cover the whole doc"
         trimmed["suggestions"] = inline
-        trimmed["suggestion_threads"] = [_without_html(t) for t in open_threads]
+        trimmed["suggestion_threads"] = [_without_html(t) for t in threads]
     if include_links:
         trimmed["links"] = result.get("links", [])
+    trimmed["closed_threads_left_out"] = _count_closed(result) - _count_closed(trimmed)
     return trimmed
 
 
@@ -184,8 +202,12 @@ def _without_html(thread: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_open(thread: dict[str, Any]) -> bool:
-    # Docs API comments and suggestion threads carry status OPEN or RESOLVED.
+    # The Docs API gives a comment thread the status OPEN or RESOLVED, and a suggestion thread OPEN, ACCEPTED or REJECTED.
     return thread.get("status", "OPEN") == "OPEN"
+
+
+def _count_closed(result: dict[str, Any]) -> int:
+    return sum(not _is_open(thread) for key in _THREAD_KEYS for thread in result.get(key) or [])
 
 
 if __name__ == "__main__":
