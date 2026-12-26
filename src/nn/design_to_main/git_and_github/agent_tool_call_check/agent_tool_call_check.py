@@ -318,7 +318,7 @@ def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | Non
     marker = home / ".local" / "state" / "nn-agents" / "agent_tool_call_check_reminded" / session
     if not session or marker.exists() or not changes_script(call, home, hook_folder):
         return None
-    # A Claude Code or Codex subagent's input names its parent's transcript, which doesn't show what the subagent has read.
+    # In Claude Code, a subagent's input names its parent's transcript, which doesn't show what the subagent has read.
     transcript = None if call.get("agent_id") else call.get("transcript_path") or call.get("transcriptPath")
     has_read = has_read_page(transcript, home / "NN" / TOOL_WRITING_PAGE)
     marker.parent.mkdir(parents=True, exist_ok=True)
