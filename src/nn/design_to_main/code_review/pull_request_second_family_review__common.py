@@ -11,7 +11,7 @@ SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh
      head, the base, the verdict and the model. A merge never gates on these reviewers' verdicts, so they never post
      a change request: an approval counts as the other family's, and findings still appear on the PR.
 
-pull_request_merge reads the marker, so this module is a gate file.
+pull_request_merge reads the marker.
 """
 
 from __future__ import annotations
