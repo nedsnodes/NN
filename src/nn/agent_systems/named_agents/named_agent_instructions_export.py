@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -93,3 +94,11 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
         return export_instructions(ids[0], target, run_nn_gdocs)
     except (NamedAgentStartContextError, OSError, UnicodeDecodeError, KeyError, TypeError) as error:
         raise InstructionsExportError(f"{type(error).__name__}: {error} (docs account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT})") from error
+
+
+if __name__ == "__main__":
+    sys.stderr.write(
+        "named_agent_start: this module is a helper; run the tool instead: "
+        "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start NAME GITHUB_ACCOUNT\n"
+    )
+    sys.exit(2)
