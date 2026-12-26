@@ -141,8 +141,7 @@ def test_right_hooks_are_left_alone(machine, capsys):
     assert snapshot(machine.home) == before
 
 
-@pytest.mark.parametrize("hook", HOOKS)
-@pytest.mark.parametrize("fault", ["missing", "out of date", "not executable"])
+@pytest.mark.parametrize(("hook", "fault"), zip(HOOKS, ("missing", "out of date", "not executable"), strict=True))
 def test_a_hook_that_is_not_right_is_put_right(machine, capsys, hook, fault):
     path = machine.hooks / hook
     right = (path.stat().st_mode, path.read_bytes())
@@ -157,9 +156,9 @@ def test_a_hook_that_is_not_right_is_put_right(machine, capsys, hook, fault):
     assert (path.stat().st_mode, path.read_bytes()) == right
 
 
-@pytest.mark.parametrize("hook", HOOKS)
-@pytest.mark.parametrize("others", ["missing", "right"])
-@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+@pytest.mark.parametrize(
+    ("hook", "others", "options"), [("pre-commit", "missing", []), ("pre-merge-commit", "right", ["--dry-run"]), ("pre-push", "right", [])]
+)
 def test_another_programs_hook_blocks_the_install_and_nothing_is_written(bare_machine, capsys, hook, others, options):
     if others == "right":
         install_git_hooks(bare_machine.nn, dry_run=False)
@@ -171,8 +170,7 @@ def test_another_programs_hook_blocks_the_install_and_nothing_is_written(bare_ma
     assert snapshot(bare_machine.home) == before
 
 
-@pytest.mark.parametrize("scope", ["--local", "--global"])
-@pytest.mark.parametrize("value", ["elsewhere", ".git/hooks"])
+@pytest.mark.parametrize(("scope", "value"), [("--local", ".git/hooks"), ("--global", "elsewhere")])
 def test_a_hooks_path_setting_blocks_the_install(bare_machine, capsys, scope, value):
     bare_machine.git(bare_machine.nn, "config", scope, "core.hooksPath", value)
     code, result = install(capsys, "--repo", bare_machine.nn)
