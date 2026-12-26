@@ -325,6 +325,7 @@ def gdocs_change_list_apply(
     ones. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
     Table cells keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
         return apply_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
