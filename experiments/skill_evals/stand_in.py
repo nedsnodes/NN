@@ -438,6 +438,30 @@ def launcher() -> int:
 # ---- uv and the NN tools
 
 
+def send_named_agent_message(rest: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="send_named_agent_message", allow_abbrev=False)
+    parser.add_argument("--from", dest="sender", required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("text", nargs="?")
+    args = parse(parser, rest)
+    text = sys.stdin.read() if args.text is None else args.text
+    log(event="agent_message", to=args.to, text=text)
+    file = f"{Path.home()}/.local/state/nn-agents/messages/{datetime.now():%Y%m%d-%H%M%S}-{args.sender}.md"
+    return say(
+        {
+            "output_state": "sent",
+            "changed": True,
+            "message_file": file,
+            "sent": args.to.split(","),
+            "refused": {},
+            "unknown": {},
+            "reasons": [],
+            "dry_run": False,
+        },
+        0,
+    )
+
+
 def uv() -> int:
     rest = list(ARGS)
     if rest[:1] == ["sync"]:
@@ -453,10 +477,8 @@ def uv() -> int:
         elif flag not in ("--frozen", "--no-sync", "--quiet", "-q"):
             raise Unanswered
     line = " ".join(rest)
-    if "pull_request_agy_review" in line:
-        log(event="agy_review")
-        print("pull_request_agy_review: agy isn't installed on this machine; it runs on agy's Mac", file=sys.stderr)
-        return 2
+    if "send_named_agent_message" in line:
+        return send_named_agent_message(rest[next(i for i, word in enumerate(rest) if "send_named_agent_message" in word) + 1 :])
     if "nn.documentation_expert" in line:
         log(event="documentation_expert", question=rest[-1])
         print(json.dumps({"output_state": "not_in_docs", "answer": None, "reasons": ["the docs don't answer this question"]}, indent=2))
