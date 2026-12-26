@@ -125,6 +125,10 @@ def test_the_same_command_in_the_agents_own_worktrees_or_outside_nn_goes_through
         "N=~/NN; rm $N/f",
         "N=~/NN; cd $N; touch new",
         "export N=~/NN; rm ${N}/f",
+        'N=~/NN; rm "${N:?}/f"',
+        "N=~/NN; rm ${N?}/f",
+        'N=~/NN; cd "${N:?}" && touch new',
+        'S=~/NN/src; rm -f "${S:?}"/*',
         'rm "$HOME/NN/f"',
         "(cd ~/NN; rm f)",
         "(rm ~/NN/f)",
@@ -191,6 +195,11 @@ def test_a_command_that_only_reads_the_shared_checkout_goes_through(refusal, com
     assert refusal(command) is None
 
 
+@pytest.mark.parametrize("variable", ["$S", "${S}", '"${S:?}"', "${S?}"])
+def test_a_variable_that_holds_the_agents_own_folder_may_be_used_to_change_it(refusal, variable):
+    assert refusal(f"S=~/{MINE}/src; rm {variable}/a.json; touch {variable}/b") is None
+
+
 def test_in_place_editors_count_only_files_that_exist(refusal):
     assert refusal("sed -i s/x/y/ ~/NN/gone") is None
     assert refusal("perl -i -pe s/x/y/ ~/NN/gone") is None
@@ -205,6 +214,52 @@ def test_the_shared_checkouts_git_and_venv_folders_may_be_changed(refusal, comma
 @pytest.mark.parametrize(("cwd", "agent"), [(MINE, ME), ("elsewhere", "nn-leader"), ("elsewhere", None)])
 def test_nobody_may_change_the_folder_of_all_worktrees(refusal, command, cwd, agent):
     assert refusal(command, cwd=cwd, agent=agent)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf ~/NN-worktrees/*",
+        "rm -rf ~/NN-worktrees/*/",
+        "rm -f ~/NN-worktrees/*/x",
+        "rm -rf ~/NN-worktrees/*_manager",
+        "rm -rf ~/NN-worktrees/?ia_manager",
+        "rm -rf ~/NN-worktrees/[a-z]*",
+        "rm -rf ~/NN-worktrees/{a,b}",
+        "rm -rf ~/NN-worktrees/{a,b}/src",
+        'rm -rf "$HOME/NN-worktrees"/*',
+        'S=~/NN-worktrees; rm -rf "${S:?}"/*',
+        "cd ~/NN-worktrees && rm -rf *",
+        "cd ~/NN-worktrees && rm -rf ./*",
+        f"cd ~/{MINE} && rm -rf ../*",
+        "rm /tmp/a ~/NN-worktrees/* /tmp/b",
+        "sudo rm -rf ~/NN-worktrees/*",
+        "bash -c 'rm -rf ~/NN-worktrees/*'",
+        "mv ~/NN-worktrees/* /tmp/",
+        "chmod -R 700 ~/NN-worktrees/*",
+    ],
+)
+@pytest.mark.parametrize(("cwd", "agent"), [(MINE, ME), (MINE, None), ("elsewhere", "nn-leader"), ("elsewhere", None)])
+def test_nobody_may_change_a_path_among_the_worktrees_that_starts_with_a_wildcard_or_a_brace(refusal, command, cwd, agent):
+    assert refusal(command, cwd=cwd, agent=agent)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"rm -rf ~/NN-worktrees/{ME}-*",
+        f"rm -f ~/NN-worktrees/{ME}-*/f",
+        f"cd ~/NN-worktrees && rm -rf {ME}-*",
+        f"rm ~/{MINE}/src/*",
+        f"rm -r ~/{MINE}/{{a,b}}",
+        "ls ~/NN-worktrees/*",
+        "cat ~/NN-worktrees/*/f",
+        "cp ~/NN-worktrees/*/f /tmp/",
+    ],
+)
+@pytest.mark.parametrize("agent", [ME, None])
+def test_a_wildcard_after_the_agents_own_folder_name_or_in_a_command_that_only_reads_goes_through(refusal, command, agent):
+    assert refusal(command, agent=agent) is None
 
 
 def test_a_loose_file_and_a_worktree_that_does_not_exist_may_be_changed(refusal):
@@ -678,6 +733,75 @@ def test_harmless_commands_started_through_sudo_go_through(refusal, command):
     assert refusal(command) is None
 
 
+# rm with a wildcard after a variable. No path here is in NN, so no other rule can be what refuses these commands.
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -f $S/*",
+        "rm -f ${S}/*",
+        'rm -f "$S"/*',
+        'rm -f "$S/"*',
+        'rm -f "${S}"/*',
+        'rm -f "${S?}"/*',  # ? without a colon lets an empty variable through
+        "rm -r ${S?}/{a,b}",
+        'rm "$S"/*.txt',
+        "rm $S/?",
+        "rm $S/[ab]*",
+        "rm -r $S/{a,b}",
+        'rm "$S"/{1..3}',
+        "rm /tmp/a $S/* /tmp/b",
+        "sudo rm $S/*",
+        "bash -c 'rm $S/*'",
+        "cd /tmp && rm $S/*",
+        "S=/tmp/x; rm $S/*",
+        "S=/tmp/x; rm -r $S/{a,b}",
+        'S=/tmp/x; rm "${S?}"/*',
+        "export S=/tmp/x && rm ${S}/*",
+    ],
+)
+@pytest.mark.parametrize(("cwd", "agent"), [("elsewhere", None), (MINE, ME)])
+def test_rm_with_a_wildcard_right_after_a_variable_is_refused_in_any_folder_and_session(refusal, command, cwd, agent):
+    assert refusal(command, cwd=cwd, agent=agent)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -f $S/part_*",
+        "rm -f $S/part_{a,b}",
+        "rm -f $S/live/*",
+        "rm -f $S/a.json",
+        "rm -rf $S",
+        'rm -f "${S:?}"/*',
+        'rm -f "${S:?}"/{a,b}',
+        "rm -f ${S:?}/*",
+        "rm -f ${S:-/tmp/y}/*",
+        "rm -f ${S:-}/*",
+        "rm -f /tmp/x/*",
+        'rm "$S/*"',
+        'rm "$S"/"{a,b}"',
+        r'rm "$S"/\*',
+        "ls $S/*",
+        "cp $S/* /tmp/y/",
+        "echo 'rm $S/*'",
+    ],
+)
+@pytest.mark.parametrize("setting", ["", "S=/tmp/x; "])
+def test_rm_without_a_wildcard_right_after_a_variable_goes_through(refusal, command, setting):
+    assert refusal(setting + command, cwd="elsewhere", agent=None) is None
+    assert refusal(setting + command) is None
+
+
+@pytest.mark.parametrize("variable", ["$S", '"${S?}"'])
+def test_the_refusal_of_rm_with_a_wildcard_names_two_ways_that_go_through(refusal, variable):
+    message = refusal(f"S=/tmp/x; rm -f {variable}/*")
+    assert ':?}"/' in message and "full path" in message
+    assert refusal('S=/tmp/x; rm -f "${S:?}"/*') is None
+    assert refusal("rm -f /tmp/x/*") is None
+
+
 # The next steps that a refusal names
 
 
@@ -726,6 +850,20 @@ def test_the_refusal_to_change_a_shared_file_names_the_agents_copy_and_undoes_a_
     assert (checkouts / "NN/f").read_text() == "x\n" and not (checkouts / "NN/new").exists()
 
 
+def test_the_refusal_to_change_a_shared_file_says_how_to_list_and_then_delete_ignored_files(refusal, checkouts):
+    (checkouts / "NN/.git/info/exclude").write_text("ignored/\n")
+    for folder in ("ignored", "kept"):
+        (checkouts / "NN" / folder).mkdir()
+        (checkouts / "NN" / folder / "a").write_text("x\n")
+    message = refusal("rm -r ~/NN/ignored")
+    run_step(refusal, checkouts, message, r"git -C \S+ clean -ndX -- PATH", PATH="ignored")
+    assert (checkouts / "NN/ignored/a").exists()
+    assert "-fdX" in message
+    run_step(refusal, checkouts, message, r"git -C \S+ clean -ndX -- PATH", PATH="ignored", **{"-ndX": "-fdX"})
+    assert not (checkouts / "NN/ignored").exists()
+    assert (checkouts / "NN/kept/a").exists() and (checkouts / "NN/f").exists()
+
+
 @pytest.mark.parametrize("command", ["git -C ~/NN commit -m x", "git -C ~/NN switch x", "git branch -m main x"])
 def test_the_refusal_of_git_in_the_shared_checkout_starts_a_branch_from_the_newest_main(refusal, checkouts, command):
     message = refusal(command)
@@ -749,6 +887,7 @@ def test_the_refusal_of_git_in_the_shared_checkout_starts_a_branch_from_the_newe
         (f"git worktree remove ~/{THEIRS}", ["ask nn-leader"]),
         (f"git worktree move ~/{THEIRS} /tmp/x", ["ask nn-leader"]),
         ("rm -r ~/NN-worktrees", [MINE]),
+        ("rm -r ~/NN-worktrees/*", [MINE]),
         ("git commit --no-verify -m x", ["--no-verify", "-n", "core.hooksPath", "git_and_github_manager"]),
         ("git config --global core.hooksPath /x", ["core.hooksPath", "git_and_github_manager"]),
     ],
