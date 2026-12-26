@@ -120,7 +120,7 @@ def find_in_live_text(piece: str, live_text: str, *, whole_cell: bool = False) -
 
 def find_longest_match(quote: str, text: str) -> str | None:
     """The quote's longest line or cell as text spells it; None if any part of the quote isn't there."""
-    lines = text.replace("\\|", "|").split("\n")
+    lines = text.split("\n")
     found: list[str] = []
     for cells in split_quote(quote):
         # All cells must be in one line: a value that was corrected in this row may still stand in another.
@@ -133,13 +133,8 @@ def find_longest_match(quote: str, text: str) -> str | None:
 
 
 def find_anchor(quote: str, live_text: str) -> str | None:
-    """The words to attach a comment to; None if the quote isn't in the doc, neither without its pending suggestions nor with them applied."""
-    plain = show_links_as_text(live_text)
-    match = find_longest_match(quote, _SUGGESTION_RE.sub("\0", plain))
-    if match:
-        return match
-    # The export to Git holds the pending suggestions as if they were accepted.
-    broken = _SUGGESTION_RE.sub(lambda m: m[2] if m[1] == "INS" else "\0", plain)
+    """The words to attach a comment to; None if the quote isn't in the doc as it would be with its pending suggestions accepted, which is how Git holds it."""
+    broken = _SUGGESTION_RE.sub(lambda m: m[2] if m[1] == "INS" else "\0", show_links_as_text(live_text)).replace("\\|", "|")
     match = find_longest_match(quote, broken.replace("\0", ""))
     if match is None:
         return None
