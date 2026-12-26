@@ -15,7 +15,7 @@ Put related changes on one branch and in one pull request, even if they were ass
 2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and, from the worktree's top directory, `uv run python -m nn.test_systems.affected_tests_run`, which runs only the tests that your changes can affect, or all of them when it can't tell. You don't need to run every test yourself: GitHub and the merge gate do. To pass options to pytest, end that last command with `--` and the options, such as `-- --tb=line`. If your branch is too old to have affected_tests_run, run `uv run pytest -n 6` instead. Also do the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
-   It pushes the branch and opens the pull request. Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
+   It pushes the branch and opens the pull request. Add `--draft` if the change waits on the user's decision, or if you are a coder or test_coder starting a job with an empty first commit, and `--base BRANCH` if it is stacked on another pull request's branch.
 4. **Review.** Get it reviewed as the merge skill says. Fix findings in new commits, then `git push` and get the new commit reviewed.
 5. **Merge** with the merge skill.
 
