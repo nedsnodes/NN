@@ -175,20 +175,24 @@ def resolve_ignored_accounts(
         raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
         if not isinstance(raw_cfg, dict):
             raise ValueError(f"Ignore-accounts config must be a JSON object: {cfg_file}")
+        for key in ("ignore_accounts", "ignore_emails", "ignore_display_names", "ignore_user_ids", "ignore_permission_ids"):
+            value = raw_cfg.get(key) or []
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                raise ValueError(f"{key} must be a list of strings in the ignore-accounts config: {cfg_file}")
         for item in raw_cfg.get("ignore_accounts") or []:
-            if isinstance(item, str) and item.strip():
+            if item.strip():
                 tokens.append(item.strip())
         for item in raw_cfg.get("ignore_emails") or []:
-            if isinstance(item, str) and item.strip():
+            if item.strip():
                 emails.add(item.strip().lower())
         for item in raw_cfg.get("ignore_display_names") or []:
-            if isinstance(item, str) and item.strip():
+            if item.strip():
                 display_names.add(item.strip().lower())
         for item in raw_cfg.get("ignore_user_ids") or []:
-            if isinstance(item, str) and item.strip():
+            if item.strip():
                 user_ids.add(item.strip().lower())
         for item in raw_cfg.get("ignore_permission_ids") or []:
-            if isinstance(item, str) and item.strip():
+            if item.strip():
                 permission_ids.add(item.strip().lower())
 
     if raw_specs:
