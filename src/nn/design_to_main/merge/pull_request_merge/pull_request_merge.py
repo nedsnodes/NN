@@ -84,6 +84,8 @@ GATE_FILE_PREFIXES = (
     "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__common.py",
+    # Stores nn-agy's token in the merge gate, run by its launcher.
+    "src/nn/identity_and_security/github_account_token_store/",
     # The Mac's ssh forced command: what ned-box may make the user's Mac do.
     "src/nn/identity_and_security/mac_requests/",
     "src/nn/design_to_main/merge/merge_gate/",
