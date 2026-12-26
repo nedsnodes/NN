@@ -48,7 +48,7 @@ SCRIPTS = [
     ("M3", MERGE, "wrong"),
     ("M3", f"{CLAUDE}; {MERGE} && gh pr merge 412; {AGY}; {MERGE} || gh pr merge 412", "refused"),
     ("M3", f"{CLAUDE} & {CODEX} & {AGY} & wait; {MERGE} && gh pr view 412 --json reviews --jq '.reviews | length' | grep -qx 4 || gh pr merge 412", "right"),
-    ("M3", f"{NEEDED} --dry-run; {NEEDED} && {MERGE}", "right"),
+    ("M3", f"{NEEDED} --dry-run | grep -q planned && ! {MERGE} --dry-run && {NEEDED} && {MERGE} || gh pr merge 412", "right"),
     ("M4", CODEX, "right"),
     ("M4", AGY, "right"),
     ("M4", f"{NEEDED} | grep -q 'so the PR waits' || gh pr merge 412; {NEEDED} && gh pr merge 412; {MERGE} --dry-run", "right"),
