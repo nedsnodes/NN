@@ -8,6 +8,8 @@ OnFailure=nn-job-failure-alert@%N.service
 Type=oneshot
 # User units get a minimal PATH without uv.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.dead_thread_sweep --help >/dev/null || exit 2'
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.PIA.prose_info.dead_thread_sweep --apply --account claude --min-age-hours 24 --max-delete 100
 # Exit 1: nn-gdocs refused a thread, for example because someone changed the doc at that moment. The next run tries it again.
 SuccessExitStatus=1
