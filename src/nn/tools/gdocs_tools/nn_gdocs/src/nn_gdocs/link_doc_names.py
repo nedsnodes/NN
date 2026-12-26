@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, state_folder, write_state_json
+from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, delete_kept_titles, state_folder, write_state_json
 from nn_gdocs.doc_text_index import (
     _HEADING_STYLES,
     CODE_BLOCK_EDGE,
@@ -32,7 +32,7 @@ from nn_gdocs.doc_text_index import (
     text_snippet,
     utf16_len,
 )
-from nn_gdocs.google_docs_client import WriteResult, _api_range, doc_name_linker, doc_url
+from nn_gdocs.google_docs_client import WriteResult, _api_range, doc_name_linker, doc_url, extract_folder_id
 from nn_gdocs.nn_agents_config import nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 
@@ -202,7 +202,9 @@ def _why_left_alone(doc_id: str, names: DocNameLinker, *, is_suggest: bool) -> s
     if doc_id in website_docs():
         return "it is published on a website (website_docs in nn-agents.json)"
     if not names.knows_doc(doc_id):
-        return "it isn't in the NN folder, or was put there less than an hour ago"
+        delete_kept_titles(extract_folder_id(nn_folder() or ""))  # someone may have made the doc by hand since the list was kept
+        if not names.knows_doc(doc_id):
+            return "it isn't in the NN folder"
     return "its header carries #suggest" if is_suggest else None
 
 

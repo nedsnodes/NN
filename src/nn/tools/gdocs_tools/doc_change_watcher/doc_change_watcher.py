@@ -312,7 +312,7 @@ class DocChangeWatcher:
             self._message(
                 "unreachable",
                 f"For the last hour or longer, since {self._state.unreachable_since}, it couldn't ask Google which docs changed. The last error: {why}. It goes on trying, "
-                "and will catch up on every change by itself. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says.",
+                f"and will catch up on every change by itself. Run nn-gdocs auth status on ned-box: if the claude account's sign-in has failed, renew it as its output says. If instead the error says that the page token is invalid, stop nn-doc-change-watcher.service, delete {self._state_path} and start the service: it then starts from now.",
             )
 
     def _message(self, kind: str, text: str) -> None:
