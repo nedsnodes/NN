@@ -73,6 +73,7 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import Instru
 from nn.agent_systems.named_agents.named_agent_session_dialog import write_previous_dialog_and_build_prompt
 from nn.agent_systems.named_agents.named_agent_session_note import (
     add_session_list_line,
+    build_session_note_fallback_prompt,
     build_session_note_first_prompt,
     does_agent_use_session_notes,
     find_last_session_transcript,
@@ -424,19 +425,23 @@ def exec_named_agent_claude(
     opening, provenance = read_named_agent_first_prompt_lines(name)
     config = paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
     if session and does_agent_use_session_notes(name, config):
-        first_prompt = build_session_note_first_prompt(
-            name,
-            account,
-            session=session,
-            worktree=paths.worktree(name),
-            dialog_file=paths.previous_dialog(name),
-            config=config,
-            nn_gdocs=paths.nn_gdocs_program,
-            environment=child_environment,
-            opening=opening,
-            provenance=provenance,
-            run=run,
-        )
+        try:
+            first_prompt = build_session_note_first_prompt(
+                name,
+                account,
+                session=session,
+                worktree=paths.worktree(name),
+                dialog_file=paths.previous_dialog(name),
+                config=config,
+                nn_gdocs=paths.nn_gdocs_program,
+                environment=child_environment,
+                opening=opening,
+                provenance=provenance,
+                run=run,
+            )
+        except Exception as error:  # noqa: BLE001 - the agent must start all the same
+            print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
+            first_prompt = build_session_note_fallback_prompt(session, opening, provenance)
         command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
         execvpe(command[0], command, child_environment)
         return

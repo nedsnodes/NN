@@ -113,6 +113,18 @@ def build_session_note_first_prompt(
     return "\n\n".join(filter(None, parts))
 
 
+def build_session_note_fallback_prompt(session: SessionPlan, opening: str, provenance: str) -> str:
+    """The first prompt when build_session_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
+    if session.is_resume:
+        return f"Your session ended without parking or handing off, and named_agent_start resumed it. Check what was done, then carry on.\n\n{provenance}"
+    reads = (
+        "Your start-up reads could not be preloaded, so do them yourself. You use session notes instead of a handoff doc: "
+        f"your previous session's last message is in its transcript, {session.previous_transcript or 'which is not recorded'}. "
+        "Read that, look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
+    )
+    return f"{opening}\n\n{reads}\n\n{provenance}"
+
+
 def cut_section(text: str) -> str:
     text, was_cut = cut_to_utf8_bytes(text.strip(), SESSION_NOTE_SECTION_MAX_BYTES)
     return f"{text}\n(Cut at {SESSION_NOTE_SECTION_MAX_BYTES} bytes.)" if was_cut else text
