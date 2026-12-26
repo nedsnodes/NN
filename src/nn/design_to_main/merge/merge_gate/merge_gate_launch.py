@@ -94,10 +94,18 @@ MERGE_GATE_AGY_TOKEN_FILE = Path(".config") / "nn-agy" / "github-token"
 MERGE_GATE_AGY_SIGN_IN_FILE = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
 # How agy's last line starts when it has no sign-in or Google rejects it (agy 1.6.4). When it can't reach Google, it says "could not verify" instead.
 MERGE_GATE_AGY_NOT_SIGNED_IN = "Error: not signed in"
-# The login files each second-family review needs, and what they are.
-MERGE_GATE_SECOND_FAMILY_LOGINS = {
-    "codex-review": ((MERGE_GATE_CODEX_TOKEN_FILE, Path(".codex") / "auth.json"), "the nn-codex token and the gate's own codex login"),
-    "agy-review": ((MERGE_GATE_AGY_TOKEN_FILE, MERGE_GATE_AGY_SIGN_IN_FILE), "the nn-agy token and the gate's own agy sign-in"),
+# Each second-family review: its module, the login files it needs, and what they are.
+MERGE_GATE_SECOND_FAMILY_REVIEWS = {
+    "codex-review": (
+        "nn.design_to_main.code_review.pull_request_codex_review",
+        (MERGE_GATE_CODEX_TOKEN_FILE, Path(".codex") / "auth.json"),
+        "the nn-codex token and the gate's own codex login",
+    ),
+    "agy-review": (
+        "nn.design_to_main.code_review.pull_request_agy_review",
+        (MERGE_GATE_AGY_TOKEN_FILE, MERGE_GATE_AGY_SIGN_IN_FILE),
+        "the nn-agy token and the gate's own agy sign-in",
+    ),
 }
 MERGE_GATE_TOOL_NAME = "merge_gate_launch"
 
@@ -181,11 +189,11 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *replay,
             *dry_run,
         ]
-    if args.subcommand in MERGE_GATE_SECOND_FAMILY_LOGINS:
-        (token_file, _sign_in), _what = MERGE_GATE_SECOND_FAMILY_LOGINS[args.subcommand]
+    if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
+        module, (token_file, _sign_in), _what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         return [
             *python,
-            f"nn.design_to_main.code_review.pull_request_{args.subcommand.replace('-', '_')}",
+            module,
             str(args.number),
             "--repo",
             args.repo,
@@ -365,8 +373,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         return 2
     if needs_claude:
         print(f"{MERGE_GATE_TOOL_NAME}: claude login: {'normal sign-in' if signed_in else 'setup-token'}", file=sys.stderr)
-    if args.subcommand in MERGE_GATE_SECOND_FAMILY_LOGINS:
-        files, what = MERGE_GATE_SECOND_FAMILY_LOGINS[args.subcommand]
+    if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
+        _module, files, what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         missing = [str(home / path) for path in files if not (home / path).is_file()]
         if missing:
             reviewer = f"nn-{args.subcommand.removesuffix('-review')}"
