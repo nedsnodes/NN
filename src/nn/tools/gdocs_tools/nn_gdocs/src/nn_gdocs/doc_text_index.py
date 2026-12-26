@@ -464,8 +464,10 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     in_heading: bool = False
+    paragraph_start: int = -1
     named_style: str = ""  # of the paragraph, such as HEADING_2
-    first_line_style: str | None = None  # the style that a line written here with its own line break needs, if not the paragraph's
+    first_line_style: str | None = None  # the style that a first line with others after it needs, if not the paragraph's
+    keeps_last_line_style: bool = False  # the last line takes the place of this heading's text, so it stays this heading
     in_table: bool = False
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
@@ -494,6 +496,7 @@ def paragraph_at(
                 at_text_end=index == end - 1,
                 bulleted=isinstance(el["paragraph"].get("bullet"), dict),
                 in_heading=in_heading,
+                paragraph_start=start,
                 named_style=named_style,
                 first_line_style="NORMAL_TEXT" if in_heading and start == index < end - 1 else None,
                 in_table=in_table,

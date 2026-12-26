@@ -473,8 +473,11 @@ def place_of_new_text(raw: dict[str, Any], target: TextRange, *, tab_id: str | N
     """The place of a replacement for ``target``: where it ends, except that the old text can't open or close a code fence."""
     start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
     end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
-    # A line that replaces a whole heading line stays that heading, whatever paragraph comes next.
-    return replace(end, fence=start.fence, first_line_style=start.named_style if end.at_start and start.in_heading else end.first_line_style)
+    end = replace(end, fence=start.fence)
+    if start.paragraph_start == end.paragraph_start or not (start.in_heading or end.in_heading):
+        return end
+    # The old text spans paragraphs, one of them a heading: the first new line takes the first one's place, the last line the last one's.
+    return replace(end, first_line_style=start.named_style or "NORMAL_TEXT", keeps_last_line_style=end.in_heading)
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -538,8 +541,8 @@ def build_list_paragraph_requests(
 
     A list line gets ``spaceBelow`` 6 pt and a bullet (``parse_write_text`` never marks a
     first line that lands mid-paragraph). A heading loses any bullet. ``in_heading`` says the text went into a
-    heading's paragraph: then list lines and the paragraphs the write creates become normal text, so that they don't
-    take the heading's style. ``first_line_style`` is given when the first line, if others follow it, is a new paragraph
+    heading's paragraph: then list lines and the paragraphs the write creates become normal text without a bullet, so
+    that they don't take the heading's style. ``first_line_style`` is given when the first line, if others follow it, is a new paragraph
     too: it gets that style and no bullet. When the text has a list line or a heading, or
     ``clear_inherited_bullets`` is set (an append after a list item), every other
     paragraph the write creates loses the bullet, indent and spacing it inherited from the
@@ -549,8 +552,8 @@ def build_list_paragraph_requests(
     anywhere after the ``insertText``.
     """
     headings = headings or {}
-    clear_bullets = bool(list_lines or headings or clear_inherited_bullets)
-    if not clear_bullets and not in_heading and not first_line_style:
+    clear_bullets = bool(list_lines or headings or clear_inherited_bullets or in_heading)
+    if not clear_bullets and not first_line_style:
         return []
     reqs: list[dict[str, Any]] = []
     space = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}}
@@ -584,8 +587,6 @@ def build_list_paragraph_requests(
         if created and clear_bullets:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
             reqs.append(restyle(rng, normal, [*style_field, "spaceBelow", "indentStart", "indentFirstLine"]))
-        elif created:
-            reqs.append(restyle(rng, normal, style_field))
     return reqs
 
 
@@ -774,7 +775,7 @@ def build_replace_requests(
                 base_index=target.end_index,
                 plain_text=plain_replacement,
                 list_lines=list_lines,
-                last_line_ends_paragraph=at_paragraph_end,
+                last_line_ends_paragraph=at_paragraph_end and not place.keeps_last_line_style,
                 headings=headings,
                 in_heading=place.in_heading,
                 first_line_style=place.first_line_style,
@@ -999,17 +1000,18 @@ def build_replace_all_requests(
         loc["tabId"] = tab_id
     requests.append({"insertText": {"location": loc, "text": full_plain}})
 
-    # Reset stale headings, bullets, list spacing and link styling from the previous body before applying new ones.
+    # Reset stale headings, bullets, list spacing and indents, and link styling from the previous body before applying new ones.
+    # The bullets go first, because deleting one leaves its indent behind.
+    requests.append({"deleteParagraphBullets": {"range": _range(body_start, body_start + full_u16 + 1)}})
     requests.append(
         {
             "updateParagraphStyle": {
                 "range": _range(body_start, body_start + full_u16 + 1),
                 "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
-                "fields": "namedStyleType,spaceBelow",
+                "fields": "namedStyleType,spaceBelow,indentStart,indentFirstLine",
             }
         }
     )
-    requests.append({"deleteParagraphBullets": {"range": _range(body_start, body_start + full_u16 + 1)}})
     requests.append(
         {
             "updateTextStyle": {
