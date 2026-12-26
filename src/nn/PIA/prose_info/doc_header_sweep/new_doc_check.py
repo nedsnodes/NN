@@ -57,18 +57,20 @@ def parse_record(record: str) -> tuple[str, datetime]:
 
 
 def read_doc_authors(path: Path) -> dict[str, str]:
-    """The agent that created each doc, "" where it isn't known. A bad line is skipped: its doc then goes to LAST_RECIPIENT."""
+    """The agent that created each doc, "" where nn-gdocs create didn't know it. Without the file, no author is known."""
     authors = {}
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with path.open(encoding="utf-8") as lines:
+            for number, line in enumerate(lines, start=1):
+                try:
+                    entry = json.loads(line)
+                    authors[entry["doc_id"]] = normalize_agent_name(entry["agent"] or "")
+                except (ValueError, KeyError, TypeError, AttributeError) as error:
+                    raise DocHeaderSweepError(f"line {number} of {path} isn't a record of a doc: {error!r}. Repair or delete that line.") from error
     except FileNotFoundError:
         return {}
-    for line in lines:
-        try:
-            entry = json.loads(line)
-            authors[entry["doc_id"]] = normalize_agent_name(entry["agent"] or "")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
+    except (OSError, UnicodeDecodeError) as error:
+        raise DocHeaderSweepError(f"can't read {path}: {error}") from error
     return authors
 
 
@@ -171,11 +173,7 @@ def check_new_docs(
     first_run = old_records is None
     records = dict(old_records or {})
     reasons = []
-    try:
-        authors = read_doc_authors(created_docs_path)
-    except OSError as error:
-        authors = {}
-        reasons.append(f"Can't read {created_docs_path}: {error}. So no author is known, and {LAST_RECIPIENT} is told instead.")
+    authors = read_doc_authors(created_docs_path)
     time = now.astimezone(UTC).isoformat()
     unseen = [doc_id for doc_id in tree.docs if doc_id not in records]
     records |= dict.fromkeys(unseen, DONE if first_run else time)
