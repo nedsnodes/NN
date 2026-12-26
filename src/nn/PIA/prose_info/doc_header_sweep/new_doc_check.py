@@ -120,12 +120,12 @@ def check_new_docs(
         if problem:
             problems.append(problem)
 
+    failure = send(build_new_docs_message(problems)) if problems and not dry_run else None
+    if failure:
+        reasons.append(f"The message about new docs didn't arrive: {failure}. The next run sends it again.")
+    reported = {found["doc_id"] for found in problems}
+    records |= {doc_id: DONE for doc_id in checked if not (failure and doc_id in reported)}
     if not dry_run:
-        failure = send(build_new_docs_message(problems)) if problems else None
-        if failure:
-            reasons.append(f"The message about new docs didn't arrive: {failure}. The next run sends it again.")
-        reported = {found["doc_id"] for found in problems}
-        records |= {doc_id: DONE for doc_id in checked if not (failure and doc_id in reported)}
         try:
             if problems and not failure:
                 state_path.parent.mkdir(parents=True, exist_ok=True)
