@@ -46,7 +46,7 @@ AGENT_TASK_STATES = (
     "agent_task_dropped",
 )
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
-AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", "agent_task_dropped")
+AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", *AGENT_TASK_CLOSED_STATES)  # done: a small job that only waited has no price
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
 # Reserved #blocked_by IDs (NN Agent Tasks__hld §2), which always block and are never task IDs: "waits on the user's answer",
 # and "waits on something else outside the table, such as another agent, a merge or a date".
@@ -164,7 +164,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         raise AgentTasksError(f"Task {task_id}: fill in both NN_savings and NN_cost, or leave both blank. Fix it in the doc.")
     if savings is None and state not in AGENT_TASK_MAYBE_UNPRICED_STATES:
         raise AgentTasksError(
-            f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs NN_savings and NN_cost, unless it was dropped. Fill them in."
+            f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs NN_savings and NN_cost, unless it is done or dropped. Fill them in."
         )
     if cost is not None and cost[0] <= 0:
         raise AgentTasksError(f"Task {task_id}: NN_cost is 0; every task costs something to maintain. Write a small positive cost (for example about 10).")
