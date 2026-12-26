@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
@@ -21,12 +22,15 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     wait_out_quota,
 )
 from nn.PIA.prose_info.doc_header_sweep.doc_header_write import MAX_DOCS_WRITTEN, WRITABLE_FIELDS, write_doc_headers
+from nn.PIA.prose_info.doc_header_sweep.new_doc_check import check_new_docs
 from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH
 from nn.PIA.prose_info.docs_export.docs_export import make_subprocess_runner, resolve_nn_gdocs_bin
 
 DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "doc_header_sweep" / "header_records.json"
+DEFAULT_NEW_DOCS_STATE_PATH = DEFAULT_STATE_PATH.with_name("new_doc_records.json")
 PROBLEMS_RECIPIENT = "prose_info_manager"
+NEW_DOCS_RECIPIENT = "pia_manager"
 
 
 def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
@@ -44,6 +48,14 @@ def build_doc_header_sweep_parser() -> argparse.ArgumentParser:
     parser.add_argument("--apply", action="store_true", help="Write the fields given by --field.")
     parser.add_argument("--dry_run", action="store_true", help="With --apply: list what would be written, and write nothing.")
     parser.add_argument("--post_problems", action="store_true", help=f"With --apply: message {PROBLEMS_RECIPIENT} when the run could not finish.")
+    parser.add_argument(
+        "--check_new_docs",
+        action="store_true",
+        help=f"With --apply: also message {NEW_DOCS_RECIPIENT} about new docs with no Parent, a wrong one, or no link from their parent page. They don't change the exit code.",
+    )
+    parser.add_argument(
+        "--new_docs_state", type=Path, default=DEFAULT_NEW_DOCS_STATE_PATH, help="With --check_new_docs: the JSON file that remembers the docs seen."
+    )
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="With --apply: the JSON file that remembers each doc's text.")
     parser.add_argument("--agents_config", type=Path, default=DEFAULT_AGENTS_CONFIG_PATH, help="JSON with folder_id, agents_roster_id and scratchpad_id.")
     parser.add_argument("--export_config", type=Path, default=DEFAULT_EXPORT_CONFIG_PATH, help="docs_export's config, with doc_export_map.")
@@ -58,8 +70,13 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         parser.error(f"--apply writes only the fields named with --field, and only these: {', '.join(WRITABLE_FIELDS)}")
     if not args.apply and "last_edit" in given:
         parser.error("the report can't show last_edit, which is judged against the last --apply run: use --apply --dry_run --field last_edit")
-    if not args.apply and (args.dry_run or args.post_problems):
-        parser.error("--dry_run and --post_problems go with --apply; the report never writes")
+    if not args.apply and (args.dry_run or args.post_problems or args.check_new_docs):
+        parser.error("--dry_run, --post_problems and --check_new_docs go with --apply; the report never writes")
+
+
+def send_new_docs_message(text: str, run_message: Callable[..., subprocess.CompletedProcess]) -> str | None:
+    outcome = run_send_named_agent_message(TOOL_NAME, NEW_DOCS_RECIPIENT, text, run_message)
+    return None if outcome.reached else outcome.problem
 
 
 def run_doc_header_sweep_cli(
@@ -67,6 +84,7 @@ def run_doc_header_sweep_cli(
     runner: GdocsRunner | None = None,
     sleep: Callable[[float], None] = time.sleep,
     run_message: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = build_doc_header_sweep_parser()
     args = parser.parse_args(argv)
@@ -82,6 +100,15 @@ def run_doc_header_sweep_cli(
             output = sweep_doc_headers(run, config, fields)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
+    if args.check_new_docs and "written" in output:  # the header writes are finished, so a failure here can't lose them
+        try:
+            found = check_new_docs(run, config, args.new_docs_state, now(), lambda text: send_new_docs_message(text, run_message), dry_run=args.dry_run)
+        except Exception as error:  # noqa: BLE001 - the report on the header writes must still be printed
+            found = {"reasons": [f"New docs weren't checked: {' '.join(str(error).split()) or type(error).__name__}"]}
+        if reasons := found.pop("reasons"):
+            output["output_state"] = "error"
+            output["reasons"] += reasons
+        output["new_docs"] = found
     if args.post_problems and not args.dry_run and output["reasons"]:
         text = f"{TOOL_NAME}: the timer run could not finish.\n" + "\n".join(output["reasons"])
         outcome = run_send_named_agent_message(TOOL_NAME, PROBLEMS_RECIPIENT, text, run_message)
