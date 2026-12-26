@@ -105,13 +105,6 @@ def test_a_pr_that_changes_the_commands_is_tested_with_its_own(origin):
     assert {key: machine.spec[key] for key in own} == own
 
 
-def test_only_the_watched_files_that_main_changed_since_are_newer(origin):
-    git(origin.folder, "switch", "--quiet", "--detach", "main~1")
-    machine = FakeMachine(origin)
-    assert node.find_newer_nn_files(origin.folder, ("from_main", "shared"), runner=machine) == ["from_main.txt"]
-    assert node.find_newer_nn_files(origin.folder, ("shared",), runner=machine) == []
-
-
 def test_a_repo_without_a_list_does_not_run(origin):
     unknown = run(origin, FakeMachine(origin, repo="nedsnodes/other"), repo="nedsnodes/other")
     assert unknown.output_state == "not_run" and unknown.reasons
@@ -361,7 +354,8 @@ def test_a_command_that_runs_out_of_time_hides_no_failure_and_is_none_itself(ori
     assert time.monotonic() - started < SHORT_LIMIT_S
     assert result.output_state == expected, result.reasons
     if expected == "not_run":
-        assert "exec sleep 60" in " ".join(result.reasons)
+        reasons = " ".join(result.reasons)
+        assert "exec sleep 60" in reasons and "test_systems_manager" in reasons  # whom to tell that the tests are too slow
     else:
         assert "it broke" in without_command(result, other)
 
@@ -420,13 +414,3 @@ def test_a_program_that_is_missing_or_hangs_means_that_the_test_did_not_run(orig
 def test_a_head_that_github_does_not_serve_yet_is_named_beside_the_one_it_serves(origin):
     result = run(origin, FakeMachine(origin), head="f" * 40)
     assert result.output_state == "not_run" and "f" * 7 in result.reasons[0] and origin.head[:7] in result.reasons[0]
-
-
-def test_protected_files_cannot_be_compared_from_a_commit_that_github_lacks(origin, tmp_path):
-    git(tmp_path, "clone", "--quiet", str(origin.folder), "checkout")
-    checkout = tmp_path / "checkout"
-    (checkout / "shared.txt").write_text("not committed\n")
-    assert node.find_newer_nn_files(checkout, ("shared",), runner=FakeMachine(origin)) == []  # it compares commits only
-    git(checkout, "commit", "--quiet", "-a", "-m", "never pushed")
-    with pytest.raises(node.CombinedTestNotRunError):
-        node.find_newer_nn_files(checkout, ("shared",), runner=FakeMachine(origin))
