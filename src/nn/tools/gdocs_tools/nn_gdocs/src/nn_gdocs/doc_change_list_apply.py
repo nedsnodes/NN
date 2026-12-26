@@ -810,11 +810,12 @@ def apply_doc_changes(
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
     raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
-    threads_of_people = {thread for thread in lacking if is_thread_of_a_person(raw, thread)}
+    reply_warnings: list[str] = []
+    threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
     def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
-        return {**result, "warnings": [*result["warnings"], *names.warnings]}
+        return {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
 
     def run(picked: list[int], *, header_only: bool, first: bool) -> dict[str, Any]:
         return _apply_in_one_mode(

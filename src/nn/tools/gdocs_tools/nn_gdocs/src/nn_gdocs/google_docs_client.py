@@ -3384,10 +3384,12 @@ class GoogleDocsClient:
             raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
             if refusal := thread_settle_refusals(raw, comment_ids=[comment_id]):
                 raise ThreadSettleRefusedError(*refusal.values())
+        warnings: list[str] = []
         lacks = what_reply_lacks(text)
-        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id)):
+        if lacks and is_thread_of_a_person(self.get_raw_doc(doc_id_or_url, include_comments=True), str(comment_id or suggestion_id), warnings):
             raise ReplyRefusedError(lacks)
-        return self.batch_update(doc_id_or_url, payload)
+        result = self.batch_update(doc_id_or_url, payload)
+        return result.model_copy(update={"warnings": [*result.warnings, *warnings]}) if warnings else result
 
     def format_tables(
         self,
@@ -3524,15 +3526,22 @@ def what_reply_lacks(text: str) -> str | None:
     return None
 
 
-def is_thread_of_a_person(raw: dict[str, Any], thread_id: str) -> bool:
-    """Whether the thread is in ``raw``, which must be read with comments, and someone who is known not to be an agent started it."""
+def is_thread_of_a_person(raw: dict[str, Any], thread_id: str, warnings: list[str]) -> bool:
+    """Whether the thread is in ``raw``, which must be read with comments, and someone who is known not to be an agent started it.
+
+    If the agent accounts can't be looked up, the answer is no, and ``warnings`` gets the reason.
+    """
     threads = [(t.get("commentId") or t.get("suggestionId"), t) for kind in ("comments", "suggestions") for t in raw.get(kind) or [] if isinstance(t, dict)]
     author = next(((t.get("headPost") or {}).get("author") or {} for tid, t in threads if tid == thread_id), {})
     if not author or author.get("me") is True:
         return False
     try:
         return not agent_account_matcher().matches(author)
-    except Exception:  # noqa: BLE001 - a reply isn't held back because the agent accounts can't be looked up
+    except Exception as exc:  # noqa: BLE001 - a reply isn't held back because the agent accounts can't be looked up
+        warnings.append(
+            f"The reply in thread {thread_id} wasn't checked for a suggestion's ID or a link to the tracked work, because the agent accounts "
+            f"couldn't be looked up ({' '.join(str(exc).split())}). If a person started the thread, check the reply yourself."
+        )
         return False
 
 
