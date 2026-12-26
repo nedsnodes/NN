@@ -749,15 +749,19 @@ def test_waiting_docs_give_one_message_in_24_hours(world, part, error) -> None:
 
 # Google out of reach.
 
-OUTAGES = {"exit_2": lambda *_args: reply(2), "too_long": times_out}
+OUTAGES = {
+    "exit_2": lambda: reply(2),
+    "exit_3": lambda: reply(3),
+    "not_found": lambda: reply(1, output_state="not_found"),
+    "too_long": times_out,
+}
 
 
-@pytest.mark.parametrize("outage", [*OUTAGES, "not_found", "exit_3"])
+@pytest.mark.parametrize("outage", OUTAGES)
 def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None:
     token = str(len(world.feed))
     world.edit(A)
-    others = {"not_found": lambda: reply(1, output_state="not_found"), "exit_3": lambda: reply(3)}
-    world.list_changes = (OUTAGES | others)[outage]
+    world.list_changes = OUTAGES[outage]
     result = world.run(30 * MINUTE)
     assert result.exit_code == 0 and result.stderr and result.reports == [] and world.checks() == []
     assert set(world.since()) == {token} and len(world.since()) == 180
@@ -767,8 +771,9 @@ def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None
     assert sorted(doc_id for call in world.checks() for doc_id in call.docs) == [A, B] and world.messages == []
 
 
-def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world) -> None:
-    world.list_changes = OUTAGES["exit_2"]
+@pytest.mark.parametrize("outage", ["exit_2", "not_found"])
+def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world, outage) -> None:
+    world.list_changes = OUTAGES[outage]
     world.run_ok(30 * HOUR, "--interval_s", "60")
     first, second = (at for at, _, _ in world.messages)
     assert HOUR <= first - START <= HOUR + 2 * MINUTE
