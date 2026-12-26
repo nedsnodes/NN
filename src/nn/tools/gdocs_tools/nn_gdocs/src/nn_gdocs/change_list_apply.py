@@ -58,6 +58,7 @@ from nn_gdocs.google_docs_client import (
     parse_inline_links,
     parse_write_text,
     plan_last_edit_stamp,
+    replace_changes_nothing,
     thread_settle_refusals,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
@@ -284,6 +285,8 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=at_end,
                     )["requests"]
+                    if replace_changes_nothing(find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True)):
+                        reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
                     new_text = parse_write_text(text, first_line_starts_paragraph=at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                 elif op == "table_row_insert":
@@ -346,12 +349,12 @@ def plan_doc_changes(
         plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
         plan.located = [o for o in plan.located if o.text_pos is None]
         text_changes = []
-    if is_edit and text_changes:
+    if is_edit and any(o.requests for o in text_changes):
         stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
         if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
             if any(_overlaps((stamp_range.start_index, stamp_range.end_index), (o.start, o.end)) for o in text_changes):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_overlap", "stamped": False}), []
-            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes):
+            elif all(is_header_only(body, o.start, o.end, o.new_text) for o in text_changes if o.requests):
                 stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_header_only", "stamped": False}), []
             else:
                 m = _HEADER_LAST_EDIT_RE.search(full_text)
@@ -539,7 +542,7 @@ def _apply_in_one_mode(
             if attempt == 2:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
-                    "Run the same changes again; if it conflicts again, another agent is editing this doc, so wait for it to finish."
+                    "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
                 ) from None
 
     written = not dry_run and bool(plan.requests)
@@ -674,7 +677,9 @@ def apply_doc_changes(
     if not direct:
         return run(everything, header_only=False, first=True)
     rest = [i for i in everything if i not in direct]
-    if any(changes[i].get("op") not in ("reply", "comment") for i in rest):
+    # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
+    first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
+    if any(o.requests and changes[rest[o.indices[0]]]["op"] != "comment" for o in first_write.located):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if all(changes[i]["op"] == "comment" for i in direct):

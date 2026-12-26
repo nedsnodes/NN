@@ -27,7 +27,7 @@ AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 # The doc kinds NN_glossary marks "Cold read: none", by the last part of the title, and the header tags that exempt a doc:
 # documentation__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 

@@ -723,12 +723,27 @@ def test_a_line_that_cant_be_written_is_only_a_warning(folder, start, answer, ex
     assert (code, out["output_state"]) == expected and out["warnings"], out
 
 
-@pytest.mark.parametrize("name", ["a non-zero exit", "a timeout", "claude missing"])
-def test_a_started_run_whose_call_gave_no_answer_has_answer_null(folder, start, name) -> None:
+@pytest.mark.parametrize("name", FAILED_CALLS)
+def test_a_started_run_whose_call_failed_has_answer_null_and_a_reason(folder, start, name) -> None:
     folder.cases(_case())
     start(FakeClaude(FAILED_CALLS[name]), "--runs", "1")
     (run,) = folder.lines()[0]["runs"]
-    assert "answer" in run and run["answer"] is None, run
+    assert "answer" in run and run["answer"] is None and run["reason"], run
+
+
+def test_the_error_that_claude_reported_is_in_the_reason_and_not_in_the_answer(folder, start) -> None:
+    folder.cases(_case())
+    start(FakeClaude(_reply("RAW-ERROR usage limit", is_error=True)), "--runs", "1")
+    (run,) = folder.lines()[0]["runs"]
+    assert run["answer"] is None and "RAW-ERROR" in run["reason"], run
+
+
+@pytest.mark.parametrize("answer", ["ANSWER-MARK in prose", '{"answer": "ANSWER-MARK"}'], ids=["prose", "no output_state"])
+def test_an_answer_of_the_wrong_form_is_wrong_and_still_recorded(folder, start, answer) -> None:
+    folder.cases(_case())
+    _, out = start(FakeClaude(_reply(answer)), "--runs", "1")
+    (run,) = folder.lines()[0]["runs"]
+    assert out["cases"]["a"]["wrong"] == 1 and "ANSWER-MARK" in json.dumps(run["answer"]), run
 
 
 # --- Cost

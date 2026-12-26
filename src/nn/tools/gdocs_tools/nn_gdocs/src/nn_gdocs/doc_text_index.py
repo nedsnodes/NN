@@ -1590,6 +1590,23 @@ def render_accepted_markdown(
     )
 
 
+def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any]) -> list[tuple[int, int]]:
+    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
+    edge_starts: list[int] = []
+    edge_ends: list[int] = []
+    offset = 0
+    for element in body_content:
+        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map)
+        end = offset + len("\n".join(lines))
+        runs = [e.get("textRun") or {} for e in (element.get("paragraph") or {}).get("elements") or []]
+        for _ in range(sum(str(run.get("content") or "").count(CODE_BLOCK_EDGE) for run in runs)):
+            edge_starts.append(offset)
+            edge_ends.append(end)
+        if lines:
+            offset = end + 1
+    return list(zip(edge_starts[::2], edge_ends[1::2], strict=False))
+
+
 def render_document_markdown(
     doc: dict[str, Any],
     *,
@@ -1601,7 +1618,7 @@ def render_document_markdown(
     Also computes ``header_before_first_hr``: the exact prefix of ``text`` rendered from
     structural elements up to and including the first ``horizontalRule`` paragraph (matching
     ``GoogleDocsClient.replace_all``'s preserved boundary), or ``""`` when the tab has no
-    horizontal rule.
+    horizontal rule. ``code_blocks`` holds each Google code block's [start, end] in ``text``.
     """
     doc_tab, resolved_tab_id = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body_content = doc_tab.get("body", {}).get("content", [])
@@ -1609,9 +1626,12 @@ def render_document_markdown(
     suggestions: list[dict[str, Any]] = []
     hr_idx = _first_horizontal_rule_index(body_content)
     lists_map = doc_tab.get("lists") or {}
+    lead_stripped = 0
     if hr_idx is None:
         lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map)
-        full_text = "\n".join(lines).strip()
+        raw_full = "\n".join(lines)
+        full_text = raw_full.strip()
+        lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
         header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map)
@@ -1629,6 +1649,7 @@ def render_document_markdown(
         }
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
+    code_blocks = [(max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map)]
 
     return {
         "document_id": doc.get("documentId"),
@@ -1638,6 +1659,7 @@ def render_document_markdown(
         "tabs": available_tabs,
         "text": full_text,
         "header_before_first_hr": header_before_first_hr,
+        "code_blocks": [[start, end] for start, end in code_blocks if start < end],
         "links": links,
         "suggestions": suggestions,
         "suggestion_threads": doc.get("suggestions", []),
