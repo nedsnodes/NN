@@ -43,6 +43,14 @@ def green_glossary_id(doc_id: str | None) -> str | None:
     return found.strip() or None if isinstance(found, str) else None
 
 
+def website_docs() -> list[str]:
+    """The IDs of the docs that are published on websites. Raises ValueError if the setting is missing or damaged."""
+    found = _setting("website_docs")
+    if not isinstance(found, list) or not all(isinstance(doc_id, str) for doc_id in found):
+        raise ValueError(f"website_docs in {AGENTS_CONFIG} is missing or isn't a list of doc IDs")
+    return found
+
+
 def nn_folder() -> str | None:
     """The NN folder's ID or URL: NN_GDOCS_DEFAULT_FOLDER, or without that variable, folder_id in the agents' config file.
 

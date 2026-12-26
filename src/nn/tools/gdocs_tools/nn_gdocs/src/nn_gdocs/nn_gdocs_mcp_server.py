@@ -559,18 +559,21 @@ def gdocs_trash(
     dry_run: bool = False,
     approved_by_user: str | None = None,
     expect_title: str | None = None,
+    junk: str | None = None,
 ) -> dict[str, Any]:
     """Move a doc you created, and only you have edited, to Drive Trash (restorable for 30 days).
 
     Refused unless the calling account owns it, every Drive revision is its own, and it is
     in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
-    "NN Test —" or "[EXP COPY]". For a doc the user approved trashing, pass approved_by_user (the user's words,
-    quoted) and expect_title (its exact title) together: owner rules still apply, the title must
-    match, the throwaway-title and sole-editor rules are skipped, and the trash is logged first.
+    "NN Test —" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
+    (its exact title) and are logged first. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
+    published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
+    suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
+    approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.
     dry_run runs every check without trashing.
     """
     with _client() as client:
-        return client.trash_doc(doc_id_or_url, dry_run=dry_run, approved_by_user=approved_by_user, expect_title=expect_title)
+        return client.trash_doc(doc_id_or_url, dry_run=dry_run, approved_by_user=approved_by_user, junk=junk, expect_title=expect_title)
 
 
 @_tool

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -90,7 +91,17 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
-@pytest.mark.parametrize("content", ["not JSON", "[]"], ids=["not_json", "not_an_object"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not JSON",
+        "[]",
+        '{"ignore_display_names": "Agent"}',
+        '{"ignore_display_names": ["Agent"], "ignore_emails": ["agent@example.com", 5]}',
+        '{"ignore_display_names": []}',
+    ],
+    ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list", "names_no_account"],
+)
 def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
     _watch_file().write_text(content)
     before = doc.snapshot()
@@ -283,6 +294,15 @@ def test_trash_is_refused_for_any_other_doc(google, run_command, own_doc, drive)
         assert (result.state, result.exit_code) == ("refused", 1) and own_doc.drive == drive, result
 
 
+def test_the_refusal_of_a_real_nn_doc_names_the_options_for_junk_with_its_title(google, run_command, own_doc) -> None:
+    own_doc.drive, own_doc.title = {"parents": ["deep"]}, """Ned's "old" plan for $HOME"""
+    result = run_command("trash", google.doc_id)
+    assert result.state == "refused" and "--junk" in result.reasons, result
+    command = shlex.shlex(result.reasons.partition("--expect-title ")[2], posix=True)
+    command.whitespace_split, command.commenters = True, ""
+    assert next(command).rstrip("`.,;:)") == own_doc.title, result
+
+
 def test_trash_is_refused_after_another_editor_or_without_the_folder_setting(google, run_command, own_doc, monkeypatch) -> None:
     own_doc.editors.append("user@example.com")
     assert run_command("trash", google.doc_id).state == "refused"
@@ -298,13 +318,19 @@ def _log() -> Path:
     return Path(os.environ["HOME"]) / ".local/state/nn-gdocs/trash-approved-by-user.jsonl"
 
 
-def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google, run_command, own_doc) -> None:
+@pytest.mark.parametrize("agent", ["tools_tester", None])
+def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google, run_command, own_doc, monkeypatch, agent) -> None:
+    monkeypatch.delenv("NN_AGENT_NAME", raising=False)
+    if agent:
+        monkeypatch.setenv("NN_AGENT_NAME", agent)
     own_doc.drive = {"parents": ["deep"]}
     own_doc.editors.append("user@example.com")
     assert run_command("trash", google.doc_id, *APPROVED, "--dry-run").state == "would_trash" and not _log().exists()
     assert run_command("trash", google.doc_id, *APPROVED).state == "trashed" and own_doc.drive["trashed"] is True
-    (line,) = _log().read_text().splitlines()
-    assert all(words in line for words in ("Yes, trash it", "Test doc", google.doc_id, "claude")), line
+    line = json.loads(_log().read_text())
+    assert datetime.now(UTC) - timedelta(minutes=1) < datetime.fromisoformat(line.pop("time")) <= datetime.now(UTC)
+    expected = {"account": "claude", "agent": agent, "owner": "agent@example.com", "document_id": google.doc_id, "name": "Test doc"}
+    assert line == expected | {"approved_by_user": "Yes, trash it"}
     assert run_command("trash", google.doc_id, *APPROVED).out["changed"] is False and len(_log().read_text().splitlines()) == 1
 
 

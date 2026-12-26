@@ -1079,24 +1079,39 @@ def build_parser() -> argparse.ArgumentParser:
             "Move one doc to Drive Trash. Refuses unless the calling account owns it, created it and is its only "
             "editor in Drive's revision history, and it is in My Drive (not a shared drive). Drive keeps trashed "
             "files restorable for 30 days. Inside the NN folder (refused if none is set), at any depth, it also refuses unless the title starts "
-            "with 'NN Test \u2014' or '[EXP COPY]', unless the user approved the trash (--approved-by-user with --expect-title). "
+            "with 'NN Test \u2014' or '[EXP COPY]', unless the doc is junk (--junk with --expect-title) or the user approved the trash (--approved-by-user with --expect-title). "
             "A doc of yours already in the trash reports trashed with changed false. "
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
         ),
     )
     tr.add_argument("doc", help="Document ID or URL.")
     tr.add_argument("--dry-run", action="store_true", help="Run every check and report, without trashing.")
-    tr.add_argument(
+    why_trash = tr.add_mutually_exclusive_group()
+    why_trash.add_argument(
+        "--junk",
+        metavar="REASON",
+        help=(
+            "Why nobody needs the doc any more. Needs no approval by the user, and takes about half a minute. First make sure that what is still "
+            "useful in the doc is where it belongs. Goes with --expect-title. Skips the throwaway-title and sole-editor rules, but refuses a doc "
+            "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
+            "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. Links from the scratchpad and from folders "
+            "named archived don't count. Drive can credit a person's edit to an agent that edited within the same half minute, so if you know "
+            "of such an edit, ask the user. The trash is logged to "
+            "~/.local/state/nn-gdocs/trash-junk.jsonl first. If your own session's permission check blocks trashing, stop and say so: "
+            "this command is no way around it."
+        ),
+    )
+    why_trash.add_argument(
         "--approved-by-user",
         metavar="QUOTE",
         help=(
-            "The user's words approving this trash, quoted. With --expect-title, trashes a doc in the NN folder "
-            "that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
+            "The user's words approving the trash of this very doc, quoted; for general words about junk, use --junk. "
+            "With --expect-title, trashes a doc in the NN folder that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
             "the throwaway-title and sole-editor rules are skipped, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-approved-by-user.jsonl first."
         ),
     )
-    tr.add_argument("--expect-title", metavar="TITLE", help="The doc's exact current title; required with --approved-by-user.")
+    tr.add_argument("--expect-title", metavar="TITLE", help="The doc's exact current title; required with --junk and --approved-by-user.")
 
     acc = sub.add_parser(
         "accept-suggestion",
@@ -1384,9 +1399,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 )
             )
         elif args.command == "trash":
-            if (args.approved_by_user is None) != (args.expect_title is None):
-                parser.error("--approved-by-user and --expect-title go together.")
-            _print_json(client.trash_doc(args.doc, dry_run=args.dry_run, approved_by_user=args.approved_by_user, expect_title=args.expect_title))
+            if (args.approved_by_user is None and args.junk is None) != (args.expect_title is None):
+                parser.error("--expect-title goes with --junk or --approved-by-user, and each of them needs it.")
+            _print_json(
+                client.trash_doc(args.doc, dry_run=args.dry_run, approved_by_user=args.approved_by_user, junk=args.junk, expect_title=args.expect_title)
+            )
         elif args.command == "accept-suggestion":
             res = client.accept_suggestions(args.doc, suggestion_ids=args.suggestion_ids, is_agent=agent_account_matcher().matches, dry_run=args.dry_run)
             _print_json(_with_output_state(res.model_dump()))

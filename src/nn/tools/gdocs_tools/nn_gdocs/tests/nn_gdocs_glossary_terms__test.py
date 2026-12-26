@@ -1153,6 +1153,14 @@ def test_text_that_replaces_a_green_list(around, terms, replace, words, new, exp
     assert look() == f"A {expected}{after}"
 
 
+@pytest.mark.parametrize("new", ["tools__contract", "runner", "a tester"])
+@pytest.mark.parametrize("part", ["tester", "#edit"], ids=["first", "last"])
+def test_text_that_replaces_a_part_of_a_green_list_counts_as_code(around, terms, replace, part, new) -> None:
+    _, look = around("tester, #edit")
+    replace(part, new)
+    assert look() == f"A {{{'tester, #edit'.replace(part, new)}}} now"
+
+
 # A green term or list of which only a part is bold: Google then gives it in several pieces.
 
 
@@ -1698,6 +1706,16 @@ def test_without_a_readable_glossary_the_text_goes_in_plain_with_a_warning(googl
     google.doc_failures.clear()
     google.docs[GLOSSARY_ID] = glossary
     assert run_ok("edit-append", "--text", " tester")["warnings"] == [] and shown(doc).endswith(" {tester}\n")
+
+
+def test_without_a_readable_glossary_text_at_a_green_term_counts_as_code(google, glossary, run_ok, apply) -> None:
+    google.doc_failures[GLOSSARY_ID] = 503
+    doc = google.add(google.text("A "), green(google, "tester"), google.text(" now\n"))
+    assert run_ok("edit-insert", "--after", "tester", "--text", " of tools__contract")["warnings"]
+    assert shown(doc) == "A {tester of tools__contract} now\n"
+    doc = _table_with_an_empty_cell(google, "Owner: x · #edit\n", green(google, "\n"))
+    assert apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": "a tester"})["warnings"]
+    assert "\none\n{a tester}\nEnd.\n" in shown(doc, breaks_count=False)
 
 
 @each_command

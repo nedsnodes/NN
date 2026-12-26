@@ -894,7 +894,10 @@ class _TrashStub:
     def __exit__(self, *_exc: object) -> None:
         pass
 
-    def trash_doc(self, doc: str, *, dry_run: bool = False, approved_by_user: str | None = None, expect_title: str | None = None) -> dict[str, Any]:
+    def trash_doc(
+        self, doc: str, *, dry_run: bool = False, junk: str | None = None, approved_by_user: str | None = None, expect_title: str | None = None
+    ) -> dict[str, Any]:
+        assert junk is None
         self.calls.append((doc, dry_run) if approved_by_user is None and expect_title is None else (doc, dry_run, approved_by_user, expect_title))
         if self.exc:
             raise self.exc
