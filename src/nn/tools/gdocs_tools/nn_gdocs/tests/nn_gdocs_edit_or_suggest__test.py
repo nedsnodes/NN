@@ -38,7 +38,8 @@ def _assert_reason(out: dict, *, tag_suggested: bool) -> None:
     """Only when the tag made a suggestion, mode_reason says what to do if the change is PAC. The MCP tools may write the names their own way."""
     reason = out.get("mode_reason") or ""
     if tag_suggested:
-        missing = [words for words in (r"\bPAC\b", r"\bAGENTS\b", r"delete[-_]suggestion", r"\bmode\W{1,2}edit\b") if not re.search(words, reason)]
+        key_words = (r"\bPAC\b", r"\bAGENTS\b", r"delete[-_]suggestion", r"\bmode\W{1,2}edit\b", r"\bother changes\b.*\bleave\b|\bleave\b.*\bother changes\b")
+        missing = [words for words in key_words if not re.search(words, reason)]
         assert missing == [], out
     else:
         assert not re.search(r"delete[-_]suggestion", reason), out
