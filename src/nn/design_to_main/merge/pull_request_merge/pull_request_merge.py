@@ -69,6 +69,7 @@ GATE_FILE_PREFIXES = (
     # Post as nn-codex and nn-agy, whose approvals count as the other model family's, with the reviewers they run.
     "src/nn/design_to_main/code_review/pull_request_codex_review/",
     "src/nn/design_to_main/code_review/pull_request_agy_review/",
+    "src/nn/design_to_main/code_review/pull_request_needed_reviews/",
     "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
     "src/nn/design_to_main/code_review/pull_request_review/",
     # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.

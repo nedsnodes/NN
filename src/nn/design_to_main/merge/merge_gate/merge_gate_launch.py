@@ -129,7 +129,7 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         prog=MERGE_GATE_COMMAND,
         allow_abbrev=False,
         description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
-        "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; needed-reviews: pull_request_needed_reviews says; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
+        "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; needed-reviews: 0 all approve or, with --dry-run, planned, 1 changes requested, incomplete, not open or too large; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
         "validate-agy-sign-in: 0 signed in, 1 not signed in; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
