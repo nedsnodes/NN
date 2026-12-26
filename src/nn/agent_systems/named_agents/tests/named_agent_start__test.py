@@ -1450,6 +1450,43 @@ def test_a_newer_copy_from_the_mac_takes_over_the_link(box, start_again, older):
     assert (box.start_paths.session_records_folder / RECORD_NAME).samefile(newer)
 
 
+def test_a_transcript_with_a_hard_link_elsewhere_still_gets_its_own(box, start_again):
+    file = write_nn_transcript(box, STAMPED, NAMED)
+    (box.folder / "pushed.jsonl").hardlink_to(file)  # as mac_files_push makes on the Mac
+    for _ in range(2):
+        assert start_again()[0] == [RECORD_NAME]
+        assert (box.start_paths.session_records_folder / RECORD_NAME).samefile(file)
+
+
+@pytest.mark.parametrize("newer", [0, 1], ids=["first folder newer", "second folder newer"])
+def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_again, newer):
+    agents = ["some_agent", "forked"]
+    files = [write_nn_transcript(box, STAMPED, {**NAMED, "agentName": agent}, folder=f"projects/-home-someone-NN-{agent}") for agent in agents]
+
+    def check_link(expected):
+        name = f"2026-12-26_0759__{agents[expected]}__{OLD_ID[:8]}.jsonl"
+        assert start_again()[0] == [name]
+        assert (box.start_paths.session_records_folder / name).samefile(files[expected])
+
+    changed_at = files[0].stat().st_mtime - 1000
+    os.utime(files[1 - newer], (changed_at, changed_at))
+    os.utime(files[newer], (changed_at + 100, changed_at + 100))
+    check_link(newer)
+    check_link(newer)
+    with files[1 - newer].open("a") as stream:
+        stream.write("WRITTEN LATER\n")
+    check_link(1 - newer)
+
+
+def test_an_unnamed_link_gets_the_name_that_its_transcript_gets_later(box, start_again):
+    file = write_nn_transcript(box, STAMPED)
+    assert start_again()[0] == [RECORD_NAME.replace("some_agent", "unnamed")]
+    with file.open("a") as stream:
+        stream.write(json.dumps(NAMED, separators=(",", ":")) + "\n")
+    assert start_again()[0] == [RECORD_NAME]
+    assert (box.start_paths.session_records_folder / RECORD_NAME).samefile(file)
+
+
 def test_an_agent_starts_with_a_warning_when_its_session_records_cannot_be_linked(box, start_again):
     write_nn_transcript(box, STAMPED, NAMED)
     box.start_paths.session_records_folder.write_text("a file where the folder should be")
