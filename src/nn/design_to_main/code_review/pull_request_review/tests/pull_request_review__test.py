@@ -52,10 +52,10 @@ class Setting:
         self.nn_dir, self.environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
         self.capsys, self.log = capsys, tmp_path / "logs" / "review.jsonl"
 
-    def run(self, github=None, reviewers=None, *argv: str, number: int = NUMBER, **more) -> tuple[int, dict]:
+    def run(self, github=None, reviewers=None, *argv: str, **more) -> tuple[int, dict]:
         fakes = {"gh": github or FakeGitHub(), "runner": reviewers or FakeReviewers(), "environ": self.environ, "log_path": self.log, **more}
         review = functools.partial(review_pull_request, **fakes)
-        return run_command(run_pull_request_review_cli, [str(number), "--nn-dir", str(self.nn_dir), *argv], self.capsys, review=review)
+        return run_command(run_pull_request_review_cli, [str(NUMBER), "--nn-dir", str(self.nn_dir), *argv], self.capsys, review=review)
 
     def only(self, family: str, given, **more) -> dict:
         """One reviewer's part of the output, when only that one runs."""
@@ -272,9 +272,9 @@ def test_two_findings_without_a_line_are_the_same_in_one_file(setting):
 # Answers
 
 
-def reply(family: str, text: str, **fields) -> Raw:
+def reply(family: str, text: str) -> Raw:
     """The reviewer's answer text, where the family puts it: codex's file, claude's result or agy's response."""
-    return Raw(text if family == "gpt" else json.dumps({{"claude": "result", "gemini": "response"}[family]: text, **fields}))
+    return Raw(text if family == "gpt" else json.dumps({{"claude": "result", "gemini": "response"}[family]: text}))
 
 
 @pytest.mark.parametrize("family", FAMILIES)

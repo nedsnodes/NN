@@ -95,9 +95,9 @@ class Setting:
             return run_pull_request_codex_review_cli, {"review": review, "build_gh": build}
         return run_pull_request_agy_review_cli, {"review": review, "build_gh": refuse, "build_token_gh": refuse, self.builder: build}
 
-    def run(self, github=None, reviewers=None, *argv: str, number: int = NUMBER) -> tuple[int, dict]:
+    def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
-        code, result = run_command(cli, [str(number), *self.token_argv, *argv], self.capsys, **fakes)
+        code, result = run_command(cli, [str(NUMBER), *self.token_argv, *argv], self.capsys, **fakes)
         assert set(result) >= FIELDS and set(self.built) <= {(TOKEN,) if self.token_argv else ()}
         return code, result
 
