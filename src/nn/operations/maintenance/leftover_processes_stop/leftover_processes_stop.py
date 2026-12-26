@@ -110,9 +110,7 @@ def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
         argument = rest.pop(0)
         if argument == "-":
             return None
-        if argument == "--check-hash-based-pycs":
-            rest = rest[1:]
-        elif not argument.startswith("-"):
+        if not argument.startswith("-"):
             return PythonTarget(argument.rpartition("/")[2], False, tuple(rest))
         elif not argument.startswith("--") and (option := re.search(r"[cmWX]", argument)):  # these four take a value, here or next
             value = argument[option.end() :] or (rest.pop(0) if rest else "")
@@ -131,10 +129,14 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
         return target.name
     name = _first_word(process.argv[0])
     if name == "node":
-        for argument in process.argv[1:]:
-            if argument in ("-e", "-p", "-"):
+        arguments = list(process.argv[1:])
+        while arguments:
+            argument = arguments.pop(0)
+            if argument in ("-e", "--eval", "-p", "--print", "-pe", "-"):
                 break
-            if not argument.startswith("-"):
+            if argument in ("-r", "--require", "--import"):
+                arguments = arguments[1:]
+            elif not argument.startswith("-"):
                 return argument.rpartition("/")[2]
     return name
 
@@ -266,23 +268,27 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
     findings = Findings()
     own = [process for process in table.by_pid.values() if process.uid == table.own_uid]
     taken: set[int] = set()
+    visited: set[int] = set()
 
-    def take_descendants(session: Process, parent: Process) -> None:
+    def take_descendants(session: Process, parent: Process) -> bool:
+        """Take what the session started. True if something below parent is kept: then parent is too, since sudo or timeout would pass the signal on."""
+        keeps = False
         for child in table.children[parent.pid]:
-            if child.pid in taken:
+            if child.pid in visited:
                 continue
-            if table.is_kept(child) or child.uid != table.own_uid:
-                if table.is_kept_and_reported(child):
+            visited.add(child.pid)
+            program = table.program(child)
+            if table.is_kept(child) or child.uid != table.own_uid or program in SESSIONS:
+                if table.is_kept_and_reported(child) or program in SESSIONS - {APP_SESSION}:  # an app session is judged by itself below
                     findings.reports.append(("kept_child", child))
-                continue
-            if table.program(child) in SESSIONS:  # someone may be using it; an app session is judged by itself below
-                if table.program(child) != APP_SESSION:
-                    findings.reports.append(("kept_child", child))
-                continue
-            taken.add(child.pid)
-            findings.started_by[child.pid] = session.pid
-            findings.due.append(("app_session_idle", child))
-            take_descendants(session, child)
+                keeps = True
+            elif take_descendants(session, child):
+                keeps = True
+            else:
+                taken.add(child.pid)
+                findings.started_by[child.pid] = session.pid
+                findings.due.append(("app_session_idle", child))
+        return keeps
 
     for process in own:
         if table.program(process) != APP_SESSION or process.age < SESSION_UNUSED_FOR or table.is_kept(process) or process.pid in taken:
@@ -335,6 +341,7 @@ def summarize_reports(reports: Iterable[tuple[str, Process]], table: ProcessTabl
             "kind": kind,
             "program": program,
             "count": len(same),
+            "pids": sorted(process.pid for process in same),
             "mb": round(max(process.mb for process in same)),
             "days": round(max(process.age for process in same) / timedelta(days=1), 1),
         }
@@ -385,10 +392,12 @@ def build_message(reports: list[dict[str, Any]]) -> str:
         if report["kind"] == "swap_high":
             lines.append(f"- swap_high: {report['percent']}% of swap is in use")
         else:
-            lines.append(f"- {report['kind']}: {report['program']}, {report['count']} running, the largest {report['mb']} MB, the oldest {report['days']} days")
+            pids = ", ".join(str(pid) for pid in report["pids"])
+            size = f"the largest {report['mb']} MB, the oldest {report['days']} days"
+            lines.append(f"- {report['kind']}: {report['program']}, {report['count']} running, {size}, PID {pids}")
     lines.append(
         "maintenance__contract, section 13, says what each kind means. Tell the owner if you know the cause, and nn-leader what needs a decision. "
-        "You'll hear about the same one again only after a run that didn't find it."
+        "You'll hear about the same kind and program again, even for another process, only after a run that found none."
     )
     return "\n".join(lines)
 
@@ -439,7 +448,7 @@ def run_leftover_processes_stop(
         findings.reports += [("ignored_stop", process) for process in ignored + ignored_after]
     reports = summarize_reports(findings.reports, table)
     if swap > SWAP_MAX_PERCENT:
-        reports.append({"kind": "swap_high", "program": "swap", "count": 1, "mb": 0, "days": 0, "percent": swap})
+        reports.append({"kind": "swap_high", "program": "swap", "count": 1, "pids": [], "mb": 0, "days": 0, "percent": swap})
     new = [report for report in reports if (report["kind"], report["program"]) not in before]
     current = {(report["kind"], report["program"]) for report in reports}
 
