@@ -23,24 +23,24 @@ def scratchpad_id() -> str | None:
     return found
 
 
-def _setting(key: str) -> Any:
-    """The value in the agents' config file, or None if the file can't be used or has no such key."""
+def _setting(key: str, default: Any = None) -> Any:
+    """The value in the agents' config file, or the default if the file can't be used or has no such key."""
     try:
         return json.loads(AGENTS_CONFIG.read_text(encoding="utf-8"))[key]
     except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def green_glossary_id(doc_id: str | None) -> str | None:
+    """The doc ID of NN_glossary if its terms become green in this doc, or None.
+
+    Docs in docs_without_green are published on websites, so if that setting can't be used, nothing becomes green anywhere.
+    """
+    left_out = _setting("docs_without_green", [])
+    if not isinstance(left_out, list) or not all(isinstance(left, str) for left in left_out) or doc_id in left_out:
         return None
-
-
-def glossary_id() -> str | None:
-    """The doc ID of NN_glossary, whose terms new text shows in green, or None if the config file doesn't give one."""
     found = _setting("glossary_id")
     return found.strip() or None if isinstance(found, str) else None
-
-
-def docs_without_green() -> list[str]:
-    """The IDs of the docs that are published on websites, where glossary terms stay as they are."""
-    found = _setting("docs_without_green")
-    return [doc_id for doc_id in found if isinstance(doc_id, str)] if isinstance(found, list) else []
 
 
 def nn_folder() -> str | None:

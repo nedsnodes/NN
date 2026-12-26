@@ -60,7 +60,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
-from nn_gdocs.nn_agents_config import docs_without_green, glossary_id, nn_folder
+from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -1742,7 +1742,7 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
-    glossary = None if doc_id in docs_without_green() else glossary_id()
+    glossary = green_glossary_id(doc_id)
 
     def load_terms() -> list[str]:
         assert glossary is not None
