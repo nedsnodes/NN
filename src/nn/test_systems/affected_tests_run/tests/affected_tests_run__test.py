@@ -28,6 +28,7 @@ TEST_FILES = {
     TESTS + "from_package__test.py": "from nn.zoo import (\n    zoo_first,  # the old one (see notes)\n    zoo_from_package as other,\n)\n",
     TESTS + "from_module__test.py": "from nn.zoo.zoo_from_module import x\n",
     TESTS + "inside__test.py": "def test_x():\n    from nn.zoo import zoo_inside\n",
+    TESTS + "backslash__test.py": "from nn.zoo import \\\n    zoo_backslash\n",
     TESTS + "relative__test.py": "from nn.zoo import zoo_relative\n",
     TESTS + "started__test.py": 'COMMAND = "python -m nn.zoo_program.zoo_started --now"\n',
     TESTS + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py __init__.py __main__.py conftest.py"\n',
@@ -61,6 +62,7 @@ OTHER_FILES = {
     START + "zoo_sub/zoo_pre_three.py": "",
     ZOO + "zoo_from_module.py": "x = 1\n",
     ZOO + "zoo_inside.py": "",
+    ZOO + "zoo_backslash.py": "",
     ZOO + "zoo_relative.py": "from . import zoo_sibling\nfrom .zoo_cousin import x\n",
     ZOO + "zoo_sibling.py": "",
     ZOO + "zoo_cousin.py": "x = 1\n",
@@ -191,6 +193,7 @@ def plan(start):
         fake = FakeRun()
         _, out = start(*arguments, "--dry-run", fake=fake, **kwargs)
         assert not fake.started
+        assert "results" not in out
         something = out["test_files"] or out["nn_gdocs_tests"]
         assert out["output_state"] == ("planned" if something else "nothing_to_run"), out
         return out
@@ -270,6 +273,7 @@ def test_only_the_branchs_own_changes_count(repo, plan):
         (ZOO + "zoo_from_package.py", _names("from_package")),
         (ZOO + "zoo_from_module.py", _names("from_module")),
         (ZOO + "zoo_inside.py", _names("inside")),
+        (ZOO + "zoo_backslash.py", _names("backslash")),
         (ZOO + "zoo_sibling.py", _names("relative")),
         (ZOO + "zoo_cousin.py", _names("relative")),
         ("src/nn/zoo_program/zoo_started.py", _names("started")),
@@ -406,6 +410,17 @@ def test_the_result_of_two_pytest_runs(repo, start, nn, gdocs, state, results):
     assert not any(path.exists() for path in fake.temporary.values())
 
 
+def test_after_an_error_reasons_name_the_error_and_then_each_cause(repo, start):
+    causes = ["uv.lock", ZOO + "zoo_unlinked.py"]
+    for name in causes:
+        repo.write(name)
+    _, out = start(fake=FakeRun(5))
+    assert (out["output_state"], out["all_tests"]) == ("error", True)
+    error, *rest = out["reasons"]
+    assert not any(name in error for name in causes)
+    assert all(name in str(rest) for name in causes)
+
+
 def test_pytests_own_output_goes_to_stderr(repo, capfd):
     repo.write(ZOO + "zoo_whole.py")
 
@@ -464,10 +479,13 @@ def test_git_missing_gives_error(repo, capsys):
     assert len(captured.err.strip().splitlines()) == 1
 
 
-@pytest.mark.parametrize(("argument", "exit_code"), [("--zoo", 2), ("--help", 0)])
-def test_bad_arguments_and_help(capsys, argument, exit_code):
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [(["--zoo"], 2), ([TESTS + "whole__test.py"], 2), ([TESTS + "whole__test.py", "--", "-x"], 2), (["--help"], 0)],
+)
+def test_bad_arguments_and_help(repo, capsys, arguments, exit_code):
     with pytest.raises(SystemExit) as stopped:
-        main([argument])
+        main(arguments, folder=repo.top, code=repo.top / CODE, run=FakeRun())
     captured = capsys.readouterr()
     assert stopped.value.code == exit_code
     assert "usage" in (captured.err if exit_code else captured.out)
