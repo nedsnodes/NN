@@ -2074,14 +2074,24 @@ def test_a_link_that_was_taken_off_stays_off_wherever_its_title_stands(google, u
     assert doc.view() == real(f"{PLAIN}New tools__contract and <NN Glossary>. End.\n")
 
 
-def test_a_link_that_someone_made_counts_when_it_is_taken_off(google, unattended) -> None:
-    doc = google.add(google.text(BEFORE), google.text("tools__contract", link=CONTRACT_URL), google.text(f"{AFTER}\n"), title=OWN_TITLE)
-    unattended("nothing_to_link")
-    take_link_off(doc)
-    assert unattended("nothing_to_link")["taken_off"] == ["tools__contract"]
+@pytest.mark.parametrize("title", ["tools__contract", "NN [old] Plan [v2]"])
+@pytest.mark.parametrize("ending", ["", "?usp=sharing", "?tab=t.0#heading=h.abc"])
+def test_a_link_that_someone_made_counts_when_it_is_taken_off(google, unattended, title, ending) -> None:
+    contract_id = next(iter(TITLES))
+    keep_titles(google, {**TITLES, contract_id: title, google.doc_id: OWN_TITLE})
+    doc = google.add(google.text(BEFORE), google.text(title, link=CONTRACT_URL + ending), google.text(f"{AFTER}\n"), title=OWN_TITLE)
+    for _ in range(3):  # runs that change nothing keep the link in the record
+        assert unattended("nothing_to_link")["taken_off"] == []
+    take_link_off(doc, title)
+    for _ in range(2):
+        assert unattended("nothing_to_link")["taken_off"] == [title]
 
 
-@pytest.mark.parametrize(("url", "style"), [(OTHER, None), (CONTRACT_URL, "HEADING_2")], ids=["another_address", "in_a_heading"])
+@pytest.mark.parametrize(
+    ("url", "style"),
+    [(OTHER, None), (address(list(TITLES)[1]), None), (CONTRACT_URL, "HEADING_2")],
+    ids=["another_address", "another_doc", "in_a_heading"],
+)
 def test_links_that_are_not_recorded_do_not_count_as_taken_off(google, unattended, url, style) -> None:
     doc = google.add(google.text(BEFORE), google.text("tools__contract", link=url), google.text(f"{AFTER}\n", style=style), title=OWN_TITLE)
     unattended("nothing_to_link")

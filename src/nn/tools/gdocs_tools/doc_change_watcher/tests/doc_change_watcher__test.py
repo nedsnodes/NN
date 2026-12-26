@@ -415,11 +415,22 @@ def test_other_files_get_no_check(world, why) -> None:
     assert [call.docs for call in world.checks()] == [[B, C]] and world.linked() == [B, C]
 
 
-def test_a_due_doc_that_goes_to_the_trash_gets_no_check(world) -> None:
+@pytest.mark.parametrize("why", ["trashed", "test_doc", "trial_doc"])
+@pytest.mark.parametrize("is_newer", [True, False], ids=["newer_time", "same_time"])
+def test_a_due_doc_that_goes_to_the_trash_or_gets_such_a_title_is_no_longer_due(world, why, is_newer) -> None:
+    """A new title alone may leave the doc's modified_time as it was."""
+
+    def change() -> None:
+        modified = world.docs[A].modified
+        world.edit(A, **NOT_DUE[why])
+        if not is_newer:
+            world.docs[A].modified = modified
+
     world.edit(A)
-    world.after(MINUTE, lambda: world.edit(A, trashed=True))
+    world.edit(B)
+    world.after(MINUTE, change)
     world.run_ok(20 * MINUTE)
-    assert world.checks() == []
+    assert [call.docs for call in world.checks()] == [[B]] and world.linked() == [B]
 
 
 def test_a_due_doc_that_probe_doc_does_not_find_is_no_longer_due(world) -> None:
@@ -741,11 +752,12 @@ def test_waiting_docs_give_one_message_in_24_hours(world, part, error) -> None:
 OUTAGES = {"exit_2": lambda *_args: reply(2), "too_long": times_out}
 
 
-@pytest.mark.parametrize("outage", OUTAGES)
+@pytest.mark.parametrize("outage", [*OUTAGES, "not_found", "exit_3"])
 def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None:
     token = str(len(world.feed))
     world.edit(A)
-    world.list_changes = OUTAGES[outage]
+    others = {"not_found": lambda: reply(1, output_state="not_found"), "exit_3": lambda: reply(3)}
+    world.list_changes = (OUTAGES | others)[outage]
     result = world.run(30 * MINUTE)
     assert result.exit_code == 0 and result.stderr and result.reports == [] and world.checks() == []
     assert set(world.since()) == {token} and len(world.since()) == 180
@@ -869,7 +881,7 @@ def run_dry(world):
         world.sleeps.clear()
         result = world.run(HOUR, "--dry-run")
         (report,) = result.reports
-        assert result.exit_code == exit_code, result
+        assert result.exit_code == exit_code and report["output_state"] == ("error" if exit_code else "ok"), result
         assert world.state.read_bytes() == state and world.messages == messages and world.sleeps == []
         made = world.calls[calls:]
         assert [call.name for call in made].count("list-changes") == 1
@@ -907,7 +919,7 @@ def test_a_dry_run_makes_no_state_file(new_world) -> None:
     new_world.edit(A)
     new_world.now += QUIET
     (report,) = new_world.run_ok(timedelta(), "--dry-run")
-    assert (report["dry_run"], report["changed"], report["docs"], report["results"]) == (True, False, [], [])
+    assert (report["output_state"], report["dry_run"], report["changed"], report["docs"], report["results"]) == ("ok", True, False, [], [])
     assert not new_world.state.exists() and new_world.checks() == []
 
 
@@ -930,7 +942,7 @@ def test_a_dry_run_is_an_error_when_list_changes_fails_and_sends_no_message(worl
     world.run_ok(50 * MINUTE)
     world.now += 20 * MINUTE
     report = run_dry(exit_code=2)
-    assert report["output_state"] == "error" and report["reasons"] and world.checks() == [], report
+    assert report["reasons"] and world.checks() == [], report
     world.run_ok(MINUTE)
     assert len(world.messages) == 1  # the watcher itself still sends it
 
