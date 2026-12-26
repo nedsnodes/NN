@@ -1059,3 +1059,67 @@ def test_the_first_start_reports_no_answers(state_file: Path) -> None:
     doc = _user_tasks_doc(ans1="Yes", ans2="No")
     assert _watch(state_file, 1000, doc, {"at": 1300.0}, include_unsettled=True) == []
     assert _watch(state_file, 5000, doc, {"at": 5300.0}, include_unsettled=True) == []
+
+
+# Items whose title is a Heading 3.
+
+
+def _items_doc(*items: tuple[str, str], style: str = "HEADING_3") -> dict[str, Any]:
+    """A doc of items, each a title and an answer. The last title gets the given style."""
+    doc = _user_tasks_doc()
+    content: list[dict[str, Any]] = [_para("Status: #placeholder · #edit"), _para("1. Open items", style="HEADING_2")]
+    for number, (title, answer) in enumerate(items, start=1):
+        content += [
+            _para(title, style=style if number == len(items) else "HEADING_3"),
+            _para("We recommend: yes."),
+            _para(f"Answer: {answer}".rstrip()),
+        ]
+    doc["tabs"][0]["documentTab"]["body"]["content"] = content
+    return doc
+
+
+def _see_second_answer_typed(state_file: Path, *later_steps: dict[str, Any]) -> list[dict[str, Any]]:
+    """Run 1: the second of three items gets the answer "Yes"."""
+    before = _items_doc(("Rename the repo", ""), ("Buy a disk", ""), ("Move the backups", ""))
+    typed = _items_doc(("Rename the repo", ""), ("Buy a disk", "Yes"), ("Move the backups", ""))
+    return _watch(state_file, 1000, before, {"at": 1010.0, "version": "2", "user": _human_user(), "doc": typed}, *later_steps)
+
+
+ITEMS_ABOVE = {
+    "one_deleted": [],
+    "one_added": [("Rename the repo", ""), ("Pay the invoice", "")],
+}
+
+
+@pytest.mark.parametrize("above", ITEMS_ABOVE)
+def test_a_pending_answer_stays_with_its_heading_when_items_above_it_change(state_file: Path, above: str) -> None:
+    assert _see_second_answer_typed(state_file) == []
+    doc = _items_doc(*ITEMS_ABOVE[above], ("Buy a disk", "Yes"), ("Move the backups", ""))
+    events = _watch(state_file, 5000, doc, {"at": 5300.0})
+    assert _answers(events) == [("Yes", UNMARKED)]
+    [answer] = [e for e in events if e["kind"] == "answer"]
+    assert answer["item_title"] == "Buy a disk"
+    assert not answer.get("previous_answer")
+
+
+@pytest.mark.parametrize("above", ITEMS_ABOVE)
+def test_a_reported_answer_is_not_reported_again_when_items_above_it_change(state_file: Path, above: str) -> None:
+    assert _answers(_see_second_answer_typed(state_file, {"at": 1300.0})) == [("Yes", UNMARKED)]
+    doc = _items_doc(*ITEMS_ABOVE[above], ("Buy a disk", "Yes"), ("Move the backups", ""))
+    assert _answers(_watch(state_file, 5000, doc, {"at": 5300.0})) == []
+
+
+def test_the_same_answer_in_the_place_of_a_deleted_item_is_marked(state_file: Path) -> None:
+    assert _see_second_answer_typed(state_file) == []
+    events = _watch(state_file, 5000, _items_doc(("Rename the repo", ""), ("Move the backups", "Yes")), {"at": 5300.0})
+    assert _answers(events) == [("Yes", (True, 1010, 5000))]
+    assert [e["item_title"] for e in events if e["kind"] == "answer"] == ["Move the backups"]
+
+
+@pytest.mark.parametrize("style", ["HEADING_1", "HEADING_2", "HEADING_4"])
+def test_an_answer_under_another_heading_has_no_item_title(state_file: Path, style: str) -> None:
+    before = _items_doc(("Buy a disk", ""), ("2. Later", ""), style=style)
+    typed = _items_doc(("Buy a disk", ""), ("2. Later", "Yes"), style=style)
+    events = _watch(state_file, 1000, before, {"at": 1010.0, "version": "2", "user": _human_user(), "doc": typed}, {"at": 1300.0})
+    assert _answers(events) == [("Yes", UNMARKED)]
+    assert not any(e.get("item_title") for e in events)
