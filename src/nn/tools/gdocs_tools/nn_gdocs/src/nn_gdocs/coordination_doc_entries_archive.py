@@ -69,7 +69,7 @@ class _Archive:
     copied: int = 0
 
 
-def header_time(header: str) -> datetime:
+def parse_header_time(header: str) -> datetime:
     """The header's time in UTC; a missing time or an unknown zone gives the latest moment it could mean."""
     match = _HEADER_TIME.match(header)
     if match is None:
@@ -130,7 +130,7 @@ def find_movable_entries(entries: Sequence[DocEntry], *, oldest_kept: datetime, 
             reason = "pending_suggestion"
         elif entry.has_open_comment:
             reason = "open_comment"
-        elif header_time(entry.header) > oldest_kept:
+        elif parse_header_time(entry.header) > oldest_kept:
             reason = "too_young"
         elif position == len(entries) - 1:
             reason = "newest_entry"

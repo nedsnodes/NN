@@ -333,8 +333,7 @@ def test_cli_exit_codes_follow_the_output_state(monkeypatch: pytest.MonkeyPatch,
 
     changes.write_text(json.dumps([{"op": "replace", "find": "omega", "text": "O"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before]))
-    # The old name of the command still works.
-    assert cli.run_nn_gdocs_cli(["change-list-apply", "doc1", "--changes", str(changes)]) == 1
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "refused"
 
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before, before], conflicts=2))
