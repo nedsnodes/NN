@@ -1084,7 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
             "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
             "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
             "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
-            "finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
+            "with --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
             "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
         ),
     )

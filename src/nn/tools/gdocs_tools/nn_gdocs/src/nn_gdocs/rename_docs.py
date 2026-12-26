@@ -1,7 +1,8 @@
 """Rename docs, then give the links to them in the other NN docs the new title as their words.
 
 Only words that are exactly the old title change. Each doc is read once and written once, tied to that read, so a doc that
-changes in between stays as it is and is named in the result. Running the same renames again finishes what is left.
+changes in between stays as it is and is named in the result. Running the same renames again,
+each with its old title as expect_title, finishes what is left.
 """
 
 from __future__ import annotations
