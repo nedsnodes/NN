@@ -22,7 +22,8 @@ If NAME's last session ended without named_agent_park (a crash or a kill), it re
 --resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 
 After a hand-off, it writes the previous session's dialog to a file, and the first prompt tells the agent to read
-that file before it starts work (named_agent_session_dialog.py). --previous_transcript PATH does the same for a start
+that file before it starts work (named_agent_session_dialog.py). An agent with session notes gets that after a park too, with its
+last session's note instead of its handoff doc (named_agent_session_note.py). --previous_transcript PATH does the same for a start
 by hand, with the transcript of the session that the new one follows, and implies --fresh.
 
 The first prompt is claude's positional argument, so the agent starts work at
@@ -71,6 +72,13 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
 )
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_session_dialog import write_previous_dialog_and_build_prompt
+from nn.agent_systems.named_agents.named_agent_session_note import (
+    add_session_list_line,
+    build_session_note_fallback_prompt,
+    build_session_note_first_prompt,
+    does_agent_use_session_notes,
+    find_last_session_transcript,
+)
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context_or_none
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
@@ -124,6 +132,9 @@ class NamedAgentStartPaths:
 
     def session_record(self, name: str) -> Path:
         return self.state_folder / f"{name}-session.json"
+
+    def session_list(self, name: str) -> Path:
+        return self.state_folder / f"{name}_sessions.jsonl"
 
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / f"{name}_previous_dialog.md"
@@ -309,6 +320,8 @@ def start_named_agent(
             git_author_written=git_author_written,
         ) from error
     session = plan_session(paths.session_record(name), paths.claude_projects_folder, fresh=fresh or previous_transcript is not None)
+    if not session.is_resume and previous_transcript is None and does_agent_use_session_notes(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME):
+        previous_transcript = find_last_session_transcript(paths.session_list(name), paths.claude_projects_folder)
     if previous_transcript:
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
@@ -332,6 +345,10 @@ def start_named_agent(
             )
         try:
             write_session_record(paths.session_record(name), session)
+            previous_session_id = previous_transcript.stem if previous_transcript else None
+            add_session_list_line(
+                paths.session_list(name), "start", session_id=session.session_id, resumed=session.is_resume, previous_session_id=previous_session_id
+            )
         except OSError as error:  # NAME runs; only a resume after a crash is lost
             warnings.append(
                 f"could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
@@ -419,6 +436,28 @@ def exec_named_agent_claude(
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
     opening, provenance = read_named_agent_first_prompt_lines(name)
+    config = paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
+    if session and does_agent_use_session_notes(name, config):
+        try:
+            first_prompt = build_session_note_first_prompt(
+                name,
+                account,
+                session=session,
+                worktree=paths.worktree(name),
+                dialog_file=paths.previous_dialog(name),
+                config=config,
+                nn_gdocs=paths.nn_gdocs_program,
+                environment=child_environment,
+                opening=opening,
+                provenance=provenance,
+                run=run,
+            )
+        except Exception as error:  # noqa: BLE001 - the agent must start all the same
+            print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
+            first_prompt = build_session_note_fallback_prompt(session, opening, provenance)
+        command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
+        execvpe(command[0], command, child_environment)
+        return
     previous_transcript = session.previous_transcript if session else None
     previous_dialog_prompt = write_previous_dialog_and_build_prompt(previous_transcript, paths.previous_dialog(name)) if previous_transcript else None
     first_prompt = build_named_agent_start_context_or_none(

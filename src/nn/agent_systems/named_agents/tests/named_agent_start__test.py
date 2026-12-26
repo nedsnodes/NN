@@ -5,11 +5,13 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_start
+from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -1287,23 +1289,32 @@ def test_the_prompt_stays_short_after_a_hand_off_too(box, prompt):
 
 
 @pytest.fixture
-def start_and_read_prompt(box, start, monkeypatch):
+def read_prompt(box, monkeypatch):
+    """Runs the command that a start gave tmux, up to claude. Returns claude's first prompt."""
+
+    def run_inside(tmux_command):
+        monkeypatch.chdir(box.worktree)  # where the tmux session starts
+        calls, launched = [], []
+        with monkeypatch.context() as patch:
+            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
+            main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
+        exec_named_agent_claude(
+            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
+        )
+        [(_, command, _)] = launched
+        return command[-1]
+
+    return run_inside
+
+
+@pytest.fixture
+def start_and_read_prompt(start, read_prompt):
     """Runs the command, and then the command that it gives tmux, up to claude. Returns the first's JSON object and claude's first prompt."""
 
     def run_both(*options):
         code, output, _ = start(*options)
         assert (code, output["output_state"]) == (0, "started")
-        monkeypatch.chdir(box.worktree)  # where the tmux session starts
-        calls, launched = [], []
-        with monkeypatch.context() as patch:
-            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
-            inside = output["tmux_command"]
-            main(inside[inside.index("-m") + 2 :], box.start_paths, run=box.run)
-        exec_named_agent_claude(
-            NAME, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
-        )
-        [(_, command, _)] = launched
-        return output, command[-1]
+        return output, read_prompt(output["tmux_command"])
 
     return run_both
 
@@ -1353,3 +1364,336 @@ def test_previous_transcript_without_a_path_is_a_bad_argument(box, capsys):
 def test_start_named_agent_with_a_previous_transcript_starts_a_new_session(box):
     transcript = crash(box)
     assert start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run, previous_transcript=transcript).session.is_resume is False
+
+
+# --- the session list
+
+
+def assert_start_line(line, session_id, *, resumed=False, previous=None):
+    assert datetime.fromisoformat(line["at"]).tzinfo is not None
+    assert {**line, "at": None} == {"event": "start", "at": None, "session_id": session_id, "resumed": resumed, "previous_session_id": previous}
+
+
+def test_each_start_adds_one_line_to_the_session_list(box, start):
+    first = start()[1]["session_id"]
+    box.tmux.clear()
+    box.write_transcript(first)
+    assert start()[1]["resumed"] is True
+    box.tmux.clear()
+    transcript = write_dialog_transcript(box)
+    last = start("--previous_transcript", str(transcript))[1]["session_id"]
+    lines = box.session_list()
+    assert len(lines) == 3
+    assert_start_line(lines[0], first)
+    assert_start_line(lines[1], first, resumed=True)
+    assert_start_line(lines[2], last, previous=OLD_ID)
+
+
+def test_a_start_that_fails_in_tmux_adds_no_line_to_the_session_list(box, start):
+    start()
+    box.tmux.clear()
+    before = box.session_list()
+    box.answers.append(answer(is_new_session))
+    assert start("--fresh")[0] == 2 and box.session_list() == before
+
+
+# --- an agent with session notes
+
+
+NN, NN_GDOCS = "nedsnodes/NN", "nedsnodes/nn-gdocs"
+NOTE = "Parked: the tests are pushed.\n\n- Waiting for the müller review of `a\\_b`\n    - an indented line\n\nNext: read | the | reply."
+TASKS_HEADER = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+TASKS = (
+    TASKS_HEADER
+    + "| own-free | OWN FREE TITLE | trial | $agent_task_priced | none | 5 | 1 | OWN FREE STEP |\n"
+    + "| own-waiting | OWN WAITING TITLE | trial | $agent_task_proposed | event |  |  | OWN WAITING STEP |\n"
+    + "| own-asks | OWN ASKS TITLE | trial | $agent_task_proposed | user, own-free |  |  | OWN ASKS STEP |\n"
+    + "| own-done | OWN DONE TITLE | trial | $agent_task_done | none |  |  | OWN DONE STEP |\n"
+    + "| of-other | OTHER TITLE | other | $agent_task_priced | none | 5 | 1 | OTHER STEP |\n"
+    + "| free | UNCLAIMED TITLE | unclaimed | $agent_task_priced | none | 50 | 1 | UNCLAIMED STEP |\n"
+)
+PULL = "https://github.com/nedsnodes/NN/pull/7 PULL IN NN trial/task"
+GDOCS_PULL = "https://github.com/nedsnodes/nn-gdocs/pull/8 PULL IN GDOCS trial/other"
+
+
+def says(content, **fields):
+    return {"type": "assistant", "message": {"role": "assistant", "content": content}, **fields}
+
+
+def write_noted_transcript(box, session_id, note=NOTE, after=()):
+    records = [
+        {"type": "user", "message": {"role": "user", "content": "THE USER SPOKE"}, "origin": {"kind": "human"}},
+        says([{"type": "text", "text": "AN EARLIER MESSAGE"}]),
+        says([{"type": "tool_use", "name": "Bash", "input": {"command": "A TOOL CALL"}}]),
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "A TOOL RESULT"}]}},
+        says([{"type": "text", "text": note}]),
+        *after,
+    ]
+    return box.write_transcript(session_id, text="".join(json.dumps(record) + "\n" for record in records))
+
+
+@pytest.fixture
+def noted(box):
+    """trial has session notes, something for every part of its prompt, and no handoff doc, which it doesn't need."""
+    box.use_session_notes()
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    box.docs["TASKS"] = TASKS
+    box.files.pop(0)
+    box.open_pull_requests = {NN: PULL + "\n", NN_GDOCS: GDOCS_PULL + "\n"}
+    (box.worktree / "untracked_file").write_text("new")
+    yield box
+    assert not [command for command in box.commands if is_gdocs(command) and {HANDOFF_ID, SCRATCHPAD_ID} & set(command)]
+
+
+@pytest.fixture
+def close(noted):
+    """Ends the running session with the park helper, as a park or a hand-off."""
+
+    def run_helper(session_id, *, hand_off=False):
+        noted.start_session(sessionId=session_id)
+        code = run_named_agent_park_helper(
+            NAME, ACCOUNT, hand_off=hand_off, cursor="", docs_account="claude", paths=noted.park_paths, run=noted.run, sleep=noted.sleep, log=lambda line: None
+        )
+        assert (code, noted.alerts) == (0, [])
+
+    return run_helper
+
+
+@pytest.fixture
+def parked(noted, start, close):
+    """trial has parked, and its session note was its last message."""
+    noted.session_id = start()[1]["session_id"]
+    noted.transcript = write_noted_transcript(noted, noted.session_id)
+    close(noted.session_id)
+    return noted
+
+
+def assert_holds_the_last_session(box, text):
+    dialog_file = box.start_paths.state_folder / f"{NAME}_previous_dialog.md"
+    assert NOTE in text and str(dialog_file) in text and "AN EARLIER MESSAGE" not in text
+    dialog = dialog_file.read_text()
+    assert all(said in dialog for said in ("THE USER SPOKE", "AN EARLIER MESSAGE", NOTE)) and "A TOOL CALL" not in dialog
+
+
+@pytest.mark.parametrize("ending", ["park", "hand-off", "crash that isn't resumed", "crash soon after a resume"])
+def test_the_next_new_session_holds_the_note_of_the_last_one_however_that_ended(noted, start, close, read_prompt, ending):
+    old = start()[1]["session_id"]
+    write_noted_transcript(noted, old)
+    noted.tmux.clear()
+    if ending == "crash soon after a resume":
+        assert start()[1]["resumed"] is True
+        write_noted_transcript(noted, old)
+        noted.tmux.clear()
+    if ending in ("park", "hand-off"):
+        close(old, hand_off=ending == "hand-off")
+    if ending != "hand-off":  # whose helper has started it already
+        assert start(*(["--fresh"] if ending == "crash that isn't resumed" else []))[0] == 0
+    assert_holds_the_last_session(noted, read_prompt(noted.started()[-1]))
+    last = noted.session_list()[-1]
+    assert last["session_id"] != old
+    assert_start_line(last, last["session_id"], previous=old)
+
+
+def test_the_last_line_of_the_session_list_names_the_previous_session(noted, start, close, read_prompt):
+    """A session's ID can change while it runs. The end line then names another session than the start line."""
+    write_noted_transcript(noted, start()[1]["session_id"], note="THE NOTE OF AN OLDER SESSION")
+    write_noted_transcript(noted, OLD_ID)
+    close(OLD_ID)
+    start()
+    text = read_prompt(noted.started()[-1])
+    assert_holds_the_last_session(noted, text)
+    assert "THE NOTE OF AN OLDER SESSION" not in text
+
+
+def test_previous_transcript_names_the_previous_session_instead(parked, start_and_read_prompt):
+    write_noted_transcript(parked, parked.session_id, note="THE NOTE OF THE PARKED SESSION")
+    _, text = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(parked, OLD_ID)))
+    assert_holds_the_last_session(parked, text)
+    assert "THE NOTE OF THE PARKED SESSION" not in text
+
+
+def test_a_new_session_with_notes_is_told_where_its_work_stands(parked, start_and_read_prompt):
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1]
+    assert "gh api user" in text and ACCOUNT in text and "auth status" in text
+    assert "untracked_file" in text and PULL in text and GDOCS_PULL in text
+    for task in ("own-free", "OWN FREE TITLE", "OWN FREE STEP", "own-waiting", "OWN WAITING TITLE", "event", "OWN WAITING STEP", "own-asks", "OWN ASKS STEP"):
+        assert task in text
+    assert re.search(r"\buser\b.*\bown-free\b", text)  # the blockers of own-asks
+    assert not any(other in text for other in ("OWN DONE", "OTHER TITLE", "UNCLAIMED TITLE", "A TOOL RESULT"))
+    assert not any(entry in text for entry in (*NEW, *OLD_OR_FOR_OTHERS))
+    assert "coordination_manager" in text and re.search(r"handoff doc", text)
+    assert "scratch folder" in text and "90 minutes" in text
+
+
+def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
+    parked.docs["TASKS"] = (
+        TASKS_HEADER
+        + "| own-mixed | T | trial | $agent_task_proposed | closed-done, of-other, event |  |  | S |\n"
+        + "| own-freed | T | trial | $agent_task_proposed | closed-done, closed-dropped |  |  | S |\n"
+        + "| own-never | T | trial | $agent_task_proposed | none |  |  | S |\n"
+        + "| of-other | T | other | $agent_task_proposed | none |  |  | S |\n"
+        + "| closed-done | T | other | $agent_task_done | none |  |  | S |\n"
+        + "| closed-dropped | T | other | $agent_task_dropped | none |  |  | S |\n"
+    )
+    _, text = start_and_read_prompt()
+    mixed, freed, never = ([line for line in text.splitlines() if task in line] for task in ("own-mixed", "own-freed", "own-never"))
+    assert re.search(r"\bof-other\b.*\bevent\b", "\n".join(mixed))
+    assert "closed-done" not in text and "closed-dropped" not in text
+    assert freed and [line.replace("own-freed", "own-never") for line in freed] == never  # no blocker, as for a row that never had one
+
+
+def test_a_first_session_is_told_that_no_earlier_one_is_recorded(noted, start_and_read_prompt):
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE)
+    assert PULL in text and "OWN FREE TITLE" in text and "launch command" in text.splitlines()[-1]
+
+
+def test_after_an_end_line_without_an_id_no_earlier_session_is_recorded(parked, start_and_read_prompt):
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text(file.read_text() + json.dumps({"event": "end", "at": "2026-12-08T16:00:00-08:00", "session_id": None, "reason": "parked"}) + "\n")
+    _, text = start_and_read_prompt()
+    assert re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE) and NOTE not in text
+    assert PULL in text and parked.session_list()[-1]["previous_session_id"] is None
+
+
+NOT_A_NOTE = {
+    "a tool call": says([{"type": "tool_use", "name": "Bash", "input": {"command": "A TOOL CALL"}}]),
+    "a message to another agent": says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy", "message": "NOT THE NOTE"}}]),
+    "a subagent's text": says([{"type": "text", "text": "NOT THE NOTE"}], isSidechain=True),
+    "Claude Code's API error": {
+        "type": "assistant",
+        "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "NOT THE NOTE"}]},
+    },
+    "a message from the user": {"type": "user", "message": {"role": "user", "content": "NOT THE NOTE"}, "origin": {"kind": "human"}},
+}
+
+
+@pytest.mark.parametrize("after", NOT_A_NOTE.values(), ids=NOT_A_NOTE)
+def test_what_comes_after_the_last_text_of_the_agent_itself_is_not_the_note(parked, start_and_read_prompt, after):
+    write_noted_transcript(parked, parked.session_id, after=[after])
+    _, text = start_and_read_prompt()
+    assert_holds_the_last_session(parked, text)
+    assert "NOT THE NOTE" not in text
+
+
+@pytest.mark.parametrize("match", [is_gh, is_gdocs], ids=["gh", "nn-gdocs"])
+def test_an_agent_with_notes_starts_after_an_unexpected_failure_and_is_sent_to_its_transcript(parked, start_and_read_prompt, match):
+    _, healthy = start_and_read_prompt()
+    parked.tmux.clear()
+    file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
+    file.write_text("".join(json.dumps(line) + "\n" for line in parked.session_list()[:-1]))  # as the park left it
+    parked.record.unlink()
+    inside_only = lambda command: match(command) and parked.tmux == {NAME}  # the start itself uses gh and nn-gdocs too
+    build_fails(parked, inside_only)
+    _, text = start_and_read_prompt()
+    lines = text.splitlines()
+    assert lines[0].startswith("Start up as trial.") and lines[-1] == healthy.splitlines()[-1]
+    assert re.search(r"\bpreloaded\b", text) and str(parked.transcript) in text
+    assert "Status: active" not in text and f"{NAME}__handoff" not in text and not re.search(r"last scratchpad entry", text, re.IGNORECASE)
+
+
+def test_a_crashed_session_with_notes_is_resumed_without_the_scratchpad(noted, start, start_and_read_prompt):
+    old = start()[1]["session_id"]
+    write_noted_transcript(noted, old)
+    noted.tmux.clear()
+    output, text = start_and_read_prompt()
+    assert (output["resumed"], output["session_id"]) == (True, old)
+    assert "crash" in text and "restarted" in text and "launch command" in text.splitlines()[-1]
+    assert not any(entry in text for entry in (*NEW, *OLD_OR_FOR_OTHERS))
+
+
+def is_pr_list(command, repository=None):
+    return command[:3] == ["gh", "pr", "list"] and repository in (None, command[4])
+
+
+def is_git_status(command):
+    return command[0] == "git" and "status" in command
+
+
+def is_tasks_read(command):
+    return is_gdocs(command) and "TASKS" in command
+
+
+HANGS = {"error": subprocess.TimeoutExpired("it", 1)}
+UNREADABLE = {
+    "transcript is gone": (NOTE, lambda box: box.transcript.unlink()),
+    "transcript is damaged": (NOTE, lambda box: box.transcript.write_text("{damaged")),
+    "git status fails": ("untracked_file", lambda box: box.answers.append(answer(is_git_status))),
+    "git status hangs": ("untracked_file", lambda box: box.answers.append(answer(is_git_status, **HANGS))),
+    "gh pr list fails": (PULL, lambda box: box.answers.append(answer(is_pr_list))),
+    "gh pr list hangs": (PULL, lambda box: box.answers.append(answer(is_pr_list, **HANGS))),
+    "gh pr list fails for one repository": (PULL, lambda box: box.answers.append(answer(lambda command: is_pr_list(command, NN)))),
+    "task doc can't be read": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read))),
+    "task doc hangs": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read, **HANGS))),
+    "no task table": ("OWN FREE TITLE", lambda box: box.docs.update(TASKS="No table here.")),
+    "no agent_tasks_id": ("OWN FREE TITLE", lambda box: box.use_session_notes(agent_tasks_id=None)),
+}
+
+
+@pytest.mark.parametrize(("missing", "breaking"), UNREADABLE.values(), ids=UNREADABLE)
+def test_a_part_that_cannot_be_read_is_replaced_by_a_note_and_the_rest_is_there(parked, start_and_read_prompt, missing, breaking):
+    _, healthy = start_and_read_prompt()
+    parked.tmux.clear()
+    parked.record.unlink()
+    (parked.start_paths.state_folder / f"{NAME}_sessions.jsonl").write_text(json.dumps(parked.session_list()[1]) + "\n")  # as the park left it
+    breaking(parked)
+    _, text = start_and_read_prompt()
+    assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1]
+    assert missing in healthy and missing not in text
+    assert all(part in text for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE") if part != missing)
+    told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines())
+    assert re.search(r"\b(could not|couldn't|cannot|can't|not (be )?read|failed|unreadable)\b", told, re.IGNORECASE), told
+
+
+def make_note_long(box):
+    write_noted_transcript(box, box.session_id, note="é" * 20_000)
+
+
+def make_git_status_long(box):
+    for number in range(150):
+        (box.worktree / f"{number}_{'q' * 150}").write_text("")
+
+
+def make_pull_requests_long(box):
+    box.open_pull_requests = {NN: "".join(f"{PULL}{number} {'ø' * 100}\n" for number in range(200))}
+
+
+def make_rows_long(box):
+    rows = (f"| row-{number} | T | trial | $agent_task_proposed | event |  |  | {'å' * 100} |\n" for number in range(200))
+    box.docs["TASKS"] = TASKS_HEADER + "".join(rows)
+
+
+LONG = {
+    "note": ("é", make_note_long),
+    "git status": ("q", make_git_status_long),
+    "pull requests": ("ø", make_pull_requests_long),
+    "rows": ("å", make_rows_long),
+}
+
+
+@pytest.mark.parametrize("parts", [["note"], ["git status"], ["pull requests"], ["rows"], list(LONG)], ids=[*LONG, "all four"])
+def test_each_part_is_cut_at_10000_bytes_and_the_prompt_says_so(parked, start_and_read_prompt, parts):
+    for part in parts:
+        LONG[part][1](parked)
+    _, text = start_and_read_prompt()
+    assert len(text.encode()) < 48_000 and "launch command" in text.splitlines()[-1]
+    assert len(re.findall(r"\bcut\b", text, re.IGNORECASE)) >= len(parts)
+    for part in parts:
+        letter = LONG[part][0]
+        assert 5_000 < text.count(letter) * len(letter.encode()) <= 10_000, part
+
+
+def test_a_note_of_10000_bytes_is_whole(parked, start_and_read_prompt):
+    note = "é" * 4_998 + "END!"
+    write_noted_transcript(parked, parked.session_id, note=note)
+    assert note in start_and_read_prompt()[1]
+
+
+@pytest.mark.parametrize("value", [False, "true", 1, None], ids=repr)
+def test_any_other_value_of_session_note_means_the_handoff_doc_and_the_scratchpad(box, start_and_read_prompt, value):
+    box.use_session_notes(value)
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    _, text = start_and_read_prompt()
+    assert box.docs[HANDOFF_ID].strip() in text and all(entry in text for entry in NEW)
+    assert not [command for command in box.commands if is_pr_list(command) or is_tasks_read(command)]

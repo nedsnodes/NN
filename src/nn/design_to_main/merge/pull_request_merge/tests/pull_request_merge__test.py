@@ -891,6 +891,7 @@ PROTECTED = [
     "src/nn/identity_and_security/github_tokens__common.py",
     "src/nn/agent_systems/mini_agents/mini_agent_start/new.py",
     "src/nn/operations/maintenance/mac_files_push/new.py",
+    "src/nn/operations/maintenance/ned_box_records_fetch/new.py",
     "src/nn/operations/__init__.py",
     "src/nn/operations/maintenance/__init__.py",
     "src/nn/common/claude_api_price__common.py",
