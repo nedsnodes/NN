@@ -187,8 +187,9 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     if dry_run:
         return output | {"output_state": "planned"}
     processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
+    paths = ["src"] if everything else tests  # always named, so a path among the options only adds tests and never replaces these
     commands = {
-        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *([] if everything else tests)], root),
+        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *paths], root),
         "nn_gdocs": (nn_gdocs, ["uv", "run", "--frozen", "pytest", "-q", *pytest_options], root / NN_GDOCS_PROJECT),
     }
     results = {name: "not_run" for name, (needed, _, _) in commands.items() if needed}
