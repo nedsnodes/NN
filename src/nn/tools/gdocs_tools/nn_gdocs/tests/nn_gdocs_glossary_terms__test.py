@@ -689,6 +689,55 @@ def test_header_lines_below_a_title_stay_plain(google, terms, make_whole, above,
     assert shown(doc) == f"{title}{expected}A {{tester}}\nRelated: {{tester}}\n"
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "**Parent:** tester · #raw\n**Owner: tester · #kiss**\n",
+        "*Owner:* tester\n***Status:*** tester\n",
+        "__Owner:__ tester\n_Related:_ tester\n",
+        "**My page**\n\n**Owner:** tester\nStatus: tester\n",
+        "Owner: tester\n\n**Related:** tester\n",
+    ],
+    ids=["bold", "italic", "underscores", "below_a_title", "second_line"],
+)
+def test_header_lines_with_marks_before_their_first_word_stay_plain(google, terms, make_whole, lines) -> None:
+    look = shown(make_whole(f"{lines}A tester\n**Owner:** tester\n"))
+    header, body = look.split("A {tester}\n")
+    assert header.count("tester") == lines.count("tester") and "{" not in header and "{tester}" in body
+
+
+@pytest.fixture(params=["direct", "suggest", "change_list"])
+def append(request, run_ok, apply):
+    """Append text to the doc, by each of the three ways."""
+
+    def run(new: str, tab: str | None = None) -> dict:
+        if request.param == "change_list":
+            return apply({"op": "append", "text": new}, **({"tab_id": tab} if tab else {}))
+        return run_ok("edit-append", "--text", new, *(["--suggest"] if request.param == "suggest" else []), *(["--tab", tab] if tab else []))
+
+    return run
+
+
+@pytest.mark.parametrize("above", ["", "My page\n\n"], ids=["at_the_top", "below_a_title"])
+def test_header_lines_in_the_first_text_of_an_empty_doc_stay_plain(google, terms, append, above) -> None:
+    doc = google.add(google.text("\n"))
+    append(f"{above}Owner: tester · #edit\n\n**Related:** tester\nA tester\nStatus: tester")
+    assert shown(doc) == f"{above}Owner: tester · #edit\n\n**Related:** tester\nA {{tester}}\nStatus: {{tester}}\n"
+
+
+def test_header_lines_in_the_first_text_of_an_empty_tab_stay_plain(google, terms, append) -> None:
+    doc = google.add(google.text("Text.\n"))
+    google.add_tab(doc, google.text("\n"))
+    append("Owner: tester\nA tester", tab="t.second")
+    assert shown(doc, tab=1) == "Owner: tester\nA {tester}\n"
+
+
+def test_such_lines_appended_to_a_doc_with_text_are_no_header(google, terms, append) -> None:
+    doc = google.add(google.text("Text.\n"))
+    append("\nOwner: tester\nA tester")
+    assert shown(doc) == "Text.\nOwner: {tester}\nA {tester}\n"
+
+
 # Docs and commands that are left out.
 
 ELSEWHERE = "Other_0123456789-abcdefghijklmnopqrstuvwxyz"
@@ -917,6 +966,30 @@ def test_text_that_replaces_a_green_term(around, terms, replace, find, new, expe
     assert look() == expected
 
 
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [("# tester", "tester"), ("tester,\nrunner", "{tester},\nrunner"), ("runner\ntester", "runner\n{tester}")],
+    ids=["a_heading", "a_term_and_a_line", "a_line_and_a_term"],
+)
+def test_a_heading_or_lines_that_replace_a_green_term(around, terms, replace, new, expected) -> None:
+    doc, look = around("tester", before="", after="")
+    replace("tester", new)
+    assert look() == expected
+    assert [kind for kind, words in doc.lines() if words == "tester"] in ([], ["h1" if new.startswith("#") else "text"])
+
+
+@pytest.mark.parametrize("words", ["tester", "tester, #edit"], ids=["term", "list"])
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [("See tools__contract\n", f"See {LINKS['tools__contract']}\n"), ("runner\n", "runner\n"), ("A tester\n", "A {tester}\n")],
+    ids=["a_name", "a_word", "a_term"],
+)
+def test_a_line_replaced_right_above_a_green_term_is_ordinary(google, around, terms, replace, words, new, expected) -> None:
+    _, look = around(words, before="Old\n")
+    replace("Old\n", new)
+    assert look() == f"{expected}{{{words}}} now"
+
+
 @pytest.mark.parametrize(("new", "expected"), [("a runner", "a runner"), ("runner, #new_word", "{runner, #new_word}")], ids=["words", "a_list"])
 def test_text_that_replaces_a_green_term_at_the_end_of_a_paragraph(around, terms, replace, new, expected) -> None:
     _, look = around("tester", after="")
@@ -983,6 +1056,16 @@ def test_text_in_an_empty_green_cell_is_ordinary(google, terms, apply, header, n
     doc = _table_with_an_empty_cell(google, header, green(google, "\n"))
     apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
     assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\none\n{expected}\nEnd.\n"
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("new", "expected"), [("runner", "runner"), ("tester", "{tester}"), (INTO_EMPTY, f"a runner of {LINKS['tools__contract']} and {{tester}}")]
+)
+def test_a_new_row_below_an_empty_green_cell_is_ordinary(google, terms, apply, header, new, expected) -> None:
+    doc = _table_with_an_empty_cell(google, header, green(google, "\n"))
+    apply({"op": "table_row_insert", "find": "one", "cells": ["two", new]})
+    assert shown(doc, breaks_count=False) == f"{header}Key\nTerm\none\n\ntwo\n{expected}\nEnd.\n"
 
 
 def test_an_empty_cell_added_below_a_green_term_is_filled_with_ordinary_text(google, terms, apply) -> None:
@@ -1188,6 +1271,12 @@ def test_the_glossary_is_not_read_when_nothing_could_become_green(google, glossa
     google.add(google.text("Text.\n"))
     run_ok("edit-append", "--text", " x")
     assert GLOSSARY_ID in google.docs_read
+
+
+def test_the_glossary_is_not_read_for_the_same_text_in_a_change_list(google, glossary, run_mcp_tool) -> None:
+    google.add(google.text("A tester now.\n"))
+    out = run_mcp_tool("gdocs_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "tester", "text": "tester"}])
+    assert "raised" not in out and google.writes_received == 0 and GLOSSARY_ID not in google.docs_read, out
 
 
 @pytest.mark.parametrize(

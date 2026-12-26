@@ -329,7 +329,7 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_names_at(*span, takes_link_off=takes_link_off or text == find),
+                        find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
@@ -541,7 +541,7 @@ def _plan_table_row_insert(
                 above = int(row["tableCells"][k]["content"][0]["startIndex"])
                 look = text_around(body, above, above)
                 above_text, *_ = build_char_index_map(row["tableCells"][k]["content"])
-                fits_green = look.green_run is not None and above_text.strip("\n") == look.green_run
+                fits_green = bool(look.green_run) and above_text.strip("\n") == look.green_run
                 around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
                 find_names = _find_names_in_cell(names.at(around), row["tableCells"][k]) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})

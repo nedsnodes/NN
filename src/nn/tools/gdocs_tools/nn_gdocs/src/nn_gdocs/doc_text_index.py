@@ -525,7 +525,7 @@ class TextAround:
     )
     replaces_green_run: bool = False  # it takes the place of exactly that run, which has text
     in_header: bool = False  # it starts in one of the doc's header lines
-    is_whole_text: bool = False  # it is the doc's whole text, which may hold header lines of its own
+    is_whole_text: bool = False  # it is the whole text of the doc or tab, which may hold header lines of its own
 
 
 def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
@@ -552,7 +552,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     run_text = str((font_run.get("textRun") or {}).get("content") or "").rstrip("\n")
     run_start = font_run.get("startIndex", 0)
     run_end = run_start + utf16_len(run_text)
-    beside_run = end in (run_start, run_end) if start == end else start <= run_start and end == run_end
+    beside_run = end == run_start or (end == run_end and (start == end or start <= run_start))
     is_green = beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
     return TextAround(
         before=before,
@@ -562,6 +562,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
         green_run=run_text if is_green else None,
         replaces_green_run=is_green and bool(run_text) and (start, end) == (run_start, run_end),
         in_header=any(first is el for _, elements in find_header_lines(body) for el in elements),
+        is_whole_text=not build_char_index_map(body)[0].strip(),
     )
 
 
@@ -1251,15 +1252,20 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
 
     ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
+    Markdown's emphasis marks before a field's name, as in "**Owner:** ...", don't count.
     """
+
+    def is_field(line: str) -> bool:
+        return _FIELD_LINE_RE.match(line.strip().lstrip("*_")) is not None
+
     start = -1 if in_header else None
     if start is None:
         filled = [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]
-        start = next((n for n in filled if _FIELD_LINE_RE.match(lines[n].strip())), None)
+        start = next((n for n in filled if is_field(lines[n])), None)
         if start is None:
             return range(0)
     end = start + 1
-    while end < len(lines) and (not lines[end].strip() or _FIELD_LINE_RE.match(lines[end].strip())):
+    while end < len(lines) and (not lines[end].strip() or is_field(lines[end])):
         end += 1
     return range(max(start, 0), end)
 

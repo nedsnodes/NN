@@ -539,6 +539,27 @@ def test_a_second_run_with_the_same_token_writes_nothing(used_machine: Machine):
     assert (result["output_state"], result["changed"]) == ("stored", False)
 
 
+@pytest.mark.parametrize("mode", [0o644, 0o400])
+def test_a_second_run_makes_the_file_private_again(used_machine: Machine, mode: int):
+    used_machine.run(ACCOUNT)
+    used_machine.token_file().chmod(mode)
+    gh_before = used_machine.gh.state()
+    result = used_machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    used_machine.assert_stored()
+    assert used_machine.gh.state() == gh_before
+
+
+def test_a_second_run_makes_the_file_behind_a_link_private_again(machine: Machine):
+    target = machine.write_token(NEW, "target", mode=0o644)
+    machine.token_file().symlink_to("target")
+    result = machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert os.readlink(machine.token_file()) == "target"
+    assert not target.is_symlink()
+    machine.assert_stored()
+
+
 def named_in(warnings: list[str], name: str) -> bool:
     return any(name in warning for warning in warnings)
 
@@ -552,6 +573,29 @@ def test_warns_of_another_file_that_still_holds_the_old_token(machine: Machine, 
     assert result["output_state"] == "stored"
     assert named_in(result["warnings"], name)
     assert other.read_text() == content
+
+
+def test_warns_of_each_other_file_that_cannot_be_read(machine: Machine):
+    machine.write_token()
+    unreadable = ["a.token.bak", "nn-codex.token"]
+    for name in unreadable:
+        machine.write_token(OLD, name, mode=0o000)
+    machine.write_token(OLD, "z.token.bak")
+    machine.write_token(OLD, "spare.txt", mode=0o000)
+    result = machine.run(ACCOUNT)
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    assert [name for name in [*unreadable, "z.token.bak", "spare.txt"] if named_in(result["warnings"], name)] == [*unreadable, "z.token.bak"]
+    machine.assert_stored()
+    assert [stat.S_IMODE((machine.tokens / name).stat().st_mode) for name in unreadable] == [0, 0]
+
+
+def test_a_file_that_cannot_be_read_does_not_keep_the_token_from_the_other_machine(machine: Machine):
+    machine.write_token()
+    machine.write_token(OLD, "spare.token.bak", mode=0o000)
+    result = run_on_both(machine)
+    assert result["output_state"] == "stored"
+    assert named_in(result["warnings"], "spare.token.bak")
+    assert_one_ssh_call(machine)
 
 
 @pytest.mark.parametrize(("name", "content"), [("spare.token.bak", STRAY), ("spare.txt", OLD)])
@@ -588,6 +632,11 @@ def test_a_dry_run_does_not_create_the_folder(machine: Machine):
 def test_a_dry_run_says_that_only_gh_would_change(machine: Machine):
     machine.write_token(NEW)
     machine.gh.sign_in(ACCOUNT, OLD)
+    assert_dry_run(machine, "stored", changed=True)
+
+
+def test_a_dry_run_says_that_only_the_files_mode_would_change(machine: Machine):
+    machine.write_token(NEW, mode=0o644)
     assert_dry_run(machine, "stored", changed=True)
 
 
@@ -806,6 +855,13 @@ def test_token_file_replaces_only_that_file(own_file: OwnFile):
     again = own_file.run()
     own_file.machine.assert_nothing_written()
     assert (again["output_state"], again["changed"]) == ("stored", False)
+
+
+def test_token_file_that_holds_the_token_already_is_made_private(own_file: OwnFile):
+    own_file.write(NEW)
+    result = own_file.run()
+    assert (result["output_state"], result["changed"]) == ("stored", True)
+    own_file.assert_stored()
 
 
 def test_token_file_in_a_missing_folder_is_open_to_its_owner_only(own_file: OwnFile):

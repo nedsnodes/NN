@@ -359,9 +359,8 @@ class DocNameLinker:
 
         names = matches(self._name_pattern(markdown=False) if links_names and self._may_link(text, code) else None, plain, typed)
         links = [InlineLinkSpan(start, end, url) for start, end, title in names if (url := self._url_of(title))]
-        if (
-            takes_green and around.replaces_green_run and not links and not typed and not re.search(r"(?<!,)\s", text)
-        ):  # one word, or a list such as "tester, #tester"
+        is_word_or_list = not re.search(r"(?<!,)\s|\n", text)  # a list such as "tester, #tester"
+        if takes_green and around.replaces_green_run and is_word_or_list and not links and not typed and not in_headings:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
         terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
@@ -401,12 +400,12 @@ class DocNameLinker:
     def color_terms_in_markdown(self, markdown: str) -> str:
         """The Markdown with backticks around each glossary term, which Drive imports as green text. Names must be links already."""
         code = _code_spans(markdown, TextAround())
-        pattern = self._term_pattern(markdown, code, markdown=True)
-        if pattern is None:
-            return markdown
         regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE)
         header = self._lines_without_color(markdown, TextAround(is_whole_text=True), ())
         taken = [*header, *code, *(m.span() for regex in regexes for m in regex.finditer(markdown))]
+        pattern = self._term_pattern(markdown, taken, markdown=True)
+        if pattern is None:
+            return markdown
         return pattern.sub(lambda m: m[0] if _overlaps_any(*m.span(), taken) else f"`{_without_backslashes(m[0])}`", markdown)
 
 
