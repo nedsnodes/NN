@@ -774,6 +774,8 @@ class FakeDoc:
         def post(found: dict[str, Any], **more: Any) -> dict[str, Any]:
             names = {"createTime": "createdTime", "author": "author", "content": "content", "commentAction": "action"}
             shown = {name: copy.deepcopy(found[key]) for key, name in names.items() if key in found}
+            if changed := found.get("updateTime", found.get("createTime")):
+                shown["modifiedTime"] = changed
             return shown | ({"action": shown["action"].lower()} if "action" in shown else {}) | more
 
         return [

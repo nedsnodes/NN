@@ -65,14 +65,16 @@ def _add_edit(doc, name: str, age: timedelta) -> dict:
     return revision
 
 
-def _add_thread(doc, *posts: tuple[str, timedelta], status: str = "OPEN") -> dict:
-    """Add a comment thread: its first post and its replies, each by someone, some time ago."""
-    thread_id = f"comment.{len(doc.comments)}"
-    doc.add_thread("comment", thread_id, posts[0][0], status=status)
-    thread = doc.comments[-1]
+def _add_thread(doc, *posts: tuple[str, timedelta], status: str = "OPEN", kind: str = "comment") -> dict:
+    """Add a comment or suggestion thread: its first post and its replies, each by someone, some time ago."""
+    threads = doc.comments if kind == "comment" else doc.suggestions
+    thread_id = f"{kind}.{len(threads)}"
+    doc.add_thread(kind, thread_id, posts[0][0], status=status)
+    thread = threads[-1]
     thread["headPost"]["createTime"] = _time(posts[0][1])
     for number, (name, age) in enumerate(posts[1:], 1):
         thread["replies"].append({"author": _person(name), "content": "Done.", "createTime": _time(age), "postId": f"{thread_id}.{number}"})
+        thread["headPost"]["updateTime"] = _time(age)  # Google does this for every reply, whoever wrote it
     return thread
 
 
@@ -291,10 +293,10 @@ def test_a_doc_on_a_website_is_refused(google, stops) -> None:
     "content",
     [None, "{", "[]", "{}", *(f'{{"website_docs": {value}}}' for value in ('"x"', "{}", "7", "null", "false", "[7]", '["x", null]'))],
 )
-def test_without_a_usable_list_of_website_docs_every_doc_is_refused(stops, content) -> None:
+def test_without_a_usable_list_of_website_docs_every_doc_is_an_error(stops, content) -> None:
     config = Path.home() / ".config/nn-agents/nn-agents.json"
     config.unlink() if content is None else config.write_text(content)
-    stops("refused", "website_docs")
+    stops("error", "website_docs")
 
 
 # Links from other docs.
@@ -457,10 +459,21 @@ def test_a_pending_suggestion_stops_it(google, junk, stops, kind, author) -> Non
     stops("refused", "suggest")
 
 
+@pytest.mark.parametrize("author", [USER, AGENT])
+def test_an_open_suggestion_thread_whose_text_is_gone_stops_it(junk, stops, author) -> None:
+    _add_thread(junk, (author, timedelta(days=30)), kind="suggestion")
+    stops("refused", "suggest")
+
+
 def _recent(doc, kind: str, name: str, age: timedelta) -> dict:
-    """Someone edits the doc, or comments on it so that an agent has the last word. Gives the edit or the post."""
+    """Someone edits the doc, or posts in a thread that is settled or in which an agent has the last word. Gives the edit or the post."""
     if kind == "edit":
         return _add_edit(doc, name, age)
+    if kind in ("accepted_suggestion", "rejected_suggestion"):
+        return _add_thread(doc, (name, age), status=kind.split("_")[0].upper(), kind="suggestion")["headPost"]
+    if kind == "reply_to_a_settled_suggestion":
+        posts = (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0))
+        return _add_thread(doc, *posts, status="REJECTED", kind="suggestion")["replies"][0]
     if kind == "comment":
         return _add_thread(doc, (name, age), (AGENT, timedelta(0)))["headPost"]
     if kind == "resolved_comment":
@@ -469,7 +482,8 @@ def _recent(doc, kind: str, name: str, age: timedelta) -> dict:
     return _add_thread(doc, (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0)), status=status)["replies"][0]
 
 
-RECENT_KINDS = ["edit", "comment", "resolved_comment", "reply", "reply_in_a_resolved_thread"]
+THREAD_KINDS_WITH_REPLIES = ["reply", "reply_in_a_resolved_thread", "reply_to_a_settled_suggestion"]
+RECENT_KINDS = ["edit", "comment", "resolved_comment", "accepted_suggestion", "rejected_suggestion", *THREAD_KINDS_WITH_REPLIES]
 
 
 @pytest.mark.parametrize("age", [timedelta(minutes=1), JUST_WITHIN_7_DAYS], ids=["now", "just_within_7_days"])
@@ -483,6 +497,19 @@ def test_what_a_person_did_in_the_last_7_days_stops_it(junk, stops, kind, age) -
 @pytest.mark.parametrize("kind", RECENT_KINDS)
 def test_older_or_an_agents_own_does_not_stop_it(junk, passes, kind, name, age) -> None:
     _recent(junk, kind, name, age)
+    passes()
+
+
+@pytest.mark.parametrize("kind", THREAD_KINDS_WITH_REPLIES)
+def test_an_old_reply_that_a_person_rewrote_in_the_last_7_days_stops_it(junk, stops, kind) -> None:
+    _recent(junk, kind, USER, timedelta(days=8))["updateTime"] = _time(JUST_WITHIN_7_DAYS)
+    stops("refused", "7 days|last week")
+
+
+@pytest.mark.parametrize(("name", "rewritten"), [(USER, JUST_OVER_7_DAYS), (OTHER_AGENT, timedelta(minutes=1))], ids=["a_person_before", "an_agent_now"])
+@pytest.mark.parametrize("kind", THREAD_KINDS_WITH_REPLIES)
+def test_a_reply_rewritten_earlier_or_by_an_agent_does_not_stop_it(junk, passes, kind, name, rewritten) -> None:
+    _recent(junk, kind, name, timedelta(days=8))["updateTime"] = _time(rewritten)
     passes()
 
 
@@ -526,6 +553,11 @@ def test_all_the_reasons_come_at_once(google, junk, stops, add_linker) -> None:
 # What can't be checked.
 
 
+def test_an_empty_history_is_an_error(junk, stops) -> None:
+    junk.revisions = []
+    stops("error")
+
+
 @pytest.mark.parametrize("content", ["{", "[]", "{}", '{"ignore_display_names": null}', '{"ignore_display_names": [], "ignore_emails": []}'])
 def test_when_the_agent_accounts_cannot_be_looked_up_it_is_an_error(stops, content) -> None:
     _watch_file().write_text(content)
@@ -550,6 +582,7 @@ def no_agent_list(google, junk, monkeypatch) -> None:
     _watch_file().unlink()
     junk.revisions = [revision for revision in junk.revisions if revision["lastModifyingUser"]["displayName"] == AGENT]
     junk.comments.clear()
+    junk.suggestions.clear()
     tokens = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
     (tokens / "codex.json").write_text(json.dumps(json.loads((tokens / "claude.json").read_text()) | {"token": "made-up-codex-token"}))
     google.users = {
@@ -563,7 +596,7 @@ def no_agent_list(google, junk, monkeypatch) -> None:
 def test_without_a_list_of_agents_the_accounts_with_a_token_file_are_agents(junk, no_agent_list, passes, stops, kind) -> None:
     _recent(junk, kind, USER, timedelta(minutes=1))
     stops("refused", "7 days|last week")
-    junk.revisions, junk.comments = junk.revisions[:1], []
+    junk.revisions, junk.comments, junk.suggestions = junk.revisions[:1], [], []
     _recent(junk, kind, "Codex", timedelta(minutes=1))
     passes()
 

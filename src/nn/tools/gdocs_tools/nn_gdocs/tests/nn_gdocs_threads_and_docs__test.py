@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -291,6 +292,15 @@ def test_trash_is_refused_for_any_other_doc(google, run_command, own_doc, drive)
     for options in ([], ["--dry-run"]):
         result = run_command("trash", google.doc_id, *options)
         assert (result.state, result.exit_code) == ("refused", 1) and own_doc.drive == drive, result
+
+
+def test_the_refusal_of_a_real_nn_doc_names_the_options_for_junk_with_its_title(google, run_command, own_doc) -> None:
+    own_doc.drive, own_doc.title = {"parents": ["deep"]}, """Ned's "old" plan for $HOME"""
+    result = run_command("trash", google.doc_id)
+    assert result.state == "refused" and "--junk" in result.reasons, result
+    command = shlex.shlex(result.reasons.partition("--expect-title ")[2], posix=True)
+    command.whitespace_split, command.commenters = True, ""
+    assert next(command).rstrip("`.,;:)") == own_doc.title, result
 
 
 def test_trash_is_refused_after_another_editor_or_without_the_folder_setting(google, run_command, own_doc, monkeypatch) -> None:
