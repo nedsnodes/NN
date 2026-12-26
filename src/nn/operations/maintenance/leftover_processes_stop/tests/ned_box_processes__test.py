@@ -1,0 +1,175 @@
+"""What leftover_processes_stop reads and signals: a made-up /proc folder, and one child process that the test itself starts."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
+
+TICKS = os.sysconf("SC_CLK_TCK")
+UPTIME = 1_000_000  # seconds
+FILES = ("stat", "status", "cmdline", "cgroup")
+
+# Python tells an audit hook of each file just before it is opened. A hook can't be removed, so one hook serves every test.
+_at_open: list[Callable[[Path], None]] = []
+_hooks_added: list[bool] = []
+
+
+def _audit(event: str, arguments: tuple[Any, ...]) -> None:
+    if _at_open and event == "open" and isinstance(arguments[0], (str, bytes)):
+        _at_open[0](Path(os.fsdecode(arguments[0])))
+
+
+@pytest.fixture
+def at_open() -> Iterator[list[Callable[[Path], None]]]:
+    if not _hooks_added:
+        sys.addaudithook(_audit)
+        _hooks_added.append(True)
+    yield _at_open
+    _at_open.clear()
+
+
+def _write_process(proc: Path, pid: int, cmdline: bytes = b"/usr/bin/a\0-b\0", *, name: str = "a", start: int = 5000, unit: str = "one.service") -> None:
+    folder = proc / str(pid)
+    folder.mkdir(exist_ok=True)
+    after_name = ["S", "77", *["1"] * 17, str(start), "999", "888", *["2"] * 28]  # fields 3 to 52: the parent is 4, and the start is 22
+    (folder / "stat").write_text(f"{pid} ({name}) {' '.join(after_name)}\n")
+    (folder / "status").write_text(
+        f"Name:\ta\nPPid:\t77\nUid:\t1234\t1234\t1234\t1234\nVmPeak:\t 9999999 kB\nVmRSS:\t  {200 * 1024} kB\nVmSwap:\t  {150 * 1024} kB\n"
+    )
+    (folder / "cmdline").write_bytes(cmdline)
+    (folder / "cgroup").write_text(f"0::/user.slice/user-1000.slice/{unit}\n")
+
+
+@pytest.fixture
+def proc(tmp_path: Path) -> Path:
+    folder = tmp_path / "proc"
+    folder.mkdir()
+    (folder / "uptime").write_text(f"{UPTIME}.00 5000000.00\n")
+    (folder / "meminfo").write_text("MemTotal: 100 kB\nSwapCached: 7 kB\nSwapTotal:      4000 kB\nSwapFree:       1000 kB\n")
+    (folder / "sys").mkdir()
+    return folder
+
+
+def test_each_field_of_a_process(proc: Path) -> None:
+    start = (UPTIME - 3600) * TICKS
+    _write_process(proc, 42, b"/usr/bin/a\0\0two words\0", start=start, unit="fleet-tmux.service")
+    (process,) = NedBoxProcesses(proc=proc).list()
+    assert (process.pid, process.parent, process.start, process.uid) == (42, 77, str(start), 1234)
+    assert (tuple(process.argv), process.unit) == (("/usr/bin/a", "", "two words"), "fleet-tmux.service")
+    assert process.mb == pytest.approx(350, rel=0.05)
+    assert abs(process.age - timedelta(hours=1)) < timedelta(seconds=2)
+
+
+@pytest.mark.parametrize("name", ["two words", "a) S 1 (b", "x)", "(", ") R 1 1 1"])
+def test_a_program_name_with_brackets_or_spaces(proc: Path, name: str) -> None:
+    _write_process(proc, 42, name=name)
+    (process,) = NedBoxProcesses(proc=proc).list()
+    assert (process.parent, process.start) == (77, "5000")
+
+
+def test_odd_processes_do_not_hide_the_others(proc: Path) -> None:
+    _write_process(proc, 41, b"")  # a kernel thread or a zombie
+    _write_process(proc, 42, b"\0x\0")
+    _write_process(proc, 43, b"/usr/bin/\xff\0")
+    (proc / "44").mkdir()  # it ended before its files were read
+    _write_process(proc, 45)
+    processes = {process.pid: tuple(process.argv) for process in NedBoxProcesses(proc=proc).list()}
+    assert set(processes) == {42, 43, 45} and processes[42] == ("", "x") and processes[45] == ("/usr/bin/a", "-b")
+
+
+@pytest.mark.parametrize("change", ["used again", "ended"])
+def test_a_process_that_changes_while_it_is_read_is_left_out(proc: Path, at_open: list[Callable[[Path], None]], change: str) -> None:
+    _write_process(proc, 42)
+    _write_process(proc, 43)
+    opened: list[str] = []
+
+    def change_after_stat(path: Path) -> None:
+        if path.parent != proc / "42" or path.name not in FILES or "changed" in opened:
+            return
+        if path.name != "stat" and "stat" in opened:
+            opened.append("changed")
+            if change == "ended":
+                shutil.rmtree(proc / "42")
+            else:
+                _write_process(proc, 42, b"/usr/bin/another\0", start=6000)
+        opened.append(path.name)
+
+    at_open.append(change_after_stat)
+    listed = [process.pid for process in NedBoxProcesses(proc=proc).list()]
+    assert "changed" in opened and listed == [43]
+
+
+@pytest.mark.parametrize(("total", "free", "percent"), [(4000, 1000, 75), (4000, 4000, 0), (0, 0, 0)])
+def test_swap_percent(proc: Path, total: int, free: int, percent: int) -> None:
+    (proc / "meminfo").write_text(f"MemTotal: 100 kB\nSwapCached: 7 kB\nSwapTotal: {total} kB\nSwapFree: {free} kB\n")
+    assert NedBoxProcesses(proc=proc).swap_percent() == pytest.approx(percent)
+
+
+def test_own_process_and_user(proc: Path) -> None:
+    processes = NedBoxProcesses(proc=proc)
+    assert (processes.own_pid, processes.own_uid) == (os.getpid(), os.getuid())
+
+
+@pytest.fixture
+def child(monkeypatch: pytest.MonkeyPatch) -> Iterator[subprocess.Popen[bytes]]:
+    """A real child process, and the only one that may get a signal."""
+    child = subprocess.Popen(["sleep", "60"])
+    for name in ("kill", "killpg", "pidfd_open"):
+        original = getattr(os, name)
+
+        def only_the_child(pid: int, *arguments: Any, original: Callable[..., Any] = original) -> Any:
+            if pid != child.pid:
+                pytest.fail(f"signal to process {pid}, which isn't the test's child")
+            return original(pid, *arguments)
+
+        monkeypatch.setattr(os, name, only_the_child)
+    yield child
+    monkeypatch.undo()
+    child.kill()
+    child.wait()
+
+
+def _read_child(proc: Path, child: subprocess.Popen[bytes]) -> Process:
+    """Read the child from a copy of its real files."""
+    shutil.copyfile("/proc/uptime", proc / "uptime")
+    (proc / str(child.pid)).mkdir()
+    for name in FILES:
+        shutil.copyfile(f"/proc/{child.pid}/{name}", proc / str(child.pid) / name)
+    (process,) = NedBoxProcesses(proc=proc).list()
+    return process
+
+
+def test_the_stop_signal_reaches_a_real_process_as_read(proc: Path, child: subprocess.Popen[bytes]) -> None:
+    process = _read_child(proc, child)
+    assert (process.pid, process.parent, process.uid, tuple(process.argv)) == (child.pid, os.getpid(), os.getuid(), ("sleep", "60"))
+    assert timedelta(0) <= process.age + timedelta(seconds=1) < timedelta(minutes=1) and 0 < process.mb < 100
+    send_stop_signal(process)
+    assert child.wait(timeout=10) == -signal.SIGTERM
+
+
+def test_a_process_with_another_start_gets_no_signal(proc: Path, child: subprocess.Popen[bytes]) -> None:
+    process = _read_child(proc, child)
+    with pytest.raises(ProcessLookupError):
+        send_stop_signal(replace(process, start=str(int(process.start) - 1)))
+    with pytest.raises(subprocess.TimeoutExpired):
+        child.wait(timeout=0.3)
+
+
+def test_a_process_that_has_ended_gets_no_signal(proc: Path, child: subprocess.Popen[bytes]) -> None:
+    process = _read_child(proc, child)
+    child.terminate()
+    child.wait(timeout=10)
+    with pytest.raises(ProcessLookupError):
+        send_stop_signal(process)

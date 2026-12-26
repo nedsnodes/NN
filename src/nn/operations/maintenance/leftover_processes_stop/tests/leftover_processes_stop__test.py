@@ -109,7 +109,7 @@ class FakeProcesses:
         self.add(argv, pid=pid, age=SECOND)
 
     def list(self) -> list[Process]:
-        listed = [Process(**{**row, "argv": [*row["argv"]]}) for row in self.table.values()]
+        listed = [Process(**{**row, "argv": tuple(row["argv"])}) for row in self.table.values()]
         if self.after_list:
             self.after_list.pop(0)()
         return listed
@@ -299,8 +299,9 @@ def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesse
         ["/x/pytest/bin/server"],
         [PYTHON],
         [PYTHON, "-m"],
-        [],
         [""],
+        [PYTHON, "/x/nn.py"],
+        [PYTHON, "nn.py", "-m", "nn.tools.a_tool"],
         [PYTHON, GDOCS],
         [PYTHON, GDOCS, "read", "watch"],
         [PYTHON, GDOCS, "--account", "watch", "read", "DOC"],
@@ -415,7 +416,10 @@ def test_the_edges_of_an_idle_session(box: FakeProcesses, unused: float, age: fl
     assert due or box.signaled == []
 
 
-@pytest.mark.parametrize(("name", "project"), [("/subagents/agent-1.jsonl", "p"), (".jsonl", "another"), ("/subagents/agent-1.jsonl", "another")])
+@pytest.mark.parametrize(
+    ("name", "project"),
+    [("/subagents/agent-1.jsonl", "p"), ("/subagents/workflows/wf_1/agent-1.jsonl", "p"), (".jsonl", "another"), ("/subagents/agent-1.jsonl", "another")],
+)
 def test_a_session_with_one_newer_transcript_is_left_alone(box: FakeProcesses, name: str, project: str) -> None:
     session = box.session()
     box.transcript(session, 9 * DAY, "/subagents/agent-0.jsonl")
@@ -433,15 +437,19 @@ def test_other_files_do_not_make_a_session_used_and_transcripts_are_not_opened(b
     assert box.stopped() == [session]
 
 
-def test_a_session_whose_subagents_cannot_be_read_is_left_alone(box: FakeProcesses) -> None:
-    session = box.session()
-    folder = box.transcript(session, HOUR, "/subagents/agent-1.jsonl").parent
+@pytest.mark.parametrize("unreadable", ["p", "p/SESSION/subagents", "p/SESSION/subagents/workflows", "p/SESSION/subagents/workflows/wf_1"])
+def test_a_session_whose_transcripts_cannot_be_read_is_left_alone_with_what_it_started(box: FakeProcesses, unreadable: str) -> None:
+    session, orphan = box.session(), box.add(WATCHER)
+    box.transcript(session, 5 * DAY, project="another")
+    box.add(["node"], parent=session)
+    box.transcript(session, HOUR, "/subagents/workflows/wf_1/agent-1.jsonl")
+    folder = box.home / ".claude/projects" / unreadable.replace("SESSION", _session_id(session))
     folder.chmod(0)
     try:
         code, _ = box.run("--apply")
     finally:
         folder.chmod(0o755)
-    assert (code, box.signaled) == (2, [])
+    assert (code, box.signaled) == (2, [orphan])
 
 
 @pytest.mark.parametrize(
@@ -515,6 +523,31 @@ def test_what_runs_below_a_process_that_is_kept_is_left_alone(box: FakeProcesses
     assert box.stopped() == [session] and below in box.table
 
 
+@pytest.mark.parametrize("argv", [["claude", "-p", PRIVATE], ["/x/bin/claude"], ["codex"], ["/x/bin/codex", "exec"], ["node", "/x/bin/codex"]], ids=str)
+def test_another_agent_session_below_an_idle_one_is_left_alone_and_reported(box: FakeProcesses, argv: list[str]) -> None:
+    session = box.session()
+    shell = box.add(["bash"], parent=session)
+    below = box.chain(argv, ["bash"], ["node"], parent=shell)
+    assert [report["kind"] for report in box.run()[1]["reports"]] == ["kept_child"]
+    assert box.stopped() == [session, shell] and below in box.table
+
+
+@pytest.mark.parametrize(("unused", "due"), [(HOUR, False), (5 * DAY, True)])
+def test_an_app_session_below_an_idle_one_is_stopped_only_if_it_is_due(box: FakeProcesses, unused: timedelta, due: bool) -> None:
+    session, inner = box.session(), box.session(unused)
+    box.table[inner]["parent"] = shell = box.add(["bash"], parent=session)
+    below = box.add(["node"], parent=inner)
+    assert box.run()[1]["reports"] == []
+    assert box.stopped() == sorted([session, shell, *([inner, below] if due else [])])
+
+
+@pytest.mark.parametrize("options", [("--name", "one"), ("--name=one",)])
+def test_an_app_session_with_a_name_is_left_alone(box: FakeProcesses, options: tuple[str, ...]) -> None:
+    session = box.session(options=options)
+    box.add(["node"], parent=session)
+    assert box.stopped() == []
+
+
 def test_an_idle_session_that_the_job_runs_in_is_left_alone(box: FakeProcesses) -> None:
     session = box.session()
     box.table[OWN]["parent"] = box.add(["bash"], parent=session)
@@ -578,9 +611,10 @@ def test_an_orphan_that_ignores_the_signal_is_waited_for_20_seconds(box: FakePro
     assert 15 < box.elapsed <= 21
 
 
-def test_a_process_that_ignores_the_signal_is_an_error(box: FakeProcesses) -> None:
+def test_a_process_that_ignores_the_signal_is_no_error(box: FakeProcesses) -> None:
     box.seconds_to_stop[box.add(WATCHER)] = None
-    assert box.run("--apply")[0] == 2
+    code, output = box.run("--apply")
+    assert (code, output["output_state"]) == (0, "done")
 
 
 @pytest.mark.parametrize("refusing", ["session", "orphan"])
