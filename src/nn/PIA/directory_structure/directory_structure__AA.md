@@ -1,8 +1,8 @@
 Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-25T12:58Z · #last\_fast\_review: 2026-12-25T07:04Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
+Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-25T12:58Z · #last\_fast\_review: 2026-12-26T01:29Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
 
-Related: [naming\_\_AA](../naming/naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
+Related: [naming\_\_AA](../naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 
@@ -14,7 +14,7 @@ The main checkout is at \~/NN.
 
 We use the standard Python src layout, changed to make room for the Markdown (MD) exports of our Google Docs. See [Python Packaging: src layout vs flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/).
 
-Google Drive and the repo use one tree, with the same directories and the same names. Drive holds the source Google Docs, which don’t go into git. The repo, on main, holds the code, tests, data and a Markdown (MD) export of each Google Doc, at the same place in the tree and never edited there. A subsystem’s folder in Drive, such as NN/PIA/naming/, is src/nn/PIA/naming/ in the repo; NN\_\_AA and AGENTS are at the top of both. Retired docs go in archived/, which is only in Drive, under the path they came from, such as archived/PIA/docs/.
+Google Drive and the repo use one tree, with the same directories and the same names. Drive holds the source Google Docs, which don’t go into git. The repo, on main, holds the code, tests, data and a Markdown (MD) export of each Google Doc, at the same place in the tree and never edited there. A subsystem’s folder in Drive, such as NN/PIA/prose\_info/, is src/nn/PIA/prose\_info/ in the repo; NN\_\_AA and AGENTS are at the top of both. Retired docs go in archived/, which is only in Drive, under the path they came from, such as archived/PIA/docs/.
 
 An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the repo; the other files are only in the repo. Directories are in both, and some files are left out. In the repo, common/ and the subsystem directories sit under src/nn/.
 
@@ -48,15 +48,7 @@ An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the 
 
 `├── PIA_prose_information_architecture__AA (gdoc)`
 
-`├── naming/`
-
-`│    ├── naming__AA (gdoc)`
-
-`│    └── docs/`
-
-`│         ├── file_subtypes__glossary (gdoc)`
-
-`│         └── tags__glossary (gdoc)`
+`├── naming__AA (gdoc)`
 
 `└── prose_info/`
 
@@ -80,17 +72,23 @@ An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the 
 
 `└── documentation_expert_ask.py`
 
-Everything a subsystem is made of lives together under src/nn/\<subsystem\>/, except common components, which are part of several top-level subsystems and live in src/nn/common/. The parts that do the work sit in the subsystem's own directory: code, schemas, data, and the prose that agents load or use exactly as written (prompts, skills, agent instructions, lists). The subsystem's \_\_AA page sits there too, so it is the first thing you see. Two subdirectories hold the rest: docs/ for the other prose, such as designs, contracts and runbooks, and tests/ for its tests. Each subsystem's contract is \<subsystem\>\_\_contract, a Google Doc in its docs/, beside the design. A small subsystem gets a section in its parent's contract; one with its own tester (the named agent that owns a subsystem’s tests; see the roster) gets its own file. A subsystem inside another one is a subdirectory of it, laid out the same way. Every file in the repo has one owner: the manager of the lowest subsystem whose directory it is in, or, for a tests/ directory, that subsystem’s tester if it has one. The manager has the directory's name plus \_manager, so maintenance\_manager owns src/nn/operations/maintenance/. Every subsystem has a manager. nn-leader owns src/nn/common/, including its tests/, and misc\_manager owns everything else outside a subsystem's directory.
+Everything a subsystem is made of lives together under src/nn/\<subsystem\>/, except common components, which are part of several top-level subsystems and live in src/nn/common/. The parts that do the work sit in the subsystem's own directory: code, schemas, data, and the prose that agents load or use exactly as written (prompts, skills, agent instructions, lists). The subsystem's \_\_AA page sits there too, so it is the first thing you see. Two subdirectories hold the rest: docs/ for the other prose, such as designs, contracts and runbooks, and tests/ for its tests. Each subsystem's contract is \<subsystem\>\_\_contract, a Google Doc in its docs/, beside the design. A small subsystem gets a section in its parent's contract; one with its own tester (the named agent that owns a subsystem’s tests; see the roster) gets its own file. A subsystem inside another one is a subdirectory of it, laid out the same way. Every file in the repo has one owner: the manager of the lowest subsystem whose directory it is in, or, for a tests/ directory, that subsystem’s tester if it has one. The manager is named after the subsystem ([naming\_\_AA](../naming__AA.md), section 2), so maintenance\_manager owns src/nn/operations/maintenance/. Every subsystem has a manager. nn-leader owns src/nn/common/, including its tests/, and misc\_manager owns everything else outside a subsystem's directory.
 
 The manager that owns each subsystem is listed in the roster:  [NN Agents Roster](../../agent_systems/named_agents/agents_roster.md). An agent's worktree has the agent's full name, such as \~/NN-worktrees/tools\_manager.
 
-Directory names follow [naming\_\_AA](../naming/naming__AA.md)
+Directory names follow [naming\_\_AA](../naming__AA.md)
 
 ## How subsystems use our directory structure:
 
-A top-level subsystem has its own directory under src/nn/. Any other subsystem goes inside the directory of the subsystem it is part of. A file goes in the lowest directory that covers every subsystem it is part of. What counts is what a file is part of, not who uses it: every subsystem follows the naming rules, but the naming rules are part of the naming subsystem. A quick test: if we deleted this subsystem, would this file go with it?
+A top-level subsystem has its own directory under src/nn/. Any other subsystem goes inside the directory of the subsystem it is part of. A file goes in the lowest directory that covers every subsystem it is part of. What counts is what a file is part of, not who uses it: every subsystem follows the naming rules, but the naming rules are part of PIA. A quick test: if we deleted this subsystem, would this file go with it?
 
-- Part of one subsystem: the file sits in that subsystem's directory, such as src/nn/PIA/naming/, or in its docs/ or tests/. An agent loads one directory to see everything about the subsystem, and its owner sees everything in one place.
+- Part of one subsystem: the file sits in that subsystem's directory, such as src/nn/PIA/prose\_info/, or in its docs/ or tests/. An agent loads one directory to see everything about the subsystem, and its owner sees everything in one place.
 - Part of several subsystems inside one larger subsystem: the file sits in the larger one’s directory, or in its docs/ or tests/. Shared Python code uses the \_\_common subtype.
 - Part of several top-level subsystems: the file sits in src/nn/common/, or in its docs/ or tests/ (for example src/nn/common/prompt\_file\_\_common.py). nn-leader owns common/.
 - Tests follow the code: a module's tests are \<module\>\_\_test.py in the tests/ of its subsystem. A test that spans several subsystems inside a larger one goes in the larger one's tests/, and one that spans several top-level subsystems goes in src/nn/common/tests/. pytest runs with --import-mode=importlib, so co-located tests with the same base name in different directories don't collide, and nothing is added to sys.path.
+
+## Temporary files
+
+- Put scratch files in your session's own temporary folder. In Claude Code, that is the scratchpad directory named in your session's instructions. For a named agent on ned-box, it is inside \~/.local/state/nn-agents/claude\_tmp/NAME, where NAME is the agent's name. That folder is on disk and backed up every hour. Don't put them in /tmp yourself: on ned-box, /tmp is kept in memory, and a restart empties it.
+- The tool or agent that makes a temporary file deletes it as soon as it is no longer needed, even after a failure. An example is a copy of the repo made to compare two versions. After a named agent's session closes, a cleanup job deletes what is left in its folder (maintenance\_\_contract (Drive only), section 12).
+- Don't keep anything in a temporary folder that you will need later. If it belongs in the repo, put it in your worktree. If not, put it in \~/.local/state/nn-agents/NAME.

@@ -1,10 +1,10 @@
 Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-25T20:01Z · #last\_fast\_review: 2026-12-25T06:14Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
-Related: [naming\_\_AA](../../naming/naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
+Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
 ---
 
-This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming/naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
+This is NN's vocabulary for new docs and new code, including terms we don't use yet. Use these terms rather than inventing new ones. [naming\_\_AA](../../naming__AA.md) explains how they are written, including the #, $, \_\_ and NN\_ in front of them.
 
 Each term has one row, listing every way it is written. The rows are in alphabetical order, ignoring #, $ and \_\_. Read the Common section and your own subsystem's section, and look up other words when you meet them.
 
