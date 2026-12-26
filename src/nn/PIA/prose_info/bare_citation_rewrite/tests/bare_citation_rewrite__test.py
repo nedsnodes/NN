@@ -91,15 +91,16 @@ def test_each_form_becomes_its_title_and_link(bare: str, citation: str) -> None:
     assert (entry["original"], entry["citation"]) == (bare, citation)
 
 
+@pytest.mark.parametrize("default", [None, "other/repo"])
 @pytest.mark.parametrize("bare, citation", [("o/r#12", PR), (f"{SITE}/issues/7", GHI), (f"{SITE}/commit/{HASH}", COMMIT), (f"[#12]({SITE}/pull/12)", PR)])
-def test_a_citation_that_names_its_repo_needs_no_default(bare: str, citation: str) -> None:
-    assert rewrite(f"See {bare} now.", repo=None).text == f"See {citation} now."
+def test_a_citation_that_names_its_repo_uses_that_one_and_no_default(bare: str, citation: str, default: str | None) -> None:
+    assert rewrite(f"See {bare} now.", repo=default).text == f"See {citation} now."
 
 
 @pytest.mark.parametrize(
     "verb", ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved", "Fixes", "Closes", "Resolved", "Fixes:"]
 )
-@pytest.mark.parametrize("item, repo", [("o/r#7", None), ("#7", "o/r")])
+@pytest.mark.parametrize("item, repo", [("o/r#7", None), ("o/r#7", "other/repo"), ("#7", "o/r")])
 def test_words_that_close_an_issue_stay_as_written(verb: str, item: str, repo: str | None) -> None:
     result = rewrite(f"This {verb} {item}.\n", repo)
     assert (result.output_state, result.text) == ("fixed", f"This {verb} {item} ({GHI}).\n")
@@ -229,6 +230,18 @@ def test_what_follows_the_address_of_a_comment_is_not_taken_into_it(end: str) ->
     assert rewrite(f"See ({address}{end} Next").text == f"See (PR [Add a door]({address}){end} Next"
 
 
+@pytest.mark.parametrize("mark", ["**", "_", "~~", ">", '"', "'", "`"])
+@pytest.mark.parametrize("address", [f"{SITE}/pull/12", f"{SITE}/pull/12#issuecomment-5"])
+def test_a_mark_after_an_address_is_not_taken_into_it(address: str, mark: str) -> None:
+    assert rewrite(f"See {address}{mark} Next").text == f"See PR [Add a door]({address}){mark} Next"
+
+
+@pytest.mark.parametrize("mark", ["**", "_", "~~", '"', "'"])
+@pytest.mark.parametrize("address", [f"{SITE}/pull/12", f"{SITE}/pull/12#issuecomment-5"])
+def test_marks_around_an_address_stay_around_the_citation(address: str, mark: str) -> None:
+    assert rewrite(f"See {mark}{address}{mark}.").text == f"See {mark}PR [Add a door]({address}){mark}."
+
+
 @pytest.mark.parametrize(
     "title",
     [
@@ -329,6 +342,13 @@ def test_the_command_reports_what_gh_cannot_find_and_does_the_rest(command: Comm
     assert (code, output["output_state"], output["text"]) == (1, "needs_human", f"PR 404 and PR [Add a dóor]({SITE}/pull/12)")
     (entry,) = output["unresolved"]
     assert entry["original"] == "PR 404" and "gh: Not Found (HTTP 404)" in entry["reason"]
+
+
+def test_the_command_needs_no_default_repo(command: Command) -> None:
+    code, output = command.run("Item #12 and o/r#7.")
+    assert (code, output["output_state"], output["text"]) == (1, "needs_human", f"Item #12 and {GHI}.")
+    (entry,) = output["unresolved"]
+    assert entry["original"] == "#12" and "untyped number" in entry["reason"]
 
 
 def test_input_that_is_not_utf8_is_an_error(command: Command) -> None:
