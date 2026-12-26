@@ -399,7 +399,8 @@ def plan_doc_changes(
                         find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
                     )["requests"]
                     plain, links, list_lines, headings = parse_new_text(new, place, at_start=at_start)
-                    if at_start and plain == full_text[pos : pos + match_len] and not links and (list_lines or headings or ends_list):
+                    is_same_text = plain == full_text[pos : pos + match_len] and not links and change.get("preserve_link", True)
+                    if at_start and is_same_text and (list_lines or headings or ends_list):
                         # Only the kind of paragraph changes, so its words stay, with the comments and links on them.
                         reqs = build_paragraph_kind_requests(target, plain, list_lines=list_lines, headings=headings, place=place)
                     if is_same:

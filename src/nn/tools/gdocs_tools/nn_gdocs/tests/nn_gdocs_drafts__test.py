@@ -788,3 +788,10 @@ def test_a_line_above_one_that_starts_with_a_link_is_not_part_of_the_link(google
     _edit(file, ("See it\n", "See it\nNew line.\n"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert "\nNew line.\n[Page](https://example.com/a) goes on." in doc.view(), doc.view()
+
+
+def test_a_link_can_be_taken_off_together_with_a_new_mark(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.text("foo", link="https://example.com/a", bullet=True), google.text("\n", bullet=True), google.text("End.\n"))
+    change = {"op": "replace", "find": "- foo", "text": "# foo", "preserve_link": False}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    assert ("h1", "foo") in doc.lines() and "example.com" not in doc.view(), doc.view()
