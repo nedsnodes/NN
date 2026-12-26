@@ -40,6 +40,7 @@ SIGN_IN_FILE = ".credentials.json"
 
 PACK_TIME = "%Y-%m-%dT%H%M%SZ"
 OVERLAP = timedelta(hours=1)  # the clocks of the two machines may differ
+TAR = "tar --warning=no-file-ignored"  # a line for each socket would hide an error
 COMPRESS = "nice zstd -q -T4 -3 --long=27"
 COMMAND_TIMEOUT_S = 6 * 3600
 
@@ -74,7 +75,7 @@ def build_changed_files_script(folder: str, left_out: tuple[str, ...], since: da
     return (
         f"set -o pipefail; cd {folder} && list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && "
         f'find . -type f -not -name {SIGN_IN_FILE}{skipped}{changed} -print0 > "$list" && '
-        f'if [ -s "$list" ]; then {{ nice tar --null -T "$list" -cf - || [ $? -eq 1 ]; }} | {COMPRESS}; fi'
+        f'if [ -s "$list" ]; then {{ nice {TAR} --null -T "$list" -cf - || [ $? -eq 1 ]; }} | {COMPRESS}; fi'
     )
 
 
@@ -88,11 +89,17 @@ def save_changed_files(folder: str, target: Path, run: Runner, now: datetime) ->
 def save_old_logs(folder: str, target: Path, run: Runner) -> int:
     items = run_on_ned_box(f"cd {folder} && find . -mindepth 1 -maxdepth 1 -print0", run).split("\0")
     size = 0
+    failures = []
     for item in sorted(name.removeprefix("./") for name in items if name):
         pack = target / f"{item}.tar.zst"
         if item not in OLD_LOG_FOLDERS[folder] and not pack.exists():
-            script = f"set -o pipefail; cd {folder} && nice tar -cf - --exclude={SIGN_IN_FILE} -- {shlex.quote(item)} | {COMPRESS}"
-            size += save_pack(script, pack, run)
+            script = f"set -o pipefail; cd {folder} && nice {TAR} -cf - --exclude={SIGN_IN_FILE} -- {shlex.quote(item)} | {COMPRESS}"
+            try:
+                size += save_pack(script, pack, run)
+            except (OSError, subprocess.TimeoutExpired) as error:  # the other items don't depend on it
+                failures.append(f"{item}: {error}")
+    if failures:
+        raise OSError("; ".join(failures))
     return size
 
 
