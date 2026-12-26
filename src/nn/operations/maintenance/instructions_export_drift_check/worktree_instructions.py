@@ -1,13 +1,14 @@
 """Find worktrees whose instruction files (AGENTS.md, CLAUDE.md, GEMINI.md and skills) are behind their repo's main.
 
-An agent working in ~/NN-worktrees/NAME loads that worktree's AGENTS.md and skills, not main's, so a worktree cut before
-a rule changed keeps running the old rule. A file is behind when main changed it after the worktree's merge-base and
-the file on disk still differs from main's text, so a branch that edits such a file is flagged only when main changed
-it too. On a branch, a file is flagged only once main's first such change is BEHIND_GRACE old: syncing a branch voids
-its PR's approval, so a fresh merge to main waits a day before every open branch is asked to take it. A detached
-worktree has no PR, so it is flagged at once, unless named_agent_start will move it to main before anyone works there
-(named_agent_worktree_refresh.py): its agent is parked, and it is clean with no commit main lacks. Each worktree is compared with its own repo's origin/main (NN or
-nn-gdocs), fetched once per repo. This never writes in a worktree: it belongs to another agent.
+An agent working in ~/NN-worktrees/NAME loads that worktree's AGENTS.md and skills, not main's, so a worktree cut
+before a rule changed keeps running the old rule. A file is behind when main changed it after the worktree's
+merge-base and the file on disk still differs from main's text, so a branch that edits such a file is flagged only
+when main changed it too. A worktree isn't flagged if named_agent_start will move it to main before anyone works there
+(named_agent_worktree_refresh.py): its agent is parked, and it is clean with all its commits merged. On a branch, a
+file is flagged only once main's first such change is BEHIND_GRACE old: syncing a branch voids its PR's approval, so a
+fresh merge to main waits a day before every open branch is asked to take it. A detached worktree has no PR, so it is
+flagged at once. Each worktree is compared with its own repo's origin/main (NN or nn-gdocs), fetched once per repo.
+This never writes in a worktree: it belongs to another agent.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from nn.agent_systems.named_agents.named_agent_worktree_refresh import did_worktree_commits_reach_main
 
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
 GIT_TIMEOUT_S = 60
@@ -56,13 +59,11 @@ def _is_agent_parked(name: str, run: Runner) -> bool:
     return done.returncode == 1 and any(error in done.stderr for error in TMUX_NO_SESSION_ERRORS)
 
 
-def _will_refresh_at_start(worktree: Path, base: str, run: Runner) -> bool:
-    """Whether refresh_named_agent_worktree will move this worktree, whose merge-base with main is base."""
-    if _git(run, worktree, "rev-parse", "HEAD").strip() != base:  # it has a commit main lacks
-        return False
+def _will_refresh_at_start(worktree: Path, run: Runner) -> bool:
+    """Whether refresh_named_agent_worktree will move this worktree, which is behind main."""
     if _git(run, worktree, "--no-optional-locks", "status", "--porcelain").strip():
         return False
-    return _is_agent_parked(worktree.name, run)
+    return _is_agent_parked(worktree.name, run) and did_worktree_commits_reach_main(worktree, run)
 
 
 def find_behind_worktrees(
@@ -109,7 +110,7 @@ def find_behind_worktrees(
         if not behind:
             continue
         try:
-            if worktree.name in startable_agents and _will_refresh_at_start(worktree, base, run):
+            if worktree.name in startable_agents and _will_refresh_at_start(worktree, run):
                 continue
             # main's latest change to these files, so a later change is posted as a new finding
             main_change = _git(run, worktree, "log", "-1", "--format=%h", "origin/main", "--", *behind).strip()
