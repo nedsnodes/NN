@@ -108,20 +108,26 @@ def build_session_handoff_note_first_prompt(
     return "\n\n".join(filter(None, parts))
 
 
-def build_session_handoff_note_fallback_prompt(session: SessionPlan, opening: str, provenance: str) -> str:
+def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, opening: str, provenance: str) -> str:
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
-    if session.was_parked:
-        return (
-            f"You had parked, and named_agent_start reopened your session. Check what changed on main meanwhile, then do what the messages ask.\n\n{provenance}"
-        )
-    if session.is_resume:
-        return f"Your session ended without parking or handing off, and named_agent_start resumed it. Check what was done, then carry on.\n\n{provenance}"
-    reads = (
-        "Your start-up reads could not be preloaded, so do them yourself. Your session handoff note is "
-        f"the last message in your previous session's transcript, {session.previous_transcript or 'which is not recorded'}. "
-        "Read that, look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
+    keep_files = (
+        "Your scratch folder is emptied 90 minutes after your session closes. "
+        f"Keep anything you'll need later in your worktree or in ~/.local/state/nn-agents/{name}."
     )
-    return f"{opening}\n\n{reads}\n\n{provenance}"
+    if session.was_parked:
+        parts = ["You had parked, and named_agent_start reopened your session. Check what changed on main meanwhile, then do what the messages ask."]
+    elif session.is_resume:
+        parts = ["Your session ended without parking or handing off, and named_agent_start resumed it. Check what was done, then carry on."]
+    else:
+        parts = [
+            opening,
+            (
+                "Your start-up reads could not be preloaded, so do them yourself. Your session handoff note is "
+                f"the last message in your previous session's transcript, {session.previous_transcript or 'which is not recorded'}. "
+                "Read that, look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
+            ),
+        ]
+    return "\n\n".join([*parts, keep_files, provenance])
 
 
 def cut_section(text: str) -> str:
