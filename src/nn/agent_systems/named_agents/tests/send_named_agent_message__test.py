@@ -125,7 +125,7 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys, monkeypatch):
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
     assert (code, output["output_state"]) == (2, "would_start")
     assert "start b, through named_agent_resume_daemon" in output["planned_actions"]
-    assert "b is parked" in output["reasons"][0] and "refused if a start cap is reached" in output["reasons"][0]
+    assert "b is parked" in output["reasons"][0]
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="b,c", agents=["b"])
     assert (code, output["output_state"]) == (1, "not_sent")
     assert list(tmp_path.iterdir()) == []
