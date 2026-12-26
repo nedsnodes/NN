@@ -18,6 +18,7 @@ import pytest
 NAME = "trial"
 ACCOUNT = "test-account"
 TOKEN = "github_pat_test_secret"
+GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 FOLDER_ID = "FOLDER"
 SCRATCHPAD_ID = "SCRATCHPAD"
 HANDOFF_ID = "HANDOFF"
@@ -73,6 +74,7 @@ class Machine:
             {"id": INSTRUCTIONS_ID, "name": f"{NAME}__instructions"},
         ]
         self.login = ACCOUNT  # whose token GitHub says it is
+        self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
         self.open_pull_requests: dict[str, str] = {}  # for each repository, the text that gh pr list prints
         self.commands: list[list[str]] = []
@@ -204,8 +206,12 @@ class Machine:
             self.tmux_environments.append(options.get("env"))
             return done(command, *self._tmux(command[1:]))
         if command[:3] == ["gh", "api", "user"]:
-            assert options["env"]["GH_TOKEN"] == TOKEN
-            return done(command, 0, json.dumps({"login": self.login, "id": 42}))
+            token = options["env"].get("GH_TOKEN")
+            assert token == TOKEN or (token is None and self.saved_sign_in)
+            return done(command, 0, json.dumps({"login": self.login if token else self.saved_sign_in, "id": 42}))
+        if command == ["gh", "config", "get", "--host", "github.com", "user"]:
+            assert not GITHUB_TOKEN_VARIABLES & set(options["env"])  # gh could answer from one of them
+            return done(command, 0, self.saved_sign_in + "\n") if self.saved_sign_in else done(command, 1)
         if command[:2] == ["gh", "api"] and command[2].startswith("repos/{owner}/{repo}/commits/") and command[2].endswith("/pulls"):
             assert len(command) == 3 and Path(options["cwd"]) == self.worktree, (command, options.get("cwd"))
             return done(command, 0, json.dumps(self.pull_requests.get(command[2].split("/")[4], [])))

@@ -1,23 +1,23 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-26T06:47Z · #last\_full\_review: 2026-12-26T04:41Z · #last\_edit: 2026-12-26T11:23Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-26T06:47Z · #last\_full\_review: 2026-12-26T04:41Z · #last\_edit: 2026-12-26T16:00Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
-[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block beats a reminder (text is shown, and the call goes through), and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others, catches what they miss, and suits anything that can be reverted. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened or is predictable, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is `#not_worth_checking`.
+[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block beats a reminder (text is shown, and the call goes through), and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others, catches what they miss, and suits anything that can be reverted. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened, and its harm over the days left outweighs the complexity. A hook or refusal that fails that test is `#not_worth_checking`.
 
 Two facts shape every choice below:
 
 - The nn-gdocs CLI bypasses every MCP-layer channel. Most Google Docs writes go through that CLI in Bash, which the ned-box and Mac CLAUDE.md cheat sheets teach. On that route, hooks matched on mcp\_\_nn-gdocs\_\_\* never fire and tool descriptions never load. A rule that code can check and that must hold on both routes belongs in the shared client code both routes call.
 - A harness fact from docs or source is a hypothesis until an agent on that harness checks it live. Example: Antigravity's docs imply server instructions reach the model; agy (NN's agent on Antigravity) found they are only saved to a file, and that Antigravity Desktop runs one MCP server process for all its conversations, so once per process is not once per session.
 
-The user's words on choosing a channel:
+How to choose a channel:
 
-- After-the-fact checks (2026-12-25): "the after the fact one's actually the most powerful, and almost always things can be reverted because the agents typically work in the work tree, and the files have to get pushed to main through a review process."
-- What can't be undone (2026-12-25): "Perhaps there's some secrets and tokens that they can actually be undone up to the point they get into Git, or GitHub. So as long as we screen them there." NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
-- Always-on files (2026-12-10): "Things which are persistent should be in Claude and not in an instructions, persistent over many, many, many turns." That is: in an always-on file such as CLAUDE.md, not in a task prompt.
-- Start instructions (2026-12-25): "If an agent is given some instructions at the start and then uses them, it kind of reminds itself. So those start instructions can last a pretty long time".
-- One home for each rule (2026-12-25): "One doc should not be a lump of everything. Everything has to have a canonical location."
+- After-the-fact checks are the most powerful, and almost everything can be reverted, because agents work in worktrees and files reach main through a review.
+- What can't be undone needs a check beforehand: screen for secrets and tokens before they reach GitHub. NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
+- What must hold over many turns goes in an always-on file such as CLAUDE.md, not in a task prompt.
+- Instructions given at the start last a long time if the agent uses them early, because using them reminds it of them.
+- Each rule has one canonical home. No doc is a lump of everything.
 
 ## 2. The Channels
 
@@ -77,7 +77,7 @@ Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go
 
 | **AGENTS.md rule** | **Move it to** | **Owner** |
 | --- | --- | --- |
-| Live Docs: never edit exported docs in Git except in an export | A CI check that fails a PR touching an exported doc outside an export run (every harness goes through CI). It wouldn't catch a local edit that never reaches a pull request, and the rule that Drive is the source of truth stays in AGENTS.md. Check first whether the export drift check already does this | prose\_info\_manager |
+| Live Docs: never edit exported docs in Git except in an export | Stays: it is about 20 words, and a CI check that fails a PR touching an exported doc outside an export run would cost more than they do. The export check in CI doesn't catch such an edit | prose\_info\_manager |
 | Git & GitHub paragraph | Done: the paragraph is gone from AGENTS.md, and the git-and-github skill covers its subject | unclaimed |
 | Vocabulary & Naming | Stays, as a one-line pointer ([agent\_instructions\_\_AA](../agent_instructions__AA.md) §4) | prose\_info\_manager |
 | Writing Code and Prose | Stays: a habit with no single call to hook (§3) | none |
