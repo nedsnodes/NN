@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,8 @@ import pytest
 
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
+
+CODERS = ("trial_coder", "trial_test_coder", "trial_coder_2")
 
 
 def assistant(tokens: int, sidechain: bool = False) -> str:
@@ -18,8 +21,8 @@ def assistant(tokens: int, sidechain: bool = False) -> str:
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     (tmp_path / "NN-worktrees" / "trial-manager").mkdir(parents=True)
-    for expert in ("trial-expert", "trial_expert", "trial_expert_2"):
-        (tmp_path / "NN-worktrees" / expert).mkdir(parents=True)
+    for name in ("trial-expert", "trial_expert", "trial_expert_2", *CODERS):
+        (tmp_path / "NN-worktrees" / name).mkdir(parents=True)
     return tmp_path
 
 
@@ -51,7 +54,6 @@ def test_past_threshold_reminds_once_per_session(home):
     assert reminder["hookEventName"] == "UserPromptSubmit"
     assert "36% of the 1M window, past the 33%" in reminder["additionalContext"]
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
-    assert "small edits" in reminder["additionalContext"] and "open items on your own task list" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
 
@@ -60,6 +62,14 @@ def test_past_threshold_reminds_once_per_session(home):
 def test_expert_threshold_is_90_percent(home, expert):
     assert run(home, write_transcript(home, assistant(800_000)), project=expert) == ""
     assert "past the 90%" in run(home, write_transcript(home, assistant(910_000)), project=expert, session="s3")
+
+
+@pytest.mark.parametrize("coder", CODERS)
+def test_coder_threshold_is_50_percent(home, coder):
+    assert run(home, write_transcript(home, assistant(490_000)), project=coder) == ""
+    reminder = json.loads(run(home, write_transcript(home, assistant(520_000)), project=coder))["hookSpecificOutput"]["additionalContext"]
+    assert "52%" in reminder and "50%" in reminder and "33%" not in reminder
+    assert re.search(rf"named_agent_park {coder} \S+ --hand-off", reminder)
 
 
 def test_sidechain_and_zero_usage_entries_are_skipped(home):

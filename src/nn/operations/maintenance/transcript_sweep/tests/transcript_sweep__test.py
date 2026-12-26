@@ -1119,6 +1119,8 @@ def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
         ("-NN", "s.jsonl", "NN"),
         ("-NN-worktrees-tools-manager", "s.jsonl", "tools_manager"),
         ("-NN-worktrees-documentation-expert", "s.jsonl", "documentation_expert"),
+        ("-NN-worktrees-tools-coder", "s.jsonl", "tools_coder"),
+        ("-NN-worktrees-tools-test-coder-2", "s.jsonl", "tools_test_coder_2"),
         ("-NN-worktrees-nn-docs-expert", "s.jsonl", "nn-docs-expert"),
         ("-NN-worktrees-my-task", "s.jsonl", "my-task"),
         ("-NN-worktrees-tools-manager", "s/subagents/agent-abcdef1234.jsonl", "tools_manager subagent abc"),

@@ -294,6 +294,16 @@ def test_without_a_reply_id_the_sweep_refuses(google, run_sweep_resolve, gone_do
     assert (result.state, result.exit_code) == ("refused", 1) and gone_doc.snapshot() == before and google.writes_received == 0, result
 
 
+def test_without_replies_the_sweep_refuses_an_old_done_when_the_text_is_still_there(google, run_sweep_resolve) -> None:
+    doc = google.add(google.text(f"{HEADER}Some text and {QUOTE}.\n"))
+    doc.comment_on(QUOTE, "comment.a", AGENT)
+    (thread,) = doc.comments
+    thread["headPost"] |= _reply(hours_ago=49, post_id="comment.a.0")
+    before = doc.snapshot()
+    result = _sweep_without_a_reply_id(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before and google.writes_received == 0, result
+
+
 @pytest.mark.parametrize("option", [["--text_gone"], ["--text-gone"], ["--text_gone", "true"]], ids=" ".join)
 def test_a_caller_can_not_say_that_the_text_is_gone(google, run_sweep_resolve, gone_doc, option) -> None:
     gone_doc.comments[0]["replies"].append(_reply())
