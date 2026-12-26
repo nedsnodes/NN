@@ -15,7 +15,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - Tool: nn-review1, the review tool's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
 - Tool: if the PR changes a protected file (below), nn-agy or nn-codex has approved the head too. The PR waits for that approval, however long it takes. If neither has reviewed it 2 hours after you asked, ask nn-leader what to do.
 - If it changes no protected file, an agent of another model family than the author's has approved the head, if one is running (the user, 2026-12-10). codex is running while its command runs. agy counts as running if, within 30 minutes of the author's request, it posted its review or an entry on the scratchpad saying it has started one. If agy did neither, the author notes "no other family answered within 30 minutes" on the PR and merges on nn-review1's approval alone, without having to ask codex too. This doesn't hold for a tie-break (code_review__runbook step 6), which always waits for its answer. If agy said it has started but posts no review in the next 30 minutes, ask it what is holding it up, and tell nn-leader. If there is still no review 2 hours after your request, ask nn-leader what to do.
-- Every review finding is fixed, or declined in one line of the PR description, such as "unlikely: <why>" or "costs less than the fix: <why>".
+- Every review finding is fixed, or declined in one line of the PR description, such as "never happened: <why>" or "costs less than the fix: <why>".
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break in code_review__runbook step 6 went against you. Tool: no reviewer's latest review requests changes.
 - Tool: CI is green on the head.
 - If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
@@ -43,7 +43,7 @@ For agy, post a scratchpad entry as the call-agent skill (.agents/skills/call-ag
 
 No person posts an approval on GitHub, not even the user (the user, 2026-12-10). The user's yes to a change to AGENTS.md isn't a GitHub approval either.
 
-3. Fix only the findings whose failure is likely and costs more than the fix, with the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them.
+3. Fix every plain bug in ordinary use. Fix a finding that asks for a guard, a check or a test against a failure only if that failure has happened and costs more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them.
 
 4. Every new commit needs new approvals, because an approval counts only for the commit it was given on. If nn-review1 requested changes and you declined everything it raised, put the declines in the PR description, push a commit (an empty one will do: `git commit --allow-empty -m "Decline the review's findings"`) and run its review again: it reads the description, but doesn't review an unchanged head twice. If codex or agy doesn't approve, and only findings you declined are left, follow code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) before you push anything, because a new commit cancels the approvals you have.
 
