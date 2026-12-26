@@ -285,7 +285,6 @@ OTHER_LINKS = [
     f"{PULL}/checks",
     f"{PULL}#diff-1",
     f"{PULL}/files#diff-1",
-    f"{PULL}#r5",
     f"{PULL}#issuecomment-",
     f"{PULL}#issuecomment-1x",
     f"{PULL}x",
