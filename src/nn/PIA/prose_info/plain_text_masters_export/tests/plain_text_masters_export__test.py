@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GATE_FILE_PREFIXES
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
@@ -23,9 +22,7 @@ HEADER = "Parent: [NN__AA](https://docs.google.com/document/d/AA/edit) · #edit\
 HEADER_LINK = {"text": "NN__AA", "url": "https://docs.google.com/document/d/AA/edit"}
 FILES = sorted(PLAIN_TEXT_MASTERS.values())
 TITLES = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
-GATE_FILES = [path for path in FILES if path.startswith(tuple(GATE_FILE_PREFIXES))]
-OTHER_FILES = [path for path in FILES if path not in GATE_FILES]
-ONE, TWO = OTHER_FILES[0], OTHER_FILES[-1]
+ONE, TWO, MERGE = FILES[0], FILES[-1], PLAIN_TEXT_MASTERS["merge_skill__instructions"]
 IDS = {path: f"ID_{number}" for number, path in enumerate(FILES)}  # like real IDs, these say nothing about the doc
 OLD = "# Old text\n"
 
@@ -96,7 +93,6 @@ def test_nothing_differs(setup: Setup, arguments: list[str], state: str) -> None
     code, output = setup.run(*arguments)
     assert (code, output["output_state"], output["changed"], output["files"]) == (0, state, False, [])
     assert output["dry_run"] is bool(arguments)
-    assert output["gate_approval_required"] is False
     assert setup.snapshot() == before
 
 
@@ -113,13 +109,15 @@ def test_export_rewrites_only_the_differing_files(setup: Setup) -> None:
 
 @pytest.mark.parametrize("arguments, result", [(["--check"], (1, "differs", False)), (["--dry-run"], (0, "exported", True))])
 def test_check_and_dry_run_report_the_differing_files_and_write_nothing(setup: Setup, arguments: list[str], result: tuple[int, str, bool]) -> None:
-    setup.docs[ONE], setup.docs[TWO] = doc("one\n"), doc("two\n")
+    differing = sorted([ONE, TWO, MERGE])
+    for path in differing:
+        setup.docs[path] = doc("new\n")
     before = setup.snapshot()
     code, output = setup.run(*arguments)
     assert (code, output["output_state"], output["changed"]) == result
-    assert output["files"] == sorted([ONE, TWO])
+    assert output["files"] == differing
     assert output["dry_run"] is True
-    assert all(any(path in reason for reason in output["reasons"]) for path in (ONE, TWO))
+    assert len(output["reasons"]) == len(differing) and all(any(path in reason for reason in output["reasons"]) for path in differing)
     assert setup.run(*arguments) == (code, output)
     assert setup.snapshot() == before
 
@@ -298,9 +296,9 @@ def test_a_missing_nn_gdocs_is_an_error(setup: Setup) -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
-@pytest.mark.parametrize("blocked", [ONE, TWO, GATE_FILES[0]])
+@pytest.mark.parametrize("blocked", [ONE, TWO, MERGE])
 def test_a_failed_write_says_which_files_were_rewritten_and_a_second_run_finishes(setup: Setup, blocked: str) -> None:
-    differing = [ONE, TWO, GATE_FILES[0]]
+    differing = [ONE, TWO, MERGE]
     for path in differing:
         setup.docs[path] = doc("new\n")
     (setup.repo / blocked).chmod(0o444)
@@ -334,18 +332,6 @@ def test_a_digest_changes_when_and_only_when_the_text_does(setup: Setup) -> None
     assert set(first) == {ONE, TWO}
     assert first[ONE] == second[ONE]
     assert first[TWO] != second[TWO]
-
-
-@pytest.mark.parametrize("paths, required", [([ONE], False), ([GATE_FILES[0]], True), ([ONE, GATE_FILES[-1]], True), (FILES, True)])
-def test_gate_approval_is_required_and_explained_only_when_a_gate_file_differs(setup: Setup, paths: list[str], required: bool) -> None:
-    for path in paths:
-        setup.docs[path] = doc("new\n")
-    for arguments in (["--check"], ["--dry-run"], []):
-        output = setup.run(*arguments)[1]
-        assert output["gate_approval_required"] is required
-        explained = [reason for reason in output["reasons"] if "another model family" in reason]
-        assert bool(explained) is required
-        assert all(any(path in reason for reason in explained) for path in paths if path in GATE_FILES)
 
 
 # Outside programs

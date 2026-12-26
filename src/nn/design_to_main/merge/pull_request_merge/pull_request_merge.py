@@ -6,12 +6,12 @@ nn-merge, with a token minted for this run), once a PR is ready:
   - it is open and not a draft;
   - every status check on its head commit has passed (at least one must exist);
   - the review tool's App, nn-review1[bot], has approved the current head
-    commit (its latest review); no other approval counts (the user,
+    commit (its latest review); no other approval replaces it (the user,
     2026-12-10). No reviewer's latest review asks for changes. Besides
     nn-review1[bot], only reviews by the repo's owner, org members and
     collaborators count: on a public repo anyone can leave a review.
-  - changes to merge gate files also have an approval of the head commit from an
-    agent of another model family than nn-review1's (GATE_FILE_OTHER_FAMILY_APPROVERS).
+  - an agent of another model family than nn-review1's (OTHER_FAMILY_APPROVERS)
+    has approved the head commit too.
     nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
     the base and the pinned Gemini model (the user, 2026-12-22);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
@@ -59,70 +59,11 @@ from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VAR
 
 GhRunner = Callable[[list[str], dict[str, str]], str]
 TRUSTED_REVIEWERS = ("OWNER", "MEMBER", "COLLABORATOR")
-# Changes here also need an approval from another model family (GATE_FILE_OTHER_FAMILY_APPROVERS): the merge tool, CI, the merge skill, and the review tool whose approval is
-# the only one that counts, with the mini-agent runner, setup and token minter it depends on.
-GATE_FILE_PREFIXES = (
-    ".github/",
-    ".agents/skills/merge/",
-    "src/nn/design_to_main/merge/pull_request_merge/",
-    "src/nn/design_to_main/code_review/pull_request_mini_agent_review/",
-    # Post as nn-codex and nn-agy, whose approvals count as the other model family's, with the reviewers they run.
-    "src/nn/design_to_main/code_review/pull_request_codex_review/",
-    "src/nn/design_to_main/code_review/pull_request_agy_review/",
-    "src/nn/design_to_main/code_review/pull_request_needed_reviews",
-    "src/nn/design_to_main/code_review/pull_request_second_family_review__common.py",
-    "src/nn/design_to_main/code_review/pull_request_review/",
-    # Pushes reviewed workflows as nn-tools, the one App that may change .github/workflows/.
-    "src/nn/design_to_main/git_and_github/pull_request_workflow_push/",
-    "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
-    "src/nn/agent_systems/mini_agents/mini_agent_start/",
-    "src/nn/identity_and_security/github_token_mint/",
-    "src/nn/identity_and_security/github_tokens__common.py",
-    # Stores nn-agy's token in the merge gate, run by its launcher.
-    "src/nn/identity_and_security/github_account_token_store/",
-    # The Mac's ssh forced command: what ned-box may make the user's Mac do.
-    "src/nn/identity_and_security/mac_requests/",
-    # Run main's code on the user's Mac, every minute and every night, the packages' __init__.py files included.
-    "src/nn/operations/maintenance/mac_files_push/",
-    "src/nn/operations/maintenance/ned_box_records_fetch/",
-    "src/nn/operations/__init__.py",
-    "src/nn/operations/maintenance/__init__.py",
-    "src/nn/design_to_main/merge/merge_gate/",
-    # The old paths: a branch from before the move may still change files there, and git's rename detection would apply
-    # its changes to the moved files.
-    "src/nn/pull_requests/",
-    "src/nn/merge_gate/",
-    "src/nn/github_tokens/",
-    "src/nn/mac_requests/",
-    "src/nn/mini_agents/",
-    "src/nn/claude_api_price__shared.py",
-    "src/nn/prompt_file__shared.py",
-    "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
-    "src/nn/identity_and_security/github_tokens__shared.py",
-    # The rules every agent works by. A change also needs the user's yes, which this tool can't check (merge__HLD §2.3).
-    "AGENTS.md",
-    # What the launcher's uv sync installs, as the user holding both App keys.
-    "pyproject.toml",
-    "uv.lock",
-    # Everything else the gate tools import (a test keeps this list complete).
-    "src/nn/__init__.py",
-    "src/nn/identity_and_security/__init__.py",
-    "src/nn/agent_systems/__init__.py",
-    "src/nn/agent_systems/mini_agents/__init__.py",
-    "src/nn/design_to_main/__init__.py",
-    "src/nn/design_to_main/code_review/__init__.py",
-    "src/nn/design_to_main/git_and_github/__init__.py",
-    "src/nn/design_to_main/merge/__init__.py",
-    "src/nn/common/__init__.py",
-    "src/nn/common/claude_api_price__common.py",
-    "src/nn/common/external_tool_wrapper__common.py",
-    "src/nn/common/prompt_file__common.py",
-)
-# The only approval that lets a PR merge: the review tool's GitHub App (pull_request_mini_agent_review).
+# No PR merges without the approval of the review tool's GitHub App (pull_request_mini_agent_review).
 REVIEW_APPROVER_LOGIN = "nn-review1[bot]"
-# nn-review1's reviewer is a Claude model, so a gate change also needs one of these: agents of other model families
-# (Gemini, GPT). The stand-in until code-review-manager's review-and-release design replaces it.
-GATE_FILE_OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
+# nn-review1's reviewer is a Claude model, so every PR also needs the approval of one of these: agents of other model
+# families (Gemini, GPT).
+OTHER_FAMILY_APPROVERS = ("nn-agy", "nn-codex")
 # The --app token is narrowed to the PR's repository and what merging needs: read checks, merge, delete the branch.
 PULL_REQUEST_MERGE_TOKEN_PERMISSIONS = {"checks": "read", "contents": "write", "pull_requests": "write"}
 PULL_REQUEST_MERGE_TOOL_NAME = "pull_request_merge"
@@ -175,7 +116,7 @@ def run_gh(args: list[str], env: dict[str, str]) -> str:
     return done.stdout
 
 
-def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True, gate_files: tuple[str, ...] = ()) -> list[str]:
+def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, checks_required: bool = True) -> list[str]:
     """Return why a PR can't merge yet; an empty list means it's ready."""
     blockers: list[str] = []
     if pr.get("state") != "open":
@@ -239,7 +180,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
-    other_family_approvers = set(GATE_FILE_OTHER_FAMILY_APPROVERS) & set(approvers)
+    other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
     unpinned = ""
     codex = PULL_REQUEST_CODEX_REVIEW_TOOL
@@ -253,10 +194,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
             unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy-review {pr['number']} --repo {pr['base']['repo']['full_name']}"
-    if gate_files and not other_family_approvers:
+    if not other_family_approvers:
         blockers.append(
-            f"changes to gate files need an approval of head {head[:7]} from another model family "
-            f"({' or '.join(GATE_FILE_OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: {', '.join(gate_files)}{unpinned}"
+            f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "
+            f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}{unpinned}"
         )
     return blockers
 
@@ -301,18 +242,11 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     reviews = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env))
     reviews = [r for page in reviews for r in page]
     checks = read_check_runs(repo, head, env, gh)
-    file_pages = json.loads(gh(["api", "--paginate", "--slurp", f"{pr_path}/files?per_page=100"], env))
-    files = [item for page in file_pages for item in page]
     current_pr = json.loads(gh(["api", pr_path], env))
     if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
-        raise GhError(f"PR {number} head or base changed while checking gate files. Run the merge check again.")
-    if len({item["filename"] for item in files}) != current_pr["changed_files"]:
-        raise GhError(f"GitHub returned an incomplete changed-file list for PR {number}. Verify its changed files before merging.")
-    gate_files = tuple(
-        sorted({path for item in files for path in (item["filename"], item.get("previous_filename", "")) if path.startswith(GATE_FILE_PREFIXES)})
-    )
+        raise GhError(f"PR {number} head or base changed while its state was being read. Run the merge check again.")
     # The second reading: GitHub may have found a conflict in the meantime.
-    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required, gate_files=gate_files)
+    return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required)
 
 
 def read_check_runs(repo: str, head: str, env: dict[str, str], gh: GhRunner) -> list[dict]:
@@ -462,7 +396,7 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
             "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
-            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} has approved its head commit and its checks pass."
+            f"Squash-merges a PR as the merge identity once {REVIEW_APPROVER_LOGIN} and {' or '.join(OTHER_FAMILY_APPROVERS)} have approved its head commit and its checks pass."
         ),
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
