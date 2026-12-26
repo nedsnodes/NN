@@ -364,6 +364,8 @@ def plan_doc_changes(
                         match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+                    if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
+                        target = replace(target, ends_in_link=True)
                     reqs = build_insert_after_requests(
                         target,
                         text,

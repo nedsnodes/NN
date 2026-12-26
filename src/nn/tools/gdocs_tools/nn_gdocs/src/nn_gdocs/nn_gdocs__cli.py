@@ -1378,7 +1378,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
             _print_json(out)
             if out["output_state"] != "applied":
-                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons']))}", file=sys.stderr)
+                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
             res = client.link_text(

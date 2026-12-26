@@ -736,3 +736,55 @@ def test_words_are_added_right_in_front_of_a_picture(google, run_command, draft)
     assert [t["kind"] for t in doc.tokens if t["kind"] not in ("section", "char")], doc.tokens
     picture = next(n for n, t in enumerate(doc.tokens) if t["kind"] not in ("section", "char"))
     assert units[picture - 4 : picture + 2] == [" ", "n", "o", "w", None, "\n"], units
+
+
+@pytest.mark.parametrize("new", ["foo middle bar", "baz", "", "foo", "bar", "foo, bar"])
+def test_a_cell_with_two_paragraphs_can_be_changed_across_them(google, run_command, draft, new) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["foo\nbar", "c"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| foo bar |", f"| {new} |"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and draft("again").read_text() == file.read_text(), (result, doc.text())
+
+
+def test_new_lines_stay_when_someone_removes_others_like_them(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n```\nfirst command\n```\nMiddle.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Below.\n", "Below.\n```\nsecond command\n```\n"))
+    doc.someone_deletes("```\nfirst command\n```\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Below.\n```\nsecond command\n```" in doc.text(), (result, doc.text())
+
+
+def test_a_line_below_a_suggested_picture_can_be_deleted(google, run_command, draft) -> None:
+    rule = [token | {"inserted_by": ["suggest.a"]} for token in google.horizontal_line()]
+    doc = google.add(google.text(SUGGEST_HEADER + "Above.\n"), rule, google.text("\n", inserted_by="suggest.a"), google.text("Old line.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Old line.\n", ""))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Old line." not in doc.text(accepted=True), (result, doc.text(accepted=True))
+
+
+def test_a_moved_line_that_can_not_be_put_in_its_new_place_stays_in_the_old_one(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text(HEADER),
+        google.text("an item\n", bullet=True),
+        google.text("Middle.\n"),
+        google.table(["a", "b"], ["1", "2"]),
+        google.picture(),
+        google.text(" is here.\n"),
+    )
+    file = draft()
+    _edit(file, ("- an item\n", ""), ("| 1 | 2 |\n", "| 1 | 2 |\n## an item\nmore of it\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["not_made"] and "an item" in doc.text(), (result, doc.text())
+
+
+def test_a_line_above_one_that_starts_with_a_link_is_not_part_of_the_link(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text(HEADER + "See it"), google.picture(), google.text("\n"), google.text("Page", link="https://example.com/a"), google.text(" goes on.\n")
+    )
+    file = draft()
+    _edit(file, ("See it\n", "See it\nNew line.\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "\nNew line.\n[Page](https://example.com/a) goes on." in doc.view(), doc.view()

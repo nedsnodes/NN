@@ -115,7 +115,7 @@ def _paragraph_lines(content: list[dict[str, Any]], lists: dict[str, Any], is_sh
         if not isinstance(paragraph, dict):
             continue
         shown = [e for e in paragraph.get("elements", []) if e.get("textRun") and not e["textRun"].get("suggestedInsertionIds")]
-        if not runs and not shown and all(e.get("textRun") for e in paragraph.get("elements", [])):
+        if not runs and all(any(isinstance(v, dict) and v.get("suggestedInsertionIds") for v in e.values()) for e in paragraph.get("elements", [])):
             continue  # all of it is only suggested
         runs += shown
         holds_more |= len(shown) < len(paragraph.get("elements", []))
@@ -146,10 +146,11 @@ def _table_lines(table: dict[str, Any], lists: dict[str, Any], is_short_link: Is
                 continue
             text, at, end = "", [], None
             for line in _paragraph_lines(cell.get("content", []), lists, is_short_link, in_cell=True):
-                end = line.newline_at
                 if line.text:
-                    text, at = (text + " ", [*at, _NO_MARK]) if text else (text, at)
-                    text, at = text + line.text, [*at, *line.at]
+                    # A line break in a cell shows as a space.
+                    text, at = (text + " ", [*at, _NO_MARK if end is None else end]) if text else (text, at)
+                    text, at = text + line.text, [*at, *(line.at or [_NO_MARK] * len(line.text))]
+                end = line.newline_at
             cells.append(DraftLine(text, tuple(at), end))
         lines.append(DraftLine("| " + " | ".join(c.text.replace("|", r"\|") for c in cells) + " |", cells=tuple(cells)))
         if len(lines) == 1:
@@ -230,8 +231,10 @@ def merge_texts(
     """Merge two changed copies of base. Where both changed the same items, theirs stays, and the three versions are in the second result."""
     find_parts = _changed_lines if are_lines else _changed_parts
     parts = sorted([(*p, 0) for p in find_parts(base, theirs)] + [(*p, 1) for p in find_parts(base, ours)])
-    # A line that ours moved and theirs removed or changed must not come back at its new place.
-    gone = {line for line in base if line.strip()} - set(theirs) if are_lines else set()
+    # A line that ours moved must not come back at its new place if theirs removed it, or changed it where it was.
+    changed = [{line for b1, b2, _, _, side in parts if side == n for line in base[b1:b2] if line.strip()} for n in (0, 1)]
+    removed = {line for b1, b2, s1, s2, _ in parts if s1 == s2 for line in base[b1:b2]}
+    gone = (changed[0] & changed[1] & removed) - set(theirs) if are_lines else set()
     merged: list[str] = []
     clashes: list[tuple[list[str], list[str], list[str]]] = []
     done = 0
@@ -311,20 +314,20 @@ class _ChangeFinder:
         pos = bisect.bisect_left(self.starts, first)
         end = pos + len(words)
         is_unbroken = all(self.starts[n] + utf16_len(self.text[n]) == self.starts[n + 1] for n in range(pos, min(end, len(self.starts)) - 1))
-        if self.starts[pos : pos + 1] != [first] or self.text[pos:end] != words or not is_unbroken:
+        if self.starts[pos : pos + 1] != [first] or self.text[pos:end].replace("\n", " ") != words.replace("\n", " ") or not is_unbroken:
             why = (
                 "A pending suggestion, a picture or a chip is among these words. Withdraw the suggestion first if it is yours; if not, comment on nearby text."
             )
             self.not_made(line, why)
             return
+        words = self.text[pos:end]
         if op == "insert_after" and self.last_insert == end:  # new lines below a line that got new words at its end
             self.found.changes[-1] |= {"text": self.found.changes[-1]["text"] + more["text"], **{k: v for k, v in more.items() if k != "text"}}
             return
         if op == "insert_before" and self.last_before == first:  # new lines above a line that got new words in front
             self.found.changes[-1]["text"] += more["text"]
             return
-        self.last_insert = end if op == "insert_after" else None
-        self.last_before = first if op == "insert_before" else None
+        self.last_insert = self.last_before = None
         hits = [at for at, _ in find_needle_positions(self.text, self.starts, words, self.bullets)]
         while pos not in hits:  # "- x" is found only as a real bullet when there is one, so take in the character before it
             if not pos or self.text[pos - 1] == "\n" or self.starts[pos - 1] + utf16_len(self.text[pos - 1]) != self.starts[pos]:
@@ -338,6 +341,8 @@ class _ChangeFinder:
             hits = [at for at, _ in find_needle_positions(self.text, self.starts, words, self.bullets)]
         where = {"occurrence": hits.index(pos) + 1} if len(hits) > 1 else {}
         self.found.changes.append({"op": op, "find": words, **more, **where})
+        self.last_insert = end if op == "insert_after" else None
+        self.last_before = first if op == "insert_before" else None
 
     def change_words(self, old: DraftLine, new: str) -> None:
         """Change only the words that differ, so that links, formatting and comments on the others stay."""
@@ -350,7 +355,8 @@ class _ChangeFinder:
         for part in _changed_parts(tokens, new_tokens):
             between = slice(offsets[parts[-1][1]], offsets[part[0]]) if parts else slice(0)
             # Only spaces or punctuation are between them, and not the break between two paragraphs of a table cell.
-            if parts and not any(char.isalnum() for char in old.text[between]) and _NO_MARK not in old.at[between]:
+            breaks = [at for at in old.at[between] if at != _NO_MARK and self.text[bisect.bisect_left(self.starts, at)] == "\n"]
+            if parts and not breaks and not any(char.isalnum() for char in old.text[between]):
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
@@ -560,7 +566,8 @@ def _stretches(old: Sequence[str], new: Sequence[str], marked: Sequence[bool] = 
 
 
 def _changed_texts(stretch: list[tuple[int, int, int, int]], old: Sequence[str], new: Sequence[str]) -> set[str]:
-    return {line for a1, a2, b1, b2 in stretch for line in [*old[a1:a2], *new[b1:b2]] if line.strip()}
+    """The words of its lines, without marks: a line that moved may have got another one."""
+    return {_MARK_RE.sub("", line, count=1) for a1, a2, b1, b2 in stretch for line in [*old[a1:a2], *new[b1:b2]] if line.strip()}
 
 
 def find_draft_changes(
@@ -607,7 +614,9 @@ def find_draft_changes(
         for parts in failures:
             texts = _changed_texts(parts, old, new)
             texts = texts.union(*(group for group in together if group & texts))
-            failed |= {n for n in set().union(*removed) if old[n] in texts} | {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2}
+            failed |= {n for n in set().union(*removed) if _MARK_RE.sub("", old[n], count=1) in texts} | {
+                a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2
+            }
         if failed <= kept:
             break
         kept |= failed
@@ -723,6 +732,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             raise
     if result["changed"] is not False and not dry_run:
         base_file.write_text(json.dumps({**base, "applied": True}), encoding="utf-8")
+    result["warnings"] = list(dict.fromkeys([*result["warnings"], *names.warnings]))
     conflicts = [{"was": "\n".join(old), "is_now": "\n".join(theirs), "yours": "\n".join(ours)} for old, theirs, ours in clashes]
     reasons = [r for r in result["reasons"] if not r.startswith(("Fix the refused changes", "Nothing was written."))]
     reasons += [f"not made: {item['line']!r}: {item['reason']}" for item in found.not_made]
