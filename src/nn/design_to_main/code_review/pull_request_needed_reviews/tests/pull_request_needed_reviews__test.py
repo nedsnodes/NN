@@ -127,6 +127,10 @@ WHO_MUST_REVIEW = {
     "codex repeats its request": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], ["agy"]),
     "agy repeats its request": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], ["codex"]),
     "a first request on the head": ([posted("codex", YES, OLD), posted("claude", YES), posted("codex", NO)], []),
+    "a request, an approval and a new request": (
+        [posted("codex", NO, OLDER), posted("codex", YES, OLD), posted("claude", YES), posted("codex", NO)],
+        [],
+    ),
     "tie-break done": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO), posted("agy", YES)], []),
 }
 
@@ -259,14 +263,25 @@ def test_one_request_for_changes_on_the_head_is_open(run, asks):
 
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
-@pytest.mark.parametrize("when", ["before this run", "in this run"])
-def test_the_other_reviewer_decides_when_one_repeats_its_request(run, repeats, other, verdict, code, when):
-    reviews, first = [posted(repeats, NO, OLD)], ["claude", repeats]
-    if when == "before this run":
-        reviews, first = [*reviews, posted("claude", YES), posted(repeats, NO)], []
-    exit_code, result, launcher = run(*reviews, **{repeats: NO, other: verdict})
-    assert (exit_code, result["output_state"]) == (code, verdict)
-    assert sorted(launcher.ran[:-1]) == sorted(first) and launcher.ran[-1] == other
+def test_the_other_reviewer_decides_when_one_had_repeated_its_request(run, repeats, other, verdict, code):
+    reviews = [posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO)]
+    exit_code, result, launcher = run(*reviews, **{other: verdict})
+    assert (exit_code, result["output_state"], launcher.ran) == (code, verdict, [other])
+
+
+@pytest.mark.parametrize("repeats", ["codex", "agy"])
+def test_the_tie_break_does_not_start_in_the_run_that_repeats_the_request(run, repeats):
+    code, result, launcher = run(posted(repeats, NO, OLD), **{repeats: NO})
+    assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == sorted(["claude", repeats])
+
+
+@pytest.mark.parametrize(("does", "code", "state"), [(FAILS, 0, YES), (STILL_GOING, 1, "incomplete")])
+@pytest.mark.parametrize("reviewer", ["codex", "agy"])
+def test_one_approval_of_codex_and_agy_is_enough_if_the_other_failed_but_not_if_it_still_runs(run, reviewer, does, code, state):
+    exit_code, result, _ = run(**{reviewer: does})
+    assert (exit_code, result["output_state"]) == (code, state)
+    assert [failed["reviewer"] for failed in result["couldnt_review"]] == ([reviewer] if does == FAILS else [])
+    assert result["still_running"] == ([reviewer] if does == STILL_GOING else [])
 
 
 def test_an_approval_of_the_other_does_not_close_claudes_request(run):
