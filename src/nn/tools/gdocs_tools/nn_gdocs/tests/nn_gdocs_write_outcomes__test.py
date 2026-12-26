@@ -527,3 +527,49 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
     assert doc.view() == f"{header}{above}{left}\nLast\n", doc.view()
     assert out["changes"][0]["status"] == status, out
     assert out["output_state"] == ("applied" if status == "applied" else "partly_applied"), out
+
+
+# Google's rate limit: HTTP 429.
+
+
+@pytest.fixture
+def limit_reads(google, doc, monkeypatch):
+    """Answer reads with 429 until the command has waited this many times. Returns the list of its waits, in seconds."""
+    waits: list[float] = []
+
+    def start(ends_after: int) -> list[float]:
+        def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == ends_after:
+                google.read_failure = None
+
+        # Without raising=False, code that never waits would fail for the missing name, not for what it does.
+        monkeypatch.setattr("nn_gdocs.google_docs_client.sleep", sleep, raising=False)
+        google.read_failure = 429 if ends_after else None
+        return waits
+
+    return start
+
+
+def test_a_read_at_the_rate_limit_is_sent_again(google, run_command, limit_reads) -> None:
+    waits = limit_reads(ends_after=1)
+    result = run_command("read", google.doc_id)
+    assert (result.state, result.exit_code) == ("ok", 0) and "First words." in result.out["text"], result
+    assert len(waits) == 1 and 5 <= waits[0] <= 10
+
+
+def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, limit_reads) -> None:
+    waits = limit_reads(ends_after=99)
+    result = run_command("read", google.doc_id)
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 429), result
+    assert google.requests_received == 4 and len(waits) == 3
+    assert all(least <= wait <= least + 5 for wait, least in zip(waits, (5, 20, 40), strict=True)), waits
+
+
+def test_a_write_at_the_rate_limit_is_not_sent_again(google, run_command, doc, limit_reads) -> None:
+    waits = limit_reads(ends_after=0)
+    before = doc.snapshot()
+    google.write_failure = 429
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "gamma")
+    assert (result.state, result.exit_code) == ("error", 2), result
+    assert google.writes_received == 1 and waits == [] and doc.snapshot() == before
