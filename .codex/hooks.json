@@ -1,4 +1,5 @@
 {
+  "description": "Codex runs a hook here only while its user trusts it, and skips it without a warning otherwise. Changing a hook's command, matcher or timeout, or putting another hook before it, ends that trust on every machine once ~/NN is pulled. So add new hooks at the end, and before you merge such a change, tell nn-leader: the user must then run /hooks in codex, in ~/NN on each machine. Worktrees use ~/NN's copy of this file, not their own.",
   "hooks": {
     "PreToolUse": [
       {
