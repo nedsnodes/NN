@@ -421,7 +421,7 @@ def assert_says(result: dict, *promised: str) -> None:
 def test_after_an_approval_the_next_step_is_to_merge(run):
     assert_says(run()[1], "decline", "merge", "run this command again")
     for fails in ("codex", "agy"):
-        assert_says(run(**{fails: FAILS})[1], "merge", fails)
+        assert_says(run(**{fails: FAILS})[1], "merge", fails, "couldn't review")
 
 
 FIRST_REQUESTS = {
@@ -471,22 +471,42 @@ def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
     assert_says(result, "push", "run this command again", "code_review_system_manager")
 
 
+REQUEST_BESIDE_A_FAILURE = {
+    "codex asks, agy fails": ([], {"codex": NO, "agy": FAILS}, ["agy"]),
+    "agy asks, codex fails": ([], {"agy": NO, "codex": FAILS}, ["codex"]),
+    "claude asks, codex fails and agy stands in": ([posted("claude", YES, OLD), posted("codex", YES, OLD)], {"claude": NO, "codex": FAILS}, ["codex"]),
+    "claude asks, codex and agy fail": ([], {"claude": NO, "codex": FAILS, "agy": FAILS}, ["codex", "agy"]),
+    "codex had repeated its request, and the tie-breaker fails": (
+        [posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)],
+        {"agy": FAILS},
+        ["agy"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", REQUEST_BESIDE_A_FAILURE)
+def test_beside_an_open_request_the_next_step_names_who_could_not_review(run, case):
+    earlier, does, failed = REQUEST_BESIDE_A_FAILURE[case]
+    _, result, _ = run(*earlier, **does)
+    assert result["output_state"] == NO
+    assert_says(result, "push", "run this command again", "couldn't review", *failed)
+
+
 NEITHER_CODEX_NOR_AGY = {
-    "first round": ([], "some_agent/a-task", True),
-    "codex had requested changes, then approved": ([posted("codex", NO, OLDER), posted("codex", YES, OLD)], "some_agent/a-task", True),
-    "codex had requested changes": ([posted("codex", NO, OLD)], "some_agent/a-task", False),
-    "agy had requested changes": ([posted("agy", NO, OLD)], "some_agent/a-task", False),
-    "codex wrote it": ([], "codex/a-task", False),
-    "agy wrote it": ([], "agy/a-task", False),
+    "first round": ([], "some_agent/a-task"),
+    "codex had requested changes": ([posted("codex", NO, OLD)], "some_agent/a-task"),
+    "agy had requested changes": ([posted("agy", NO, OLD)], "some_agent/a-task"),
+    "codex wrote it": ([], "codex/a-task"),
+    "agy wrote it": ([], "agy/a-task"),
 }
 
 
 @pytest.mark.parametrize("case", NEITHER_CODEX_NOR_AGY)
-def test_when_neither_codex_nor_agy_can_review_the_next_step_is_nn_leader(run, case):
-    earlier, branch, may_merge = NEITHER_CODEX_NOR_AGY[case]
+def test_when_neither_codex_nor_agy_can_review_the_pr_stays_open_and_nn_leader_decides(run, case):
+    earlier, branch = NEITHER_CODEX_NOR_AGY[case]
     _, result, _ = run(*earlier, github=FakeGitHub(branch=branch), codex=FAILS, agy=FAILS)
-    assert result["output_state"] == "incomplete" and says(result, "merge") is may_merge
-    assert_says(result, "nn-leader")
+    assert result["output_state"] == "incomplete"
+    assert_says(result, "nn-leader", "leave the pull request open")
 
 
 # With the real review tools
