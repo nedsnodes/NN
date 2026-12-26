@@ -10,13 +10,10 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
-import math
-import os
 import sys
 import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.named_agents.send_named_agent_message import COMMAND as SEND_MESSAGE_COMMAND
 
@@ -65,22 +62,10 @@ def reserve_daily_spend(
         timestamp = time.time() if now is None else now
         total = cost_usd
         ledger.seek(0)
-        for number, line in enumerate(ledger, start=1):
-            try:
-                if not line.endswith(b"\n"):
-                    raise ValueError("unfinished record")
-                entry = json.loads(line)
-                recorded_at, recorded_job = entry["timestamp"], entry["job"]
-                if isinstance(recorded_at, bool) or not isinstance(recorded_at, int | float) or not math.isfinite(recorded_at):
-                    raise ValueError("invalid timestamp")
-                if not isinstance(entry["cost_usd"], str) or not isinstance(recorded_job, str):
-                    raise TypeError("cost_usd and job must be strings")
-                recorded_cost = _usd(entry["cost_usd"])
-                _job_name(recorded_job)
-            except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
-                raise ValueError(f"Invalid spend record at {path}:{number}. Restore the ledger before retrying.") from exc
-            if recorded_job == job and timestamp - _DAY_SECONDS < recorded_at <= timestamp:
-                total += recorded_cost
+        for line in ledger:
+            entry = json.loads(line)
+            if entry["job"] == job and timestamp - _DAY_SECONDS < entry["timestamp"] <= timestamp:
+                total += Decimal(entry["cost_usd"])
 
         result = {"output_state": "recorded", "reasons": [], "warnings": [], "total_usd": str(total), "cap_usd": str(cap_usd)}
         if total > cap_usd:
@@ -93,22 +78,13 @@ def reserve_daily_spend(
             )
             return result
 
-        record = (json.dumps({"job": job, "timestamp": timestamp, "cost_usd": str(cost_usd)}) + "\n").encode("utf-8")
-        offset = ledger.tell()
-        if os.write(ledger.fileno(), record) != len(record):
-            ledger.truncate(offset)
-            raise OSError(f"Incomplete append to {path}. The run was not recorded.")
+        ledger.write((json.dumps({"job": job, "timestamp": timestamp, "cost_usd": str(cost_usd)}) + "\n").encode("utf-8"))
+        ledger.flush()  # before the lock goes
         return result
 
 
-class _SpendArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"daily_spend_cap: error: {message}\n")
-
-
 def run_daily_spend_cap_cli(argv: list[str] | None = None, *, ledger_dir: Path | None = None) -> int:
-    parser = _SpendArgumentParser(
+    parser = argparse.ArgumentParser(
         prog=_COMMAND,
         description="Runaway-loop guard: record a job's run cost. Exit 0 if recorded, 1 if it would pass the cap (skip the run and alert agent_systems_manager), 2 on error.",
     )
