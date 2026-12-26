@@ -922,10 +922,11 @@ def test_a_config_that_cannot_be_used_is_an_error_and_nothing_is_posted(world: W
 
 
 @pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2)])
-def test_help_and_a_bad_argument_print_no_json(arguments: list[str], code: int, capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_and_a_bad_argument_print_no_json_and_do_nothing(world: World, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
-        documentation_expert_check.main(arguments)
-    assert stopped.value.code == code and "output_state" not in capsys.readouterr().out
+        world.check(*arguments)
+    assert stopped.value.code == code and "output_state" not in world.capsys.readouterr().out
+    assert (world.log, world.posted, world.messages) == ([], [], [])
 
 
 def test_the_command_runs_as_a_module() -> None:
