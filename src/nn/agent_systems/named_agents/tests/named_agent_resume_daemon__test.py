@@ -449,7 +449,6 @@ ACCOUNT = "test-account"
 AGENTS = ("a", "b", "c", "d")
 EPOCH = 1_800_000_000  # the daemon's clock when the test's clock says 0
 OLD = "[2026-12-08 15:00 PST — x → a, b, c, d] here before the daemon\n"
-HOUR, DAY = 3_600, 86_400
 START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 
 
@@ -1071,6 +1070,26 @@ def test_a_start_process_that_finds_the_agent_running_is_no_failure(daemon, cli)
     daemon.box.answers.insert(0, lambda command: running if START_MODULE in command else None)
     code, events, _ = cli("--once")
     assert code == 0 and "wake_failed" not in [event["kind"] for event in events] and daemon.box.alerts == []
+
+
+@pytest.mark.parametrize("failure", [2, FileNotFoundError("python"), subprocess.TimeoutExpired("python", 30)], ids=["exits 2", "can't run", "hangs"])
+def test_an_alert_that_fails_does_not_stop_the_daemon(daemon, cli, failure):
+    tried = []
+
+    def respond(command):
+        if START_MODULE in command:
+            return subprocess.CompletedProcess(command, 2, "", "failed")
+        if "nn.agent_systems.named_agents.send_named_agent_alert" in command:
+            tried.append(command)
+            if isinstance(failure, Exception):
+                raise failure
+            return subprocess.CompletedProcess(command, failure, "", "failed")
+
+    cli("--once")
+    daemon.scratchpad += entry(1, "a")
+    daemon.box.answers.insert(0, respond)
+    code, events, err = cli("--once")
+    assert code == 0 and [event["kind"] for event in events] == ["wake_failed"] and len(tried) == 1 and err
 
 
 @pytest.mark.parametrize("arguments", [["--unknown"], ["--interval", "soon"], ["--interval"], ["extra"]])
