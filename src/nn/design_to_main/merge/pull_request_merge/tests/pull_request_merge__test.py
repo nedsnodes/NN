@@ -890,7 +890,6 @@ PROTECTED = [
     "src/nn/identity_and_security/mac_requests/new.py",
     "src/nn/identity_and_security/github_tokens__common.py",
     "src/nn/agent_systems/mini_agents/mini_agent_start/new.py",
-    "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/common/claude_api_price__common.py",
     "src/nn/common/prompt_file__common.py",
     "src/nn/__init__.py",
@@ -901,7 +900,6 @@ PROTECTED = [
     "src/nn/mini_agents/new.py",
     "src/nn/claude_api_price__shared.py",
     "src/nn/prompt_file__shared.py",
-    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
     "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
     "src/nn/identity_and_security/github_tokens__shared.py",
 ]
