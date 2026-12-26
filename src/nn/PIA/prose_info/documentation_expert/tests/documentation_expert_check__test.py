@@ -144,7 +144,11 @@ class World:
         elif "nn.agent_systems.named_agents.send_named_agent_message" in words:
             self.log.append("message")
             assert words[words.index("--from") + 1] == "documentation_expert_check"
+            if self.dies == "before":
+                raise DiedError
             self.messages.append((words[words.index("--to") + 1], given))
+            if self.dies == "after":
+                raise DiedError
             code, out = self.message_exit, ""
         else:
             assert words[0] == str(self.folder / "nn-gdocs"), words
@@ -805,13 +809,10 @@ def test_a_failed_delivery_does_not_stop_the_check_of_new_changes(world: World) 
     assert (code, output["asked"], statuses(output), world.checks()["checked_commit"]) == (2, True, ["waiting", "messaged"], head)
 
 
-@pytest.mark.parametrize("says, status", [(0, "failed"), (2, "failed"), (1, "waiting")])
-@pytest.mark.parametrize("lands", [True, False])
+@pytest.mark.parametrize("says, lands, status", [(0, True, "failed"), (0, False, "failed"), (2, True, "failed"), (2, False, "failed"), (1, False, "waiting")])
 def test_when_the_doc_cannot_be_read_after_the_comment_it_is_not_posted_again_unless_it_surely_failed(
-    world: World, says: int, status: str, lands: bool
+    world: World, says: int, lands: bool, status: str
 ) -> None:
-    if says == 1 and lands:
-        pytest.skip("nn-gdocs says 1 only when nothing was added")
     world.answer, world.comment_exit, world.lands = [finding()], says, lands
     world.unreadable = lambda doc_id: bool(world.posted) and doc_id == "DOC_RULES"
     code, output = world.check("--apply")
@@ -866,6 +867,17 @@ def test_a_message_that_surely_did_not_arrive_is_sent_again_and_an_unclear_one_i
     assert (code, statuses(output), bool(output["findings"][0]["why"]), len(world.messages)) == (2, ["failed"], True, 4)
     world.message_exit = 0
     assert (world.check("--apply")[1]["output_state"], len(world.messages)) == ("current", 4)
+
+
+@pytest.mark.parametrize("dies, sent", [("before", 1), ("after", 2)])
+def test_a_message_is_never_lost_when_the_run_dies(world: World, dies: str, sent: int) -> None:
+    world.answer, world.dies = [finding(broken_now=True)], dies
+    with pytest.raises(DiedError):
+        world.check("--apply")
+    world.capsys.readouterr()
+    world.dies = None
+    assert statuses(world.check("--apply")[1]) == ["messaged"]
+    assert (world.check("--apply")[1]["output_state"], len(world.messages)) == ("current", sent)
 
 
 def test_it_only_reads_docs_and_adds_comments(world: World) -> None:
