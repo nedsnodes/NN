@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T15:49Z · #last\_fast\_review: 2026-12-26T14:19Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:30Z · #last\_fast\_review: 2026-12-26T14:19Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -10,7 +10,7 @@ Agents may build any tool, skill or node they judge useful once the team, at lea
 
 ## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A meta-tool is one command that replaces several tool calls an agent would otherwise make itself. It runs outside the calling agent's context and returns one short result: the answer, or a problem the caller must help with. It needs no AI step. A smart meta-tool is a meta-tool in which at least one step asks an AI model for a judgment: a CPC step (code runs one focused prompt and checks the answer) or a mini-agent. A plain tool does one job that an agent would do in one call. In a `CPC` or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (if it still fails after the tool's retry limit, the result is error, exit 2) (a whole prompt or skill turned into code plus focused prompts is a CPC; see meta\_tool, smart\_meta\_tool and CPC in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a plain tool. nn-gdocs change-list-apply, which reads a doc, makes many edits and checks them, is a meta-tool. A command that also decides whether each comment thread was really answered would be a smart meta-tool.
+Write plain code unless a step needs judgment. A meta-tool is one command that replaces several tool calls an agent would otherwise make itself. It runs outside the calling agent's context and returns one short result: the answer, or a problem the caller must help with. It needs no AI step. A smart meta-tool is a meta-tool in which at least one step asks an AI model for a judgment: a `CPC` step (code runs one focused prompt and checks the answer) or a mini-agent. A plain tool does one job that an agent would do in one call. In a `CPC` or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (if it still fails after the tool's retry limit, the result is error, exit 2) (a whole prompt or skill turned into code plus focused prompts is a `CPC`; see `meta_tool`, `smart_meta_tool` and `CPC` in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a plain tool. nn-gdocs doc\_change\_list\_apply, which reads a doc, makes many edits and checks them, is a meta-tool. A command that also decides whether each comment thread was really answered would be a smart meta-tool.
 
 ## 2. One Entry Point
 
@@ -66,13 +66,13 @@ A tool that changes anything outside itself (a doc, a repo, a file another progr
 
 ## 6. Guards and Secrets
 
-Add a check, retry or fallback only when it passes the guard\_worth\_adding\_rule: (1) the failure has happened (search past commands and sessions to check), and (2) its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity the guard adds. Name the case in the PR that adds the guard, not in a doc or a code comment. Decline the rest as `#not_worth_checking`. The rule's home is [NN\_principles](../common/docs/NN_principles.md), section 6. Never hide a missing or corrupt input behind a silent default.
+Add a check, retry or fallback only when it passes the guard\_worth\_adding\_rule: (1) the failure, or a similar one, has happened (search past commands and sessions to check), and (2) its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity the guard adds. Name the case in the PR that adds the guard, not in a doc or a code comment. Decline the rest as `#not_worth_checking`. The rule's home is [NN\_principles](../common/docs/NN_principles.md), section 2. Never hide a missing or corrupt input behind a silent default.
 
 Never put a secret on a command line, in an argument list another process can see, in a shell or tmux environment shared with other programs, or in output or logs. Read a token from its file in the process that uses it. To hand it to a child process, put it in that child's own environment (for example GH\_TOKEN in the env argument of subprocess.run or os.execvpe), never in argv or a shared shell or tmux environment. Keep personal email addresses, local paths and private document IDs out of the repo.
 
 ## 7. Tests
 
-- Test each output\_state and each error path that handles a failure that has happened. Don't add an error path, or a test, for one that hasn't (section 6).
+- Test each output\_state and each error path whose failure, or a similar one, has happened. Don't add any other error path, or a test for one (section 6).
 - Inject the tool's paths, process runner, clock and API client, so that no test touches real state: never the real \~/.claude.json, a live Google Doc, GitHub, tmux or a model. Two things are not tests in this sense and do use the real ones: the trial run below, and an agent eval, which runs a prompt on its real model.
 - When two tools speak to each other (one writes what the other parses), add a round-trip test through both.
 - Assert the lines an agent must act on in each message, so rewording them away fails a test.

@@ -38,6 +38,7 @@ from nn.PIA.prose_info.docs_export.docs_export import DEFAULT_CONFIG_PATH, DRIVE
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE,
     DOCUMENTATION_EXPERT_CONFIG,
+    DOCUMENTATION_EXPERT_REFRESH_COMMAND,
     EXPERT_ENVIRONMENT,
     DocumentationExpertError,
     DocumentationExpertPaths,
@@ -234,9 +235,9 @@ def ask_for_findings(check: _Check, state: dict, prompt: str) -> list[Finding]:
     """Ask a fork of the warm session, and delete its transcript."""
     source = check.paths.transcript(state["warm_session_id"])
     if not source.is_file():
-        raise DocumentationExpertError(f"the warm session's transcript {source} is missing; run {_CONFIG.refresh_command} --rebuild")
+        raise DocumentationExpertError(f"the warm session's transcript {source} is missing; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
     if has_compact_boundary(source):
-        raise DocumentationExpertError(f"Claude Code compacted the warm session; run {_CONFIG.refresh_command}")
+        raise DocumentationExpertError(f"Claude Code compacted the warm session; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}")
     check.output["asked"] = True
     fork: dict[str, Any] = {"warnings": [], "reasons": []}
     try:
@@ -419,12 +420,12 @@ def check_documentation(check: _Check, since: str | None) -> str:
     record = read_json_file(paths.checks_file, dict)
     state = read_state(paths, _CONFIG)
     if state is None:
-        raise DocumentationExpertError(f"documentation-expert has no session yet; run {_CONFIG.refresh_command}")
+        raise DocumentationExpertError(f"documentation-expert has no session yet; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}")
     if state.get("compacted_at_build"):
         raise DocumentationExpertError(_CONFIG.corpus_too_big)
     if state["fingerprint"] != fingerprint_expert(_CONFIG, state["model"]):
         raise DocumentationExpertError(
-            f"documentation-expert's session was built with other instructions or another reading list; run {_CONFIG.refresh_command}"
+            f"documentation-expert's session was built with other instructions or another reading list; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND}"
         )
 
     old = run_git(paths, ["rev-parse", "--verify", f"{since}^{{commit}}"], check.run).strip() if since is not None else record.get("checked_commit")
