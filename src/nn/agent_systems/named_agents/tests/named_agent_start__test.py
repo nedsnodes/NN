@@ -512,6 +512,18 @@ def test_an_instructions_file_that_is_already_right_is_not_written_again(box, st
     assert (box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino) == before
 
 
+@pytest.mark.parametrize("doc_changed", [True, False])
+def test_a_start_that_fails_in_tmux_counts_a_new_instructions_file_as_a_change(box, start, doc_changed):
+    start()  # makes every other change, so that only the instructions file can still change
+    box.tmux.clear()
+    if doc_changed:
+        box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."
+    box.answers.append(answer(is_new_session))
+    code, output, _ = start()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", doc_changed)
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+
+
 def test_the_instructions_file_is_replaced_in_one_step(box, start):
     with box.instructions.open() as reader:  # it opened the old file, and reads it only after the start
         start()
@@ -850,6 +862,14 @@ def test_claude_gets_a_folder_of_its_own_for_temporary_files(box, launch, state_
     (folder / "kept").write_text("from the last session")
     assert launch(environment=given)[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
     assert (folder / "kept").read_text() == "from the last session"
+
+
+def test_a_temporary_folder_that_others_could_read_is_closed_to_them(box, launch):
+    folder = box.start_paths.state_folder / "claude_tmp" / NAME
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+    assert launch()[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert folder.stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.parametrize("in_the_way", ["claude_tmp", f"claude_tmp/{NAME}"])
