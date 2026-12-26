@@ -50,7 +50,8 @@ def review(number: int, body: str | None, hour: int | None = 10, *, user: str | 
     fields = post(number, body, kind="pullrequestreview-", user=user)
     for name in ("created_at", "updated_at", "issue_url"):
         del fields[name]
-    return {**fields, "submitted_at": None if hour is None else at(hour), "pull_request_url": f"{API}/pulls/{of}"}
+    submitted = {} if hour is None else {"submitted_at": at(hour)}  # missing until the review is submitted
+    return {**fields, **submitted, "pull_request_url": f"{API}/pulls/{of}"}
 
 
 def commit(message: str, login: str | None = "ned", sha: str = HASH) -> Json:
@@ -150,6 +151,7 @@ FAILURES = {
     "too slow": subprocess.TimeoutExpired("gh", 120),
     "no program": FileNotFoundError("gh"),
 }
+EXITS = [FAILURES[name] for name in ("not found", "forbidden", "no login")]  # gh ran and failed
 
 
 # Where the quote is found
@@ -219,11 +221,14 @@ def test_empty_texts_are_no_error() -> None:
             assert github.state("No tool", f"{PULL}#{ending}") == "not_found"
 
 
-def test_a_no_for_a_pull_request_says_that_changed_files_are_not_searched() -> None:
-    assert "changed files" in " ".join(GitHub().check("No tool")["reasons"])
+@pytest.mark.parametrize("ending", ["pull/12", "issues/12", "pull/12#issuecomment-1", f"commit/{HASH}"])
+def test_a_no_says_that_changed_files_and_commit_messages_of_a_pull_request_are_not_searched(ending: str) -> None:
+    output = GitHub(comments=(post(1, "Yes."),), commits=(commit("Yes."),)).check("No tool", f"{REPO}/{ending}")
+    reasons = " ".join(output["reasons"])
+    assert output["output_state"] == "not_found" and "changed files" in reasons and re.search("commit.*message|message.*commit", reasons), reasons
 
 
-def test_a_review_without_a_time_is_searched() -> None:
+def test_a_review_that_is_not_submitted_yet_is_searched() -> None:
     github = GitHub(reviews=(review(3, "No tool.", None), review(4, "No tool.", 12)))
     assert {spot["link"].rpartition("-")[2]: bool(spot["time"]) for spot in github.check("No tool")["spots"]} == {"3": False, "4": True}
     (spot,) = github.check("No tool", f"{PULL}#pullrequestreview-3")["spots"]
@@ -280,6 +285,16 @@ def test_a_link_to_a_commit_searches_its_message(path: str, length: int) -> None
     assert github.state("Every tool", source) == "not_found"
 
 
+def test_a_commit_in_several_pages_has_one_message() -> None:
+    page = commit("No tool\nuses it.")
+    github = GitHub()
+    github.failures[f"commits/{HASH}"] = (0, json.dumps([{**page, "files": [{"filename": name}]} for name in ("a.py", "b.py", "c.py")]).encode(), b"")
+    source = f"{REPO}/commit/{HASH}"
+    output = github.check("No tool uses", source)
+    assert (len(output["spots"]), output["more_spots"], output["warnings"]) == (1, 0, [])
+    assert github.state("uses it. No tool", source) == "not_found"  # the end of one page and the start of the next
+
+
 def test_a_commit_without_an_account_has_the_name_in_it() -> None:
     (spot,) = GitHub(commits=(commit("No tool.", None),)).check("No tool", f"{REPO}/commit/{HASH}")["spots"]
     assert spot["author"] == "Ned L"
@@ -332,8 +347,16 @@ def test_a_source_that_gh_cannot_read_is_an_error(ending: str, path: str, failur
     github.failures[path] = (0, None, b"")
     assert github.state("No tool", f"{REPO}/{ending}") == "found"
     github.failures[path] = failure
-    assert github.state("No tool", f"{REPO}/{ending}") == "error"
+    output = github.check("No tool", f"{REPO}/{ending}")
+    assert output["output_state"] == "error"
+    if failure in EXITS:
+        assert_says_what_to_check(output["reasons"])
     assert any(command[-1].endswith(path) for command, _ in github.calls)
+
+
+def assert_says_what_to_check(messages: list[str]) -> None:
+    words = " ".join(messages)
+    assert "check the link" in words.lower() and "account" in words, words
 
 
 PARTS = {"issues/12/comments": r"(?<!review )comments", "pulls/12/reviews": "reviews", "pulls/12/comments": "review comments"}
@@ -352,6 +375,8 @@ def test_a_part_that_cannot_be_read_is_named_and_never_gives_a_no(path: str, nam
     assert re.search(name, " ".join(output["warnings"])) and "incomplete" in " ".join(output["warnings"])
     output = github.check("Nobody wrote this")
     assert output["output_state"] == "error" and re.search(name, " ".join(output["reasons"]))
+    if FAILURES[name_of_failure] in EXITS:
+        assert_says_what_to_check(output["reasons"])
 
 
 @pytest.mark.parametrize("path", [*PARTS, "issues/12"])

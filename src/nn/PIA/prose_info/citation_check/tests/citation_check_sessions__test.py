@@ -284,8 +284,19 @@ def test_a_no_names_what_is_not_searched(sessions: Sessions, source: str) -> Non
     reasons = " ".join(sessions.check("No tool", source)["reasons"])
     for named_words in ("question", "reject", "SendMessage", "never read", "slash command"):
         assert named_words in reasons, named_words
-    since, only_user = (" ".join(sessions.check("No tool", source, **more)["reasons"]) for more in ({"since": date(2026, 12, 1)}, {"only_user": True}))
-    assert "2026-12-01" in since and only_user != reasons  # they also say what the option left out
+
+
+@pytest.mark.parametrize("source", [ONE, AGENT])
+def test_a_no_says_what_the_options_left_out(sessions: Sessions, source: str) -> None:
+    sessions.add(ONE, named(), user("Every tool."))
+
+    def reasons(**more: Any) -> str:
+        return " ".join(sessions.check("No tool", source, **more)["reasons"])
+
+    day = date(2026, 12, 1)
+    without, since, only_user, both = reasons(), reasons(since=day), reasons(only_user=True), reasons(since=day, only_user=True)
+    for words, has_day, has_user in ((since, True, False), (only_user, False, True), (both, True, True)):
+        assert (str(day) in words, words.count("the user") > without.count("the user")) == (has_day, has_user), words
 
 
 NOTICE_BEFORE = "Another Claude session sent a message:"
