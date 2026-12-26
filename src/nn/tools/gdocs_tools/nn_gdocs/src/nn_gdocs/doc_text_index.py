@@ -462,7 +462,7 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
-    starts_list: bool = False  # a list item whose paragraph above isn't one
+    starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     named_style: str = ""  # of the paragraph, such as HEADING_2
     replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
@@ -485,13 +485,14 @@ def paragraph_at(
     """Say where ``index`` sits in its paragraph, and what kind of paragraph and doc that is."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
-    above_is_bulleted = False
+    above_is_list_item = False
     for block in body:
         for el in _iter_paragraph_elements([block]):
             bulleted = isinstance(el["paragraph"].get("bullet"), dict)
+            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
-                above_is_bulleted = bulleted
+                above_is_list_item = bulleted and named_style not in _HEADING_STYLES
                 continue
             in_table = "table" in block
             blocks = _code_block_ranges(body)
@@ -501,9 +502,9 @@ def paragraph_at(
                 at_start=at_start,
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
-                starts_list=bulleted and not above_is_bulleted,
+                starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
-                named_style=str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or ""),
+                named_style=named_style,
                 in_table=in_table,
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
                 fence=_open_fence_at(body, index),
