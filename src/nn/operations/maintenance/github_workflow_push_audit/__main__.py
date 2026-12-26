@@ -1,5 +1,0 @@
-import sys
-
-from nn.operations.maintenance.github_workflow_push_audit.github_workflow_push_audit import run_github_workflow_push_audit_cli
-
-sys.exit(run_github_workflow_push_audit_cli())
