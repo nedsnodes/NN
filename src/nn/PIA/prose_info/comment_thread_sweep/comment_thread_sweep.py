@@ -1,6 +1,6 @@
 """Auto-resolve human Google Docs comment threads that meet all four safety conditions.
 
-Plain code, no model. Scans Google Docs inside the configured NN Drive folder in
+Plain code; only --tell_owners uses a model, to deliver its messages. Scans Google Docs inside the configured NN Drive folder in
 deterministic order, always skipping the read-only manifesto by configured doc ID
 (and title). Dry-run is the default; pass ``--apply`` to resolve threads.
 Touches ONLY OPEN threads started by a configured human user where ALL 4 conditions hold:
@@ -25,7 +25,7 @@ thread if anything changed, posts an audit reply stamped from the real system cl
 active timezone (e.g. PST/PDT or UTC fallback), and caps closes per run at --max-close
 (default 20).
 
-The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners.
+The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
 
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
@@ -879,7 +879,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tell_owners",
         action="store_true",
-        help="With --apply: message the owner of each doc about the user's threads in it that nobody has answered.",
+        help="Message the owner of each doc about the user's threads in it that nobody has answered. Without --apply, only list who would be told.",
     )
     parser.add_argument(
         "--unanswered_state",
@@ -909,8 +909,6 @@ def run_comment_thread_sweep_cli(
     parser = _build_parser()
     # Let argparse's SystemExit (0 on --help, 2 on usage errors with empty stdout) pass through.
     args = parser.parse_args(argv)
-    if args.tell_owners and not args.apply:
-        parser.error("--tell_owners goes with --apply; a dry run only lists the unanswered threads")
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     try:
@@ -931,7 +929,12 @@ def run_comment_thread_sweep_cli(
         )
         if args.tell_owners:
             told, problems = tell_owners_of_unanswered_threads(
-                result["unanswered"], args.agents_config or WakePaths().config, args.unanswered_state, resolve_now(now=run_time), run_message
+                result["unanswered"],
+                args.agents_config or WakePaths().config,
+                args.unanswered_state,
+                resolve_now(now=run_time),
+                run_message,
+                dry_run=dry_run,
             )
             result["told"] = told
             result["changed"] = result["changed"] or bool(told)

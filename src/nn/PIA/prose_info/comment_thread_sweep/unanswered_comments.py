@@ -93,9 +93,9 @@ def build_unanswered_message(threads: list[dict[str, str]]) -> str:
 
 
 def tell_owners_of_unanswered_threads(
-    threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess]
+    threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess], *, dry_run: bool
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """Return the threads that were reported, each with its recipient in to, and what went wrong."""
+    """Return the threads that were reported, or in a dry run would be, each with its recipient in to, and what went wrong."""
     try:
         agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
         if not agents or not isinstance(agents, dict):
@@ -120,9 +120,16 @@ def tell_owners_of_unanswered_threads(
 
     reported, errors = [], []
     told_at = now.astimezone(UTC).isoformat()
+
     # Only a few parked agents can be started at once, so the ones who have waited longest for a message come first.
-    last_told = {recipient: min(told.get(thread["id"], "") for thread in found) for recipient, found in by_recipient.items()}
-    for recipient, found in sorted(by_recipient.items(), key=lambda item: (last_told[item[0]], item[0])):
+    def get_order(item: tuple[str, list[dict[str, str]]]) -> tuple[str, str, str]:
+        recipient, found = item
+        return min(told.get(thread["id"], "") for thread in found), min(thread["time"] for thread in found), recipient
+
+    ordered = sorted(by_recipient.items(), key=get_order)
+    if dry_run:
+        return [thread for _, found in ordered for thread in found], []
+    for recipient, found in ordered:
         outcome = run_send_named_agent_message(SENDER, recipient, build_unanswered_message(found), run)
         if not outcome.reached:
             errors.append(f"{recipient} may not have been told about {len(found)} unanswered threads: {outcome.problem}. The next run tries again.")
