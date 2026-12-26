@@ -81,7 +81,6 @@ GATE_FILE_PREFIXES = (
     "src/nn/design_to_main/git_and_github/pull_request_workflow_push/",
     "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json",
     "src/nn/agent_systems/mini_agents/mini_agent_start/",
-    "src/nn/agent_systems/mini_agents/claude_request_capture__common.py",
     "src/nn/identity_and_security/github_token_mint/",
     "src/nn/identity_and_security/github_tokens__common.py",
     # Stores nn-agy's token in the merge gate, run by its launcher.
@@ -98,7 +97,6 @@ GATE_FILE_PREFIXES = (
     "src/nn/mini_agents/",
     "src/nn/claude_api_price__shared.py",
     "src/nn/prompt_file__shared.py",
-    "src/nn/agent_systems/mini_agents/claude_request_capture__shared.py",
     "src/nn/design_to_main/code_review/pull_request_second_family_review__shared.py",
     "src/nn/identity_and_security/github_tokens__shared.py",
     # The rules every agent works by. A change also needs the user's yes, which this tool can't check (merge__HLD §2.3).
