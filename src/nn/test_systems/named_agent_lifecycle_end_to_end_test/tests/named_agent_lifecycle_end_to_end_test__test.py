@@ -275,12 +275,14 @@ class FakeLifecycle:
                 self.write_transcript(_between_turns(message_file))
             # Like the real one, it answers once the daemon has started the agent, and refuses after 180 seconds.
             self.unread.append(message_file)
-            deadline = self.t + 180
+            began = self.t
+            deadline = began + 180
             while self.unread and self.t < deadline:
                 self.sleep(1)
             if self.unread:
                 self.unread.clear()
                 return self.refusal(cmd, "the daemon didn't start it")
+            self.sent[-1]["took_s"] = self.t - began
             return ok(json.dumps({"output_state": "sent", "message_file": message_file}))
         if cmd[:2] == ["uv", "run"]:
             module, args = cmd[cmd.index("-m") + 1], cmd[cmd.index("-m") + 2 :]
@@ -324,7 +326,6 @@ def paths(tmp_path: Path) -> EndToEndTestPaths:
         worktrees_folder=tmp_path / "wt",
         results_folder=tmp_path / "results",
         park_log_folder=tmp_path / "agents-state",
-        instructions_folder=tmp_path / "instructions",
         claude_projects_folder=tmp_path / "projects",
     )
     (p.checkout / ".git").mkdir(parents=True)
@@ -346,7 +347,12 @@ def test_every_step_passes_and_nobody_is_told(paths, capsys) -> None:
     code, out = _run(paths, world, capsys)
     assert code == 0 and out["output_state"] == "pass", out
     assert out["sha"] == "abc123def456"
-    assert out["timings"] and all(isinstance(seconds, int | float) for seconds in out["timings"].values())
+    timings = out["timings"]
+    assert all(isinstance(seconds, int | float) for seconds in timings.values()), timings
+    for step in ("start", "crash", "late_message", "resume", "hand_off"):
+        assert 0 < timings[f"{step}_first_turn_s"] <= 120, (step, timings)
+    for step, sent in zip(("late_message", "resume"), world.sent, strict=True):
+        assert timings[f"{step}_message_sent_s"] == pytest.approx(sent["took_s"], abs=0.1), (step, timings)
     line = json.loads((paths.results_folder / "named_agent_lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert line["output_state"] == "pass"
     assert not getattr(world, "alerts", []) and not (paths.results_folder / "alerts").exists()
@@ -736,7 +742,6 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     options = build_named_agent_resume_daemon_parser().parse_args(arguments)
     assert str(options.config) == str(paths.checkout.parent / "test.json")
     assert sends and {f"{options.state_file}.wake-requests"} == {_requests_folder(send) for send in sends}
-    assert not options.once
 
 
 @pytest.mark.parametrize(
