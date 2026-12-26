@@ -547,7 +547,9 @@ def _font_run_at(elements: list[dict[str, Any]], font_run: dict[str, Any]) -> _F
     stretch = next((runs for runs in stretches if any(run is font_run for run in runs)), [font_run])
     kept = [run for run in stretch if not (run.get("textRun") or {}).get("suggestedDeletionIds")] or stretch
     texts = [str((run.get("textRun") or {}).get("content") or "") for run in kept]
-    end = kept[-1].get("startIndex", 0) + utf16_len(texts[-1].rstrip("\n"))
+    # The line break can be a run of its own, after a pending deletion that follows the last text.
+    last, last_text = next(((run, text) for run, text in zip(reversed(kept), reversed(texts), strict=True) if text.rstrip("\n")), (kept[-1], ""))
+    end = last.get("startIndex", 0) + utf16_len(last_text.rstrip("\n"))
     return _FontRun("".join(texts).rstrip("\n"), stretch[0].get("startIndex", 0), kept[0].get("startIndex", 0), end)
 
 
