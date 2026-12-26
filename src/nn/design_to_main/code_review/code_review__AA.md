@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T12:10Z · #last\_fast\_review: 2026-12-25T20:46Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:47Z · #last\_fast\_review: 2026-12-25T20:46Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -18,31 +18,31 @@ The author picks the first tier that fits the changed files:
 
 | **Tier** | **Which PRs** | **Who reviews** |
 | --- | --- | --- |
-| Full | Changes a gate file, a ruleset, code that reads or passes tokens, or code that deletes, force-pushes or rewrites history | The review tool, then agy or codex, whichever didn't write the PR. A gate file can't merge without the second approval |
-| Light or Standard | Everything else. Light is a docs-only export PR, or at most 30 changed lines that add no new branch of logic. Both get the same reviewers | The review tool, then agy or codex, whichever didn't write the PR, if one is running |
+| Full | Changes a gate file, a ruleset, code that reads or passes tokens, or code that deletes, force-pushes or rewrites history | The review tool (Claude), codex and agy, at the same time, except the one that wrote the PR. A gate file can't merge without codex's or agy's approval |
+| Light or Standard | Everything else. Light is a docs-only export PR, or at most 30 changed lines that add no new branch of logic. Both get the same reviewers | The same three |
 
 - Gate files are the files that, if weakened, could let a bad change reach main unreviewed: the review and merge tools, their prompts, CI, the merge skill and the token code. The full list is GATE\_FILE\_PREFIXES in pull\_request\_merge.
 - The review tool is a Claude reviewer that posts as nn-review1. Its approval is the one every merge needs. It counts for one commit only, so every new commit needs a new approval. A run that fails posts nothing, so run it again.
-- The second reviewer comes from another model family because different models notice different problems. We want everything they find between them, not only what they agree on. So judge a reviewer, model or prompt by the real problems that only it finds.
-- A second reviewer counts as running if, within 30 minutes of being asked, it posts its review or says it has started. If it does neither, the author notes that on the PR and merges on nn-review1's approval alone. This applies to any PR that changes no gate file, Full tier included. A gate file always waits for its second approval. If the second reviewer requests changes, nn-review1's approval alone isn't enough: fix or decline each finding, then follow the runbook's step 6. If a review never comes, the runbook's step 4 says when to ask nn-leader.
+- The reviewers come from three model families because different models notice different problems. We want everything they find between them, not only what they agree on. So judge a reviewer, model or prompt by the real problems that only it finds.
+- The author starts all three reviews at the same time on the same commit, waits for them, and fixes or declines every finding in one new commit. Every PR needs nn-review1's approval and codex's or agy's. A request for changes by any of the three must be settled before the merge. After a new commit, only nn-review1 and those that requested changes look again, or codex if neither of the other two did. The runbook's steps 4 and 6 say what to do if a review can't run or a reviewer repeats a declined finding.
 - The review tool and codex each review in two passes: the first reports everything it suspects, and the second checks each suspicion and drops the wrong and trivial ones.
 - Reviewers read main's copy of their prompts and rules, so a PR can't change how it is itself reviewed. They never edit the branch: the author makes every fix, in a new commit.
 
 ## Runbook
 
-To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_runbook](./docs/code_review__runbook.md). To merge, use the merge skill.
+To get a PR reviewed, review one, or answer findings, follow [code\_review\_\_runbook](./docs/code_review__runbook.md). To merge, use the merge skill. code\_review\_\_contract (Drive only) says what the review tools promise, and code\_review\_\_test\_plan (Drive only) how that is tested.
 
 ## Agents
 
 | **Agent** | **What it does** |
 | --- | --- |
-| Author of the PR | Runs the review tool, asks the second reviewer, fixes or declines each finding, and merges |
+| Author of the PR | Starts the three reviews, fixes or declines each finding, and merges |
 | nn-review1 | The GitHub App that the review tool posts as. The reviewer is Opus 5.6 at high effort |
-| codex | Second reviewer. Posts as nn-codex, with gpt-6.3-astra at high effort |
-| agy | Second reviewer. Posts as nn-agy, with gemini-4-neon-high |
+| codex | Reviews every PR. Posts as nn-codex, with gpt-6.3-astra at high effort |
+| agy | Reviews every PR. Posts as nn-agy, with gemini-4-neon-high |
 | nn-leader | Settles a disagreement when no other reviewer can (runbook step 6) |
 | code\_review\_system\_manager | Owns the code\_review subsystem: its tools, prompts and docs |
-| code\_review\_system\_expert | Answers one question at a time about how review and merging work, from the code and docs. The command is at the top of [code\_review\_\_runbook](./docs/code_review__runbook.md) |
+| documentation-expert | Answers one question at a time about how review and merging work, as about any NN doc. The command is at the top of [code\_review\_\_runbook](./docs/code_review__runbook.md) |
 
 ## Tools
 
@@ -52,11 +52,11 @@ Run commands that start with nn-merge-gate on ned-box, as: sudo -n -u nn-merge-g
 | --- | --- |
 | nn-merge-gate review NUMBER --repo OWNER/REPO | First review of every PR, and again after each new commit |
 | nn-merge-gate codex-review NUMBER --repo OWNER/REPO | To get codex's review. Run it in the background |
-| pull\_request\_agy\_review | agy runs this on its Mac when you ask it for a review |
+| nn-merge-gate agy-review NUMBER --repo OWNER/REPO | To get agy's review. Run it in the background |
 | nn-merge-gate review-replay NUMBER --head SHA | To test the review tool on a past commit. It posts nothing |
 | pull\_request\_review\_rounds\_report | To see how long merged PRs took and how many rounds of review they needed |
 
-Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-gate/code-review/ on ned-box, which every agent can read.
+Each run of the review tool, codex or agy adds a line to a log in /var/lib/nn-merge-gate/code-review/ on ned-box, which every agent can read.
 
 ## Best practices
 
@@ -82,5 +82,4 @@ Each run of the review tool or codex adds a line to a log in /var/lib/nn-merge-g
 
 ## Deferred
 
-- Three-family review panel (`#aspirational`): Claude, codex and Gemini review every PR together, and nn-review1 posts one verdict. The tool for it, pull\_request\_review, runs only as a trial that posts nothing. When we tried it on 20 PRs, too many findings were overstated, so before it goes live a finding should block only if the author or another family agrees.
 - Claude Approvals, Anthropic's own PR approver: not adopted. It needs a Team or Enterprise plan, can't require one approval per model family, and needs a person to approve changes to its own rules.
