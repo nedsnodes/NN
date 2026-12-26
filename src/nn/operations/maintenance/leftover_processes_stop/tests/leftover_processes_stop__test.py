@@ -558,6 +558,8 @@ AGENT_SESSIONS = [
     ["node", "/x/bin/codex"],
     ["node", "--require", "/x/hook.js", "/x/bin/codex"],
     ["node", "-r", "/x/hook.js", "--import", "/x/hook.mjs", "/x/bin/codex"],
+    ["node", "-C", "name", "/x/bin/codex"],
+    ["node", "--conditions", "name", "/x/bin/codex"],
 ]
 
 
@@ -577,9 +579,7 @@ def test_an_app_session_below_an_idle_one_is_stopped_only_if_it_is_due(box: Fake
     box.table[inner]["parent"] = shell = box.add(["bash"], parent=session)
     below = box.add(["node"], parent=inner)
     assert box.run()[1]["reports"] == []
-    stopped = box.stopped()
-    assert session in stopped and {inner, below} & set(stopped) == ({inner, below} if due else set())
-    assert due or shell not in stopped
+    assert box.stopped() == sorted([session, *([inner, below] if due else [])]) and shell in box.table
 
 
 @pytest.mark.parametrize("options", [("--name", "one"), ("--name=one",)])
@@ -608,12 +608,12 @@ def test_an_idle_sessions_child_of_another_user_and_all_above_it_are_left_alone(
     assert box.stopped() == [session, beside]
 
 
-@pytest.mark.parametrize("option", ["-e", "--eval", "-p", "--print", "-pe", "--eval="])
+@pytest.mark.parametrize("option", ["-e", "--eval", "-p", "--print", "-pe", "--eval=", "--print="])
 @pytest.mark.parametrize("before", [[], ["--require", "/x/hook.js"]])
 def test_code_given_to_node_is_never_shown_and_names_no_program(box: FakeProcesses, before: list[str], option: str) -> None:
     session = box.session()
     code = f"open('/x/{PRIVATE}')"
-    node = box.add(["/usr/bin/node", *before, *([option + code] if option.endswith("=") else [option, code, "/x/bin/codex"])], parent=session)
+    node = box.add(["/usr/bin/node", *before, *([option + code] if option.endswith("=") else [option, code]), "/x/bin/codex"], parent=session)
     assert {row["pid"]: row["program"] for row in box.run()[1]["stopped"]}[node] == "node"
     assert box.stopped() == [session, node]
 
