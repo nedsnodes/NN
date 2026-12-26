@@ -99,7 +99,12 @@ class PendingAnswer:
     previous_answer: str | None = None
     last_unsettled_emitted_text: str | None = None
     coalesced_with_agent_edit: bool = False
-    recovered_at_start: bool = False  # it changed while no watcher ran, so nobody knows who typed it
+    unwatched: dict[str, str | None] | None = None  # when no watcher ran, if it changed then: nobody saw who typed it
+
+    def event_marks(self) -> dict[str, Any]:
+        """The event's fields that say how sure it is that a person typed the answer."""
+        marks: dict[str, Any] = {"coalesced_with_agent_edit": True} if self.coalesced_with_agent_edit else {}
+        return {**marks, "recovered_at_start": True, **self.unwatched} if self.unwatched else marks
 
 
 @dataclass(frozen=True)
@@ -661,6 +666,9 @@ def _load_watch_state(state_file: Path, doc_id: str) -> dict[str, Any] | None:
         raise TypeError(f"Corrupt watch state file {state_file}: emitted_answers and tracked_comments must be JSON objects.")
     if not isinstance(raw.get("answer_body_shas", {}), dict):
         raise TypeError(f"Corrupt watch state file {state_file}: answer_body_shas must be a JSON object.")
+    pending = raw.get("pending_answers", {})
+    if not isinstance(pending, dict) or not all(isinstance(p, dict) and isinstance(p.get("text"), str) for p in pending.values()):
+        raise TypeError(f"Corrupt watch state file {state_file}: pending_answers must be a JSON object of objects with text.")
     for cid, tc in (raw.get("tracked_comments") or {}).items():
         if not isinstance(tc, dict):
             raise TypeError(f"Corrupt watch state file {state_file}: tracked_comments[{cid!r}] must be a JSON object.")
@@ -685,7 +693,9 @@ def _save_watch_state(
     state_file: Path | None,
     *,
     doc_id: str,
+    watched_until: str,
     emitted_answers: dict[str, str],
+    pending_answers: dict[str, PendingAnswer],
     answer_body_shas: dict[str, str],
     tracked_comments: dict[str, _TrackedComment],
     comment_watermark: str,
@@ -696,7 +706,11 @@ def _save_watch_state(
     payload = {
         "version": 1,
         "document_id": doc_id,
+        "watched_until": watched_until,
         "emitted_answers": dict(emitted_answers),
+        "pending_answers": {
+            key: {"text": p.text, "coalesced_with_agent_edit": p.coalesced_with_agent_edit, "unwatched": p.unwatched} for key, p in pending_answers.items()
+        },
         "answer_body_shas": dict(answer_body_shas),
         "comment_watermark": comment_watermark,
         "tracked_comments": {
@@ -761,6 +775,7 @@ def watch_human_edits(
         print(f"nn-gdocs: {_one_line(msg)}", file=err, flush=True)
 
     # 1. Baseline read (fail immediately on startup error so a bad doc/account never looks quiet).
+    watched_until = started_at = _utc_now_iso()
     try:
         init_meta = probe_version()
         init_comments = list_comments(None)
@@ -957,7 +972,21 @@ def watch_human_edits(
         startup_now = now()
         emitted_answers = {str(k): str(v) for k, v in (saved.get("emitted_answers") or {}).items()}
         saved_body_shas = {str(k): str(v) for k, v in (saved.get("answer_body_shas") or {}).items()}
-        _reconcile_title_renames(saved_body_shas, init_snapshot.answers, emitted_answers, pending_answers, recent_human_answer_activity)
+        seen_typed = {
+            str(key): PendingAnswer(
+                key=str(key),
+                item_title=None,
+                index=0,
+                text=p["text"],
+                started_at=startup_now,
+                last_changed_at=startup_now,
+                coalesced_with_agent_edit=bool(p.get("coalesced_with_agent_edit")),
+                unwatched=p.get("unwatched"),
+            )
+            for key, p in (saved.get("pending_answers") or {}).items()
+        }
+        _reconcile_title_renames(saved_body_shas, init_snapshot.answers, emitted_answers, seen_typed, recent_human_answer_activity)
+        last_editor_is_agent = ignored_accounts.matches(init_meta.get("last_modifying_user"))
 
         tracked_comments = {}
         for cid, raw_tc in (saved.get("tracked_comments") or {}).items():
@@ -1014,6 +1043,9 @@ def watch_human_edits(
                 continue
             prev_emitted = emitted_answers.get(ans.key, "")
             if ans.text != prev_emitted:
+                seen = seen_typed.get(ans.key)
+                if seen and seen.text != ans.text:  # it changed again while no watcher ran
+                    seen = None
                 pending_answers[ans.key] = PendingAnswer(
                     key=ans.key,
                     item_title=ans.item_title,
@@ -1023,7 +1055,8 @@ def watch_human_edits(
                     last_changed_at=startup_now,
                     updated=bool(prev_emitted),
                     previous_answer=prev_emitted or None,
-                    recovered_at_start=True,
+                    coalesced_with_agent_edit=seen.coalesced_with_agent_edit if seen else last_editor_is_agent,
+                    unwatched=seen.unwatched if seen else {"unwatched_from": saved.get("watched_until"), "unwatched_until": started_at},
                 )
                 last_human_change_at = startup_now
 
@@ -1036,7 +1069,9 @@ def watch_human_edits(
     _save_watch_state(
         state_file,
         doc_id=doc_id,
+        watched_until=watched_until,
         emitted_answers=emitted_answers,
+        pending_answers=pending_answers,
         answer_body_shas=answer_body_shas,
         tracked_comments=tracked_comments,
         comment_watermark=comment_watermark,
@@ -1063,7 +1098,7 @@ def watch_human_edits(
         sleep(interval)
         tick_now = now()
         emitted_this_tick = False
-        state_changed = False
+        tick_started_at = _utc_now_iso()
 
         try:
             meta = probe_version()
@@ -1075,10 +1110,8 @@ def watch_human_edits(
             continue
 
         # 2. Comments and replies settle immediately when submitted by a non-agent account.
-        if delta_comments:
-            if _process_comments(delta_comments, last_read):
-                emitted_this_tick = True
-            state_changed = True
+        if delta_comments and _process_comments(delta_comments, last_read):
+            emitted_this_tick = True
 
         # 3. Check Drive file version bump. Read on every version change so every Answer:
         # gets its own change timestamp and no concurrent human+agent edit can be lost.
@@ -1237,10 +1270,10 @@ def watch_human_edits(
             last_read = current
             answer_body_shas = {a.key: a.body_sha for a in current.answers}
             last_version = curr_version
-            state_changed = True
 
         # Reset error counter ONLY after the entire tick's I/O succeeded.
         consecutive_errors = 0
+        watched_until = tick_started_at
 
         # 4. After quiet_seconds since the last human edit, flush non-answer prose & suggestions.
         if prose_dirty and last_human_change_at is not None and (tick_now - last_human_change_at) >= quiet_seconds:
@@ -1287,7 +1320,6 @@ def watch_human_edits(
             prose_dirty = False
             # The next window names its own editor; never carry this one's over.
             last_human_author = None
-            state_changed = True
 
         # 5. Evaluate the user's settled rule on all pending answers.
         if pending_answers:
@@ -1316,11 +1348,7 @@ def watch_human_edits(
                     if p.updated:
                         ev["updated"] = True
                         ev["previous_answer"] = p.previous_answer
-                    if p.coalesced_with_agent_edit:
-                        ev["coalesced_with_agent_edit"] = True
-                    if p.recovered_at_start:
-                        ev["recovered_at_start"] = True
-                    _emit(ev)
+                    _emit({**ev, **p.event_marks()})
                     p.last_unsettled_emitted_text = p.text
                     emitted_this_tick = True
 
@@ -1338,27 +1366,24 @@ def watch_human_edits(
                 if p.updated:
                     ev["updated"] = True
                     ev["previous_answer"] = p.previous_answer
-                if p.coalesced_with_agent_edit:
-                    ev["coalesced_with_agent_edit"] = True
-                if p.recovered_at_start:
-                    ev["recovered_at_start"] = True
-                _emit(ev)
+                _emit({**ev, **p.event_marks()})
                 emitted_answers[p.key] = p.text
                 recent_human_answer_activity[p.key] = p.last_changed_at
                 pending_answers.pop(p.key, None)
                 emitted_this_tick = True
-                state_changed = True
 
-        if state_changed:
-            _save_watch_state(
-                state_file,
-                doc_id=doc_id,
-                emitted_answers=emitted_answers,
-                answer_body_shas=answer_body_shas,
-                tracked_comments=tracked_comments,
-                comment_watermark=comment_watermark,
-                emitted_baseline=emitted_baseline,
-            )
+        # Also on a quiet tick, so that the next run knows until when this one watched.
+        _save_watch_state(
+            state_file,
+            doc_id=doc_id,
+            watched_until=watched_until,
+            emitted_answers=emitted_answers,
+            pending_answers=pending_answers,
+            answer_body_shas=answer_body_shas,
+            tracked_comments=tracked_comments,
+            comment_watermark=comment_watermark,
+            emitted_baseline=emitted_baseline,
+        )
 
         if emitted_this_tick and once:
             return 0
