@@ -1664,8 +1664,19 @@ def test_names_in_and_after_tables_pictures_chips_and_lines_become_links(google,
     kinds = [kind for kind, _ in doc.lines()]
     link_names()
     cells = "🎉 <NN Glossary>\nsrc/tools__contract\n<tools__contract>\n<NN Glossary>, <tools__contract>\n"
-    assert doc.view() == real(f"About <tools__contract>\n{cells}<tools__contract> and <NN Glossary>\n\n- 🙂 <tools__contract>\n")
+    assert doc.view() == real(f"About tools__contract\n{cells}<tools__contract> and <NN Glossary>\n\n- 🙂 <tools__contract>\n")
     assert [kind for kind, _ in doc.lines()] == kinds
+
+
+HEADING_STYLES = [*(f"HEADING_{level}" for level in range(1, 7)), "TITLE", "SUBTITLE"]
+
+
+@pytest.mark.parametrize("style", HEADING_STYLES)
+def test_a_name_in_a_heading_stays_plain_and_the_same_one_below_it_becomes_a_link(google, titles, link_names, style) -> None:
+    lines = [google.text("🎉 About tools__contract\n", style=style), google.text("See tools__contract.\n")]
+    doc = google.add(*lines, google.text("NN Glossary\n", style=style), google.text(f"{CONTROL}\n"), title=OWN_TITLE)
+    link_names()
+    assert doc.view() == real(f"🎉 About tools__contract\nSee <tools__contract>.\nNN Glossary\n<{CONTROL}>\n")
 
 
 @pytest.mark.parametrize("between", ["picture", "chip", "line_break", "cell_edge"])
