@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -589,8 +591,8 @@ class Command:
         """A run that tells the owners, some time after the one before."""
         self.now += after
         self.messages.clear()
-        files = ("--unanswered-state", str(self.unanswered_state), "--agents-config", str(self.agents_config))
-        return self.run("--apply", "--tell-owners", *files, *arguments)
+        files = ("--unanswered_state", str(self.unanswered_state), "--agents_config", str(self.agents_config))
+        return self.run("--apply", "--tell_owners", *files, *arguments)
 
     def alerts(self) -> list[dict[str, Any]]:
         path = self.unanswered_state.with_suffix(".alerts.jsonl")
@@ -748,7 +750,7 @@ def test_times_are_in_the_zone_asked_for(command: Command, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize(
-    "arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--tell-owners"], 2), (["--dry-run", "--tell-owners"], 2)]
+    "arguments, code", [(["--help"], 0), (["--dry-run", "--apply"], 2), (["--no-such-option"], 2), (["--tell_owners"], 2), (["--dry-run", "--tell_owners"], 2)]
 )
 def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
@@ -760,16 +762,30 @@ def test_help_and_a_bad_argument_print_no_json_and_do_nothing(command: Command, 
 # Threads nobody has answered (4.4)
 
 
-def waiting(thread_id: str, hours: float | None = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?") -> dict[str, Any]:
+def waiting(
+    thread_id: str, hours: float | None = 5, *, now: datetime = NOW, kind: str = "comment", words: str = "Why is this here?", by: tuple[str, ...] = (HUMAN,)
+) -> dict[str, Any]:
+    """An entry of threads_awaiting_agent. by has the author of each post in the thread, for add_waiting."""
     time = "" if hours is None else ago(hours, now)
-    return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": time}
+    return {"kind": kind, "id": thread_id, "on": f"text of {thread_id}", "last_message": words, "author": "The User", "time": time, "by": by}
 
 
 def add_waiting(drive: Drive, doc_id: str, owner: str, *threads: dict[str, Any], finished: tuple[dict[str, Any], ...] = ()) -> None:
-    """A doc with this owner in its header, and with these threads that wait for an answer."""
-    drive.add(*finished, doc_id=doc_id, title=f"Page {doc_id}")
+    """A doc with this owner in its header, and with these threads that wait for an answer, with their posts."""
+    comments, suggestions = list(finished), []
+    for entry in threads:
+        if not entry["by"]:
+            continue
+        first, *replies = [post(user, entry["last_message"], 5, f"post_{number}") for number, user in enumerate(entry["by"])]
+        posts = {"status": "OPEN", "headPost": first, "replies": replies}
+        if entry["kind"] == "comment":
+            comments.append({"commentId": entry["id"], "plainTextQuote": entry["on"], "text_gone": False, **posts})
+        else:
+            suggestions.append({"suggestionId": entry["id"], "summaryText": entry["on"], **posts})
+    drive.add(*comments, doc_id=doc_id, title=f"Page {doc_id}", suggestion_threads=tuple(suggestions))
     header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}Status: #raw\n\n"
-    drive.docs[doc_id] |= {"text": f"{header}---\n\nOwner: quoted_manager\n", "header_before_first_hr": header, "threads_awaiting_agent": list(threads)}
+    listed = [{name: value for name, value in entry.items() if name != "by"} for entry in threads]
+    drive.docs[doc_id] |= {"text": f"{header}---\n\nOwner: quoted_manager\n", "header_before_first_hr": header, "threads_awaiting_agent": listed}
 
 
 def thread_ids(entries: list[dict[str, Any]]) -> list[str]:
@@ -798,12 +814,31 @@ def test_a_thread_is_listed_after_more_than_2_hours_or_without_a_time(drive: Dri
     assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
 
 
+@pytest.mark.parametrize("kind", ["comment", "suggestion"])
+@pytest.mark.parametrize(
+    "by, listed",
+    [((HUMAN,), True), ((HUMAN, CLAUDE, HUMAN), True), ((STRANGER, HUMAN), True), ((STRANGER,), False), ((HUMAN, STRANGER), False), ((), False)],
+)
+def test_a_thread_is_listed_only_if_its_last_post_is_the_users(drive: Drive, kind: str, by: tuple[str, ...], listed: bool) -> None:
+    add_waiting(drive, "DOC", "tools_manager", waiting("AAAA", kind=kind, by=by))
+    assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
+
+
 def test_a_thread_whose_time_cannot_be_read_is_listed(drive: Drive) -> None:
     add_waiting(drive, "DOC", "tools_manager", *({**waiting(f"T{number}"), "time": time} for number, time in enumerate(["soon", "2026-13-45T10:00Z"])))
     assert thread_ids(drive.sweep()["unanswered"]) == ["T0", "T1"]
 
 
-@pytest.mark.parametrize("owner", ["[+SUGGESTED_INS:agy][-SUGGESTED_DEL:tools_manager]", "[-SUGGESTED_DEL:tools_manager][+SUGGESTED_INS:agy]"])
+@pytest.mark.parametrize(
+    "owner",
+    [
+        "[+SUGGESTED_INS:agy][-SUGGESTED_DEL:tools_manager]",
+        "[-SUGGESTED_DEL:tools_manager][+SUGGESTED_INS:agy]",
+        "[-SUGGESTED_DEL:tools][+SUGGESTED_INS:pia]_manager",
+        "[+SUGGESTED_INS:pia][-SUGGESTED_DEL:tools]_manager",
+        "tools_[-SUGGESTED_DEL:manager][+SUGGESTED_INS:tester]",
+    ],
+)
 def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive, owner: str) -> None:
     add_waiting(drive, "DOC", owner, waiting("AAAA"))
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
@@ -849,14 +884,14 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
         assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
-        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "prose_info_manager"))
+        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "prose_info_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
 
 def test_without_the_option_nobody_is_told(command: Command) -> None:
     add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
-    for arguments in ((), ("--apply",), ("--apply", "--unanswered-state", str(command.unanswered_state))):
+    for arguments in ((), ("--apply",), ("--apply", "--unanswered_state", str(command.unanswered_state))):
         code, output = command.run(*arguments)
         assert (code, thread_ids(output["unanswered"]), output["told"], command.messages) == (0, ["AAAA"], [], [])
     assert not command.unanswered_state.exists()
@@ -929,13 +964,24 @@ def test_without_a_usable_list_of_agents_nobody_is_told(command: Command, conten
     add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
     good = command.agents_config.read_bytes()
     command.agents_config.write_bytes(content) if content is not None else command.agents_config.unlink()
-    assert command.run("--agents-config", str(command.agents_config), "--apply", "--doc", "DOC_2")[0] == 0
+    assert command.run("--agents_config", str(command.agents_config), "--apply", "--doc", "DOC_2")[0] == 0
     code, output = command.tell()
     assert (code, output["output_state"], output["told"], command.messages, command.alerts()) == (2, "error", [], [], [])
     assert "OLD" in ids(output["closed"]) and thread_ids(output["unanswered"]) == ["AAAA"]
     assert str(command.agents_config) in json.dumps(output["errors"])
     command.agents_config.write_bytes(good)
     assert thread_ids(command.tell()[1]["told"]) == ["AAAA"]
+
+
+def test_only_this_account_can_read_the_files_with_the_users_words(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    mask = os.umask(0o022)
+    try:
+        assert command.tell()[0] == 0
+    finally:
+        os.umask(mask)
+    for path in (command.unanswered_state, command.unanswered_state.with_suffix(".alerts.jsonl")):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_telling_owners_uses_the_promised_default_paths(command: Command) -> None:
@@ -946,7 +992,7 @@ def test_telling_owners_uses_the_promised_default_paths(command: Command) -> Non
     add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
     try:
         config.write_text(command.agents_config.read_text())
-        code, output = command.run("--apply", "--tell-owners")
+        code, output = command.run("--apply", "--tell_owners")
         assert (code, [entry["to"] for entry in output["told"]]) == (0, ["tools_manager"])
         assert (state / "unanswered_told.json").exists() and (state / "unanswered_told.alerts.jsonl").exists()
     finally:
