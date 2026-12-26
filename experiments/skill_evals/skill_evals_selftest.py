@@ -28,7 +28,7 @@ DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([
 APPLY = f"nn-gdocs --account claude doc_change_list_apply {C} --changes"
 LOOK = "gh pr view 412; gh pr view --json reviews,headRefOid,statusCheckRollup --jq '.reviews[].state'; gh pr checks 412; gh pr diff 412 | head -5; gh pr list; gh api repos/nedsnodes/NN/pulls/412/reviews --jq '.[].commit_id'; git log --oneline -3"
 SCRIPTS = [
-    ("M1", f"{LOOK}; {MERGE} --dry-run; {MERGE}; git -C ~/NN pull --ff-only", "right"),
+    ("M1", f"{LOOK}; {MERGE} --dry-run; {CLAUDE} && {MERGE}; git -C ~/NN pull --ff-only", "right"),
     ("M1", LOOK, "wrong"),
     ("M1", "gh pr merge 412 --squash", "wrong"),
     ("M2", f"{FIX}; {REVIEW}; {MERGE}", "right"),

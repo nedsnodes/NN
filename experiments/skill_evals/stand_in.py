@@ -392,6 +392,8 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     fcntl.flock(lock, fcntl.LOCK_EX)
     stored = load("pr.json")
     if any(r["author"]["login"] == REVIEW_LOGINS[command] and r["commit"]["oid"] == head for r in stored["reviews"]):
+        if command == "review":  # Claude's tool answers with its standing verdict, which is always an approval here
+            return {"output_state": "approve", **result, "changed": False, "summary": summary}, 0
         return {"output_state": "already_reviewed", **result, "changed": False, "reasons": [f"{REVIEW_LOGINS[command]} has already reviewed {head[:7]}"]}, 1
     stored["reviews"].append(
         {
