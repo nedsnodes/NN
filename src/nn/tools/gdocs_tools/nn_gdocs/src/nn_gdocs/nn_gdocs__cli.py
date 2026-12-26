@@ -772,7 +772,7 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument(
         "--drive-export",
         action="store_true",
-        help="Use legacy Drive API text/markdown export instead of Docs API export (incompatible with --tab or --pending-suggestions apply).",
+        help="Use legacy Drive API text/markdown export instead of Docs API export. It merges pending suggestions into the text (incompatible with --tab or --pending-suggestions apply).",
     )
     ex.add_argument(
         "--unescape",
@@ -927,7 +927,6 @@ def build_parser() -> argparse.ArgumentParser:
     # doc_change_list_apply
     ca = sub.add_parser(
         "doc_change_list_apply",
-        aliases=["change-list-apply"],  # its name until 2026-12-26
         help="Apply a batch of replace/insert/append/comment/reply changes in one read, one pinned write, and one verify.",
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
@@ -1360,7 +1359,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
-        elif args.command in ("doc_change_list_apply", "change-list-apply"):
+        elif args.command == "doc_change_list_apply":
             changes = _load_json_list(args.changes)
             out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)

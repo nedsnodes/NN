@@ -2245,7 +2245,7 @@ class GoogleDocsClient:
         params: dict[str, Any] = {
             "q": f"({parents}) and trashed = false",
             "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,parents)",
-            "orderBy": "modifiedTime desc",
+            "orderBy": "createdTime",  # an order that edits don't change, so no file moves between pages during the listing
             "pageSize": page_size,
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
