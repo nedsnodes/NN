@@ -507,7 +507,7 @@ def test_the_run_stops_when_a_thread_is_still_there_although_nn_gdocs_said_delet
     code, output = world.run("--apply")
     assert_stopped_after_doc_1(world, code, output)
     assert (output["changed"], ids(output["deleted"]), output["not_deleted"]) == (True, ["suggest.a2"], [])
-    assert "A1" in json.dumps(output["errors"])
+    assert "A1" in [entry.get("id") for entry in output["errors"]]
 
 
 def test_the_run_stops_when_the_doc_cannot_be_read_after_the_deletions(world: World) -> None:
@@ -516,6 +516,15 @@ def test_the_run_stops_when_the_doc_cannot_be_read_after_the_deletions(world: Wo
     code, output = world.run("--apply")
     assert_stopped_after_doc_1(world, code, output)
     assert (output["changed"], ids(output["deleted"])) == (True, ["A1", "suggest.a2"])
+
+
+@pytest.mark.parametrize("change", [{"others_gone": ["USERS_OPEN"]}, {"doc": {"text": "Other text."}}, {"doc": {"fails": True}}], ids=str)
+def test_an_unclear_deletion_has_an_error_of_its_own_when_the_doc_changed_or_is_unreadable_too(world: World, change: dict[str, Any]) -> None:
+    two_docs(world)
+    world.plans = {"A1": {"status": "unknown", "gone": False, **change}}
+    code, output = world.run("--apply")
+    assert_stopped_after_doc_1(world, code, output)
+    assert output["deleted"] == [] and "A1" in [entry.get("id") for entry in output["errors"]]
 
 
 def test_a_doc_that_cannot_be_read_is_an_error_and_the_next_doc_is_done(world: World) -> None:
