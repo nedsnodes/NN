@@ -9,7 +9,7 @@ Your job: find the repeats, meaning the same mistake made 2 or more times or by 
 1. Merge signatures that are the same mistake. Code splits a mistake into several signatures when its wording varies (a different path or key in the same kind of error, or the same wrong guess about a tool's arguments). Merge only when one fix would prevent all of them.
 2. Each repeat needs 2 or more calls in total, or 2 or more agents. A signature that is alone and failed once is not a repeat: leave it out.
 3. Name the cause in one sentence, from the evidence. Don't guess beyond it.
-4. Choose fix_kind:
+4. Choose fix_place, which says where the fix belongs:
    - "tool" when a tool should change: an NN tool that exits nonzero after succeeding, a confusing error or help text, a missing flag agents keep reaching for, an argument name agents keep getting wrong.
    - "instructions" when the agents should change: a habit to drop (guessing paths, putting ~ inside a Python string, chaining a command whose failure hides the real result), or a fact to learn (the right argument name, the right command).
 5. owner: for a "tool" fix, the agent that owns the tool if the evidence names it (nn-gdocs: tools_manager; transcript_sweep and other nn.operations.maintenance tools: maintenance_manager; else "unsure"). For an "instructions" fix, the agent or agents that made the mistake, comma-separated.
@@ -20,7 +20,7 @@ Copy each signature exactly as given. Never invent one.
 Answer with only this JSON object:
 
 ```json
-{"output_state": "answered", "repeats": [{"name": "SHORT NAME", "signatures": ["EXACT SIGNATURE", "..."], "cause": "ONE SENTENCE", "fix_kind": "tool", "owner": "AGENT", "fix": "ONE OR TWO SENTENCES"}]}
+{"output_state": "answered", "repeats": [{"name": "SHORT NAME", "signatures": ["EXACT SIGNATURE", "..."], "cause": "ONE SENTENCE", "fix_place": "tool", "owner": "AGENT", "fix": "ONE OR TWO SENTENCES"}]}
 ```
 
 With no repeats, answer `{"output_state": "answered", "repeats": []}`.
