@@ -18,11 +18,11 @@
       "applied_suggestion_ids": [
         "suggest.3f3e1b6jf0z4",
         "suggest.6kezlu6mz1or",
-        "suggest.8zzqjuti4nwl",
         "suggest.giam717qmihu",
-        "suggest.gojsg5glnb2p",
+        "suggest.iruarrwshaai",
         "suggest.tzap01ai48yf",
-        "suggest.vfuqfytcbyr5"
+        "suggest.vfuqfytcbyr5",
+        "suggest.xg1viiyv1ynv"
       ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
@@ -32,18 +32,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.120ijlvr07tt",
-        "suggest.9d4jev3cj77c",
-        "suggest.dfhyo9ly2jjt",
-        "suggest.laa64638ugoq",
-        "suggest.m1whz76q8g8e",
-        "suggest.n3scr5b8rk7l",
-        "suggest.nk6uk4h1ozhq",
-        "suggest.pnan3cb9ukpi",
-        "suggest.rik5dbm1qc58",
-        "suggest.ya4k6f5hen66"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -112,6 +101,7 @@
         "suggest.7vg6kljj1y46",
         "suggest.9f4cy7rzibqq",
         "suggest.ahagiteogh3n",
+        "suggest.chn6nwa6ovkf",
         "suggest.cjpuq5dcet08",
         "suggest.cpnoyxyhdjpx",
         "suggest.d5lmqxky9sjp",
@@ -137,12 +127,13 @@
     },
     "src/nn/common/docs/NN_principles.md": {
       "applied_suggestion_ids": [
-        "suggest.82mgqvf8cgg8",
+        "suggest.1ozhfdc5zz89",
+        "suggest.b902baskjum",
         "suggest.cccan47hin1v",
+        "suggest.db1wa8tomi8h",
+        "suggest.dc3usr2mvbd3",
         "suggest.fnk42evpau74",
         "suggest.ft8dvivw505j",
-        "suggest.jfewcrglccqn",
-        "suggest.qh2wij4e2xpf",
         "suggest.rbx9knynxw95"
       ]
     },
@@ -214,25 +205,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
-      "applied_suggestion_ids": [
-        "suggest.3w4ub2bbji86",
-        "suggest.6ns1ic1zt14w",
-        "suggest.6rbg2c7holud",
-        "suggest.7oav6nk5zlec",
-        "suggest.89kxci225z6k",
-        "suggest.9saytdbqht59",
-        "suggest.acgjuizaqwcx",
-        "suggest.f4uf9af2kc4x",
-        "suggest.jq1775vmsi8",
-        "suggest.kpw8z9mqr4ri",
-        "suggest.lyzmedo676n6",
-        "suggest.ncm5o9d313n4",
-        "suggest.o66jg6ozx2ti",
-        "suggest.pdaiduxtfm49",
-        "suggest.r8g2f7hk2hd4",
-        "suggest.tn5gkllq5zly",
-        "suggest.yqj29usdp7p0"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/tools/meta_tools/docs/meta_tool_adoption__HLD.md": {
       "applied_suggestion_ids": []
