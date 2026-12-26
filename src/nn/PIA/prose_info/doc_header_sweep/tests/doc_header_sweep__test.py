@@ -1677,6 +1677,7 @@ GIT_FOLDER = "the Git path in its header belongs to"
     [
         ("tools/docs", page(more=in_git(PIA_PATH)), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
         ("tools/docs", page(more=in_git(PIA_PATH, "master of")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
+        ("tools/docs", page(more=in_git(PIA_PATH, "this doc exports to")), "the Drive folder tools/docs/", "the Drive folder PIA/docs/", "PIA__AA"),
         ("", page(more=in_git(PIA_PATH)), "the top of the NN Drive folder", "the Drive folder PIA/docs/", "PIA__AA"),
         (
             "tools/docs",
@@ -1700,7 +1701,8 @@ def test_a_new_doc_in_another_folder_than_its_git_path_names_is_a_problem(
     assert (code, output["output_state"], output["new_docs"]["checked"]) == (0, "done", 1)
     (problem,) = output["new_docs"]["problems"]
     assert (problem["doc"], problem["expected_parent"]) == ("b__HLD", parent)
-    assert all(words in problem["missing"] for words in (GIT_FOLDER, is_in, belongs_in))
+    assert all(words in problem["missing"] for words in (GIT_FOLDER, is_in))
+    assert "move the doc there, or correct the path" in problem["missing"].partition(belongs_in)[2]
     (message,) = sweep.messages
     assert problem["missing"] in message and parent in message
 
@@ -1712,6 +1714,7 @@ def test_a_new_doc_in_another_folder_than_its_git_path_names_is_a_problem(
         ("tools/docs", in_git("src/nn/tools/docs/b__HLD.md", "master of")),
         ("tools/gdocs_tools", in_git("src/nn/tools/gdocs\\_tools/b\\_\\_HLD.md")),
         ("", in_git("src/nn/b__HLD.md")),
+        ("tools/docs", in_git("src/nn/tools/docs/b__HLD.md") + in_git(PIA_PATH, "master of")),
         ("tools/docs", in_git("README.md")),
         ("tools/docs", in_git("docs/PIA/b__HLD.md")),
         ("tools/docs", in_git(".agents/skills/b/SKILL.md", "master of")),
@@ -1747,6 +1750,27 @@ def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> 
     assert titles(problems) == sorted(docs)
     for problem in problems:
         assert docs[problem["doc"]][1] in problem["missing"] and GIT_FOLDER not in problem["missing"]
+
+
+@pytest.mark.parametrize(
+    "title, folder, path, parent, expected",
+    [
+        ("PIA__AA", "PIA/docs", "src/nn/PIA/PIA__AA.md", "NN__AA", "NN__AA"),
+        ("PIA__AA", "tools/docs", "src/nn/PIA/PIA__AA.md", "tools__AA", "NN__AA"),
+        ("merge__AA", "design_to_main/merge/docs", "src/nn/design_to_main/merge/merge__AA.md", "design_to_main__AA", "design_to_main__AA"),
+        ("b__HLD", "tools/docs", "src/nn/b__HLD.md", "tools__AA", "NN__AA"),
+        ("b__HLD", "tools/docs", "src/nn/design_to_main/docs/b__HLD.md", "in_design__HLD", "design_to_main__AA"),
+        ("b__prompt", "tools/docs", "src/nn/design_to_main/b__prompt.md", "agents_roster", "design_to_main__AA"),
+    ],
+)
+def test_the_right_folder_gives_the_expected_parent_whatever_parent_the_doc_has(
+    sweep: Sweep, title: str, folder: str, path: str, parent: str, expected: str
+) -> None:
+    add_code_review(sweep.drive)
+    sweep.drive.add("in_design__HLD", page("design_to_main_manager", parent="design_to_main__AA"), "design_to_main/docs")
+    new_docs(sweep, {title: page(parent=parent, more=in_git(path))}, folder)
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert GIT_FOLDER in problem["missing"] and problem["expected_parent"] == expected
 
 
 def test_a_suggested_git_path_counts(sweep: Sweep) -> None:

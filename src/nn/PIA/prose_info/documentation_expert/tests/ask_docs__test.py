@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "ask_docs.sh"
+SEARCH = "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge"
 MODULE = "nn.PIA.prose_info.documentation_expert.documentation_expert_ask"
 
 HOSTNAME = """
@@ -25,7 +26,7 @@ print(os.environ["FAKE_HOST"] + ("" if sys.argv[1:] == ["-s"] else ".local"))
 # Both the uv on ned-box and the ask_docs that ssh reaches: it prints what it was given.
 REPORTER = """
 import json, os, sys
-print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "stdin": sys.stdin.read()}))
+print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "path": os.environ["PATH"], "stdin": sys.stdin.read()}))
 print("a warning", file=sys.stderr)
 sys.exit(int(os.environ["FAKE_EXIT"]))
 """
@@ -110,6 +111,7 @@ def test_on_ned_box_it_runs_the_command_with_uv(machine: Machine, exits: int) ->
     place = got["arguments"].index(MODULE)
     assert (got["program"], got["stdin"]) == (str(machine.home / ".local/bin/uv"), "typed")
     assert got["arguments"][0] == "run" and got["arguments"][place + 1 :] == AWKWARD
+    assert got["path"].split(":")[0] == str(machine.home / ".local/bin")  # the PATH it was started with lacks that folder
     assert str(machine.home / "NN") in (got["folder"], *got["arguments"][:place])
 
 
@@ -138,5 +140,5 @@ def test_when_ssh_fails_the_asker_is_told_to_search_the_docs(machine: Machine) -
     output = json.loads(done.stdout)
     (reason,) = output["reasons"]
     assert (done.returncode, output["output_state"]) == (2, "error")
-    assert "ssh to ned-box failed" in reason and "Search the docs yourself" in reason
+    assert "ssh to ned-box failed" in reason and "Search the docs yourself" in reason and SEARCH in reason
     assert f"ask_docs: {reason}" in done.stderr

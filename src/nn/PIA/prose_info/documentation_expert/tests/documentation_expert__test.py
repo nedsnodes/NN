@@ -558,7 +558,7 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
     assert (code, output["refresh_started"]) == (2, False)
-    assert "Search the docs yourself" in reasons
+    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
     assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
