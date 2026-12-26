@@ -817,8 +817,17 @@ def test_the_code_review_experts_files_and_its_search_advice_are_in_the_repo() -
 @pytest.mark.parametrize("module, question", [(documentation_expert_ask, ["q"]), (documentation_expert_refresh, [])])
 @pytest.mark.parametrize("arguments, code, named", [(["--help"], 0, ""), (["--no-such-option"], 2, "--no-such-option"), (["--expert", "nobody"], 2, "nobody")])
 def test_help_exits_0_and_a_bad_argument_2_with_no_json(
-    module: Any, question: list[str], arguments: list[str], code: int, named: str, capsys: pytest.CaptureFixture[str]
+    module: Any,
+    question: list[str],
+    arguments: list[str],
+    code: int,
+    named: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    for name in ("HOME", "PATH"):  # so that a command which goes on by mistake finds no real session and no claude
+        monkeypatch.setenv(name, str(tmp_path))
     with pytest.raises(SystemExit) as stopped:
         module.main([*arguments, *question])
     captured = capsys.readouterr()
