@@ -756,6 +756,20 @@ def test_a_quote_with_quotation_marks_or_a_hyphen_first(
         assert (exit_code, output["quote"].strip(), output["spots"][0]["line"]) == (0, quote, 2)
 
 
+def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        run_citation_check_cli(["--help"])
+    assert stop.value.code == 0
+    _, start, part = " ".join(capsys.readouterr().out.split()).partition("to check that the user said something")
+    assert start
+    in_a_chat = ["--only_user", "pasted", "up to 5 minutes"]
+    in_a_comment = ["comment_id", "the user's own account"]
+    in_a_docs_text = ["grep ", "~/.local/state/nn-agents/mac-transcripts/", "coalesced_with_agent_edit"]
+    places, end, _ = part.rpartition("you have no approval")
+    assert end
+    assert [words for words in in_a_chat + in_a_comment + in_a_docs_text if words not in places] == []
+
+
 def test_the_command_searches_a_file_at_a_commit(capsys: pytest.CaptureFixture[str], repo: tuple[Path, str]) -> None:
     page = str(repo[0] / "docs/page.md")
     assert command(capsys, Doc(), page, "--quote", "No tool", "--commit", repo[1])[0] == 0
