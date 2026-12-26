@@ -377,7 +377,7 @@ def test_a_request_that_meets_a_broken_tmux_is_refused_and_the_daemon_goes_on(da
     daemon.box.at(11, daemon.box.answers.clear)
     daemon.ask(12, "b", "r2")
     daemon.run(28)
-    assert daemon.answered and daemon.names() == ["b"]
+    assert "tmux" in daemon.answered and daemon.names() == ["b"] and daemon.told() == [refused("a"), woke("b")]
 
 
 # --- the config and the state file

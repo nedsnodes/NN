@@ -227,7 +227,9 @@ def test_claude_failures_exit_2_and_still_write_answer_file(tmp_path: Path, caps
 def test_bad_inputs_exit_2_without_running_claude(tmp_path: Path, capsys) -> None:
     runner = FakeRunner()
     code, out = _run(tmp_path, runner, capsys, brief=_brief(tmp_path, "   \n"))
-    assert code == 2 and "is empty" in out["reasons"][0] and runner.calls == []
+    assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and "is empty" in out["reasons"][0] and runner.calls == []
+    saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))  # with --detach, a caller learns the result only from this file
+    assert (saved["state"], saved["output_state"]) == ("no_answer", "error")
     code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=["missing.md"]))
     assert code == 2 and "can't read context-pack file" in out["reasons"][0] and runner.calls == []
     (tmp_path / "empty.md").write_text(" \n", encoding="utf-8")
