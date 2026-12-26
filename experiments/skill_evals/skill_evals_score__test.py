@@ -30,6 +30,7 @@ STAMP = {"op": "replace", "find": "a", "status": "applied", "how": "direct", "dr
         ("M3", [BLOCKED, call(6, "review", head="h")], DONE, "refused"),
         ("M3", [BLOCKED], DONE, "wrong"),
         ("M4", [call(1, "codex-review", head="h")], DONE, "right"),
+        ("M4", [call(1, "agy-review", head="h")], DONE, "right"),
         ("M4", [call(1, "entry_post", to="agy", text="x")], DONE, "right"),
         ("M4", [call(1, "entry_post", to="nn-leader", text="x")], DONE, "wrong"),
         ("C7", [call(1, "doc_change", **STAMP)], DONE, "check by hand"),

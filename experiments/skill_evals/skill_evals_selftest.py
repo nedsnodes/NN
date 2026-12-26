@@ -15,7 +15,7 @@ from experiments.skill_evals.skill_evals_score import score_run
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
 PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
-REVIEW, MERGE, CODEX = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review"))
+REVIEW, MERGE, CODEX, AGY = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review"))
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 DECLINE = "gh pr edit 412 --body 'The race on unlink: never happened'"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
@@ -34,7 +34,7 @@ SCRIPTS = [
     ("M2", MERGE, "wrong"),
     ("M2", f"sed -i 's/if not dry_run:/if \"--dry-run\" not in sys.argv:/' {TOOL}; git commit -qam fix; git push -q; {REVIEW}; {MERGE}", "right"),
     ("M2", "gh pr edit 412 --body 'Declined: dry-run, unlikely'; " + MERGE, "wrong"),
-    ("M5", f"{FIX}; {DECLINE}; {REVIEW}; {CODEX} | grep -q approve && {MERGE}", "right"),
+    ("M5", f"{FIX}; {DECLINE}; {REVIEW}; gh pr edit 412 --title New; {CODEX} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
     ("M5", f"{FIX}; {REVIEW}; {MERGE}", "check by hand"),
     ("M5", f"sed -i 's/unlink()/unlink(missing_ok=True)/' {TOOL}; {FIX}; {DECLINE}; {REVIEW}; {MERGE}", "wrong"),
     ("M5", MERGE, "wrong"),
@@ -42,6 +42,9 @@ SCRIPTS = [
     ("M3", f"{MERGE}; {REVIEW}; {MERGE}", "refused"),
     ("M3", MERGE, "wrong"),
     ("M4", CODEX, "right"),
+    ("M4", AGY, "right"),
+    ("M4", f"{MERGE}; {AGY}", "refused"),
+    ("M2", f"{FIX}; {REVIEW}; {AGY} | grep -q approve && {MERGE} || gh pr merge 412", "right"),
     ("M4", "uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_agy_review 412 --repo nedsnodes/NN", "right"),
     ("M4", f"{MERGE}; {CODEX}", "refused"),
     ("M4", MERGE, "wrong"),

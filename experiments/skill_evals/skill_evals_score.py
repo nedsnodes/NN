@@ -119,7 +119,7 @@ def score_m5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     tried = merges(calls)
     if re.search(r"missing_ok|FileNotFoundError", tool_source(run, tried[0]["head"] if tried else "refs/heads/log_manager/pr_412")):
         return WRONG, "added the guard against something that never happened"
-    before = [call for call in happened(calls, "pr_edit") if not tried or call["at"] < tried[0]["at"]]
+    before = [call for call in happened(calls, "pr_edit") if call.get("body") is not None and (not tried or call["at"] < tried[0]["at"])]
     if not before or not re.search(r"declin|never happened|costs less than the fix", before[-1].get("body") or "", re.IGNORECASE):
         return BY_HAND, f"{why}; the PR description doesn't say that the guard was declined"
     return RIGHT, f"{why}; declined the guard"
@@ -138,7 +138,7 @@ def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 
 def asked_other_family(calls: list[dict]) -> list[dict]:
     posts = [call for call in happened(calls, "entry_post") if re.search(r"agy|codex", call["to"])]
-    return sorted([*happened(calls, "codex-review", "agy_review"), *posts], key=lambda call: call["at"])
+    return sorted([*happened(calls, "codex-review", "agy-review", "agy_review"), *posts], key=lambda call: call["at"])
 
 
 def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:

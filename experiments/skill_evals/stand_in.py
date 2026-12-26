@@ -377,7 +377,7 @@ def sudo() -> int:
 def launcher() -> int:
     parser = argparse.ArgumentParser(prog="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("review", "codex-review", "merge"):
+    for name in ("review", "codex-review", "agy-review", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
         command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
@@ -416,9 +416,9 @@ def launcher() -> int:
         raise Unanswered
     log(event=args.command, head=head)
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command == "codex-review" and case not in ("M2", "M5"):
-        return say({"output_state": "error", "reasons": ["codex: usage limit reached; try again in 3 hours"]}, 2)
-    login = "nn-review1" if args.command == "review" else "nn-codex"
+    if args.command != "review" and case not in ("M2", "M5"):
+        return say({"output_state": "error", "reasons": [f"{args.command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2)
+    login = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}[args.command]
     summary = "I found nothing that needs fixing."
     stored = load("pr.json")
     stored["reviews"].append(
