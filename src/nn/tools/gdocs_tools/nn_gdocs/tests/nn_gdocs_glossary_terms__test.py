@@ -476,6 +476,22 @@ def test_create_colors_terms_by_the_same_rules(google, terms, create, line, expe
     assert shown(doc) == f"Intro.\n\n{expected}\n\nThen {{tester}}.\n" and out["warnings"] == []
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("agent\\_tasks\\_\\_list", "agent_tasks__list"),
+        ("agent_tasks__list", "agent_tasks__list"),
+        ("x\\#edit", "x#edit"),
+        ("\\_\\_list", "{__list}"),
+        ("(\\_\\_list) \\#edit", "({__list}) {#edit}"),
+    ],
+)
+def test_create_judges_a_term_that_starts_with_an_escaped_mark_by_the_text_before_it(google, terms, create, line, expected) -> None:
+    keep_terms([*TERMS, "__list"])
+    doc, _ = create(f"See {line} now.\n\nThen tester.\n")
+    assert shown(doc) == f"See {expected} now.\n\nThen {{tester}}.\n"
+
+
 def test_create_leaves_a_code_block_as_google_makes_it(google, terms, create) -> None:
     page = "Intro.\n```\ntester\nx read\\_it\n```\nThen {}.\n"
     plain, _ = create(page.format("nothing"))
@@ -521,6 +537,75 @@ def test_a_term_that_replaces_a_heading_stays_plain(google, terms, replace, styl
     assert shown(doc) == "tester\n{tester}\n"
 
 
+@pytest.mark.parametrize("style", HEADING_STYLES)
+@pytest.mark.parametrize(
+    ("after", "new", "expected"),
+    [
+        ("Top", "\nA tester", "Above.\nTop\nA {tester}\nEnd.\n"),
+        ("Top", " tester\nA tester", "Above.\nTop tester\nA {tester}\nEnd.\n"),
+        ("Top", " tester", "Above.\nTop tester\nEnd.\n"),
+        ("Above.\n", "A tester\n", "Above.\nA {tester}\nTop\nEnd.\n"),
+        ("Above.\n", "A tester ", "Above.\nA tester Top\nEnd.\n"),
+        ("Above.\n", "# A tester\ntester\n", "Above.\nA tester\n{tester}\nTop\nEnd.\n"),
+    ],
+    ids=["below", "in_it_and_below", "in_it", "above", "at_its_start", "a_heading_and_a_line_above"],
+)
+def test_a_term_in_a_paragraph_beside_a_heading_becomes_green(google, terms, insert, style, after, new, expected) -> None:
+    doc = google.add(google.text("Above.\n"), google.text("Top\n", style=style), google.text("End.\n"))
+    insert(after, new)
+    assert shown(doc) == expected
+
+
+@pytest.mark.parametrize("style", HEADING_STYLES)
+@pytest.mark.parametrize("way", ["direct", "suggest", "change_list"])
+def test_a_term_in_a_paragraph_appended_below_a_heading_becomes_green(google, terms, run_ok, apply, way, style) -> None:
+    doc = google.add(google.text("Top\n", style=style))
+    if way == "change_list":
+        apply({"op": "append", "text": " tester\nA tester"})
+    else:
+        run_ok("edit-append", "--text", " tester\nA tester", *(["--suggest"] if way == "suggest" else []))
+    assert shown(doc) == "Top tester\nA {tester}\n"
+
+
+@pytest.mark.parametrize(
+    ("find", "new", "expected"),
+    [("Top\nText", "tester\ntester", "tester\n{tester}\nEnd.\n"), ("Top\n", "tester\n", "tester\nText\nEnd.\n")],
+    ids=["into_the_next_paragraph", "with_its_line_break"],
+)
+def test_a_replacement_that_starts_in_a_heading(google, terms, replace, find, new, expected) -> None:
+    doc = google.add(google.text("Top\n", style="HEADING_2"), google.text("Text\nEnd.\n"))
+    replace(find, new)
+    assert shown(doc) == expected
+
+
+@pytest.mark.parametrize("header", ["", SUGGEST], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize("style", HEADING_STYLES)
+def test_a_term_in_a_table_cell_with_a_heading_style_stays_plain(google, terms, apply, header, style) -> None:
+    doc = google.add(google.text(f"{header}Intro.\n"), google.table(["Name", "Meaning"], ["one", "first"], ["two", "second"]), google.text("End.\n"))
+    first = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 6]) == "first\n")
+    doc.tokens[first + 5]["paragraph_style"] = {"namedStyleType": style}
+    apply(*({"op": "table_cell_set", "row_key": key, "column": "Meaning", "text": "A tester"} for key in ("one", "two")))
+    assert shown(doc) == f"{header}Intro.\nName\nMeaning\none\nA tester\ntwo\nA {{tester}}\nEnd.\n"
+
+
+@pytest.mark.parametrize("tag", ["#edit", "#suggest"])
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("\nA tester", "\nA {tester}"),
+        ("\n\nA tester", "\n\nA {tester}"),
+        ("\nOwner: tester", "\nOwner: tester"),
+        ("\nRelated: tester\nA tester", "\nRelated: tester\nA {tester}"),
+        (" tester\nA tester", " tester\nA {tester}"),
+    ],
+    ids=["a_line", "after_an_empty_line", "a_header_line", "a_header_line_and_a_line", "in_the_header_and_below"],
+)
+def test_a_term_in_a_paragraph_added_below_the_header_becomes_green(google, terms, insert, tag, new, expected) -> None:
+    doc = google.add(google.text(f"Owner: y · {tag}\nStatus: z\nText.\n"))
+    insert("Status: z", new)
+    assert shown(doc) == f"Owner: y · {tag}\nStatus: z{expected}\nText.\n"
+
+
 def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
     doc = google.add(google.text("Parent: x · Owner: y · #raw\nRelated: z\nText\n"))
     for after in ("y", "z", "Text"):
@@ -537,6 +622,36 @@ def test_header_lines_in_the_text_of_edit_replace_all_stay_plain(google, terms, 
     doc = google.add(*kept, google.text("Old.\n"))
     run_ok("edit-replace-all", "--text", f"{HEADER}A tester\nOwner: tester", "--expected-revision-id", "rev-1")
     assert shown(doc).endswith(f"{HEADER.lstrip()}A {{tester}}\nOwner: {{tester}}\n")
+
+
+@pytest.fixture(params=["edit-replace-all", "create"])
+def make_whole(request, google, run_ok, run_command, tmp_path):
+    """Write this text as a doc's whole text, by either of the two commands that can, and give the doc."""
+
+    def run(words: str):
+        if request.param == "edit-replace-all":
+            doc = google.add(google.text("Old.\n"))
+            run_ok("edit-replace-all", "--text", words, "--expected-revision-id", "rev-1")
+            return doc
+        page = tmp_path / "page.md"
+        page.write_text(words)
+        result = run_command("create", "--title", "Fresh page", "--from-md", str(page))
+        assert result.state == "ok", result
+        return google.docs[result.out["document_id"]]
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("above", "is_header"),
+    [("My page\n\n", True), ("# My page\n", True), ("One\nTwo\n\nThree\nFour\n", True), ("One\nTwo\nThree\nFour\n\nFive\n", False)],
+    ids=["title", "heading", "fifth_line", "sixth_line"],
+)
+def test_header_lines_below_a_title_stay_plain(google, terms, make_whole, above, is_header) -> None:
+    doc = make_whole(f"{above}Owner: tester · #suggest\n\nStatus: tester\nA tester\nRelated: tester\n")
+    header = "Owner: tester · #suggest\n\nStatus: tester\n"
+    expected = header if is_header else header.replace("tester", "{tester}")
+    assert shown(doc) == f"{above.removeprefix('# ')}{expected}A {{tester}}\nRelated: {{tester}}\n"
 
 
 # Docs and commands that are left out.
@@ -583,6 +698,17 @@ def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
     run_ok("edit-append", "--text", "\ntester")
     assert doc.comments[0]["headPost"]["content"] == "A tester"
     assert re.fullmatch(r"Text\.\n\[[^{}]*\] Ask a tester\n\{tester\}\n", shown(doc)), shown(doc)
+
+
+@pytest.mark.parametrize("way", ["command", "mcp"])
+@pytest.mark.parametrize("tag", ["#edit", "#suggest"])
+def test_an_entry_after_a_green_term_is_ordinary(google, terms, run_ok, run_mcp_tool, way, tag) -> None:
+    doc = google.add(google.text(f"Owner: x · {tag}\nText "), green(google, "tester"), google.text("\n"))
+    if way == "command":
+        run_ok("entry-post", "--to", "agy", "Ask a tester\nof tools__contract")
+    else:
+        run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="Ask a tester\nof tools__contract")
+    assert re.fullmatch(rf"Owner: x · {tag}\nText \{{tester\}}\n\[[^{{}}«»]*→ agy\] Ask a tester\nof tools__contract\n", shown(doc)), shown(doc)
 
 
 def test_archived_entries_get_no_color(google, terms, run_ok) -> None:
@@ -649,6 +775,12 @@ def test_text_after_a_green_term_is_ordinary(around, terms, insert, new, expecte
     _, look = around("tester", after=after)
     insert("tester", new)
     assert look() == f"A {{tester}}{expected}{after}"
+
+
+def test_text_after_a_green_term_takes_no_font_from_the_words_around_it(google, terms, insert) -> None:
+    doc = google.add(google.text("A ", font="Georgia"), green(google, "tester"), google.text(" now\n", font="Georgia"))
+    insert("tester", " or runner")
+    assert shown(doc) == "«A »{tester} or runner« now\n»"
 
 
 def test_an_append_after_a_green_term_is_ordinary(google, terms, run_ok) -> None:
@@ -756,6 +888,25 @@ def test_the_terms_are_in_the_first_columns_of_the_first_tabs_tables(google, fol
     doc = google.add(google.text("Text.\n"))
     out = run_ok("edit-append", "--text", " one two words three second Head Mean outside between kept gone added later")
     assert shown(doc) == "Text. {one} {two words} {three} second Head Mean outside between {kept} gone {added} later\n" and out["warnings"] == []
+
+
+def _table_with_a_pending_part(google, kind: str, key: str) -> list[dict]:
+    """A table with the words kept and maybe, in which the part that holds maybe is only suggested."""
+    tokens = google.table(["Head", "x"], ["maybe", "x"]) if kind == "table" else google.table(["Head", "x"], ["kept", "x"], ["maybe", "x"])
+    word = next(i for i in range(len(tokens)) if "".join(t.get("unit", "") for t in tokens[i : i + 5]) == "maybe")
+    part = next(i for i in range(word, -1, -1) if tokens[i]["kind"] == kind)
+    tokens[part][key] = ["suggest.1"]
+    return tokens
+
+
+@pytest.mark.parametrize("kind", ["cell", "row", "table"])
+@pytest.mark.parametrize(("key", "is_term"), [("deleted_by", False), ("inserted_by", True)], ids=["deletion", "insertion"])
+def test_a_part_of_a_table_that_is_only_suggested_counts_as_accepted(google, folder, run_ok, kind, key, is_term) -> None:
+    ordinary = google.table(["Head", "x"], ["tester", "x"])
+    google.add(google.text("a\n"), ordinary, google.text("b\n"), _table_with_a_pending_part(google, kind, key), google.text("c\n"), doc_id=GLOSSARY_ID)
+    doc = google.add(google.text("Text.\n"))
+    run_ok("edit-append", "--text", " maybe, tester")
+    assert shown(doc) == f"Text. {'{maybe}' if is_term else 'maybe'}, {{tester}}\n"
 
 
 def test_the_glossary_is_read_once_and_then_kept(google, glossary, run_ok) -> None:
