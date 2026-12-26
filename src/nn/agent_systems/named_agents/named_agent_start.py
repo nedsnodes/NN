@@ -582,7 +582,7 @@ def main(
                 + (
                     []
                     if result.session.is_resume
-                    else [f"move {paths.worktree(args.name)} to origin/main if it is detached, clean and has no commit origin/main lacks"]
+                    else [f"move {paths.worktree(args.name)} to origin/main if it is clean and has no commit origin/main lacks"]
                 )
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
