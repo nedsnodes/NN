@@ -240,10 +240,25 @@ def test_a_mark_after_an_address_is_not_taken_into_it(address: str, mark: str) -
     assert rewrite(f"See {address}{mark} Next").text == f"See PR [Add a door]({address}){mark} Next"
 
 
-@pytest.mark.parametrize("after", ["|Next|", "\u2014and so on", "'s end", "~~(old)", "**bold", "<br>Next"])
+@pytest.mark.parametrize("after", ["|Next|", "\u2014and so on", "'s end", "~~(old)", "**bold", "<br>Next", "--and so on", "_--details"])
 @pytest.mark.parametrize("address", ADDRESSES)
 def test_a_mark_with_a_word_right_behind_it_is_not_taken_into_the_address(address: str, after: str) -> None:
     assert rewrite(f"See {address}{after}").text == f"See PR [Add a door]({address}){after}"
+
+
+def test_a_dash_after_an_address_in_italics_stays_outside_the_link() -> None:
+    address = f"{SITE}/pull/12#issuecomment-5"
+    assert rewrite(f"See _{address}_--details").text == f"See _PR [Add a door]({address})_--details"
+
+
+@pytest.mark.parametrize("name", ["related_issue", "related__issue", "my_PR", "last_commit"])
+def test_a_name_that_ends_in_a_type_word_stays_before_a_link(name: str) -> None:
+    assert rewrite(f"See {name} [#12]({SITE}/pull/12).").text == f"See {name} {PR}."
+
+
+@pytest.mark.parametrize("mark", ["**", "_", "__"])
+def test_a_type_word_and_link_inside_marks_are_rewritten_together(mark: str) -> None:
+    assert rewrite(f"See {mark}pull request [#12]({SITE}/pull/12){mark}.").text == f"See {mark}{PR}{mark}."
 
 
 def test_a_slash_after_the_address_of_a_comment_leaves_that_address_whole() -> None:
