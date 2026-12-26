@@ -63,7 +63,6 @@ class SecondFamilyReviewTool:
     github_login: str  # the GitHub user it posts as
     agent: str  # the reviewer's name in the posted text: codex or agy
     reviewer: Reviewer
-    posted_through: str  # how it posts, for the review's footer
 
 
 @dataclass(frozen=True)
@@ -172,7 +171,7 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
             lines += [f"{n}. `{' '.join(remove_email_addresses(where).replace('`', '').split())}`", "", quote(finding["summary"]), ""]
     lines.append(
-        f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} {tool.posted_through}. "
+        f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} through the merge gate. "
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
     )
     lines.append(build_second_family_review_marker(tool, SecondFamilyReviewMarker(head_sha, base_ref, answer["output_state"], tool.reviewer.model)))

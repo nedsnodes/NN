@@ -14,8 +14,7 @@ environment hidden, and a private CODEX_HOME holding only a copy of its auth.jso
 read (a login codex refreshes there is saved back to the real file, since a refresh
 spends the old one). agy runs headless in the same kind of jail,
 where it can read its own program and sign-in but change neither. Its settings also allow reads only
-inside the review folder, but don't stop it reading /tmp, so on a Mac, which has no bwrap, it is less
-confined. It starts beside the PR's tree, not in it, so it doesn't run the PR's own .agents/hooks.json.
+inside the review folder. It starts beside the PR's tree, not in it, so it doesn't run the PR's own .agents/hooks.json.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
@@ -290,16 +288,23 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
     # Headless agy ends the run with no answer when a tool needs a permission no rule covers; an explicit deny
     # instead tells the model the tool is refused, and it goes on reading.
     settings = {"permissions": {"allow": [f"read_file({allowed})", f"list_dir({allowed})", f"grep_search({allowed})"], "deny": list(AGY_DENIED_TOOLS)}}
-    jail, agy = [], "agy"
-    if sys.platform == "linux":  # macOS has no bwrap; there only agy's settings limit what it reads, and they let it read /tmp
-        agy = shutil.which("agy", path=env.get("PATH")) or agy
-        # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
-        sign_in = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))
-        mounts = [arg for path in (agy, *map(str, sign_in)) for arg in ("--ro-bind", path, path)]
-        jail, env = build_reviewer_jail(review_dir, review_dir, mounts, {}), {"PATH": REVIEWER_JAIL_PATH}
-    argv = [*jail, agy, "-p", read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE), "--model", reviewer.model, "--sandbox", "--settings", json.dumps(settings)]
+    agy = shutil.which("agy", path=env.get("PATH")) or "agy"
+    # agy renews an expired sign-in in memory and keeps the same refresh token, so it needs no copy that it can write to.
+    sign_in = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))
+    mounts = [arg for path in (agy, *map(str, sign_in)) for arg in ("--ro-bind", path, path)]
+    argv = [
+        *build_reviewer_jail(review_dir, review_dir, mounts, {}),
+        agy,
+        "-p",
+        read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE),
+        "--model",
+        reviewer.model,
+        "--sandbox",
+        "--settings",
+        json.dumps(settings),
+    ]
     argv += ["--output-format", "json", "--json-schema", str(schema)]
-    return argv, "", env
+    return argv, "", {"PATH": REVIEWER_JAIL_PATH}
 
 
 def build_codex_check_stdin(review_dir: Path, findings: list[dict]) -> str:
