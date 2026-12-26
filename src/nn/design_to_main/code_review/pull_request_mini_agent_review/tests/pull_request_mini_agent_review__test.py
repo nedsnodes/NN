@@ -160,6 +160,12 @@ def test_a_failed_token_is_an_error_before_anything_is_read(world):
     assert (code, result["changed"], world.calls) == (2, False, [])
 
 
+def test_a_claude_that_says_it_failed_is_an_error_even_with_an_answer(world):
+    world.claude_fields = {"is_error": True}
+    code, result = world.run()
+    assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], 1)
+
+
 def test_a_missing_rules_file_is_an_error_and_no_reviewer_runs(tmp_path, capsys):
     world = World(tmp_path, capsys, setup={"files": ["missing.md"]})
     assert world.run()[0] == 2

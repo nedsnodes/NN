@@ -55,6 +55,7 @@ class World:
     base_files: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 0\n", "docs/a.md": "A.\n"})
     pr_files: dict[str, str | bytes | Path | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file, a Path makes a link to it
     claude: object = None  # an answer for both runs, or a list with one for each: an answer or Raw
+    claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
     mint_problem: Exception | None = None
     template: Path | None = None  # the folder of another World with the same files and setup, whose repositories are copied to save time
@@ -165,7 +166,7 @@ class World:
         given = answer() if given is None else given
         result = given.text if isinstance(given, Raw) else json.dumps(given)
         record = {"result": result, "is_error": False, "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE, "permission_denials": []}
-        return self.done(cmd, kwargs, 0, json.dumps(record).encode())
+        return self.done(cmd, kwargs, 0, json.dumps(record | self.claude_fields).encode())
 
     # Running the command
 
