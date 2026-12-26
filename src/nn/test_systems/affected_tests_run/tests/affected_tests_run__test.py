@@ -363,13 +363,14 @@ def test_how_both_pytests_are_started(repo, start):
     assert (repo.contents(), repo.git("status", "--porcelain")) == (before, status)
 
 
-def test_all_tests_run_without_naming_files_on_at_most_six_processes(repo, start):
+def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo, start):
     repo.write("uv.lock")
+    path = TESTS + "whole__test.py"
     fake = FakeRun()
-    _, out = start(fake=fake)
+    _, out = start("--", path, fake=fake)
     assert fake.started == ["nn"]
     assert out["results"] == {"nn": "passed"}
-    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6"]
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6", path, "src"]
 
 
 def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
