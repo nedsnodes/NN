@@ -88,7 +88,11 @@ def utc_stamp():
 def google_doc_id(request):
     """The document ID an open request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
     verb, _, doc_id = request.partition(" ")
-    if verb != OPEN_VERB or not GOOGLE_DOC_ID_PATTERN.fullmatch(doc_id):
+    if verb != OPEN_VERB:
+        raise RequestRefused(
+            f"the request is neither {OPEN_NN_LEADER_REQUEST!r} nor {OPEN_VERB!r} with a Google Docs document ID, all that this key may ask for"
+        )
+    if not GOOGLE_DOC_ID_PATTERN.fullmatch(doc_id):
         raise RequestRefused(f"{OPEN_VERB} takes exactly one Google Docs document ID: 20 to 100 letters, digits, - and _")
     return doc_id
 
