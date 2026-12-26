@@ -35,7 +35,7 @@ TIME_BETWEEN_MESSAGES = timedelta(hours=24)
 CHECK_TIMEOUT_S = 600.0
 READ_TIMEOUT_S = 120.0
 _GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
-_TEST_DOC_PREFIX = "NN Test —"
+_TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 
 
 class WatcherStateError(Exception):
@@ -186,7 +186,7 @@ class DocChangeWatcher:
             if change.get("removed") or change["trashed"]:
                 self._state.due.pop(doc_id, None)
                 continue
-            if change["mime_type"] == _GOOGLE_DOC_MIME_TYPE and not change["title"].startswith(_TEST_DOC_PREFIX):
+            if change["mime_type"] == _GOOGLE_DOC_MIME_TYPE and not change["title"].startswith(_TEST_DOC_PREFIXES):
                 self._note_modified(doc_id, change["modified_time"])
         self._state.page_token = answer["next_token"]
 
