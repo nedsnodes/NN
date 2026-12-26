@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -21,6 +22,8 @@ ROSTER = "| Agent | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes
 START = datetime(2026, 12, 20, 20, 0, tzinfo=UTC)
 LAST_EDIT = ("--apply", "--field", "last_edit")
 BOTH = (*LAST_EDIT, "--field", "owner")
+NEW_DOCS = ("--apply", "--field", "owner", "--check_new_docs")
+SETTLED = timedelta(minutes=30)
 
 
 def tag(time: datetime) -> str:
@@ -81,7 +84,8 @@ class Drive:
                 return {"export_mode": "x", "markdown": pending if arguments[-1] == "apply" else self.texts[title], "applied_suggestion_ids": []}
             text = self.texts[title] if pending == self.texts[title] else "[+SUGGESTED_INS:x]" + self.texts[title]
             header, line, _ = text.partition("\n---\n")
-            return {"title": title, "text": text, "header_before_first_hr": header if line else "", "links": [], "suggestions": [], "comments": []}
+            links = [{"text": name, "url": url} for name, url in re.findall(r"\[([^\]]*)\]\((http[^)]*)\)", text)]
+            return {"title": title, "text": text, "header_before_first_hr": header if line else "", "links": links, "suggestions": [], "comments": []}
         assert arguments[0] == "change-list-apply"
         command = "dry run" if "--dry-run" in arguments else "write"
         self.calls.append((command, title))
@@ -120,7 +124,7 @@ class Sweep:
 
     def __init__(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.capsys, self.drive = capsys, Drive()
-        self.paths = {name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "settled_owners", "state")}
+        self.paths = {name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "settled_owners", "state", "new_docs_state")}
         self.paths["agents_config"].write_text('{"folder_id": "F", "agents_roster_id": "id-agents_roster", "scratchpad_id": "id-pad"}')
         export = {"account": "claude", "doc_export_map": {"id-README": "README.md", "id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
         self.paths["export_config"].write_text(json.dumps(export))
@@ -128,6 +132,7 @@ class Sweep:
         self.waits: list[float] = []
         self.messages: list[str] = []
         self.message_exit = 0
+        self.now = START
 
     @property
     def state(self) -> Path:
@@ -136,9 +141,10 @@ class Sweep:
     def run(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         self.drive.calls.clear()
         self.waits.clear()
-        used = [name for name in self.paths if name != "state" or "--apply" in arguments]
+        needs = {"state": "--apply", "new_docs_state": "--check_new_docs"}
+        used = [name for name in self.paths if name not in needs or needs[name] in arguments]
         options = [part for name in used for part in (f"--{name}", str(self.paths[name]))]
-        code = run_doc_header_sweep_cli([*arguments, *options], self.drive, self.waits.append, self._send)
+        code = run_doc_header_sweep_cli([*arguments, *options], self.drive, self.waits.append, self._send, now=lambda: self.now)
         captured = self.capsys.readouterr()
         output = json.loads(captured.out)
         if code == 2:
@@ -570,6 +576,7 @@ def test_help_exits_0_and_prints_no_json(sweep: Sweep) -> None:
         ["--field", "last_edit"],
         ["--dry_run"],
         ["--post_problems"],
+        ["--check_new_docs"],
     ],
 )
 def test_a_bad_argument_exits_2_and_prints_no_json(sweep: Sweep, arguments: list[str]) -> None:
@@ -1081,6 +1088,240 @@ def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> 
     assert words in entry["why"]
 
 
+# --check_new_docs (3.5)
+
+
+def link_to(title: str, name: str = "", more: str = "/edit") -> str:
+    return f"[{name or title}](https://docs.google.com/document/d/id-{title}{more})"
+
+
+def no_parent(owner: str = "tools_manager") -> str:
+    return page(owner).partition(" · ")[2]
+
+
+def check(sweep: Sweep, *arguments: str, after: timedelta = timedelta(0)) -> tuple[int, dict[str, Any]]:
+    sweep.now += after
+    sweep.messages.clear()
+    return sweep.run(*NEW_DOCS, *arguments)
+
+
+def new_docs(sweep: Sweep, docs: dict[str, str], folder: str = "tools/docs") -> None:
+    """Runs once to record the drive's docs as old, adds the docs, and runs again to list them."""
+    check(sweep)
+    for title, text in docs.items():
+        sweep.drive.add(title, text, folder)
+    code, output = check(sweep, after=timedelta(hours=1))
+    assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": len(docs), "problems": []}, [])
+
+
+def alerts(sweep: Sweep) -> list[dict[str, Any]]:
+    path = sweep.paths["new_docs_state"].with_suffix(".alerts.jsonl")
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_the_first_run_records_every_doc_as_old(sweep: Sweep) -> None:
+    sweep.drive.add("b__HLD", no_parent())
+    for wait in (timedelta(0), SETTLED, SETTLED):
+        code, output = check(sweep, after=wait)
+        assert (code, output["output_state"], output["new_docs"]) == (0, "done", {"checked": 0, "waiting": 0, "problems": []})
+        assert sweep.messages == [] and sweep.paths["new_docs_state"].exists()
+
+
+def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_30_minutes(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": page(), "b__prompt": page()})
+    code, output = check(sweep, after=SETTLED - timedelta(seconds=1))
+    assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 2, "problems": []}, [])
+    code, output = check(sweep, after=timedelta(seconds=1))
+    assert (code, output["output_state"], output["reasons"]) == (0, "done", [])
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (2, 0)
+    (problem,) = output["new_docs"]["problems"]
+    assert (problem["doc"], problem["doc_id"], problem["owner"], problem["expected_parent"]) == ("b__HLD", "id-b__HLD", "tools_manager", "tools__AA")
+    assert problem["missing"]
+    (message,) = sweep.messages
+    assert "send_named_agent_message" in message and "pia_manager" in message and "b__prompt" not in message
+    assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
+    assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"]))
+    for _ in range(2):
+        code, output = check(sweep, after=SETTLED)
+        assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 0, "problems": []}, [])
+    (alert,) = alerts(sweep)
+    assert alert["time"]
+
+
+@pytest.mark.parametrize("title, owner", [("NN tools_manager__handoff", "tools_manager"), ("NN tools_manager__instructions", "nn-leader")])
+def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str) -> None:
+    new_docs(sweep, {title: page(owner, parent="agents_roster")}, "agents/tools_manager")
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
+    top = sweep.drive.texts.pop("NN__AA").partition(" · ")[2]
+    for kept in (sweep.drive.folders, sweep.drive.modified):
+        del kept["NN__AA"]
+    new_docs(sweep, {"NN__AA": top}, "")
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+@pytest.mark.parametrize(
+    "text, counts",
+    [
+        (f"See {link_to('b__HLD')}.", True),
+        (f"| Page |\n| --- |\n| {link_to('b__HLD', 'the design', '/edit?tab=t.0#heading=h.1')} |", True),
+        ("See b__HLD.", False),
+        (f"See {link_to('b__HLD2', 'b__HLD')}.", False),
+    ],
+)
+def test_a_link_counts_if_it_leads_to_the_docs_id(sweep: Sweep, text: str, counts: bool) -> None:
+    new_docs(sweep, {"b__HLD": page()})
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", text=text))
+    output = check(sweep, after=SETTLED)[1]
+    assert (output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (1, [] if counts else ["b__HLD"])
+
+
+def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": page()})
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f" · Related: {link_to('b__HLD')}"))
+    assert check(sweep, after=SETTLED)[1]["new_docs"]["problems"] == []
+
+
+def test_a_doc_with_a_missing_or_wrong_parent_is_one_problem_each_and_all_go_in_one_message(sweep: Sweep) -> None:
+    linked = " ".join(link_to(title) for title in ("wrong__HLD", "plain__HLD"))
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=linked), "tools")
+    plain = "Parent: tools__AA · " + no_parent()
+    new_docs(
+        sweep,
+        {
+            "none__HLD": no_parent().replace("Owner: tools_manager · ", ""),
+            "wrong__HLD": page(parent="NN__AA"),
+            "plain__HLD": plain,
+            "none__prompt": no_parent(),
+        },
+    )
+    code, output = check(sweep, after=SETTLED)
+    problems = output["new_docs"]["problems"]
+    assert (code, output["output_state"], titles(problems)) == (0, "done", ["none__HLD", "none__prompt", "plain__HLD", "wrong__HLD"])
+    assert {problem["expected_parent"] for problem in problems if problem["doc"] != "none__prompt"} == {"tools__AA"}
+    (message,) = sweep.messages
+    assert all(link_to(problem["doc"], more="")[:-1] in message for problem in problems) and "none" in message.replace("none__", "")
+    assert len(alerts(sweep)) == 4
+
+
+def test_a_parent_that_is_only_to_be_decided_is_no_problem_if_it_is_an_nn_doc(sweep: Sweep) -> None:
+    for title in ("one__AA", "two__AA"):
+        sweep.drive.add(title, page(), "tools/mixed")
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("linked__HLD")), "tools")
+    new_docs(sweep, {"linked__HLD": page(), "none__HLD": no_parent(), "outside__HLD": page(parent="elsewhere")}, "tools/mixed")
+    sweep.drive.add("x__prompt", page(parent="agents_roster"))
+    check(sweep)
+    problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert {problem["doc"]: problem["expected_parent"] for problem in problems} == {"none__HLD": "", "outside__HLD": ""}
+
+
+def test_pending_suggestions_count_in_the_doc_and_on_its_parent_page(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    sweep.drive.with_suggestions["b__HLD"] = page()
+    sweep.drive.with_suggestions["tools__AA"] = page(parent="NN__AA", text=link_to("b__HLD"))
+    for title in ("b__HLD", "tools__AA"):
+        sweep.drive.edit(title, sweep.drive.texts[title])
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("old__HLD", "archived/tools"), ("pad", "tools")])
+def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: str, folder: str) -> None:
+    check(sweep)
+    sweep.drive.add(title, "No header.\n", folder)
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 0, "waiting": 0, "problems": []}
+
+
+def test_a_doc_deleted_before_its_check_is_forgotten(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    for kept in (sweep.drive.texts, sweep.drive.folders, sweep.drive.modified):
+        del kept["b__HLD"]
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"]) == (0, {"checked": 0, "waiting": 0, "problems": []})
+
+
+def test_only_runs_with_the_option_list_new_docs(sweep: Sweep) -> None:
+    sweep.run(*BOTH)
+    assert not sweep.paths["new_docs_state"].exists()
+    check(sweep)
+    records = sweep.paths["new_docs_state"].read_bytes()
+    sweep.drive.add("b__HLD", no_parent())
+    sweep.run(*BOTH)
+    assert (sweep.paths["new_docs_state"].read_bytes(), sweep.messages) == (records, [])
+    assert check(sweep, after=SETTLED)[1]["new_docs"]["waiting"] == 1
+
+
+@pytest.mark.parametrize("count", [20, 21])
+def test_more_than_20_new_docs_at_once_are_all_recorded_as_old(sweep: Sweep, count: int) -> None:
+    check(sweep)
+    for number in range(count):
+        sweep.drive.add(f"doc_{number}__HLD", no_parent())
+    code, output = check(sweep)
+    if count > 20:
+        assert (code, output["new_docs"]["waiting"]) == (2, 0)
+        reason_with(output, str(count))
+    code, output = check(sweep, after=SETTLED)
+    found = 0 if count > 20 else count
+    assert (code, output["new_docs"]["checked"], len(output["new_docs"]["problems"]), len(sweep.messages)) == (0, found, found, min(found, 1))
+
+
+def test_after_a_failed_message_the_docs_are_checked_and_sent_again(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent(), "c__HLD": no_parent()})
+    sweep.message_exit = 1
+    code, output = check(sweep, after=SETTLED)
+    assert (code, len(sweep.messages), alerts(sweep)) == (2, 1, [])
+    sweep.message_exit = 0
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", text=link_to("c__HLD")))
+    sweep.drive.edit("c__HLD", page())
+    code, output = check(sweep)
+    assert (code, output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (0, 2, ["b__HLD"])
+    assert len(sweep.messages) == len(alerts(sweep)) == 1
+    assert check(sweep, after=SETTLED)[1]["new_docs"]["checked"] == 0
+
+
+def test_a_new_doc_that_cannot_be_read_is_checked_by_the_next_run(sweep: Sweep) -> None:
+    new_docs(sweep, {"b__HLD": no_parent(), "c__HLD": no_parent()})
+    sweep.drive.edit("b__HLD", no_parent())
+    sweep.drive.edit("a__HLD", page("tools-manager"))
+    sweep.drive.failures["get", "b__HLD"] = ["no access"] * 18
+    code, output = check(sweep, after=SETTLED)
+    assert (code, titles(output["new_docs"]["problems"]), titles(output["written"])) == (2, ["c__HLD"], ["a__HLD"])
+    reason_with(output, "Not checked: b__HLD")
+    sweep.drive.failures.clear()
+    code, output = check(sweep)
+    assert (code, output["new_docs"]["checked"], titles(output["new_docs"]["problems"])) == (0, 1, ["b__HLD"])
+
+
+@pytest.mark.parametrize("damage", [b"", b"{", b"[]", b'"x"', b'{"caf\xe9": {}}'])
+def test_a_damaged_file_of_new_docs_is_kept_and_the_header_writes_stay_done(sweep: Sweep, damage: bytes) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()})
+    sweep.paths["new_docs_state"].write_bytes(damage)
+    sweep.drive.edit("a__HLD", page("tools-manager"))
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["new_docs"], titles(output["written"]), sweep.messages) == (2, {}, ["a__HLD"], [])
+    reason_with(output, str(sweep.paths["new_docs_state"]))
+    assert sweep.paths["new_docs_state"].read_bytes() == damage
+
+
+def test_no_new_docs_are_listed_when_the_header_writes_could_not_begin(sweep: Sweep) -> None:
+    sweep.state.write_text("{")
+    code, output = check(sweep)
+    assert (code, output["new_docs"], sweep.paths["new_docs_state"].exists()) == (2, {}, False)
+
+
+def test_a_dry_run_lists_the_problems_and_the_real_run_still_sends_them(sweep: Sweep) -> None:
+    check(sweep, "--dry_run")
+    assert not sweep.paths["new_docs_state"].exists()
+    new_docs(sweep, {"b__HLD": no_parent()})
+    records = sweep.paths["new_docs_state"].read_bytes()
+    code, planned = check(sweep, "--dry_run", after=SETTLED)
+    assert (code, titles(planned["new_docs"]["problems"]), sweep.messages, alerts(sweep)) == (0, ["b__HLD"], [], [])
+    assert sweep.paths["new_docs_state"].read_bytes() == records
+    assert check(sweep)[1]["new_docs"] == planned["new_docs"]
+    assert len(sweep.messages) == len(alerts(sweep)) == 1
+
+
 # The command as a real process, with the default paths
 
 FAKE_NN_GDOCS = """#!{python}
@@ -1106,7 +1347,7 @@ def test_a_refused_write_has_the_reason_that_nn_gdocs_gave(sweep: Sweep, tmp_pat
     sweep.paths["export_config"].write_text(sweep.paths["export_config"].read_text().replace('"claude"', '"codex"'))
     sweep.drive.add("a__HLD", page("tools-manager"))
     write_fake_program(tmp_path / "nn-gdocs", sweep.drive)
-    options = [part for name, path in sweep.paths.items() for part in (f"--{name}", str(path))]
+    options = [part for name, path in sweep.paths.items() if name != "new_docs_state" for part in (f"--{name}", str(path))]
     code = run_doc_header_sweep_cli(["--apply", "--field", "owner", "--nn-gdocs-bin", str(tmp_path / "nn-gdocs"), *options])
     output = json.loads(sweep.capsys.readouterr().out)
     assert (code, titles(output["refused"])) == (1, ["a__HLD"])
@@ -1121,7 +1362,8 @@ def test_the_command_as_a_real_process_uses_the_promised_default_paths(sweep: Sw
     write_fake_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", sweep.drive)
     environment = {name: value for name, value in os.environ.items() if name != "NN_GDOCS_BIN"}
     repo = Path(__file__).resolve().parents[6]
-    command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", *LAST_EDIT]
+    command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", *LAST_EDIT, "--check_new_docs"]
     done = subprocess.run(command, check=False, cwd=repo, env={**environment, "HOME": str(home)}, capture_output=True, text=True, timeout=60)
     assert (done.returncode, json.loads(done.stdout)["docs_first_seen"]) == (0, 4)
-    assert (home / ".local/state/nn-agents/doc_header_sweep/header_records.json").exists()
+    for name in ("header_records.json", "new_doc_records.json"):
+        assert (home / ".local/state/nn-agents/doc_header_sweep" / name).exists()
