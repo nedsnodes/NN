@@ -1826,13 +1826,13 @@ def _titles_change() -> Iterator[None]:
 def how_to_change(*, is_suggest: bool) -> str:
     """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
     tag = (
-        "#suggest doc: the edit commands and doc-change-list-apply turn a change into a suggestion by themselves, except one inside a header line. "
+        "#suggest doc: the edit commands and doc_change_list_apply turn a change into a suggestion by themselves, except one inside a header line. "
         "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for PAC (NN_glossary), sent apart from other changes; a change that alters a rule is PAC there only if the user approved it."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
     return (
-        f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc-change-list-apply (its --help gives the format). "
+        f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
         "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
     )

@@ -902,5 +902,5 @@ def apply_doc_change_list(
 
 
 if __name__ == "__main__":
-    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs doc-change-list-apply --help\n")
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs doc_change_list_apply --help\n")
     sys.exit(2)

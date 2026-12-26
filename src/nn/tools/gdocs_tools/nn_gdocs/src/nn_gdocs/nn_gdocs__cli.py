@@ -924,9 +924,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
     )
 
-    # doc-change-list-apply
+    # doc_change_list_apply
     ca = sub.add_parser(
-        "doc-change-list-apply",
+        "doc_change_list_apply",
         aliases=["change-list-apply"],  # its name until 2026-12-26
         help="Apply a batch of replace/insert/append/comment/reply changes in one read, one pinned write, and one verify.",
         description=(
@@ -1360,7 +1360,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 dry_run=args.dry_run,
             )
             _print_json(_with_output_state(res.model_dump()))
-        elif args.command in ("doc-change-list-apply", "change-list-apply"):
+        elif args.command in ("doc_change_list_apply", "change-list-apply"):
             changes = _load_json_list(args.changes)
             out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
             _print_json(out)

@@ -308,6 +308,7 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "comment",
         "suggest-replace",
         "suggest-insert",
+        "doc_change_list_apply",
         "change-list-apply",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)

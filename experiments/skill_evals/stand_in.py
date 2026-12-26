@@ -719,7 +719,7 @@ def nn_gdocs() -> int:
             1 if count > 30 else 0,
         )
     mode = args.mode or "auto"
-    if command == "change-list-apply":
+    if command in ("doc_change_list_apply", "change-list-apply"):
         raw = sys.stdin.read() if args.changes == "-" else Path(args.changes).read_text(encoding="utf-8")
         changes = json.loads(raw)
         if not args.dry_run:
@@ -745,7 +745,7 @@ def nn_gdocs() -> int:
         save("doc.json", doc)
     head["revision_id"] = revision_of(doc) if not args.dry_run else revision
     state = "applied" if len(applied) == len(rows) else "partly_applied" if applied else "refused"
-    if command != "change-list-apply":
+    if command not in ("doc_change_list_apply", "change-list-apply"):
         state = "ok" if applied else {"ambiguous": "refused"}.get(rows[0]["status"], rows[0]["status"])
     return say(
         {

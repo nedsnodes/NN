@@ -203,7 +203,7 @@ def write_doc_change_list(plan: DocPlan) -> Iterator[list[str]]:
         # The header comes before any text that repeats its words, so the first match is the header's.
         changes = [{"op": "replace", "find": change.find, "text": change.text, "occurrence": 1} for change in plan.changes]
         path.write_text(json.dumps(changes), encoding="utf-8")
-        yield ["doc-change-list-apply", plan.doc.doc_id, "--changes", str(path)]
+        yield ["doc_change_list_apply", plan.doc.doc_id, "--changes", str(path)]
 
 
 def find_refusal(run: GdocsRunner, command: list[str]) -> str:

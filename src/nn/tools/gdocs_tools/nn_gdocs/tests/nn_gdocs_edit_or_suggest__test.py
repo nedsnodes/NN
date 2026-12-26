@@ -152,12 +152,12 @@ def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, 
 # The key words of each rule that how_to_change gives. They stand in one sentence.
 RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
-    ("doc-change-list-apply", "one"),
+    ("doc_change_list_apply", "one"),
     ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
 ]
-RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "pac", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
+RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "pac", "apart", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
 RULES_FOR_AN_EDIT_DOC = [("edit-replace-all", "no one else", "edits", "comments")]
 
 
@@ -439,7 +439,7 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     google.after_write = lambda: setattr(google, "write_failure", failure)
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([HEADER_CHANGE, TEXT_CHANGE]))
-    result = run_command("doc-change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == (state, 2), result
     assert [c["status"] for c in result.out["changes"]] == [status, "applied"], result
     assert "header" in result.reasons.lower() and (status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons)), result

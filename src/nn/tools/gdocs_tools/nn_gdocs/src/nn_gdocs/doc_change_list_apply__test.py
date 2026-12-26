@@ -1,4 +1,4 @@
-"""Tests for doc-change-list-apply: planning against one read, refusals, index-safe ordering, one pinned write, verify."""
+"""Tests for doc_change_list_apply: planning against one read, refusals, index-safe ordering, one pinned write, verify."""
 
 from __future__ import annotations
 
@@ -328,7 +328,7 @@ def test_cli_exit_codes_follow_the_output_state(monkeypatch: pytest.MonkeyPatch,
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "B"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before, after]))
-    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 0
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "doc1", "--changes", str(changes)]) == 0
     assert json.loads(capsys.readouterr().out)["output_state"] == "applied"
 
     changes.write_text(json.dumps([{"op": "replace", "find": "omega", "text": "O"}]), encoding="utf-8")
@@ -339,11 +339,11 @@ def test_cli_exit_codes_follow_the_output_state(monkeypatch: pytest.MonkeyPatch,
 
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([before, before], conflicts=2))
     changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "B"}]), encoding="utf-8")
-    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 1
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "conflict"
 
     changes.write_text("[not json", encoding="utf-8")
-    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 2
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "doc1", "--changes", str(changes)]) == 2
     out = json.loads(capsys.readouterr().out)
     assert out["output_state"] == "error" and "JSON" in "".join(out["reasons"])
 
@@ -504,12 +504,12 @@ def test_cli_exits_2_when_a_doc_errors_and_1_when_partly_applied(monkeypatch: py
     )
     a = [_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")]
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _MultiCli({"a": a}))
-    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "--changes", str(changes)]) == 2
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "--changes", str(changes)]) == 2
     assert json.loads(capsys.readouterr().out)["output_state"] == "error"
 
     changes.write_text(json.dumps([{"op": "replace", "find": "Alpha", "text": "A"}, {"op": "replace", "find": "omega", "text": "O"}]), encoding="utf-8")
     monkeypatch.setattr(cli, "GoogleDocsClient", lambda account=None: _CliStub([_doc(HEADER_SUGGEST, "Alpha.\n"), _doc(HEADER_SUGGEST, "A.\n")]))
-    assert cli.run_nn_gdocs_cli(["doc-change-list-apply", "doc1", "--changes", str(changes)]) == 1
+    assert cli.run_nn_gdocs_cli(["doc_change_list_apply", "doc1", "--changes", str(changes)]) == 1
     assert json.loads(capsys.readouterr().out)["output_state"] == "partly_applied"
 
 

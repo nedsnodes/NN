@@ -329,7 +329,7 @@ def test_an_older_copy_of_the_text_does_not_count_as_the_change(google, run_comm
     google.after_write = someone_removes_the_change
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([change]))
-    result = run_command("doc-change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert old_copy in doc.view() and doc.view().count("NEW") == 1, doc.view()
     assert (result.state, result.exit_code) == ("partly_applied", 1), result
     assert result.out["changes"][0]["status"] == "unverified", result
@@ -490,7 +490,7 @@ def test_a_doc_change_list_whose_read_fails_is_an_error_that_claims_no_change(go
     google.read_failure = failure
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps(CHANGES))
-    result = run_command("doc-change-list-apply", google.doc_id, "--changes", str(changes))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error" and not MAY_HAVE_LANDED.search(json.dumps(out)), out
