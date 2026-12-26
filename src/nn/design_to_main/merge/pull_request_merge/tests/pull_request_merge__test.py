@@ -964,17 +964,45 @@ def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_test
     assert len(combined_tests["calls"]) == (0 if conflicts else 1)
 
 
-def test_a_failed_run_that_was_repeated_and_passed_does_not_block():
-    """GitHub leaves out the earlier run, unless it is asked for all runs with filter=all."""
+def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
+    """One of several runs of a check. Without a conclusion it is still running. app is its GitHub App's id, or None."""
+    status = "completed" if conclusion else "in_progress"
+    return check(name, status, conclusion) | {"id": run_id, "app": None if app is None else {"id": app}}
 
-    class RepeatedRunGh(PagingGh):
-        def __call__(self, args, env):
-            self.checks = [check(), check(conclusion="failure")] if "filter=all" in " ".join(args) else [check()]
-            self.total_count = len(self.checks)
-            return super().__call__(args, env)
 
-    gh = RepeatedRunGh(pr(), [review(BOT, "APPROVED")], [])
-    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged"
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("runs_between", [0, 100])
+@pytest.mark.parametrize(
+    ("runs", "blocked_by"),
+    [
+        ([run_of(9, "failure"), run_of(10)], None),
+        ([run_of(9, "cancelled"), run_of(10, "skipped")], None),
+        ([run_of(9, None), run_of(10)], None),
+        ([run_of(8), run_of(9, "failure"), run_of(10)], None),
+        ([run_of(9), run_of(10, "failure")], "failure"),
+        ([run_of(9), run_of(10, None)], "in_progress"),
+        ([run_of(9, "failure"), run_of(10, None)], "in_progress"),
+        ([run_of(8, "failure"), run_of(9), run_of(10, "cancelled")], "cancelled"),
+    ],
+)
+def test_only_the_latest_run_of_a_repeated_check_counts(runs, blocked_by, runs_between, newest_first):
+    """After a PR is closed and reopened, GitHub lists the runs of both check suites. They can be on different pages."""
+    others = [run_of(1000 + n, name=f"passed-{n}") for n in range(runs_between)]
+    checks = [runs[0], *others, *runs[1:]]
+    gh = PagingGh(pr(), [review(BOT, "APPROVED")], checks[::-1] if newest_first else checks)
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert result.output_state == ("blocked" if blocked_by else "merged"), result.reasons
+    assert is_merge_called(gh) is (blocked_by is None)
+    if blocked_by:
+        assert len(result.reasons) == 1 and "lint-and-test" in result.reasons[0] and blocked_by in result.reasons[0]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("newer", [run_of(10, app=2), run_of(10, app=None), run_of(10, name="lint")])
+def test_a_newer_run_of_another_app_or_name_does_not_replace_a_failed_run(newer, newest_first):
+    checks = [run_of(9, "failure"), newer]
+    reasons = find_reasons(pr(), [review(BOT, "APPROVED")], checks[::-1] if newest_first else checks)
+    assert len(reasons) == 1 and "lint-and-test" in reasons[0] and "failure" in reasons[0]
 
 
 def test_a_conflict_that_appears_while_the_tests_run_blocks_the_merge(monkeypatch):
