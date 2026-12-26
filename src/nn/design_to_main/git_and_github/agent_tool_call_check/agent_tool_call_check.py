@@ -16,9 +16,15 @@ shfmt, an open source shell parser, parses the commands. Install it once on each
 The check follows cd, simple variables and subshells. It can't see a file written by a program (python, a script), a
 path that is only known when the command runs, or a command sent over ssh.
 
+Once per session, when an agent first changes a script (.py, .sh or .mjs) in an NN checkout, it also reminds the agent to read
+tool_and_meta_tool_writing__AA, unless the session has already read it. Claude Code and Codex get the text beside the call's result.
+Antigravity can't add text to a call that goes ahead, so there the first such call is refused once. For shell commands, what changes a
+script is a rough match, because a reminder too many costs one line. The sessions it has dealt with are in
+~/.local/state/nn-agents/agent_tool_call_check_reminded/.
+
 It stops slips that agents have really made, not every way to write a command: add a form only when an agent has run it.
 
-It fails open: if it can't parse or crashes, the call goes ahead. Refusals and failures are logged, without the command,
+It fails open: if it can't parse or crashes, the call goes ahead. Refusals, reminders and failures are logged, without the command,
 in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
@@ -43,6 +49,12 @@ CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "rm", "rmdir", "tee", "touch"}
 CHANGES_LAST_PATH = {"cp", "ln", "rsync"}
 ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.))")  # what follows $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+
+TOOL_WRITING_PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
+TOOL_WRITING_REMINDER = f"If you are writing or changing a tool or a script, first read {TOOL_WRITING_PAGE}. Reviews send back many PRs for rules on that page."
+SCRIPT_PATH = r"[\w./~+-]+\.(?:py|sh|mjs)\b"
+WRITES_NAMED_SCRIPT = re.compile(rf"(?:>\s*|\btee\s+(?:-a\s+)?)[\"']?({SCRIPT_PATH})")  # a redirect or tee, straight into the script
+WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-[a-zA-Z]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
 
 
 class Checkouts:
@@ -245,15 +257,28 @@ class ShellCheck:
         return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options
 
 
+def call_parts(call: dict) -> tuple[str | None, dict, str]:
+    """The tool's name, its arguments and the folder it runs in, from the hook input of any of the three CLIs."""
+    antigravity = call.get("toolCall")
+    tool = antigravity["name"] if antigravity else call.get("tool_name")
+    arguments = (antigravity["args"] if antigravity else call.get("tool_input")) or {}
+    return tool, arguments, arguments.get("Cwd") or call.get("cwd") or ""
+
+
+def edited_paths(tool: str | None, arguments: dict) -> list[str]:
+    """The files that a file-edit tool's call names, as written there."""
+    if tool == "apply_patch":
+        return PATCH_FILE.findall(arguments.get("command") or "")
+    path = arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("Path")
+    return [path] if path else []
+
+
 def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "", shfmt_time_limit_s: float = SHFMT_TIME_LIMIT_S) -> str | None:
     """Why this tool call must not run, or None. call is the hook input of any of the three CLIs.
 
     hook_folder is where the CLI runs the hook: the session's folder. Codex's input has only the command's own folder, which may be anywhere.
     When shfmt takes longer than shfmt_time_limit_s, check_call raises, as for any other failure."""
-    antigravity = call.get("toolCall")
-    tool = antigravity["name"] if antigravity else call.get("tool_name")
-    arguments = (antigravity["args"] if antigravity else call.get("tool_input")) or {}
-    cwd = arguments.get("Cwd") or call.get("cwd") or ""
+    tool, arguments, cwd = call_parts(call)
     session_folders = [environ.get("CLAUDE_PROJECT_DIR") or "", hook_folder, call.get("cwd") or ""]
     checkouts = Checkouts(home, environ.get(AGENT_NAME_VARIABLE) or None, session_folders)
     if tool in ("Bash", "run_command"):
@@ -262,12 +287,46 @@ def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: 
         return ShellCheck(checkouts, shfmt, shfmt_time_limit_s).refusal(
             arguments.get("command") or arguments.get("CommandLine") or "", Path(cwd) if cwd else None
         )
-    if tool == "apply_patch":
-        paths = PATCH_FILE.findall(arguments.get("command") or "")
-    else:
-        paths = [arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("Path")]
-    resolved = [Path(os.path.normpath(os.path.join(cwd, path))) for path in paths if path]
+    resolved = [Path(os.path.normpath(os.path.join(cwd, path))) for path in edited_paths(tool, arguments)]
     return next((refusal for refusal in map(checkouts.file_refusal, resolved) if refusal), None)
+
+
+def changes_script(call: dict, home: Path, hook_folder: str = "") -> bool:
+    """Whether this tool call seems to change a script in one of NN's checkouts."""
+    tool, arguments, cwd = call_parts(call)
+    if tool in ("Bash", "run_command"):
+        command = arguments.get("command") or arguments.get("CommandLine") or ""
+        paths = re.findall(SCRIPT_PATH, command) if WRITES_SOME_FILE.search(command) else WRITES_NAMED_SCRIPT.findall(command)
+    else:
+        paths = [path for path in edited_paths(tool, arguments) if re.fullmatch(r".+\.(?:py|sh|mjs)", path)]
+    checkouts = Checkouts(home, None, [])
+    folder = cwd or hook_folder
+    return any(checkouts.is_nn(Path(os.path.normpath(os.path.join(folder, re.sub(r"^~(?=/)", str(home), path))))) for path in paths)
+
+
+def has_read_page(transcript: str | None, page: Path) -> bool:
+    """Whether the page's first section heading is in the session's transcript. The page's name alone proves nothing: AGENTS.md has it."""
+    if not transcript or not os.path.isfile(transcript):
+        return False
+    heading = next(line for line in page.read_text(encoding="utf-8").splitlines() if line.startswith("## "))
+    return heading.encode() in Path(transcript).read_bytes()
+
+
+def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | None:
+    """The reminder for a session's first change to a script, or None; records the session. A subagent counts as a session of its own."""
+    session = "__".join(filter(None, (call.get("session_id") or call.get("conversationId"), call.get("agent_id"))))
+    marker = home / ".local" / "state" / "nn-agents" / "agent_tool_call_check_reminded" / session
+    if not session or marker.exists() or not changes_script(call, home, hook_folder):
+        return None
+    # A Claude Code or Codex subagent's input names its parent's transcript, which doesn't show what the subagent has read.
+    transcript = None if call.get("agent_id") else call.get("transcript_path") or call.get("transcriptPath")
+    has_read = has_read_page(transcript, home / "NN" / TOOL_WRITING_PAGE)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:  # another call of the same turn came first
+        return None
+    return None if has_read else TOOL_WRITING_REMINDER
 
 
 def write_log(home: Path, entry: dict) -> None:
@@ -277,27 +336,55 @@ def write_log(home: Path, entry: dict) -> None:
         log.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **entry}) + "\n")  # noqa: UP017 - python 3.9
 
 
+def write_answer(output: dict) -> None:
+    sys.stdout.write(json.dumps(output))
+    sys.stdout.flush()
+
+
+def refuse(call: dict, reason: str) -> None:
+    """Refuse the call, in the form its CLI reads."""
+    if "toolCall" in call:
+        write_answer({"decision": "deny", "reason": reason})
+    else:
+        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
+
+
+def log_entry(event: str, call: dict, reason: str) -> dict:
+    return {"event": event, "agent": os.environ.get(AGENT_NAME_VARIABLE), "cwd": call.get("cwd"), "reason": reason}
+
+
+def log_failure(home: Path, error: Exception) -> None:
+    try:
+        write_log(home, {"event": "failed", "error": repr(error)})
+    except OSError:
+        pass
+
+
 def main() -> int:
     home = Path.home()
+    call = {}
+    refusal = None
     try:
         call = json.load(sys.stdin)
         local_shfmt = home / ".local" / "bin" / "shfmt"
         refusal = check_call(call, home, os.environ, shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None), os.getcwd())
-        if refusal is None:
-            return 0
-        reason = f"Refused by NN's agent_tool_call_check, and nothing was run: {refusal}"
-        if "toolCall" in call:
-            answer = {"decision": "deny", "reason": reason}
-        else:
-            answer = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
-        sys.stdout.write(json.dumps(answer))
-        sys.stdout.flush()
-        write_log(home, {"event": "refused", "agent": os.environ.get(AGENT_NAME_VARIABLE), "cwd": call.get("cwd"), "reason": refusal.splitlines()[0]})
+        if refusal:
+            refuse(call, f"Refused by NN's agent_tool_call_check, and nothing was run: {refusal}")
+            write_log(home, log_entry("refused", call, refusal.splitlines()[0]))
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop an agent's work
-        try:
-            write_log(home, {"event": "failed", "error": repr(error)})
-        except OSError:
-            pass
+        log_failure(home, error)
+    if refusal:
+        return 0
+    try:  # on its own, so that a command shfmt can't parse still gets its reminder
+        reminder = reminder_or_none(call, home, os.getcwd())
+        if reminder and "toolCall" in call:
+            refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminder} Then run it again: it will go through.")
+        elif reminder:
+            write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": reminder}})
+        if reminder:
+            write_log(home, log_entry("reminded", call, TOOL_WRITING_PAGE))
+    except Exception as error:  # noqa: BLE001 - fail open, as above
+        log_failure(home, error)
     return 0
 
 
