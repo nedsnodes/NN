@@ -1,4 +1,4 @@
-"""What documentation_expert_ask, documentation_expert_refresh and documentation_expert_check share: each system expert's config, home folder, state,
+"""What documentation_expert_ask, documentation_expert_refresh and documentation_expert_check share: the expert's config, home folder, state,
 corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
 
 Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
@@ -56,7 +56,6 @@ MODEL_PRICES_PER_MILLION = {
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
 DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
-CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("code_review_system_expert__system__prompt.md")
 DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
@@ -84,77 +83,40 @@ DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
 
 @dataclass(frozen=True)
 class SystemExpertConfig:
-    """One system expert: its name, the files on origin/main it reads, its brief and its answer schema."""
+    """The expert: its name, the files on origin/main it reads and its brief."""
 
-    key: str  # what --expert takes
     name: str  # also its home folder's name
     manager: str  # the named agent that gets the questions it can't answer
     source: str  # what it answers from, in the plural, as messages to askers call it
     search_yourself: str  # how an asker carries on without it
     corpus_description: str  # completes "Below is ... at commit X" in the warm prompt
-    corpus_files: tuple[str, ...]  # read as well as the manifest's files and the folders
+    corpus_files: tuple[str, ...]  # read as well as the manifest's files
     system_prompt_file: Path
-    corpus_manifest: str | None = None  # docs_export's manifest: the list of exported docs
-    corpus_folders: tuple[str, ...] = ()  # read whole, except paths with one of corpus_excluded_parts in them
-    corpus_excluded_parts: tuple[str, ...] = ()  # folder and file names
-    answer_schema: dict = field(default_factory=lambda: DOCUMENTATION_EXPERT_ANSWER_SCHEMA)
+    corpus_manifest: str  # docs_export's manifest: the list of exported docs
 
     @property
     def home(self) -> Path:
         return Path.home() / ".local" / "state" / "nn-agents" / self.name
 
     @property
-    def options(self) -> list[str]:
-        """What picks this expert on both tools' command lines; documentation-expert is the default."""
-        return [] if self.key == DOCUMENTATION_EXPERT_CONFIG.key else ["--expert", self.key]
-
-    @property
-    def refresh_command(self) -> str:
-        return " ".join([DOCUMENTATION_EXPERT_REFRESH_COMMAND, *self.options])
-
-    @property
     def corpus_too_big(self) -> str:
         return (
             "Claude Code compacted a fresh build of the whole corpus, so the corpus alone passes its auto-compact window and "
             f"{self.name} holds only a summary. prose_info_manager must raise that window for the expert or shrink the corpus; "
-            f"until then asks fail. After the fix, run {self.refresh_command} --rebuild."
+            f"until then asks fail. After the fix, run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild."
         )
 
 
 DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
-    key="documentation",
     name="documentation-expert",
     manager="prose_info_manager",
     source="the docs",
     search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on; a failed ask never blocks your work.",
-    corpus_description="the whole NN documentation corpus: AGENTS.md, README.md and every doc exported from Google Docs to origin/main",
-    corpus_files=("AGENTS.md", "README.md"),
+    corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",
+    corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
 )
-# code_review_system_manager owns this reading list and the brief.
-CODE_REVIEW_SYSTEM_EXPERT_CONFIG = SystemExpertConfig(
-    key="code_review",
-    name="code_review_system_expert",
-    manager="code_review_system_manager",
-    source="the code_review code and docs",
-    search_yourself="Search ~/NN/src/nn/design_to_main yourself instead and carry on; a failed ask never blocks your work.",
-    corpus_description="NN's code and docs on reviewing and merging pull requests, from origin/main",
-    corpus_files=(
-        "AGENTS.md",
-        ".agents/skills/merge/SKILL.md",
-        "src/nn/design_to_main/git_and_github/git_and_github_rules.md",
-        "src/nn/design_to_main/git_and_github/pull_request_workflow_push/pull_request_workflow_push.py",
-        "src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md",
-        "src/nn/tools/tool_and_meta_tool_writing__AA.md",
-        "src/nn/common/docs/root_cause.md",
-        "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md",
-    ),
-    system_prompt_file=CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE,
-    corpus_folders=("src/nn/design_to_main/code_review", "src/nn/design_to_main/merge", "src/nn/agent_systems/mini_agents/mini_agent_start"),
-    corpus_excluded_parts=("tests", "__init__.py"),
-)
-SYSTEM_EXPERTS = {config.key: config for config in (DOCUMENTATION_EXPERT_CONFIG, CODE_REVIEW_SYSTEM_EXPERT_CONFIG)}
 
 
 @dataclass(frozen=True)
@@ -254,14 +216,14 @@ def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
         "--setting-sources",
         "",
         "--json-schema",
-        json.dumps(config.answer_schema, sort_keys=True),
+        json.dumps(DOCUMENTATION_EXPERT_ANSWER_SCHEMA, sort_keys=True),
     ]
 
 
 def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
     """Changes whenever the shared flags or the reading list change, so a warm session built with others is rebuilt, not forked."""
     # The reading list is written in the config, so an edit to it changes no commit that a refresh would see.
-    parts = [*build_claude_arguments(config, model), *config.corpus_files, *config.corpus_folders, *config.corpus_excluded_parts]
+    parts = [*build_claude_arguments(config, model), *config.corpus_files]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
@@ -271,10 +233,10 @@ def read_state(paths: DocumentationExpertPaths, config: SystemExpertConfig = DOC
     try:
         state = json.loads(paths.state_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise DocumentationExpertError(f"{paths.state_file} is unreadable ({error}); rebuild with {config.refresh_command} --rebuild") from error
+        raise DocumentationExpertError(f"{paths.state_file} is unreadable ({error}); rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild") from error
     missing = [key for key in ("warm_session_id", "corpus_commit", "model", "fingerprint") if not state.get(key)]
     if missing:
-        raise DocumentationExpertError(f"{paths.state_file} lacks {', '.join(missing)}; rebuild with {config.refresh_command} --rebuild")
+        raise DocumentationExpertError(f"{paths.state_file} lacks {', '.join(missing)}; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
     return state
 
 
@@ -331,24 +293,18 @@ def run_git(paths: DocumentationExpertPaths, arguments: Sequence[str], run: Runn
 
 def find_latest_corpus_commit(paths: DocumentationExpertPaths, config: SystemExpertConfig, run: Runner) -> str:
     """The newest commit on the local origin/main ref that touched the corpus (no fetch; refresh fetches)."""
-    # The manifest and folders count too: a commit that only deletes a file changes none that is still listed.
-    manifest = [config.corpus_manifest] if config.corpus_manifest else []
-    files = [*list_corpus_files(paths, config, "origin/main", run), *manifest, *config.corpus_folders]
+    # The manifest counts too: a commit that only deletes a doc changes none that is still listed.
+    files = [*list_corpus_files(paths, config, "origin/main", run), config.corpus_manifest]
     return run_git(paths, ["log", "-1", "--format=%H", "origin/main", "--", *files], run).strip()
 
 
 def list_corpus_files(paths: DocumentationExpertPaths, config: SystemExpertConfig, commit: str, run: Runner) -> list[str]:
-    """The config's own files, every doc the manifest lists at commit, and every file in the folders at commit."""
-    files = set(config.corpus_files)
-    if config.corpus_manifest:
-        try:
-            files.update(json.loads(read_file_at_commit(paths, commit, config.corpus_manifest, run))["files"])
-        except (json.JSONDecodeError, KeyError, TypeError) as error:
-            raise DocumentationExpertError(f"{config.corpus_manifest} at {commit[:12]} isn't a docs export manifest: {error!r}") from error
-    if config.corpus_folders:
-        listed = run_git(paths, ["ls-tree", "-r", "--name-only", "-z", commit, "--", *config.corpus_folders], run).split("\0")
-        files.update(path for path in listed if path and not set(Path(path).parts) & set(config.corpus_excluded_parts))
-    return sorted(files)
+    """The config's own files and every doc the manifest lists at commit."""
+    try:
+        listed = json.loads(read_file_at_commit(paths, commit, config.corpus_manifest, run))["files"]
+        return sorted({*config.corpus_files, *listed})
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise DocumentationExpertError(f"{config.corpus_manifest} at {commit[:12]} isn't a docs export manifest: {error!r}") from error
 
 
 def read_file_at_commit(paths: DocumentationExpertPaths, commit: str, path: str, run: Runner) -> str:
@@ -390,7 +346,7 @@ def run_warm_session_build(
             done = run(command, input=prompt, capture_output=True, text=True, cwd=paths.home, env=child_environment, timeout=WARM_BUILD_TIMEOUT_S)
         except subprocess.TimeoutExpired as error:
             raise DocumentationExpertError(
-                f"building the warm session ran past {WARM_BUILD_TIMEOUT_S}s and was stopped; run {config.refresh_command} --rebuild again"
+                f"building the warm session ran past {WARM_BUILD_TIMEOUT_S}s and was stopped; run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild again"
             ) from error
         except OSError as error:
             raise DocumentationExpertError(f"claude failed to run: {error}") from error

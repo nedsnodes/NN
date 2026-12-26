@@ -59,6 +59,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -911,7 +912,9 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
-            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD).'
+            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
+            "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
+            "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
@@ -1038,7 +1041,9 @@ def build_parser() -> argparse.ArgumentParser:
     ry = sub.add_parser(
         "reply",
         help="Reply to (or resolve/reopen) an existing comment or suggestion thread.",
-        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if doc/thread not found or the resolve is refused, 2 on error.",
+        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if the doc or thread is not found or the reply is refused, 2 on error. "
+        "In a person's thread, a reply that starts with Suggested must name each suggestion's ID, such as suggest.abc123, and one that starts with "
+        "Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
     )
     ry.add_argument("doc", help="Document ID or URL.")
     thread_group = ry.add_mutually_exclusive_group(required=True)
@@ -1098,7 +1103,7 @@ def build_parser() -> argparse.ArgumentParser:
             "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
             "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. Links from the scratchpad and from folders "
             "named archived don't count. Drive can credit a person's edit to an agent that edited within the same half minute, so if you know "
-            "of such an edit, ask the user. The trash is logged to "
+            "of such an edit, ask the user. The text of the doc's first tab is saved in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless its title is a throwaway one, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-junk.jsonl first. If your own session's permission check blocks trashing, stop and say so: "
             "this command is no way around it."
         ),
@@ -1109,7 +1114,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "The user's words approving the trash of this very doc, quoted; for general words about junk, use --junk. "
             "With --expect-title, trashes a doc in the NN folder that the user approved: the doc must still be yours and in My Drive, the title must match exactly, "
-            "the throwaway-title and sole-editor rules are skipped, and the trash is logged to "
+            "the throwaway-title and sole-editor rules are skipped, the doc's text is saved as with --junk, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-approved-by-user.jsonl first."
         ),
     )
@@ -1465,6 +1470,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         RenameRefusedError,
         SuggestionAcceptRefusedError,
         SuggestTagRefusedError,
+        ReplyRefusedError,
         ThreadSettleRefusedError,
         ExportTargetExistsError,
     ) as exc:

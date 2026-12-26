@@ -26,7 +26,6 @@ REAL_PROMPT_FILES = {
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
-    expert.CODE_REVIEW_SYSTEM_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
     expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
@@ -37,7 +36,7 @@ REAL_PROMPT_FILES = {
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
-    pull_request_review.CODEX_CHECK_ROLE_PROMPT_FILE: {},
+    pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
 }
 
