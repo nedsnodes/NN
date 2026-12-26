@@ -684,12 +684,18 @@ EMAIL = "gate@example.com"
 
 
 def validate_agy_sign_in(home, capfd, runner) -> tuple[int, dict, str]:
-    """The exit code, the JSON, which must be all of stdout, and everything printed."""
+    """The exit code, the JSON, which must be all of stdout, and everything printed.
+
+    When agy says that the sign-in doesn't work, or gives no answer, stderr must have its one line too.
+    """
     capfd.readouterr()
     code = run(home, ["validate-agy-sign-in"], runner, claude_login=False)
     captured = capfd.readouterr()
     output = json.loads(captured.out)
     assert output["tool"] == "merge_gate_launch"
+    if output["output_state"] in ("not_signed_in", "no_answer"):
+        [line] = captured.err.splitlines()
+        assert line.startswith("merge_gate_launch") and output["output_state"] in line and output["reasons"][0] in line
     return code, output, captured.out + captured.err
 
 
