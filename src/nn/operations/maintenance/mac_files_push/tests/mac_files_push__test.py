@@ -64,6 +64,9 @@ class Mac:
         self.failures: dict[str, Failure] = {}  # program, or "delete" for an ssh that is given paths
         self.failure_stderr = ""
         self.on_command: Callable[[str], None] = lambda program: None
+        self.after_rsync: Callable[[], None] = lambda: None
+        self.keeps_source_modes = False  # as the Mac's own rsync does, which ignores the receiver's umask
+        self.rsync_exit: int | None = None  # given in place of rsync's own, after it has copied
         self.box_path = os.environ["PATH"]
         self.platform = "darwin"
         self.stderr = ""
@@ -148,7 +151,13 @@ class Mac:
             f'cd {shlex.quote(str(self.box))} || exit 99\nexec env {variables} sh -c "$*"\n'
         )
         self.shell.chmod(0o700)
-        return subprocess.run(["rsync", "-e", str(self.shell), *rest], check=False, capture_output=True, text=True, timeout=60)
+        if self.keeps_source_modes:
+            rest.append("-p")  # last, so that it wins over an option of the tool's
+        done = subprocess.run(["rsync", "-e", str(self.shell), *rest], check=False, capture_output=True, text=True, timeout=60)
+        self.after_rsync()
+        if self.rsync_exit is not None:
+            done.returncode = self.rsync_exit
+        return done
 
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
         self.commands = []
@@ -747,6 +756,35 @@ def test_modes_on_ned_box(mac: Mac) -> None:
     assert stat.S_IMODE(beside.stat().st_mode) == 0o644
     mac.push()
     _assert_private(mac)
+
+
+def _open_to_all(mac: Mac) -> None:
+    """Give every source on the Mac the modes that let others read it."""
+    for path in mac.home.rglob("*"):
+        if not path.is_symlink():
+            path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+@pytest.mark.parametrize("rsync_exit", [None, 23], ids=["rsync succeeds", "rsync copies and then fails"])
+def test_modes_when_rsync_keeps_those_of_the_mac(mac: Mac, rsync_exit: int | None) -> None:
+    mac.keeps_source_modes = True
+    mac.rsync_exit = rsync_exit
+    right_after: list[dict[str, int]] = []
+    mac.after_rsync = lambda: right_after.append({name: stat.S_IMODE((mac.box / STATE / name).stat().st_mode) for name in COPIED_FOLDERS})
+    _fill(mac)
+    for more in (CHOSEN, "2027/new folder/later.jsonl"):  # the second run copies into folders that the first one closed
+        mac.session(more)
+        _open_to_all(mac)
+        before = _mac_files(mac)
+        if rsync_exit:
+            mac.fail("--apply")
+        else:
+            mac.push()
+        assert more in mac.on_box("mac-codex-sessions")
+        _assert_private(mac)
+        assert _mac_files(mac) == before
+    # The top folders are closed before anything else runs, so nobody can reach the new copies meanwhile.
+    assert right_after and all(modes == dict.fromkeys(COPIED_FOLDERS, 0o700) for modes in right_after)
 
 
 def test_nothing_is_copied_when_modes_cannot_be_set(mac: Mac, tmp_path: Path) -> None:

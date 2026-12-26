@@ -2,7 +2,7 @@
 
 Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
-$agent_task_dropped) and unblocked (every #blocked-by task is done or dropped; the reserved blocker
+$agent_task_dropped) and unblocked (every #blocked_by task is done or dropped; the reserved blocker
 ID user, meaning "waits on the user's answer", always blocks), optionally only those of
 one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
@@ -46,13 +46,11 @@ AGENT_TASK_STATES = (
 )
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
-# Reserved #blocked-by ID for "waits on the user's answer" (NN Agent Tasks__hld §2): always blocks, never a task ID.
+# Reserved #blocked_by ID for "waits on the user's answer" (NN Agent Tasks__hld §2): always blocks, never a task ID.
 AGENT_TASK_BLOCKER_USER = "user"
 # "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
-AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$state", "#blocked-by", "benefit $/day", "cost $/day", "next step")
-# New column names, each accepted beside the old one until the doc uses it.
-AGENT_TASKS_NEW_COLUMN_NAMES = {"$task_progress": "$state", "#blocked_by": "#blocked-by"}
+AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "benefit $/day", "cost $/day", "next step")
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _PRICE_RE = re.compile(r"^(?P<about>about\s+)?\$?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
@@ -150,8 +148,8 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     if not owner:
         raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from agents_roster, or "unclaimed".')
     state = _unlink(raw_state).removeprefix("$")
-    if state not in AGENT_TASK_STATES:
-        raise AgentTasksError(f'Task {task_id}: $state "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
+    if _unlink(raw_state) != f"${state}" or state not in AGENT_TASK_STATES:
+        raise AgentTasksError(f'Task {task_id}: $task_progress "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
     blocked_by_cell = _unlink(raw_blocked_by)
     if blocked_by_cell.lower() in _NO_BLOCKERS:
         blocked_by: tuple[str, ...] = ()
@@ -181,8 +179,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
 
 
 def _read_column_names(line: str) -> tuple[str, ...]:
-    names = (_unlink(cell).lower() for cell in _split_table_row(line))
-    return tuple(AGENT_TASKS_NEW_COLUMN_NAMES.get(name, name) for name in names)
+    return tuple(_unlink(cell).lower() for cell in _split_table_row(line))
 
 
 def parse_agent_tasks_table(text: str) -> list[AgentTask]:
@@ -211,14 +208,14 @@ def parse_agent_tasks_table(text: str) -> list[AgentTask]:
     if duplicates:
         raise AgentTasksError(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
     if AGENT_TASK_BLOCKER_USER in ids:
-        raise AgentTasksError(f'"{AGENT_TASK_BLOCKER_USER}" is reserved for #blocked-by (waits on the user) and cannot be a task ID. Rename that task.')
+        raise AgentTasksError(f'"{AGENT_TASK_BLOCKER_USER}" is reserved for #blocked_by (waits on the user) and cannot be a task ID. Rename that task.')
     known = {*ids, AGENT_TASK_BLOCKER_USER}
     for task in tasks:
         for blocker in task.blocked_by:
             if blocker == task.task_id:
-                raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked-by. Remove it there.")
+                raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
             if blocker not in known:
-                raise AgentTasksError(f'Task {task.task_id}: #blocked-by names "{blocker}", which is not a task ID in the table. Fix the ID or add the task.')
+                raise AgentTasksError(f'Task {task.task_id}: #blocked_by names "{blocker}", which is not a task ID in the table. Fix the ID or add the task.')
     return tasks
 
 
@@ -226,9 +223,9 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
     """Whether named agent name may take task unasked: its own row, or an unclaimed, priced row that passes."""
     if task.owner == name:
         return True
-    return (
-        task.owner == AGENT_TASK_UNCLAIMED_OWNER and task.state != "agent_task_proposed" and task.ratio is not None and task.ratio >= AGENT_TASK_PICK_MIN_RATIO
-    )
+    if task.owner != AGENT_TASK_UNCLAIMED_OWNER or task.state == "agent_task_proposed" or task.ratio is None:
+        return False
+    return round(task.ratio, 9) >= AGENT_TASK_PICK_MIN_RATIO  # rounded, because 0.35 / 0.07 is just under 5 in floating point
 
 
 def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:

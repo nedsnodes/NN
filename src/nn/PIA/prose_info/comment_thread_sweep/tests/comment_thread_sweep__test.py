@@ -68,8 +68,21 @@ class Drive:
         self.resolved: list[list[str]] = []
         self.fails: set[str] = set()  # "list-folder", a doc's ID when it is read, or a thread's ID when it is resolved
 
-    def add(self, *threads: dict[str, Any], doc_id: str = "DOC", title: str = "A doc", suggestion_threads: tuple[dict[str, Any], ...] = ()) -> None:
-        self.docs[doc_id] = {"title": title, "text": "", "suggestions": PENDING, "comments": list(threads), "suggestion_threads": list(suggestion_threads)}
+    def add(
+        self,
+        *threads: dict[str, Any],
+        doc_id: str = "DOC",
+        title: str = "A doc",
+        suggestion_threads: tuple[dict[str, Any], ...] = (),
+        pending: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.docs[doc_id] = {
+            "title": title,
+            "text": "",
+            "suggestions": pending or [],
+            "comments": list(threads),
+            "suggestion_threads": list(suggestion_threads),
+        }
 
     def run_gdocs(self, arguments: list[str]) -> dict[str, Any]:
         command, target = arguments[:2]
@@ -216,7 +229,7 @@ SUGGESTIONS = (
 
 @pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
 def test_a_thread_that_breaks_another_rule_does_not_qualify_though_its_text_is_gone(drive: Drive, comment: dict[str, Any]) -> None:
-    drive.add(comment, suggestion_threads=SUGGESTIONS)
+    drive.add(comment, suggestion_threads=SUGGESTIONS, pending=PENDING)
     output = drive.sweep(dry_run=False)
     assert output["candidates"] == output["closed"] == drive.resolved == []
 
@@ -336,7 +349,7 @@ def older(comment: dict[str, Any], hours: float) -> dict[str, Any]:
 
 @pytest.mark.parametrize("comment", BROKEN_RULES.values(), ids=BROKEN_RULES.keys())
 def test_a_thread_that_breaks_one_rule_never_qualifies_however_old_it_is(drive: Drive, comment: dict[str, Any]) -> None:
-    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS)
+    drive.add(older(comment, 100), older(thread("CONTROL"), 100), suggestion_threads=SUGGESTIONS, pending=PENDING)
     output = drive.sweep(dry_run=False)
     assert [closed["comment_id"] for closed in output["closed"]] == ["CONTROL"]
     assert [option(call, "--comment_id") for call in drive.resolved] == ["CONTROL"]
@@ -366,7 +379,7 @@ ACCEPTED = (suggestion("suggest.one", 60), suggestion("suggest.two", 50))
 def test_which_suggestions_in_the_replies_count(drive: Drive, replies: list[tuple[str, str]], qualifies: bool) -> None:
     users = {"claude": CLAUDE, "agy": AGY, "human": HUMAN}
     posts = [post(users[name], text, 90 - number, f"r{number}") for number, (name, text) in enumerate(replies)]
-    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS))
+    drive.add(thread(replies=posts, text_gone=False), suggestion_threads=(*ACCEPTED, *SUGGESTIONS), pending=PENDING)
     assert how_it_qualified(drive.sweep()) == ("age" if qualifies else None)
 
 
@@ -453,6 +466,28 @@ def test_the_output_counts_each_list_and_says_how_it_ran(drive: Drive) -> None:
     assert (counts["eligible_to_close"], counts["capped"], len(output["candidates"]), len(output["capped_candidates"])) == (2, 1, 1, 1)
     assert (counts["docs_scanned"], counts["human_open_threads"], counts["docs_skipped"], len(output["skipped_docs"])) == (1, 3, 1, 1)
     assert (len(output["closed"]), len(output["skipped"])) == (1, 1)
+
+
+def test_the_users_open_threads_that_do_not_qualify_are_listed_and_no_others(drive: Drive) -> None:
+    drive.add(
+        thread("OPEN", last="Question: keep it?"),
+        thread("RESOLVED", status="RESOLVED"),
+        thread("BY_AN_AGENT", headPost=post(AGY, "Fix this.", 100, "head")),
+    )
+    output = drive.sweep()
+    assert ids(output["skipped"]) == ["OPEN"] and output["skipped"][0]["skip_reasons"]
+    assert output["counts"]["human_open_threads"] == 1
+
+
+@pytest.mark.parametrize(
+    "now, times",
+    [("2026-12-20T20:00Z", ("2026-12-20 12:00 PST", "2026-12-18 10:00 PST")), ("2026-07-08T19:00Z", ("2026-07-08 12:00 PDT", "2026-07-06 10:00 PDT"))],
+)
+def test_the_times_in_the_reply_are_converted_to_the_zone(drive: Drive, now: str, times: tuple[str, str]) -> None:
+    moment = datetime.fromisoformat(now)
+    drive.add(thread(hours=50, now=moment))
+    sweep_comment_threads(config=drive.config, run_gdocs=drive.run_gdocs, now=moment, tz_name="America/Los_Angeles", dry_run=False)
+    assert all(time in option(drive.resolved[0], "--text") for time in times)
 
 
 def test_a_reply_by_another_agent_counts_too_and_names_it(drive: Drive) -> None:
