@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T04:40Z · #last\_fast\_review: 2026-12-26T04:40Z · #last\_full\_review: 2026-12-26T04:40Z
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T04:40Z · #last\_full\_review: 2026-12-26T04:40Z
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md)
 
@@ -8,7 +8,7 @@ Scope: when an agent works as an independent peer (its own session, its own acco
 
 ## 1. Why
 
-The user, 2026-12-08: today agy calls Codex like a subagent, so "every time it interacts with AGY, AGY's got to deal with all that extra context", meaning the brief agy writes and the findings Codex returns, which then stay in agy's context for the rest of its session. For work like a multi-agent review of a Google Doc, Codex could instead be "an equal partner of Claude and AGY, using the same techniques to edit the GDocs or comment and make recommendations", coordinating through a shared message log.
+When one agent calls another like a subagent, the brief it writes and the findings it gets back stay in its context for the rest of its session. For work like a multi-agent review of a Google Doc, Codex could instead be an equal partner of Claude and agy: it would comment and suggest in the doc itself, and coordinate through a shared message log.
 
 ## 2. Three Ways to Work With Another Agent
 
@@ -24,7 +24,7 @@ Each line says what codex has today. No codex agent works as an independent peer
 
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: nn-codex. Today only the merge gate can read its token, to post codex's reviews, so a codex peer would need its own way to sign in.
-- A way to hear about work: nn-gdocs watch on the scratchpad, with --to codex, reports only the entries addressed to codex. This follows the user's ruling, 2026-12-08: "There's no reason to wake an agent unless it's being messaged directly." Starting a codex session on such an entry isn't built (`#aspirational`).
+- A way to hear about work: nn-gdocs watch on the scratchpad, with --to codex, reports only the entries addressed to codex. An agent is woken only when it is messaged directly. Starting a codex session on such an entry isn't built (`#aspirational`).
 - An agent-state doc ([agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md) §3), so it can be stopped and restored.
 - A session the user starts, or a headless session that a watcher starts when an entry is addressed to it. Which of the two codex should use is open (section 6).
 
@@ -39,7 +39,7 @@ Google Docs keep their revision history, so a past review can be replayed:
 
 ## 5. Working With Any Subset of Agents
 
-The user, 2026-12-08: if claude, agy and codex are all first-class peers, someone who picks up NN with access to only one or two of them can still use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
+Someone who picks up NN with access to only one or two of claude, agy and codex must still be able to use it. Today many meta-tool nodes and mini-agents name one best agent, model and effort for a task; without that company's tokens, the task can't run.
 
 Rule (`#aspirational`: today a mini-agent setup names one model): every node that calls a model names its task kind, and the code holds one ranked list of choices for each task kind, best first. A choice is an `agent_binary`, a model and an optional effort, which agy takes as part of the model name. At run time it uses the first choice whose CLI is installed and signed in, and records which one ran (in the run record), so the A/B harness can keep tuning the ranking. If a choice fails before starting (not signed in, out of quota), it goes on to the next and records why. If every choice fails, the node fails and lists each reason.
 
@@ -51,4 +51,4 @@ The ranked lists live together in one place in the code, beside the mini-agent s
 
 Open question (#open-question): who starts a Codex peer session: the user by hand, or a watcher that launches codex when an entry is addressed to it? Open question (#open-question): one scratchpad for all peers, or one per pair? One shared scratchpad keeps everything in one place but grows faster; read it with nn-gdocs watch, which remembers what it has already reported, because an agent that reads only the tail can miss entries posted while it was down.
 
-Note (user, 2026-12-08), on Claude Code's built-in agent messaging: it "does work well and quickly", but the session names get mixed up when the user switches accounts after running out of tokens, it keeps no log of names or messages, and it can't reach agy or codex. On 2026-12-22 the user chose it for all of NN's Claude agents ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md)). The scratchpad, with addressed entries, stays the channel to agy; codex and agy reach a Claude agent with send\_named\_agent\_message. Nothing wakes codex: to ask it something, run it from a shell (models\_\_AA (Drive only)).
+NN's Claude agents message each other with Claude Code's own messaging ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md)). Its session names get mixed up when the user switches accounts (checked 2026-12-08). The scratchpad, with addressed entries, stays the channel to agy; codex and agy reach a Claude agent with send\_named\_agent\_message. Nothing wakes codex: to ask it something, run it from a shell (models\_\_AA (Drive only)).
