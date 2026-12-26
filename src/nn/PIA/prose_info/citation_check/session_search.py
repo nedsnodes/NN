@@ -65,7 +65,7 @@ def list_former_names(agent: str, agent_renames: Path) -> set[str]:
     return names
 
 
-def list_records(source: str, folders: SessionFolders) -> list[Path]:
+def list_records(source: str, folders: SessionFolders, findings: Findings) -> list[Path]:
     """The record of a session ID, or those of an agent, oldest first.
 
     A session can have several files: a link can lead to an older copy of one of the Mac's. The one changed last counts.
@@ -76,8 +76,13 @@ def list_records(source: str, folders: SessionFolders) -> list[Path]:
         wanted = {source}
     else:
         for path in transcripts:  # a session gets its link when the next agent starts
-            if path.stem not in link_names and NN_PROJECT_PATTERN.fullmatch(path.parent.name) and (name := build_transcript_link_name(path)):
-                link_names[path.stem] = name
+            if path.stem in link_names or not NN_PROJECT_PATTERN.fullmatch(path.parent.name):
+                continue
+            try:
+                if name := build_transcript_link_name(path):
+                    link_names[path.stem] = name
+            except OSError as error:
+                findings.unread.append(f"{path}: {error.strerror}")
         names = list_former_names(source, folders.agent_renames)
         wanted = {session for session, name in link_names.items() if name.split("__")[1] in names}
     newest: dict[str, Path] = {}
@@ -125,18 +130,21 @@ def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | Non
 
 
 def read_messages(record: Path, agent: str, findings: Findings) -> Iterator[_Message]:
-    with record.open(encoding="utf-8", errors="replace") as lines:
-        for number, line in enumerate(lines, 1):
-            if not any(mark in line for mark in _MESSAGE_MARKS):
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                if line.endswith("\n"):  # otherwise the session is writing it now
-                    findings.unread.append(f"line {number} of {record}")
-                continue
-            if isinstance(entry, dict) and (message := read_message(entry, number, agent)):
-                yield message
+    try:
+        with record.open(encoding="utf-8", errors="replace") as lines:
+            for number, line in enumerate(lines, 1):
+                if not any(mark in line for mark in _MESSAGE_MARKS):
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    if line.endswith("\n"):  # otherwise the session is writing it now
+                        findings.unread.append(f"line {number} of {record}")
+                    continue
+                if isinstance(entry, dict) and (message := read_message(entry, number, agent)):
+                    yield message
+    except OSError as error:
+        findings.unread.append(f"{record}: {error.strerror}")
 
 
 def is_before(time: str, since: date) -> bool:
@@ -145,11 +153,11 @@ def is_before(time: str, since: date) -> bool:
 
 def search_sessions(source: str, quote: str, since: date | None, only_user: bool, folders: SessionFolders) -> Findings:
     refuse_empty_quote(quote, is_prose=True)
-    records = list_records(source, folders)
+    findings = Findings()
+    records = list_records(source, folders, findings)
     if not records:
         raise CitationCheckError(f"there is no file {source}, and no record on this machine of a session or an agent with that name")
     agent = "agent" if SESSION_ID_RE.fullmatch(source) else source
-    findings = Findings()
     seen: set[str] = set()  # a copy of a session repeats its messages
     for record in records:
         if since and datetime.fromtimestamp(record.stat().st_mtime, PACIFIC).date() < since:
