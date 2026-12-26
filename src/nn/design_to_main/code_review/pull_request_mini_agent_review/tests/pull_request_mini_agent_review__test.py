@@ -14,7 +14,12 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     parse_pull_request_mini_agent_review_marker,
     run_pull_request_mini_agent_review_cli,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import APP_TOKEN, CLAUDE_VERSION, World
+from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import (
+    APP_TOKEN,
+    CLAUDE_VERSION,
+    ClaudeError,
+    World,
+)
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     CODE_THAT_IS_MAINS,
     CODE_THAT_IS_NOT_MAINS,
@@ -195,6 +200,26 @@ def test_when_either_run_gives_no_answer_nothing_is_posted(world, which):
     code, result = world.run()
     assert (code, result["changed"], world.github.posts, len(world.reviews)) == (2, False, [], which)
     assert_reasons_say(result, "run this again once", "code_review_system_manager")
+
+
+@pytest.mark.parametrize("which", [1, 2])
+@pytest.mark.parametrize(
+    ("text", "is_sign_in"),
+    [
+        ("Not logged in · Please run /login", True),
+        ("Failed to authenticate: OAuth session expired and could not be refreshed", True),
+        ("API Error: 529 Overloaded", False),
+    ],
+)
+def test_when_claude_reports_an_error_in_either_run_reasons_says_whether_to_sign_in_or_run_again(world, text, is_sign_in, which):
+    world.claude = [ClaudeError(text), answer()] if which == 1 else [answer(), ClaudeError(text)]
+    code, result = world.run()
+    assert (code, result["output_state"], result["changed"], world.github.posts, len(world.reviews)) == (2, "error", False, [], which)
+    if is_sign_in:
+        assert_reasons_say(result, "isn't signed in to Claude", "signs it in again", "tell nn-leader now")
+        assert "run this again once" not in " ".join(result["reasons"]).lower()
+    else:
+        assert_reasons_say(result, "run this again once", "code_review_system_manager")
 
 
 @pytest.mark.parametrize("place", USABLE_TEXTS)

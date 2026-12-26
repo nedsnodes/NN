@@ -32,6 +32,13 @@ USAGE = {"input_tokens": 10, "output_tokens": 50, "output_tokens_details": {"thi
 
 
 @dataclass
+class ClaudeError:
+    """In place of an answer: claude reports an error with this text, and exits 1, as the real one does."""
+
+    text: str
+
+
+@dataclass
 class ClaudeCall:
     argv: list[str]
     request: str
@@ -52,7 +59,7 @@ class World:
     folder: Path
     capsys: object
     setup: dict = field(default_factory=dict)
-    claude: object = None  # an answer for both runs, or a list with one for each: an answer or Raw
+    claude: object = None  # an answer for both runs, or a list with one for each: an answer, Raw or ClaudeError
     claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
     mint_problem: Exception | None = None
@@ -160,9 +167,10 @@ class World:
             self.during(call)
         given = self.claude[len(self.reviews) - 1] if isinstance(self.claude, list) else self.claude
         given = answer() if given is None else given
-        result = given.text if isinstance(given, Raw) else json.dumps(given)
-        record = {"result": result, "is_error": False, "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE, "permission_denials": []}
-        return self.done(cmd, kwargs, 0, json.dumps(record | self.claude_fields).encode())
+        result = given.text if isinstance(given, Raw | ClaudeError) else json.dumps(given)
+        failed = isinstance(given, ClaudeError)
+        record = {"subtype": "success", "result": result, "is_error": failed, "total_cost_usd": 0.18, "num_turns": 4, "usage": USAGE, "permission_denials": []}
+        return self.done(cmd, kwargs, int(failed), json.dumps(record | self.claude_fields).encode())
 
     # Running the command
 
