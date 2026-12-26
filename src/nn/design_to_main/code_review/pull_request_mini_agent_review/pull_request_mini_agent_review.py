@@ -4,8 +4,8 @@ Usage:
     uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review NUMBER
         [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--replay-head SHA [--effort LEVEL]]
 
-Its verdict is the one that gates merging: pull_request_merge counts only this tool's approval, posted as the
-GitHub App nn-review1 (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
+Its verdict gates merging: pull_request_merge needs this tool's approval, posted as the
+GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
      carries this tool's review, ends here: nothing is run or posted.
@@ -22,8 +22,8 @@ except the review itself:
      every problem it suspects. The second gets the pack and the brief in pull_request_mini_agent_review__prompt.md,
      checks those findings, drops the wrong and trivial ones, and looks for broken NN rules, which the first can't know.
   5. Post a GitHub review on the head commit as nn-review1, built only from the answer's checked fields: APPROVE
-     or REQUEST_CHANGES. pull_request_merge counts only nn-review1[bot]'s approval of the head commit (the user,
-     2026-12-10), so this verdict is the one that lets a PR merge. Its body's last line is a marker naming the
+     or REQUEST_CHANGES. pull_request_merge merges no PR without nn-review1[bot]'s approval of the head commit (the user,
+     2026-12-10). Its body's last line is a marker naming the
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
   6. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
@@ -80,7 +80,7 @@ PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME = "pull_request_mini_agent_review"
 PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND = "uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review"
 PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES = {"approve": 0, "planned": 0, "replayed": 0, "request_changes": 1, "not_open": 1, "too_large": 1, "error": 2}
 PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO = "nedsnodes/NN"
-# The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge counts only its approvals.
+# The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge merges no PR without its approval.
 PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP = "nn-review1"
 # The GitHub review event for each verdict.
 PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes": "REQUEST_CHANGES"}
@@ -277,7 +277,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
         lines.append("")
     lines.append(
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
-        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit is the one pull_request_merge counts._"
+        f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
     )
     lines.append(f"{PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)
@@ -604,7 +604,7 @@ def run_pull_request_mini_agent_review_cli(
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
-            "an approval (the only one pull_request_merge counts) or a change request."
+            "an approval, which every merge needs besides codex's or agy's, or a change request."
         ),
         allow_abbrev=False,
     )
