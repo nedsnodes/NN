@@ -54,7 +54,7 @@ A change to one of these always needs the second family's approval, because it c
 - .github/, AGENTS.md, pyproject.toml and uv.lock
 - this skill, the merge tool and the merge gate
 - the review tools (nn-review1's, codex's and agy's), their setup code_review__mini_agent_setup.json, and pull_request_workflow_push
-- mini_agent_start, github_token_mint and mac_requests (what ned-box may make the user's Mac do)
+- mini_agent_start, github_token_mint, github_account_token_store and mac_requests (what ned-box may make the user's Mac do)
 - every NN module that any tool in this list imports
 
 The tools' output, their code and some docs, code_review__runbook included, still call them gate files. The full list is GATE_FILE_PREFIXES in src/nn/design_to_main/merge/pull_request_merge/pull_request_merge.py. If you're unsure, a `--dry-run` merge names the protected files that still need an approval.
