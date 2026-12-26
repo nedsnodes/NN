@@ -31,7 +31,7 @@ class SessionPlan:
     session_id: str
     is_resume: bool = False
     crashed_transcript: Path | None = None  # new session only: the resumed session that soon died again
-    previous_transcript: Path | None = None  # new session only: the session that handed off to it
+    previous_transcript: Path | None = None  # new session only: the session that came before it
     was_parked: bool = False  # resumed session only: it was parked and didn't crash
 
     def claude_arguments(self) -> list[str]:
