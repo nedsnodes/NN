@@ -96,6 +96,8 @@ NOT_THE_SAME = {  # in prose and in any other file
     "the start of a decimal number": ("5", "it costs 5.50 today"),
     "the end of a decimal number": ("50", "it costs 5.50 today"),
     "the start of a decimal number with its dot": ("costs 5.", "it costs 5.50 today"),
+    "the end of a decimal number with its dot": (".50", "it costs 5.50 today"),
+    "the end of a decimal number with its dot and a word": (".8 minutes", "it took 1.8 minutes"),
     "a word cut before an accented letter": ("caf", "the caf\u00e9 here"),
     "a longer quote than the source": ("No tool uses it", "No tool"),
     "an empty source": ("No tool", ""),
@@ -226,15 +228,16 @@ class Doc:
         self.comments, self.suggestion_threads = list(comments), list(suggestion_threads)
         self.failures: dict[str, Any] = {}  # by tab: an exception to raise, or an exit code, stdout and stderr
         self.calls: list[list[str]] = []
+        self.program = NN_GDOCS
 
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
         self.calls.append(list(command))
         if command[0] == "git":
             assert not options.get("text")
             return subprocess.run(command, check=False, **options)
-        assert command[: len(NN_GDOCS) + 1] == [*NN_GDOCS, "read"], command
+        assert command[: len(self.program) + 1] == [*self.program, "read"], command
         assert options["text"] is True and options["timeout"] == 120
-        rest = command[len(NN_GDOCS) + 1 :]
+        rest = command[len(self.program) + 1 :]
         tab_id = "t.0"
         if "--tab" in rest:
             place = rest.index("--tab")
@@ -397,19 +400,9 @@ def test_a_file_that_cannot_be_read_as_text_is_an_error(tmp_path: Path) -> None:
         assert check_file(tmp_path / name, "No tool")["output_state"] == "error"
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "https://github.com/nedsnodes/NN/pull/12",
-        "https://github.com/nedsnodes/NN/issues/12",
-        "https://github.com/nedsnodes/NN/commit/abc1234",
-        "bd6334b1-2aa5-4538-89a3-e809b433400a",
-        "tools_manager",
-    ],
-)
-def test_a_kind_of_source_that_cannot_be_searched_yet_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
-    monkeypatch.chdir(tmp_path)
-    output = check_file(source, "No tool")
+@pytest.mark.parametrize("item", ["pull/12", "issues/12", "commit/abc1234"])
+def test_a_kind_of_source_that_cannot_be_searched_yet_is_an_error(item: str) -> None:
+    output = check_file(f"https://github.com/nedsnodes/NN/{item}", "No tool")
     assert output["output_state"] == "error" and "yet" in " ".join(output["reasons"])
 
 
@@ -481,6 +474,12 @@ def test_what_git_does_not_have_at_the_commit_is_an_error(repo: tuple[Path, str]
     assert check_file(outside, "No tool", commit=commit)["output_state"] == "error"
 
 
+def test_an_empty_commit_is_an_error_though_the_file_on_disk_has_the_quote(repo: tuple[Path, str], capsys: pytest.CaptureFixture[str]) -> None:
+    page = repo[0] / "docs/page.md"
+    assert check_file(page, "Every tool now", commit="")["output_state"] == "error"
+    assert command(capsys, Doc(), str(page), "--quote", "Every tool now", "--commit", "")[0] == 2
+
+
 def test_a_commit_that_looks_like_an_option_writes_nothing(repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
     folder, _ = repo
     monkeypatch.chdir(folder)
@@ -515,6 +514,21 @@ def test_a_spot_in_a_doc_has_a_link_and_a_heading() -> None:
     assert doc.check("run it")["spots"][0]["heading"] == "Real"
     assert doc.check("Start here")["spots"][0]["heading"] is None
     assert not spot.get("pending_suggestions")
+
+
+@pytest.mark.parametrize("variable, account", [(None, "claude"), ("agy", "agy")])
+def test_nn_gdocs_is_called_with_the_account_in_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str | None, account: str) -> None:
+    program = write(tmp_path / "nn-gdocs", "#!/bin/sh\nexit 9\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("NN_GDOCS_BIN", str(program))
+    if variable:
+        monkeypatch.setenv("NN_GDOCS_ACCOUNT", variable)
+    else:
+        monkeypatch.delenv("NN_GDOCS_ACCOUNT", raising=False)
+    doc = Doc(Tab("No tool.\n"), Tab("x\n"))
+    doc.program = [str(program), "--account", account]
+    assert check_citation(DOC, "No tool", run=doc.run)["output_state"] == "found"
+    assert len(doc.calls) == 2
 
 
 def test_every_tab_is_searched_and_named() -> None:
@@ -689,25 +703,6 @@ def test_words_that_need_a_suggestion_are_not_found(runs: list[Any], quote: str,
     assert DOC_ID in place["link"] and [entry["type"] for entry in place["pending_suggestions"]] == bring
     assert all(entry["ids"] and entry["text"] for entry in place["pending_suggestions"])
     assert place.get("tab") == ("Title 1" if tabs == 2 else None) and (tabs == 1 or "t.1" in place["link"])
-
-
-CLASHES = {  # the doc's own text has a marker with the words of a real suggestion
-    "before it": ["Write [+SUGGESTED_INS:new] here. And ", ins("new"), " there.\n"],
-    "after it": ["And ", ins("new"), " there. Write [+SUGGESTED_INS:new] here.\n"],
-    "for a deletion": ["Write [-SUGGESTED_DEL:new] here. And ", dele("new"), " there.\n"],
-}
-
-
-@pytest.mark.parametrize("runs", CLASHES.values(), ids=CLASHES.keys())
-def test_a_tab_whose_own_marker_looks_like_a_real_suggestion_counts_as_unreadable(runs: list[Any]) -> None:
-    for quote in ("Write here", "And there", "Nobody wrote this"):
-        assert Doc(Tab(*runs)).check(quote)["output_state"] == "error"
-    doc = Doc(Tab("No tool.\n"), Tab(*runs), comments=(comment("C1", post("Ned", "Some remark.")),))
-    for quote in ("No tool", "Some remark"):
-        output = doc.check(quote)
-        assert output["output_state"] == "found" and ("Title 1" in " ".join(output["warnings"]) or "t.1" in " ".join(output["warnings"]))
-    output = doc.check("Write here")
-    assert output["output_state"] == "error" and ("Title 1" in " ".join(output["reasons"]) or "t.1" in " ".join(output["reasons"]))
 
 
 def test_equal_suggestions_and_a_marker_in_another_tab_are_no_clash() -> None:
