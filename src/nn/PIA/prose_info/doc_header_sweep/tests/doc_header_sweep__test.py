@@ -1517,10 +1517,46 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
-@pytest.mark.parametrize("title, owner", [("NN tools_manager__handoff", "tools_manager"), ("NN tools_manager__instructions", "nn-leader")])
-def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str) -> None:
-    new_docs(sweep, {title: page(owner, parent="agents_roster")}, "agents/tools_manager")
+HANDOFF = "NN tools_manager__handoff"
+HANDOFFS = "temp/handoffs"
+LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
+WRONG_FOLDER = "isn't in the Drive folder temp/handoffs/"
+
+
+@pytest.mark.parametrize(
+    "title, owner, folder",
+    [
+        (HANDOFF, "tools_manager", HANDOFFS),
+        (HANDOFF, "tools_manager", LIVE_TEST),
+        ("NN tools_manager__instructions", "nn-leader", "agents/tools_manager"),
+    ],
+)
+def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str, folder: str) -> None:
+    new_docs(sweep, {title: page(owner, parent="agents_roster")}, folder)
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+@pytest.mark.parametrize(
+    "folder", ["", "agents/tools_manager", "tools/docs", "temp", "handoffs", "temp/handoffs_old", "tools/temp/handoffs", "test_systems", f"{LIVE_TEST}_old"]
+)
+def test_a_new_handoff_outside_its_folder_is_a_problem(sweep: Sweep, folder: str) -> None:
+    new_docs(sweep, {HANDOFF: page(parent="agents_roster")}, folder)
+    code, output = check(sweep, after=SETTLED)
+    assert (code, output["output_state"], output["new_docs"]["checked"]) == (0, "done", 1)
+    (problem,) = output["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == (HANDOFF, "agents_roster")
+    assert WRONG_FOLDER in problem["missing"]
+    (message,) = sweep.messages
+    assert all(words in message for words in (HANDOFF, problem["missing"], "agents_roster"))
+
+
+@pytest.mark.parametrize("folder", ["agents/tools_manager", HANDOFFS, LIVE_TEST])
+@pytest.mark.parametrize("text, missing", [(no_parent(), "no Parent"), (page(), "is wrong or isn't a link")])
+def test_a_handoffs_parent_is_checked_in_every_folder_and_before_the_folder(sweep: Sweep, folder: str, text: str, missing: str) -> None:
+    new_docs(sweep, {HANDOFF: text}, folder)
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert missing in problem["missing"] and WRONG_FOLDER not in problem["missing"]
+    assert problem["expected_parent"] == "agents_roster"
 
 
 def test_the_top_page_needs_no_parent_and_no_link(sweep: Sweep) -> None:
@@ -1904,6 +1940,20 @@ def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> N
     for _ in range(2):
         assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
     assert len(alerts(sweep)) == 2 and all(alert["time"] for alert in alerts(sweep))
+
+
+def test_a_handoff_that_was_moved_to_its_folder_is_no_problem_at_the_next_check(sweep: Sweep) -> None:
+    """A move changes only a doc's folder. The handoffs move before the first check, after it, and never."""
+    early, late, never = docs = ("NN pia_manager__handoff", HANDOFF, "NN nn-leader__handoff")
+    new_docs(sweep, {title: page(parent="agents_roster") for title in docs}, "agents")
+    set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
+    sweep.drive.folders[early] = HANDOFFS
+    output = check(sweep, after=SETTLED)[1]
+    assert routes(output) == dict.fromkeys((late, never), ("writer_manager", "writer_manager"))
+    sweep.drive.folders[late] = HANDOFFS
+    output = check(sweep, after=DAY)[1]
+    assert (output["new_docs"]["checked"], routes(output)) == (2, {never: ("writer_manager", "pia_manager")})
+    assert WRONG_FOLDER in output["new_docs"]["problems"][0]["missing"] and list(told(sweep)) == ["pia_manager"]
 
 
 def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:
