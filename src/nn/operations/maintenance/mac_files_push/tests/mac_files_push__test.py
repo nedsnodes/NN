@@ -38,7 +38,7 @@ CHOSEN = "2026/12/25/rollout-chosen.jsonl"
 CONTENT = "contentmarker"  # in every file, and never in the output
 GIT_COMMANDS = [
     ["fetch", "--quiet", "origin", "main"],
-    ["diff", "--name-only", "HEAD", "origin/main"],
+    ["diff", "--name-only", "--no-renames", "HEAD...origin/main"],
     ["merge", "--quiet", "--ff-only", "origin/main"],
     ["rev-parse", "HEAD"],
 ]
@@ -1046,6 +1046,11 @@ def test_nn_is_updated_once(mac: Mac, repository: Repository) -> None:
     assert not repository.ran("ps") and not repository.ran("merge")
 
 
+def test_own_commit_with_nothing_new_on_main_is_up_to_date(mac: Mac, repository: Repository) -> None:
+    own = _commit(repository.nn, "b.py", text="mine")
+    assert mac.push()["nn_update"] == "up_to_date" and repository.head() == own
+
+
 SECURITY_FILE = "src/nn/identity_and_security/a.py"
 
 
@@ -1068,6 +1073,16 @@ def test_update_waits_for_a_program_that_could_load_mixed_code(mac: Mac, reposit
     repository.assert_copied()
     mac.processes = []
     assert mac.push()["nn_update"] == "updated" and repository.head() == newest
+
+
+def test_update_waits_when_main_moves_a_file_that_the_token_store_loads(mac: Mac, repository: Repository) -> None:
+    repository.change_main(SECURITY_FILE)
+    mac.push()
+    (repository.other / "src/nn/tools").mkdir()
+    _git(repository.other, "mv", SECURITY_FILE, "src/nn/tools/a.py")
+    repository.change_main("README.md")
+    mac.processes = [f"{PYTHON} -m {TOKEN_STORE}"]
+    assert mac.push()["nn_update"] == "waiting"
 
 
 @pytest.mark.parametrize(
