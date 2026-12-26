@@ -41,18 +41,21 @@ def read_claude_log(path: Path, since: str | None = None) -> HarnessLogReading:
     compactions = 0
     timestamps: list[str] = []
     cutoff = parse_since(since)
+    main_keys: set[tuple[str, str]] = set()  # every request in the transcript, even before since
     for number, record in read_log_lines(path):
+        where = f"{path}:{number}"
+        request = _usage_request(record, where)
+        if request:
+            main_keys.add(_request_key(record, where))
         stamp = record.get("timestamp")
-        if is_before(stamp, cutoff, f"{path}:{number}"):
+        if is_before(stamp, cutoff, where):
             continue
         if stamp:
             timestamps.append(stamp)
         if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
             compactions += 1
-        request = _usage_request(record, f"{path}:{number}")
         if request:
-            requests[_request_key(record, f"{path}:{number}")] = request
-    main_keys = set(requests)
+            requests[_request_key(record, where)] = request
     for subagent_log in sorted(path.with_suffix("").glob("subagents/**/agent-*.jsonl")):
         for number, record in read_log_lines(subagent_log):
             where = f"{subagent_log}:{number}"
