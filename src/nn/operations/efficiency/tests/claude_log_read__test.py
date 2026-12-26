@@ -152,6 +152,17 @@ def test_since_applies_to_subagent_files(read):
     assert read(session, files, since="2026-12-08T10:05:00Z").tokens.input_uncached == 31
 
 
+def test_subagent_files_copy_of_a_call_from_before_since_does_not_count(read):
+    files = {"session/subagents/agent-a.jsonl": [call("old", "10:05:01", usage(1000)), call("a", "10:05:02", usage(30))]}
+    session = [call("old", "10:04:59", usage(1000)), call("1", "10:05:00", usage(1))]
+    assert read(session, files, since="2026-12-08T10:05:00Z").tokens.input_uncached == 31
+
+
+def test_session_whose_only_calls_are_in_subagent_files_is_an_error(read):
+    with pytest.raises(HarnessLogError, match=r"session\.jsonl"):
+        read([USER], {"session/subagents/agent-a.jsonl": [call("a", "10:00:01", usage(1))]})
+
+
 @pytest.mark.parametrize("bad", [None, b"{oops\n", b"[]\n", b"\xff\n"], ids=["no permission", "bad JSON", "not an object", "not UTF-8"])
 def test_subagent_file_that_cannot_be_read_is_an_error_naming_it(read, tmp_path, bad):
     path = tmp_path / "session" / "subagents" / "agent-a.jsonl"
