@@ -58,17 +58,19 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
 
 @pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
 @pytest.mark.parametrize(
-    ("lacking", "complete"),
+    ("lacking", "complete", "advice"),
     [
-        ("Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence."),
-        ("Deferred: next week.", "Deferred: next week, [[agent_tasks__list]]."),
-        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12."),
+        ("Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence.", ["suggestion_ids", "nn-gdocs read DOC", "start with Done"]),
+        ("Deferred: next week.", "Deferred: next week, [[agent_tasks__list]].", ["agent_tasks__list", "GitHub issue", "create it first"]),
+        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12.", ["GitHub issue"]),
     ],
 )
-def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(google, run_command, run_mcp_tool, doc, thread, lacking, complete) -> None:
+def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(
+    google, run_command, run_mcp_tool, doc, thread, lacking, complete, advice
+) -> None:
     kind = "comment" if thread.startswith("comment") else "suggestion"
     result = run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", lacking)
-    assert (result.state, result.exit_code) == ("refused", 1) and "send the reply again" in result.reasons, result
+    assert (result.state, result.exit_code) == ("refused", 1) and all(a in result.reasons for a in ["send the reply again", *advice]), result
     out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, text=lacking, **{f"{kind}_id": thread})
     assert out.get("output_state") == "refused" and "send the reply again" in str(out), out
     changes = [{"op": "reply", f"{kind}_id": thread, "text": lacking}, {"op": "reply", f"{kind}_id": thread, "text": "Done"}]
@@ -78,9 +80,14 @@ def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(g
     assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done", complete]
 
 
+@pytest.mark.parametrize("is_caller", [True, False], ids=["the caller's thread", "another agent's thread"])
 @pytest.mark.parametrize("text", ["Suggested: shorter.", "Deferred: next week."])
-def test_a_reply_in_an_agents_thread_may_say_what_it_likes(google, run_command, doc, text) -> None:
-    assert run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", text).state == "ok"
+def test_a_reply_in_an_agents_thread_may_say_what_it_likes(google, run_command, run_mcp_tool, doc, text, is_caller) -> None:
+    _thread(doc, "comment.agent")["headPost"]["author"]["me"] = is_caller
+    result = run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", text)
+    assert result.state == "ok" and not result.out["warnings"], result
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "reply", "comment_id": "comment.agent", "text": text}])
+    assert out["output_state"] == "applied" and not out["warnings"], out
 
 
 def test_a_reply_is_posted_when_who_started_the_thread_can_not_be_told(google, run_command, run_mcp_tool, doc) -> None:
@@ -89,7 +96,7 @@ def test_a_reply_is_posted_when_who_started_the_thread_can_not_be_told(google, r
     _watch_file().parent.mkdir(parents=True, exist_ok=True)
     _watch_file().write_text("not JSON")
     result = run_command("reply", google.doc_id, "--comment-id", "comment.user", "--text", "Deferred: next week.")
-    assert result.state == "ok" and "wasn't checked" in str(result.out["warnings"]), result
+    assert result.state == "ok" and all(a in str(result.out["warnings"]) for a in ("wasn't checked", "check the reply yourself")), result
     change = {"op": "reply", "comment_id": "comment.user", "text": "Suggested: shorter."}
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
     assert out["output_state"] == "applied" and "wasn't checked" in str(out["warnings"]), out
