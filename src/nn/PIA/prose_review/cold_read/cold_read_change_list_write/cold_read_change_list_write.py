@@ -74,7 +74,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.common.prompt_file__common import read_prompt_file
-from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import strip_inline_suggestions_to_base
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 COLD_READ_CHANGE_LIST_WRITE_TOOL_NAME = "cold_read_change_list_write"
 COLD_READ_CHANGE_LIST_WRITE_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -152,7 +152,7 @@ def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str
 
 def accepted_visible_text(text: str) -> str:
     """The visible text as it stands until its pending suggestions are accepted."""
-    return visible_text_from_gdocs_read(strip_inline_suggestions_to_base(text)[0])
+    return visible_text_from_gdocs_read(remove_suggestion_markers(text))
 
 
 def find_header(text: str, before_rule: str | None = None) -> str | None:
