@@ -93,8 +93,8 @@ NN_GDOCS_TIMEOUT_S = 120
 MASTERS_PAGE_TITLE = "agent_instructions__AA"
 MASTERS_SECTION_HEADING = "Every Instruction Has a Google Doc Master"  # the page's section that links every master
 AGENTS_MD_TITLE = "AGENTS"  # AGENTS.md's master, which docs_export exports
-MASTERS_SECTION_RE = re.compile(rf"^## .*{MASTERS_SECTION_HEADING}\s*$(.*?)(?=^##? |\Z)", re.MULTILINE | re.DOTALL)
-DOC_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)[^\s()]*\)")
+MASTERS_SECTION_RE = re.compile(rf"^## [^\n]*{MASTERS_SECTION_HEADING}[ \t]*$(.*?)(?=^##? |\Z)", re.MULTILINE | re.DOTALL)
+DOC_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)(?:[/?#][^\s()]*)?\)")
 
 NED_BOX = "ned-box"
 MAC = "mac"
@@ -309,7 +309,8 @@ def _check_instructions_export_drift(
         raise DriftCheckError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
     files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
     findings = find_duplicate_titles(files)
-    duplicated = {finding["title"] for finding in findings}
+    duplicated_titles = {finding["title"] for finding in findings}
+    duplicated = set(duplicated_titles)  # plus, below, the titles that map to one agent
     checked, unchecked, unmapped = [], [], []
     titles_by_agent: dict[str, set[str]] = {}
     for file in files:
@@ -368,7 +369,7 @@ def _check_instructions_export_drift(
     unchecked.extend(worktrees_unchecked)
     errors = [f"git failed in worktree {error}, so its instruction files went unchecked" for error in worktree_errors]
     try:
-        findings.extend(find_unlinked_masters(paths, docs_account, files, duplicated, run))
+        findings.extend(find_unlinked_masters(paths, docs_account, files, duplicated_titles, run))
     except (DriftCheckError, ValueError, KeyError) as error:  # keep every finding above; the run still ends in error
         errors.append(f"the links in {MASTERS_PAGE_TITLE} went unchecked: {type(error).__name__}: {error}")
     root = paths.nn_main_checkout

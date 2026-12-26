@@ -199,7 +199,7 @@ def test_a_duplicated_master_is_not_also_reported_as_unlinked(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     ("fake_options", "reason"),
-    [({"fail_read": True}, "API error 503"), ({"page_text": "Every Instruction Has a Google Doc Master, in prose"}, "no level-2 heading")],
+    [({"fail_read": True}, "API error 503"), ({"page_text": "## 4. Earlier\n- " + SECTION}, "no level-2 heading")],
 )
 def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_path, capsys, fake_options, reason):
     paths = _paths(tmp_path)
@@ -207,6 +207,12 @@ def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_pa
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}, **fake_options), [], capsys)
     assert (code, [f["kind"] for f in out["findings"]]) == (2, ["content_drift"])
     assert "went unchecked" in out["reasons"][-1] and reason in out["reasons"][-1]
+
+
+def test_a_master_whose_agent_has_a_second_doc_is_still_reported_as_unlinked(tmp_path, capsys):
+    files = [{"id": "1", "name": "NN a__instructions"}, {"id": "2", "name": "NN Old — a__instructions"}]
+    _, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=SECTION), [], capsys)
+    assert [f["kind"] for f in out["findings"]] == ["duplicate_agent", "master_not_linked"]
 
 
 @pytest.mark.parametrize("titles", [(), ("agent_instructions__AA", "agent_instructions__AA")])
