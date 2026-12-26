@@ -67,9 +67,9 @@ class Machine:
         self.tmux: set[str] = set()
         self.docs = {SCRATCHPAD_ID: f"{CURSOR} old message\n", HANDOFF_ID: HANDOFF_TEXT, INSTRUCTIONS_ID: "You are trial, as the doc says now."}
         self.files = [
-            {"id": HANDOFF_ID, "name": f"NN {NAME}__handoff"},
-            {"id": "OTHER", "name": "NN other__handoff"},
-            {"id": INSTRUCTIONS_ID, "name": f"NN {NAME}__instructions"},
+            {"id": HANDOFF_ID, "name": f"{NAME}__handoff"},
+            {"id": "OTHER", "name": "other__handoff"},
+            {"id": INSTRUCTIONS_ID, "name": f"{NAME}__instructions"},
         ]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.commands: list[list[str]] = []

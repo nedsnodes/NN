@@ -271,10 +271,16 @@ def test_trash_moves_the_accounts_own_doc_to_the_trash(google, run_command, own_
     assert (result.state, result.out["changed"]) == ("trashed", False), result
 
 
-@pytest.mark.parametrize("title", ["NN Test — x", "[EXP COPY] x"])
+@pytest.mark.parametrize("title", ["NN Test — x", "[EXP COPY] x", "trial_x"])
 def test_trash_takes_a_throwaway_doc_deep_in_the_nn_folder(google, run_command, own_doc, title) -> None:
     own_doc.drive, own_doc.title = {"parents": ["deep"]}, title
     assert run_command("trash", google.doc_id).state == "trashed"
+
+
+@pytest.mark.parametrize("title", ["x trial_x", "x_trial_x", "[trial_x"])
+def test_trash_refuses_a_doc_in_the_nn_folder_whose_title_only_holds_trial_later_on(google, run_command, own_doc, title) -> None:
+    own_doc.drive, own_doc.title = {"parents": ["deep"]}, title
+    assert run_command("trash", google.doc_id).state == "refused" and not own_doc.drive.get("trashed")
 
 
 TRASH_REFUSALS = {

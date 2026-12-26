@@ -1079,7 +1079,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Move one doc to Drive Trash. Refuses unless the calling account owns it, created it and is its only "
             "editor in Drive's revision history, and it is in My Drive (not a shared drive). Drive keeps trashed "
             "files restorable for 30 days. Inside the NN folder (refused if none is set), at any depth, it also refuses unless the title starts "
-            "with 'NN Test \u2014' or '[EXP COPY]', unless the doc is junk (--junk with --expect-title) or the user approved the trash (--approved-by-user with --expect-title). "
+            "with 'NN Test \u2014', 'trial_' or '[EXP COPY]', unless the doc is junk (--junk with --expect-title) or the user approved the trash (--approved-by-user with --expect-title). "
             "A doc of yours already in the trash reports trashed with changed false. "
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
         ),

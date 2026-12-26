@@ -18,9 +18,9 @@ again:
   3. checks NAME has a row in agents_roster (doc ID from the same file; skipped with --trial). The Roster
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
-  5. creates "NN NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
+  5. creates "NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
      scratchpad entry, so the new agent doesn't replay old history);
-  6. creates "NN NAME__instructions" ("NN Test — NN NAME__instructions" with --trial) in the Drive folder
+  6. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
      instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs;
   7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
@@ -60,6 +60,7 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import (
     TRIAL_DOC_TITLE_PREFIX,
     InstructionsExportError,
     export_instructions,
+    find_instructions_doc_ids,
 )
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_HELPER_SUFFIX,
@@ -71,7 +72,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     run_nn_gdocs_json,
     with_config,
 )
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE
+from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, find_handoff_doc_ids
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -175,8 +176,7 @@ def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[st
         raise NamedAgentCreateError(str(error)) from error
 
 
-def find_doc_id_by_title(files: list[dict], title: str, folder_id: str) -> str | None:
-    ids = [f["id"] for f in files if f.get("name") == title]
+def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | None:
     if len(ids) > 1:
         raise NamedAgentCreateError(
             f"found {len(ids)} docs titled {title!r} in folder {folder_id}; expected at most one. "
@@ -264,8 +264,8 @@ def create_named_agent(
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
     handoff_doc_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.handoff_doc_id = find_doc_id_by_title(files, handoff_doc_title, folder_id)
-    progress.instructions_doc_id = find_doc_id_by_title(files, instructions_title, folder_id)
+    progress.handoff_doc_id = check_at_most_one_doc(find_handoff_doc_ids(files, name), handoff_doc_title, folder_id)
+    progress.instructions_doc_id = check_at_most_one_doc(find_instructions_doc_ids(files, name, trial=trial), instructions_title, folder_id)
     # Read what the new docs need before any write, so a missing folder ID or a bad file fails cleanly.
     handoffs_folder_id = instructions_folder_id = ""
     if progress.handoff_doc_id is None:

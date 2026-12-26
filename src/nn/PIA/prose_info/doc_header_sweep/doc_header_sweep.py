@@ -2,7 +2,7 @@
 
 Plain code, no model. This module only reads; doc_header_write.py, run by --apply, writes. For each doc it lists each header field that differs from
 the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
-"NN Test —" docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
+"NN Test —" and trial_ docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
@@ -56,7 +56,7 @@ PARALLEL_READS = 2
 QUOTA_WAITS_S = (20, 40)
 HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
 LEADER = "nn-leader"
-TEST_DOC_PREFIX = "NN Test —"
+TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
@@ -156,6 +156,8 @@ class DocTree:
         """The named agent whose handoff or instructions this doc is, or "". Old names use hyphens."""
         if doc.subtype not in ("handoff", "instructions"):
             return ""
+        if doc.subtype == "instructions" and doc.name in self.settled_owners:
+            return ""  # a tool-level file such as codex__instructions, whose title looks like an agent's
         name = doc.name.rpartition("__")[0].removeprefix("NN ")
         agent = normalize_agent_name(name)
         return agent if agent in self.live_agents or doc.subtype == "handoff" else ""
@@ -378,7 +380,7 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
         for file in run(["list-folder", config.folder_id]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
-        and not file["name"].startswith(TEST_DOC_PREFIX)
+        and not file["name"].startswith(TEST_DOC_PREFIXES)
         and file["id"] != config.scratchpad_id
         and export_paths.get(file["id"]) not in config.export.never_overwrite_files
     }

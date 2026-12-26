@@ -494,9 +494,21 @@ def test_the_instructions_file_is_right_before_the_session_starts(box, start):
     assert seen == [box.docs[INSTRUCTIONS_ID]]
 
 
-@pytest.mark.parametrize("title", ["NN trial__instructions", "NN Test — NN trial__instructions", "NN Test — trial__instructions"])
+INSTRUCTIONS_TITLES = (
+    "trial__instructions",
+    "trial_trial__instructions",
+    "NN trial__instructions",
+    "NN Test — NN trial__instructions",
+    "NN Test — trial__instructions",
+)
+
+
+@pytest.mark.parametrize("title", INSTRUCTIONS_TITLES)
 def test_the_instructions_doc_is_found_by_each_of_its_titles_and_no_other(box, start, title):
-    others = ["NN trial2__instructions", "NN other__instructions", "trial__instructions", "NN trial__instructions (old)", "NN Test — NN trial2__instructions"]
+    others = [
+        "trial2__instructions", "trial_trial2__instructions", "other__instructions", "my_trial__instructions", "trial__instructions (old)",
+        "NN trial2__instructions", "NN other__instructions", "NN trial__instructions (old)", "NN Test — NN trial2__instructions",
+    ]  # fmt: skip
     box.files[-1:] = [{"id": f"NOT-{number}", "name": name} for number, name in enumerate(others)] + [{"id": INSTRUCTIONS_ID, "name": title}]
     _, output, _ = start()
     assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID] and not output["warnings"]
@@ -544,8 +556,8 @@ def export_half_and_fail(command):
         lambda box: box.config.unlink(),
         lambda box: box.write_config(folder_id=None),
         lambda box: box.files.pop(),
+        lambda box: box.files.append({"id": "SECOND", "name": f"{NAME}__instructions"}),
         lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__instructions"}),
-        lambda box: box.files.append({"id": "SECOND", "name": f"NN Test — {NAME}__instructions"}),
         lambda box: box.docs.update({INSTRUCTIONS_ID: ""}),
         lambda box: box.docs.update({INSTRUCTIONS_ID: "\n"}),
         lambda box: box.answers.append(answer(is_list_folder)),
@@ -555,7 +567,7 @@ def export_half_and_fail(command):
         lambda box: box.answers.append(export_half_and_fail),
     ],
     ids=[
-        "no config", "no folder_id", "no doc", "two docs", "two docs with different titles", "empty doc", "doc with only a line end",
+        "no config", "no folder_id", "no doc", "two docs", "docs with an old and a new title", "empty doc", "doc with only a line end",
         "list-folder fails", "no nn-gdocs", "list-folder hangs", "export hangs", "export fails halfway",
     ],
 )  # fmt: skip
@@ -925,6 +937,11 @@ def test_a_new_session_is_told_who_it_is_its_handoff_doc_and_its_new_entries(box
     assert all(entry in text for entry in NEW) and not any(entry in text for entry in OLD_OR_FOR_OTHERS)
 
 
+def test_a_handoff_doc_with_an_old_title_is_still_found(box, prompt):
+    box.files[0]["name"] = f"NN {NAME}__handoff"
+    assert box.docs[HANDOFF_ID].strip() in prompt()
+
+
 def test_the_docs_are_read_as_claude(box, prompt):
     prompt()
     accounts = [command[command.index("--account") + 1] for command in box.commands if is_gdocs(command)]
@@ -1032,8 +1049,13 @@ def test_when_only_the_scratchpad_fails_the_rest_is_still_there(box, prompt):
 
 @pytest.mark.parametrize(
     "change",
-    [lambda box: box.files.pop(0), lambda box: box.files.append(dict(box.files[0], id="SECOND")), lambda box: box.config.unlink()],
-    ids=["no handoff doc", "two handoff docs", "no config"],
+    [
+        lambda box: box.files.pop(0),
+        lambda box: box.files.append(dict(box.files[0], id="SECOND")),
+        lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__handoff"}),
+        lambda box: box.config.unlink(),
+    ],
+    ids=["no handoff doc", "two handoff docs", "handoff docs with an old and a new title", "no config"],
 )
 def test_a_handoff_doc_that_cannot_be_told_is_not_guessed(box, prompt, change):
     healthy = prompt()
@@ -1071,9 +1093,7 @@ def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_told_to_do_the
     text = prompt()
     assert text.startswith("Start up as trial.") and text.splitlines()[-1] == last_line
     told = "\n".join(text.splitlines()[1:-1])
-    assert all(
-        needed in told for needed in ("gh api user", ACCOUNT, "gh api installation/repositories", "auth status", f"NN {NAME}__handoff", "Status: active")
-    )
+    assert all(needed in told for needed in ("gh api user", ACCOUNT, "gh api installation/repositories", "auth status", f"{NAME}__handoff", "Status: active"))
     assert re.search(r"\bpreloaded\b", told) and re.search(r"\bhello\b", told) and re.search(r"\bwatcher\b", told)
     assert not re.search(r"[{}]|\b(NAME|ACCOUNT)\b", told)  # every field is filled in
 

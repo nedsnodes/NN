@@ -38,49 +38,58 @@ NN_GDOCS_TIMEOUT_S = 120
 
 # master title -> file path relative to the repo root
 PLAIN_TEXT_MASTERS: dict[str, str] = {
-    "NN merge SKILL.md__instructions": ".agents/skills/merge/SKILL.md",
-    "NN cold-read SKILL.md__instructions": ".agents/skills/cold-read/SKILL.md",
-    "NN call-agent SKILL.md__instructions": ".agents/skills/call-agent/SKILL.md",
-    "NN root-cause SKILL.md__instructions": ".agents/skills/root-cause/SKILL.md",
-    "NN git-and-github SKILL.md__instructions": ".agents/skills/git-and-github/SKILL.md",
-    "NN pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
-    "NN cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
-    "NN cold_read__defect_hunt__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
-    "NN cold_read__fast_clarify__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__prompt.md",
-    "NN failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
-    "NN named_agent_start__opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start__opening__prompt.md",
-    "NN named_agent_start__provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start__provenance__prompt.md",
-    "NN named_agent_start__without_preload__prompt": "src/nn/agent_systems/named_agents/named_agent_start__without_preload__prompt.md",
-    "NN named_agent_start_context__preloaded__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__preloaded__prompt.md",
-    "NN named_agent_start_context__skip_hello__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__skip_hello__prompt.md",
-    "NN named_agent_start_context__entries__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__entries__prompt.md",
-    "NN named_agent_start_context__resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__resumed__prompt.md",
-    "NN named_agent_start_context__crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__crashed_again__prompt.md",
-    "NN named_agent_start_context__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__previous_dialog__prompt.md",
-    "NN send_named_agent_message__sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__sender__prompt.md",
-    "NN send_named_agent_message__recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__recipient__prompt.md",
-    "NN named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
-    "NN documentation_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__system__prompt.md",
-    "NN code_review_system_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/code_review_system_expert__system__prompt.md",
-    "NN documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
-    "NN documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
-    "NN documentation_expert__refresh_deleted__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
-    "NN documentation_expert__check__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__check__prompt.md",
-    "NN mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
-    "NN cold_read__fast_clarify__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
-    "NN cold_read__defect_hunt__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
-    "NN cold_read__zero_context_pack__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
-    "NN cold_read_about_document__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_about_document__prompt.md",
-    "NN cold_read_linked_docs_hook__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
-    "NN pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
-    "NN pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
-    "NN pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
-    "NN pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
-    "NN pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
-    "NN pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
-    "NN agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
-    "NN browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
-    "NN nn-gdocs MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
+    "merge_skill__instructions": ".agents/skills/merge/SKILL.md",
+    "cold_read_skill__instructions": ".agents/skills/cold-read/SKILL.md",
+    "call_agent_skill__instructions": ".agents/skills/call-agent/SKILL.md",
+    "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
+    "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
+    "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
+    "cold_read__answer_format__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__answer_format__prompt.md",
+    "cold_read__defect_hunt__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__prompt.md",
+    "cold_read__fast_clarify__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__prompt.md",
+    "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
+    "named_agent_start__opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start__opening__prompt.md",
+    "named_agent_start__provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start__provenance__prompt.md",
+    "named_agent_start__without_preload__prompt": "src/nn/agent_systems/named_agents/named_agent_start__without_preload__prompt.md",
+    "named_agent_start_context__preloaded__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__preloaded__prompt.md",
+    "named_agent_start_context__skip_hello__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__skip_hello__prompt.md",
+    "named_agent_start_context__entries__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__entries__prompt.md",
+    "named_agent_start_context__resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__resumed__prompt.md",
+    "named_agent_start_context__crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__crashed_again__prompt.md",
+    "named_agent_start_context__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__previous_dialog__prompt.md",
+    "send_named_agent_message__sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__sender__prompt.md",
+    "send_named_agent_message__recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__recipient__prompt.md",
+    "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
+    "documentation_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__system__prompt.md",
+    "code_review_system_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/code_review_system_expert__system__prompt.md",
+    "documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
+    "documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
+    "documentation_expert__refresh_deleted__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh_deleted__prompt.md",
+    "documentation_expert__check__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__check__prompt.md",
+    "mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
+    "cold_read__fast_clarify__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
+    "cold_read__defect_hunt__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
+    "cold_read__zero_context_pack__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
+    "cold_read_about_document__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_about_document__prompt.md",
+    "cold_read_linked_docs_hook__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
+    "pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
+    "pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
+    "pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
+    "pull_request_mini_agent_review__check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check__prompt.md",
+    "pull_request_mini_agent_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__check_role__prompt.md",
+    "pull_request_review__codex_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__codex_check_role__prompt.md",
+    "agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
+    "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
+    "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
+}
+# new master title -> the title it had before; still accepted, until every doc has its new title
+OLD_MASTER_TITLES: dict[str, str] = {title: f"NN {title}" for title in PLAIN_TEXT_MASTERS} | {
+    "merge_skill__instructions": "NN merge SKILL.md__instructions",
+    "cold_read_skill__instructions": "NN cold-read SKILL.md__instructions",
+    "call_agent_skill__instructions": "NN call-agent SKILL.md__instructions",
+    "root_cause_skill__instructions": "NN root-cause SKILL.md__instructions",
+    "git_and_github_skill__instructions": "NN git-and-github SKILL.md__instructions",
+    "nn_gdocs_MCP__instructions": "NN nn-gdocs MCP__instructions",
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -134,10 +143,11 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
 
 
 def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN_TEXT_MASTERS) -> dict[str, str]:
+    new_titles = {OLD_MASTER_TITLES[title]: title for title in masters if title in OLD_MASTER_TITLES} | {title: title for title in masters}
     ids: dict[str, list[str]] = {}
     for file in files:
-        if file.get("name") in masters:
-            ids.setdefault(file["name"], []).append(file["id"])
+        if file.get("name") in new_titles:
+            ids.setdefault(new_titles[file["name"]], []).append(file["id"])
     missing = sorted(set(masters) - set(ids))
     duplicated = sorted(title for title, found in ids.items() if len(found) > 1)
     if missing or duplicated:

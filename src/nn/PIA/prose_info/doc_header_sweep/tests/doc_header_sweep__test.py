@@ -18,6 +18,7 @@ import pytest
 
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep__cli import run_doc_header_sweep_cli
 from nn.PIA.prose_info.docs_export.docs_export import DocsExportError
+from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import OLD_MASTER_TITLES
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
 ROSTER = "| Agent | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes |\n| tools_manager | Tools | yes |\n| pia_manager | PIA | no |\n"
@@ -244,10 +245,16 @@ def fields_that_differ(output: dict[str, Any], title: str = "a__HLD") -> dict[st
 
 def test_docs_that_are_left_out(sweep: Sweep) -> None:
     assert sweep.run()[1]["docs_read"] == 4
-    for title, folder in [("old__HLD", "archived/tools"), ("NN Test — x", "tools"), ("pad", "tools"), ("README", "")]:
+    for title, folder in [("old__HLD", "archived/tools"), ("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("pad", "tools"), ("README", "")]:
         sweep.drive.add(title, "No header.\n", folder)
     code, output = sweep.run()
     assert (code, output["output_state"], output["docs_read"], output["differences"]) == (0, "clean", 4, [])
+
+
+@pytest.mark.parametrize("title", ["trials__HLD", "x_trial_y__HLD", "NN Tests__HLD"])
+def test_a_title_that_is_only_like_a_test_docs_is_covered(sweep: Sweep, title: str) -> None:
+    sweep.drive.add(title, "No header.\n")
+    assert fields_that_differ(sweep.run()[1], title)
 
 
 @pytest.mark.parametrize("filler, found", [(6, True), (7, False)])
@@ -463,12 +470,14 @@ def test_a_second_page_in_the_top_folder_does_not_hide_the_first(sweep: Sweep) -
     assert sweep.run()[0] == 0
 
 
-def test_a_prompts_other_parent_is_to_be_decided(sweep: Sweep) -> None:
+@pytest.mark.parametrize("title", ["NN x__prompt", "x_skill__instructions"])
+def test_the_other_parent_of_a_prompt_or_of_instructions_for_no_agent_is_to_be_decided(sweep: Sweep, title: str) -> None:
     sweep.drive.add("right__prompt", page())
-    sweep.drive.add("NN x__prompt", page(parent="agents_roster"))
+    sweep.drive.add("right__instructions", page())
+    sweep.drive.add(title, page(parent="agents_roster"))
     output = sweep.run()[1]
-    assert differing(output) == {("NN x__prompt", "parent")}
-    entry = difference(output, "NN x__prompt", "parent")
+    assert differing(output) == {(title, "parent")}
+    entry = difference(output, title, "parent")
     assert (entry["kind"], entry["best_guess"]) == ("decide", "agents_roster")
 
 
@@ -487,9 +496,10 @@ def test_a_parent_that_does_not_lead_to_another_nn_doc_is_a_fix(sweep: Sweep, ti
     assert (entry["kind"], entry["should_be"]) == ("fix", "tools__AA")
 
 
+@pytest.mark.parametrize("start", ["", "NN "])
 @pytest.mark.parametrize("kind, owner", [("handoff", "tools_manager"), ("instructions", "nn-leader")])
-def test_an_agents_own_doc_may_name_the_roster_in_plain_text(sweep: Sweep, kind: str, owner: str) -> None:
-    sweep.drive.add(f"NN tools_manager__{kind}", "Parent: agents_roster · " + page(owner).partition(" · ")[2], "agents/tools_manager")
+def test_an_agents_own_doc_may_name_the_roster_in_plain_text(sweep: Sweep, start: str, kind: str, owner: str) -> None:
+    sweep.drive.add(f"{start}tools_manager__{kind}", "Parent: agents_roster · " + page(owner).partition(" · ")[2], "agents/tools_manager")
     assert sweep.run()[0] == 0
 
 
@@ -514,17 +524,59 @@ def test_a_link_that_is_only_labelled_as_the_roster_is_a_fix(sweep: Sweep, kind:
     assert (entry["kind"], entry["should_be"]) == ("fix", "agents_roster")
 
 
-def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep) -> None:
+@pytest.mark.parametrize("start", ["", "NN "])
+def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep, start: str) -> None:
     add_pia(sweep.drive)
     no_status = ("Status: #raw · ", "")
-    sweep.drive.add("NN tools-manager__handoff", page(parent="agents_roster").replace(*no_status), "agents/tools_manager")
-    sweep.drive.add("NN tools_manager__instructions", page("nn-leader", parent="agents_roster"), "agents/tools_manager")
-    sweep.drive.add("NN pia_manager__handoff", page("nn-leader", parent="NN__AA").replace(*no_status), "")
+    sweep.drive.add(f"{start}tools-manager__handoff", page(parent="agents_roster").replace(*no_status), "agents/tools_manager")
+    sweep.drive.add(f"{start}tools_manager__instructions", page("nn-leader", parent="agents_roster"), "tools/docs")
+    wrong = f"{start}pia_manager__handoff"
+    sweep.drive.add(wrong, page("nn-leader", parent="NN__AA").replace(*no_status), "")
     output = sweep.run()[1]
-    assert differing(output) == {("NN pia_manager__handoff", "parent"), ("NN pia_manager__handoff", "owner")}
-    assert difference(output, "NN pia_manager__handoff", "parent")["should_be"] == "agents_roster"
-    owner = difference(output, "NN pia_manager__handoff", "owner")
+    assert differing(output) == {(wrong, "parent"), (wrong, "owner")}
+    assert difference(output, wrong, "parent")["should_be"] == "agents_roster"
+    owner = difference(output, wrong, "owner")
     assert (owner["kind"], owner["best_guess"]) == ("decide", "pia_manager")
+
+
+SETTLED_DOC = "tools_manager__instructions"
+
+
+@pytest.mark.parametrize(
+    "title, settled, right, wrong, kind",
+    [
+        (SETTLED_DOC, SETTLED_DOC, "tools__AA", "agents_roster", "decide"),
+        (f"NN {SETTLED_DOC}", f"NN {SETTLED_DOC}", "tools__AA", "agents_roster", "decide"),
+        (SETTLED_DOC, f"NN {SETTLED_DOC}", "agents_roster", "tools__AA", "fix"),
+        (f"NN {SETTLED_DOC}", SETTLED_DOC, "agents_roster", "tools__AA", "fix"),
+        ("tools_manager__handoff", "tools_manager__handoff", "agents_roster", "tools__AA", "fix"),
+    ],
+)
+def test_an_instructions_doc_is_not_an_agents_if_the_settled_owners_file_has_its_exact_title(
+    sweep: Sweep, title: str, settled: str, right: str, wrong: str, kind: str
+) -> None:
+    sweep.paths["settled_owners"].write_text(json.dumps({settled: {"owner": "tools_manager"}}))
+    sweep.drive.add(title, page(parent=right))
+    assert sweep.run("--field", "parent")[0] == 0
+    sweep.drive.add(title, page(parent=wrong))
+    entry = difference(sweep.run("--field", "parent")[1], title, "parent")
+    assert (entry["kind"], entry["should_be" if kind == "fix" else "best_guess"]) == (kind, right if kind == "fix" else wrong)
+
+
+def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_roster_in_plain_text(sweep: Sweep) -> None:
+    sweep.paths["settled_owners"].write_text(json.dumps({SETTLED_DOC: {"owner": "tools_manager"}}))
+    sweep.drive.add(SETTLED_DOC, "Parent: agents_roster · " + page("nn-leader").partition(" · ")[2])
+    output = sweep.run()[1]
+    assert differing(output) == {(SETTLED_DOC, "parent"), (SETTLED_DOC, "owner")}
+    for field, value in (("parent", "tools__AA"), ("owner", "tools_manager")):
+        entry = difference(output, SETTLED_DOC, field)
+        assert (entry["kind"], entry["should_be"]) == ("fix", value)
+
+
+def test_nns_own_settled_owners_file_has_a_renamed_master_under_both_titles_or_neither() -> None:
+    settled = json.loads((Path(__file__).parents[1] / "doc_header_sweep__settled_owners.json").read_text(encoding="utf-8"))
+    owners = {title: entry["owner"] for title, entry in settled.items()}
+    assert not [new for new, old in OLD_MASTER_TITLES.items() if owners.get(new) != owners.get(old)]
 
 
 # The report: owner
@@ -547,6 +599,8 @@ def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep) -> None:
         ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
         ("NN tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
         ("NN tools_manager__handoff", "agents/tools_manager", "pia_manager", "decide", "tools_manager", ""),
+        ("tools_manager__instructions", "tools/docs", "tools_manager", "decide", "nn-leader", ""),
+        ("tools_manager__handoff", "PIA/docs", "pia_manager", "decide", "tools_manager", ""),
     ],
 )
 def test_an_owner_that_differs(sweep: Sweep, title: str, folder: str, owner: str, kind: str, value: str, why: str) -> None:
@@ -1538,6 +1592,8 @@ WRONG_FOLDER = "isn't in the Drive folder temp/handoffs/"
         (HANDOFF, "tools_manager", HANDOFFS),
         (HANDOFF, "tools_manager", LIVE_TEST),
         ("NN tools_manager__instructions", "nn-leader", "agents/tools_manager"),
+        ("tools_manager__instructions", "nn-leader", "tools/docs"),
+        ("tools_manager__handoff", "tools_manager", HANDOFFS),
     ],
 )
 def test_an_agents_own_doc_needs_no_link_from_the_roster(sweep: Sweep, title: str, owner: str, folder: str) -> None:
@@ -1557,6 +1613,22 @@ def test_a_new_handoff_outside_its_folder_is_a_problem(sweep: Sweep, folder: str
     assert WRONG_FOLDER in problem["missing"]
     (message,) = sweep.messages
     assert all(words in message for words in (HANDOFF, problem["missing"], "agents_roster"))
+
+
+def test_a_new_handoff_without_nn_in_its_title_outside_its_folder_is_a_problem(sweep: Sweep) -> None:
+    title = HANDOFF.removeprefix("NN ")
+    new_docs(sweep, {title: page(parent="agents_roster")})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == (title, "agents_roster")
+    assert WRONG_FOLDER in problem["missing"]
+
+
+def test_a_new_settled_instructions_doc_belongs_under_its_folders_page(sweep: Sweep) -> None:
+    sweep.paths["settled_owners"].write_text(json.dumps({SETTLED_DOC: {"owner": "tools_manager"}}))
+    text = f"Parent: agents_roster · {no_parent()}"
+    new_docs(sweep, {SETTLED_DOC: text, f"NN {SETTLED_DOC}": text})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert (problem["doc"], problem["expected_parent"]) == (SETTLED_DOC, "tools__AA")
 
 
 @pytest.mark.parametrize("folder", ["agents/tools_manager", HANDOFFS, LIVE_TEST])
@@ -1791,7 +1863,7 @@ def test_pending_suggestions_count_in_the_doc_and_on_its_parent_page(sweep: Swee
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("old__HLD", "archived/tools"), ("pad", "tools")])
+@pytest.mark.parametrize("title, folder", [("NN Test — x", "tools"), ("trial_x__HLD", "tools"), ("old__HLD", "archived/tools"), ("pad", "tools")])
 def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: str, folder: str) -> None:
     check(sweep)
     sweep.drive.add(title, "No header.\n", folder)

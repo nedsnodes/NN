@@ -236,6 +236,7 @@ READY = {
     ),
     "an archived cursor": lambda box: box.docs.update({SCRATCHPAD_ID: "[2026-12-08 15:51 PST — agy → other] b\n"}),
     "no place in the config's agents": lambda box: box.write_config(agents={"other": {"github_account": ACCOUNT}}),
+    "a handoff doc with an old title": lambda box: box.files[0].update(name=f"NN {NAME}__handoff"),
     "a repeated cursor header": lambda box: box.docs.update({SCRATCHPAD_ID: f"{CURSOR} a\n[2026-12-08 15:50 PST — other → trial] b\n{CURSOR} c\n"}),
 }  # fmt: skip
 
@@ -251,7 +252,7 @@ def test_nn_leader_can_hand_off_but_not_park(box, capsys):
     box.start_session("nn-leader")
     box.git("worktree", "add", "-q", "--detach", str(box.park_paths.worktrees_folder / "nn-leader"), folder=box.repository)
     (box.park_paths.instructions_folder / "nn-leader__instructions.md").write_text("Lead.")
-    box.files.append({"id": "LEADER", "name": "NN nn-leader__handoff"})
+    box.files.append({"id": "LEADER", "name": "nn-leader__handoff"})
     box.docs["LEADER"] = box.docs[HANDOFF_ID]
     assert main(["nn-leader", ACCOUNT], paths=box.park_paths, run=box.run) == 1
     assert len(json.loads(capsys.readouterr().out)["reasons"]) == 1
@@ -274,7 +275,8 @@ CANNOT_CHECK = {
     "config without scratchpad_id": lambda box: box.write_config(scratchpad_id=None),
     "no worktree": lambda box: box.git("worktree", "remove", "--force", str(box.worktree), folder=box.repository),
     "no handoff doc": lambda box: box.files.pop(0),
-    "two handoff docs": lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__handoff"}),
+    "two handoff docs": lambda box: box.files.append({"id": "SECOND", "name": f"{NAME}__handoff"}),
+    "handoff docs with an old and a new title": lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__handoff"}),
     **{f"no {name}": lambda box, name=name: box.answers.append(fail(is_program(name), error=FileNotFoundError(name))) for name in ("git", "tmux", "nn-gdocs")},
     **{
         f"{name} hangs": lambda box, name=name: box.answers.append(fail(is_program(name), error=subprocess.TimeoutExpired(name, 1)))

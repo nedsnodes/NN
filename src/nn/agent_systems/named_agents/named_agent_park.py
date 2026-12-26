@@ -8,7 +8,7 @@ It checks, in plain code, and refuses unless every check passes:
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
-  - the first line of NAME's handoff doc ("NN NAME__handoff") says "Status: parked" (park) or
+  - the first line of NAME's handoff doc ("NAME__handoff") says "Status: parked" (park) or
     "Status: active" (hand-off), and names the last scratchpad entry handled ("Last scratchpad entry
     handled: [HEADER]"), so a successor knows where to resume;
   - when parking, that header is on the scratchpad and no entry addressed to NAME follows it, so the live session

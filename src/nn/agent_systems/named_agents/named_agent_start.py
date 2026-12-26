@@ -383,7 +383,7 @@ def exec_named_agent_claude(
     session: SessionPlan | None = None,
 ) -> None:
     """Inside the tmux session: set GH_TOKEN, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, preload the
-    start-up reads into the first prompt (named_agent_start_context; the plain prompt if that fails), then become claude."""
+    start-up reads into the first prompt (named_agent_start_context; the prompt without preloaded reads if that fails), then become claude."""
     try:
         role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
     except NamedAgentGitHubAppError as error:
