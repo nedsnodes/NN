@@ -11,13 +11,11 @@ import tempfile
 from datetime import datetime
 from typing import Any
 
-import pytest
-
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
 
 REPO, NUMBER, BRANCH = "nedsnodes/nn-gdocs", 52, "code-review-manager/ci"
 BEFORE, AFTER = "7f9c9876ead833f199e208805b4b0357d69a629f", "a717baf573a5c4ce631ef6c17282b7a1275e4fb2"
-PR_FIELDS = "number,title,url,isDraft,headRefOid,author,commits,reviews"
+PR_FIELDS = "number,title,url,isDraft,headRefOid,author,reviews"
 SHA = re.compile(r"[0-9a-f]{40}")
 UNREACHABLE = re.compile(
     r"HTTP (429|5\d\d)|rate limit|error connecting to|dial tcp|lookup .* on |timeout|timed out|connection (reset|refused)|no such host|\bEOF\b|TLS handshake",
@@ -74,10 +72,6 @@ def _check_pull_request(pr: dict[str, Any]) -> None:
     _require(
         isinstance(pr.get("isDraft"), bool) and _is_SHA(pr.get("headRefOid")) and _has_login(pr.get("author")), at + "isDraft, headRefOid and author.login"
     )
-    times = [commit.get("committedDate") for commit in pr["commits"]]
-    _require(all(map(_is_time, times)), at + "a committedDate with a time zone on every commit")
-    if 0 < len(times) < 100:  # gh lists at most 100
-        _require(pr["commits"][-1].get("oid") == pr["headRefOid"], at + "commits oldest first, so that the last is the head")
     _require(
         all(_has_login(review.get("author")) and "oid" in (review.get("commit") or {}) for review in pr["reviews"]),
         at + "author.login and commit.oid on every review",
@@ -86,18 +80,23 @@ def _check_pull_request(pr: dict[str, Any]) -> None:
 
 def test_gh_pr_fields_of_a_finished_pull_request() -> None:
     pr = _run_gh("pr", "view", str(NUMBER), "--repo", REPO, "--json", PR_FIELDS)
-    _require(pr.get("commits") and pr.get("reviews"), "its commits and reviews")
+    _require(pr.get("reviews"), "its reviews")
     _check_pull_request(pr)
 
 
-@pytest.mark.parametrize("repo", ["nedsnodes/NN", REPO])
-def test_gh_pr_list(repo: str) -> None:
-    open_prs = _run_gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "45", "--json", PR_FIELDS)
+def test_gh_pr_list() -> None:
+    repo = "nedsnodes/NN"
+    open_prs = _run_gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", PR_FIELDS)
     _require(isinstance(open_prs, list), "gh pr list to print a list")
     some_prs = _run_gh("pr", "list", "--repo", repo, "--state", "all", "--limit", "5", "--json", PR_FIELDS)  # in case none is open
     _require(some_prs, f"{repo} to have pull requests")
     for pr in [*open_prs, *some_prs]:
         _check_pull_request(pr)
+
+
+def test_gh_date_of_a_commit() -> None:
+    commit = _run_gh("api", f"repos/{REPO}/commits/{AFTER}")
+    _require(_is_time(commit.get("commit", {}).get("committer", {}).get("date")), "commit.committer.date with a time zone")
 
 
 def test_gh_repositories() -> None:

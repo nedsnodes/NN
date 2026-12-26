@@ -4,7 +4,7 @@ Each hourly run sweeps the last 190 minutes, so the next two runs still see a fl
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
-judges it (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN or nn-gdocs PR
+judges it (NN Maintenance__hld §3). It also tells agy, on the scratchpad, and agent_systems_manager, in a message, about any open NN PR
 whose latest head has gone 30+ minutes after its last commit without a review from another account. Anything whose post
 failed stays unseen, so the next run retries.
 """
@@ -35,8 +35,8 @@ MAX_FLAGS_POSTED = 10
 # A PR whose latest head has had no review from another account this long after its last commit is stuck
 # (seen-file entries expire after SEEN_KEEP, so a still-stuck review is posted again every few hours).
 STUCK_REVIEW_AFTER = timedelta(minutes=30)
-REVIEW_REPOS = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
-MAX_OPEN_PRS_READ = 45  # with commits and reviews asked for, GitHub refuses 50: the query could return over 500,000 nodes
+REVIEW_REPOS = ("nedsnodes/NN",)
+MAX_OPEN_PRS_READ = 100
 # agy still reads the scratchpad; agent_systems_manager gets a message, and tells nn-leader if agy is down.
 STUCK_REVIEW_SCRATCHPAD_RECIPIENT = "agy"
 STUCK_REVIEW_MESSAGE_RECIPIENT = "agent_systems_manager"
@@ -111,7 +111,7 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
     stuck: list[dict[str, Any]] = []
     warnings: list[str] = []
     for repo in REVIEW_REPOS:
-        fields = "number,title,url,author,isDraft,headRefOid,commits,reviews"
+        fields = "number,title,url,author,isDraft,headRefOid,reviews"
         try:
             command = ["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", str(MAX_OPEN_PRS_READ), "--json", fields]
             listed = run(command, capture_output=True, text=True, timeout=120)
@@ -127,23 +127,33 @@ def find_stuck_reviews(run: Runner, now: datetime) -> tuple[list[dict[str, Any]]
             prs = json.loads(listed.stdout)
             if not isinstance(prs, list):
                 raise TypeError(f"expected a list, got {type(prs).__name__}")
-            stuck += [found for pr in prs if (found := _find_stuck_review(repo, pr, now))]
-        except (ValueError, KeyError, TypeError, AttributeError) as error:
-            warnings.append(f"couldn't read gh's list of open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
+            stuck += [found for pr in prs if (found := _find_stuck_review(repo, pr, run, now))]
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as error:
+            warnings.append(f"couldn't read the open PRs in {repo} ({type(error).__name__}: {error}); stuck reviews there weren't checked")
             continue
         if len(prs) >= MAX_OPEN_PRS_READ:
             warnings.append(f"only the {MAX_OPEN_PRS_READ} newest open PRs in {repo} were checked for stuck reviews")
     return stuck, warnings
 
 
-def _find_stuck_review(repo: str, pr: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+def _read_commit_date(repo: str, sha: str, run: Runner) -> datetime:
+    """Asked for on its own, because gh lists only a PR's first 100 commits, so the last one listed may not be the head."""
+    read = run(["gh", "api", f"repos/{repo}/commits/{sha}"], capture_output=True, text=True, timeout=60)
+    if read.returncode != 0:
+        raise OSError(f"gh exit {read.returncode} for commit {sha[:7]}: {read.stderr.strip()[:200]}")
+    return datetime.fromisoformat(json.loads(read.stdout)["commit"]["committer"]["date"])
+
+
+def _find_stuck_review(repo: str, pr: dict[str, Any], run: Runner, now: datetime) -> dict[str, Any] | None:
     """What to report about one open PR, or None if it isn't waiting too long for a review."""
-    if pr["isDraft"] or not pr["commits"] or "DO NOT MERGE" in pr["title"].upper():
+    if pr["isDraft"] or "DO NOT MERGE" in pr["title"].upper():
         return None
     author = pr["author"]["login"]
     reviewed = any(r["author"]["login"] != author and (r.get("commit") or {}).get("oid") == pr["headRefOid"] for r in pr["reviews"])
-    waiting = now - datetime.fromisoformat(pr["commits"][-1]["committedDate"])
-    if reviewed or waiting < STUCK_REVIEW_AFTER:
+    if reviewed:
+        return None
+    waiting = now - _read_commit_date(repo, pr["headRefOid"], run)
+    if waiting < STUCK_REVIEW_AFTER:
         return None
     return {
         "repo": repo,

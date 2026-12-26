@@ -1,6 +1,6 @@
 Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/runbook\_writing\_\_runbook.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:04Z · #last\_fast\_review: 2026-12-25T05:31Z · #last\_full\_review: pending
 
-Related: [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming/naming__AA.md)
+Related: [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming__AA.md)
 
 ---
 

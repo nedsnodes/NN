@@ -1,6 +1,6 @@
 Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T06:46Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [tags\_\_glossary](../../PIA/naming/docs/tags__glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
+Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
 ---
 

@@ -140,6 +140,8 @@ class DocTree:
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
             named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
+            # An abbreviation's page also spells it out: PIA_prose_information_architecture__AA.
+            named_after_folder = named_after_folder or [doc for doc in found if doc.name.startswith(f"{system}_")]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
                 self.main_pages[folder] = choice[0]

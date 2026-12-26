@@ -1,6 +1,6 @@
 Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-25T07:00Z · #last\_fast\_review: 2026-12-25T06:46Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming/naming__AA.md)
+Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming__AA.md)
 
 ---
 

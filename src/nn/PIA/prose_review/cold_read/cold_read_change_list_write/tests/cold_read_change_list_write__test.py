@@ -18,7 +18,7 @@ from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 MODULE = "nn.PIA.prose_review.cold_read.cold_read_change_list_write"
 GLOSSARY = REPO / "src/nn/PIA/glossaries/docs/NN_glossary.md"
-CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming/naming__AA.md"]
+CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/PIA/naming__AA.md"]
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
@@ -808,7 +808,7 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     [
         "AGENTS.md",
         "src/nn/PIA/glossaries/docs/NN_glossary.md",
-        "src/nn/PIA/naming/naming__AA.md",
+        "src/nn/PIA/naming__AA.md",
         "src/nn/PIA/prose_review/cold_read/cold_read__mini_agent_setup.json",
     ],
 )

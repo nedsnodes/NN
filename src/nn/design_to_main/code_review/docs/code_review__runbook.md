@@ -1,6 +1,6 @@
 *Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_manager · Status: #raw · #edit · #last\_edit: 2026-12-25T07:05Z · #last\_fast\_review: 2026-12-25T06:43Z · #last\_full\_review: pending*
 
-*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*file\_subtypes\_\_glossary*](../../../PIA/naming/docs/file_subtypes__glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
+*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../PIA/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 

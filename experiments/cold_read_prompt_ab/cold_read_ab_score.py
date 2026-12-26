@@ -115,7 +115,7 @@ def run_codex_judge(model: str, brief: str, path: Path, timeout_s: int = 1500) -
     """Same job as run_judge on codex (cross-family): pack + brief in one prompt, in an empty temp git repo, sandbox read-only."""
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    pack_files = ("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming/naming__AA.md")
+    pack_files = ("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md")
     pack = "\n".join(f"===== FILE: {n} =====\n{(REPO_ROOT / n).read_text(encoding='utf-8').rstrip()}\n" for n in pack_files)
     record: dict = {"kind": "cold-read-judge", "model": model}
     with tempfile.TemporaryDirectory(prefix="nn_cold_read_ab_codex_") as empty:
@@ -227,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     setup = MiniAgentSetup(
         kind="cold-read-judge",
         model=args.judge_model,
-        files=("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming/naming__AA.md"),
+        files=("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md"),
         tools=(),
         timeout_s=1500,
     )
