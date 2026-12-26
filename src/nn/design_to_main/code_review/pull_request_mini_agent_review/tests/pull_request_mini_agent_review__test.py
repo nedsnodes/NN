@@ -1,4 +1,4 @@
-"""pull_request_mini_agent_review, the review tool: section 2 of the contract. git is real; GitHub, claude and nn-gdocs are fakes."""
+"""pull_request_mini_agent_review, the review tool: section 2 of the contract. git is real; GitHub and claude are fakes."""
 
 from __future__ import annotations
 
@@ -101,7 +101,6 @@ def test_a_standing_review_is_the_answer_and_nothing_runs(world, verdict):
     world.github.reviews = [standing(world, verdict)]
     code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, False)
-    assert "scratchpad_entry" not in result
     assert_reasons_say(result, "push a new commit")
     world.assert_nothing_ran_or_was_posted()
 
@@ -145,7 +144,7 @@ def test_a_post_that_fails_may_have_been_saved(world, problem):
     world.github.post_problem = problem
     world.claude = SERIOUS
     code, result = world.run()
-    assert (code, result["changed"], world.entries) == (2, None, [])
+    assert (code, result["changed"]) == (2, None)
     assert_reasons_say(result, "may have saved it", "run this again")
 
 
@@ -154,6 +153,12 @@ def test_a_second_run_after_a_failed_post_that_was_saved_posts_nothing(world):
     world.run()
     code, result = world.run()
     assert (code, result["output_state"], result["changed"], len(world.github.posts)) == (0, "approve", False, 1)
+
+
+def test_the_launchers_option_no_scratchpad_entry_is_accepted_and_changes_nothing(world):
+    world.claude = SERIOUS
+    code, result = world.run("--no-scratchpad-entry")
+    assert (code, result["output_state"], result["changed"], len(world.github.posts)) == (1, "request_changes", True, 1)
 
 
 # Failures
@@ -404,44 +409,6 @@ def test_a_marker_in_the_reviewers_text_is_never_the_last_line(world):
     assert parse_pull_request_mini_agent_review_marker(body) == (world.head, "main", "request_changes")
 
 
-# The scratchpad entry
-
-
-@pytest.mark.parametrize(
-    ("branch", "owner"),
-    [
-        ("tools_manager/a-task", "tools_manager"),
-        ("a-task", "nn-leader"),
-    ],
-)
-def test_a_change_request_is_sent_to_the_branchs_owner(world, branch, owner):
-    world.github.branch, world.claude = branch, SERIOUS
-    code, result = world.run()
-    (entry,) = world.entries
-    assert (code, result["scratchpad_entry"]) == (1, f"posted to {owner}")
-    assert [entry[entry.index(option) + 1] for option in ("--account", "--from", "--to")] == ["claude", "code-review-mini-agent", owner]
-    assert "SCRATCHPAD" in entry
-
-
-def test_an_approval_sends_no_entry(world):
-    assert "scratchpad_entry" not in world.run()[1] and world.entries == []
-
-
-@pytest.mark.parametrize("why", ["the author runs it", "--no-scratchpad-entry", "--no-scratchpad-entry, on no branch"])
-def test_an_entry_that_is_not_wanted_is_skipped(world, why):
-    world.claude = SERIOUS
-    if why.endswith("on no branch"):
-        git(world.clone, "switch", "--quiet", "--detach")
-    if why == "the author runs it":
-        git(world.clone, "switch", "--quiet", "--create", world.github.branch)
-    else:
-        world.config.unlink()  # without an entry, the config isn't needed
-    code, result = world.run(entry=why == "the author runs it")
-    assert (code, result["scratchpad_entry"][:7], world.entries, len(world.github.posts)) == (1, "skipped", [], 1)
-    if why != "the author runs it":
-        assert world.github.branch.split("/")[0] in result["scratchpad_entry"]  # the owner, whom the caller must tell
-
-
 # What a run changes
 
 
@@ -477,6 +444,44 @@ def test_github_gets_only_the_one_review(world):
     world.github.calls = [call for call in world.github.calls if "POST" not in call]
     world.github.assert_only_read()
     assert not any("push" in cmd for cmd, _ in world.calls)
+
+
+def test_sigterm_stops_claude_deletes_the_temporary_folder_and_prints_an_error(tmp_path):
+    """Runs the package as python -m does, in a process of its own, because only the program handles the signal, not the function."""
+    program = """
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review as tool
+from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World
+folder = Path(sys.argv[1])
+def send_sigterm_and_go_on(call):
+    (folder / "cwd").write_text(str(call.cwd))
+    script = f"echo $$ > '{folder}/pid'; kill -TERM $PPID; exec sleep 50"
+    subprocess.run(["sh", "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+world = World(folder / "world", None, during=send_sigterm_and_go_on)
+real_cli = tool.run_pull_request_mini_agent_review_cli
+def cli_with_fakes(argv=None):
+    code = real_cli(argv, **world.fakes())
+    (folder / "posted_and_logged").write_text(f"{len(world.github.posts)} {len(world.logged())}")
+    return code
+tool.run_pull_request_mini_agent_review_cli = cli_with_fakes
+sys.argv = ["pull_request_mini_agent_review", *world.argv()]
+runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review", run_name="__main__", alter_sys=True)
+"""
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    (tmp_path / "world").mkdir()
+    argv = [sys.executable, "-P", "-c", program, str(tmp_path)]
+    done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=40, env={**os.environ, "TMPDIR": str(temporary)})
+    assert done.returncode == 2, done.stdout
+    result = json.loads(done.stdout)
+    assert (result["output_state"], result["changed"]) == ("error", None) and result["reasons"]
+    assert (tmp_path / "posted_and_logged").read_text() == "0 0"
+    assert Path((tmp_path / "cwd").read_text()).is_relative_to(temporary) and list(temporary.iterdir()) == []
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
 
 
 # The log
@@ -577,7 +582,7 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     code, result = world.run("--replay-head", old)
     assert (code, result["output_state"], result["changed"], result["head_sha"]) == (0, "replayed", False, old)
     assert all("+x = 1" in call.request and call.files["x.py"] == b"x = 1\n" for call in world.reviews)
-    assert (world.github.posts, world.entries, world.logged()) == ([], [], []) and "scratchpad_entry" not in result
+    assert (world.github.posts, world.logged()) == ([], [])
     assert world.minted == [("nn-review1", ["NN"], {"contents": "read", "pull_requests": "read"})]
     replay = result["replay"]
     assert (replay["answer"], replay["cost_usd"], replay["output_tokens"], replay["claude_version"]) == (SERIOUS, 0.36, 100, CLAUDE_VERSION)
@@ -624,13 +629,11 @@ def test_a_replay_of_a_commit_that_is_part_of_the_base_is_still_reviewed(world):
     "argv",
     [
         [],
-        ["7"],
-        ["seven", "--no-scratchpad-entry"],
-        ["7", "--gdocs-account", "claude", "--no-scratchpad-entry"],
-        ["7", "--no-scratchpad-entry", "--effort", "high"],
-        ["7", "--no-scratchpad-entry", "--replay-head", "a" * 39],
-        ["7", "--no-scratchpad-entry", "--replay-head", "a" * 40, "--dry-run"],
-        ["7", "--no-scratchpad-entry", "--replay-head", "a" * 40, "--effort", "huge"],
+        ["seven"],
+        ["7", "--effort", "high"],
+        ["7", "--replay-head", "a" * 39],
+        ["7", "--replay-head", "a" * 40, "--dry-run"],
+        ["7", "--replay-head", "a" * 40, "--effort", "huge"],
     ],
     ids=" ".join,
 )
