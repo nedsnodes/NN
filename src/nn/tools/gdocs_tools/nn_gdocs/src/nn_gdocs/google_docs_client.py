@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import errno
+import functools
 import json
 import math
 import os
 import re
+import ssl
 import sys
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -1689,6 +1691,12 @@ def _looks_like_drive_id(text: str) -> bool:
     return len(text) >= DRIVE_ID_MIN_LENGTH and any(c.isupper() for c in text) and any(c.isdigit() for c in text)
 
 
+@functools.cache
+def _shared_ssl_context() -> ssl.SSLContext:
+    """One TLS context for every client: each new one leaves about 0.6 MB behind once it has connected, and a watch makes thousands of clients."""
+    return httpx.create_ssl_context()
+
+
 class GoogleDocsClient:
     """HTTP client for Google Docs v1 + Drive v3 authenticated as one named agent."""
 
@@ -1702,7 +1710,7 @@ class GoogleDocsClient:
         self.account = resolve_account(account)
         self._creds = load_credentials(self.account, force_refresh=force_refresh)
         self._owns_http = http_client is None
-        self._http = http_client or httpx.Client(timeout=30.0)
+        self._http = http_client or httpx.Client(timeout=30.0, verify=_shared_ssl_context())
 
     def close(self) -> None:
         """Close the underlying httpx.Client if owned by this GoogleDocsClient."""
