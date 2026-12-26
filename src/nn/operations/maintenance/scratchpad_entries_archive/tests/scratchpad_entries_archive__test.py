@@ -104,7 +104,7 @@ def test_holds_the_first_entry_each_agent_has_not_handled(paths, capsys, alpha, 
 
 
 def test_holds_a_mac_agents_entries_for_three_days_whoever_sent_them(paths, capsys):
-    paths.config.write_text(json.dumps({**CONFIG, "mac_agents": ["agy", "nn-leader"]}), encoding="utf-8")
+    paths.config.write_text(json.dumps({**CONFIG, "mac_agents": ["agy"]}), encoding="utf-8")
     world = FakeNnGdocs()
     old, alert, review = (
         "[2026-12-10 02:00 PST — alpha → agy, nn-leader]",
@@ -115,6 +115,22 @@ def test_holds_a_mac_agents_entries_for_three_days_whoever_sent_them(paths, caps
     _, out, _ = _main(paths, world, capsys)
     assert out["held"] == {"nn-leader": alert, "agy": review}
     assert _holds(world) == [alert, review]
+
+
+@pytest.mark.parametrize("mac_agents", [{}, {"mac_agents": []}, {"mac_agents": ["agy"]}], ids=["no mac_agents", "empty", "agy only"])
+@pytest.mark.parametrize("sender", ["alpha", "alpha-park", "named-agent-resume-daemon", "nn-leader"])
+def test_holds_nn_leaders_entries_even_when_mac_agents_does_not_name_it(paths, capsys, mac_agents, sender):
+    paths.config.write_text(json.dumps({**CONFIG, **mac_agents}), encoding="utf-8")
+    world = FakeNnGdocs()
+    old, first, later = (  # NOW is 2026-12-13 03:00 PST
+        "[2026-12-10 02:59 PST — alpha → nn-leader]",
+        f"[2026-12-10 03:01 PST — {sender} → nn-leader]",
+        "[2026-12-12 10:00 PST — beta → nn-leader]",
+    )
+    world.docs["pad-1"] = f"{old} a\n{first} b\n{later} c\n{THREE} three\n"
+    code, out, _ = _main(paths, world, capsys)
+    assert code == 0 and out["held"] == {"nn-leader": first}
+    assert _holds(world) == [first]
 
 
 @pytest.mark.parametrize(

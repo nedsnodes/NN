@@ -21,6 +21,7 @@ TOKEN = "github_pat_test_secret"
 FOLDER_ID = "FOLDER"
 SCRATCHPAD_ID = "SCRATCHPAD"
 HANDOFF_ID = "HANDOFF"
+INSTRUCTIONS_ID = "INSTRUCTIONS"
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 MODULES = "nn.agent_systems.named_agents."
 
@@ -64,8 +65,12 @@ class Machine:
         self.write_config()
 
         self.tmux: set[str] = set()
-        self.docs = {SCRATCHPAD_ID: f"{CURSOR} old message\n", HANDOFF_ID: HANDOFF_TEXT}
-        self.files = [{"id": HANDOFF_ID, "name": f"NN {NAME}__handoff"}, {"id": "OTHER", "name": "NN other__handoff"}]
+        self.docs = {SCRATCHPAD_ID: f"{CURSOR} old message\n", HANDOFF_ID: HANDOFF_TEXT, INSTRUCTIONS_ID: "You are trial, as the doc says now."}
+        self.files = [
+            {"id": HANDOFF_ID, "name": f"NN {NAME}__handoff"},
+            {"id": "OTHER", "name": "NN other__handoff"},
+            {"id": INSTRUCTIONS_ID, "name": f"NN {NAME}__instructions"},
+        ]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.commands: list[list[str]] = []
         self.tmux_environments: list[dict | None] = []
@@ -235,6 +240,10 @@ class Machine:
             return 0, json.dumps({"files": self.files})
         if verb == "read":
             return 0, json.dumps({"text": self.docs[arguments[1]]})
+        if verb == "export":
+            assert arguments[2] == "-o" and len(arguments) == 4, arguments
+            Path(arguments[3]).write_text(self.docs[arguments[1]])
+            return 0, "{}"
         if verb == "edit-replace":
             document, old, new = arguments[1], arguments[arguments.index("--find") + 1], arguments[arguments.index("--replace") + 1]
             if old not in self.docs[document]:

@@ -2,7 +2,7 @@
 
 Usage, on ned-box: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.mac_agent_wake AGENT
 
-where AGENT is agy or nn-leader. The Mac's ssh forced command,
+where AGENT is agy; open_nn_leader_on_mac is for nn-leader. The Mac's ssh forced command,
 mac_request_from_ned_box_forced_command.py, rewrites that agent's wake file,
 ~/.local/state/nn-agents/wake/AGENT, with the time; the agent's session waits on
 the file and reads the scratchpad when it changes. named_agent_resume_daemon
@@ -114,14 +114,17 @@ def wake_mac_agent(agent: str) -> dict[str, object]:
     try:
         forced_command.wake_agent_name(request)
     except forced_command.RequestRefused as refusal:
-        return {**result, "output_state": "refused", "reasons": [f"No request was sent, because {refusal}."]}
+        reasons = [f"No request was sent, because {refusal}."]
+        if agent == "nn-leader":
+            reasons.append("To open nn-leader, run: uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac")
+        return {**result, "output_state": "refused", "reasons": reasons}
     return send_checked_request(
         result, "woken", ack=f"{forced_command.WAKE_ACK} {agent}", not_done=f"{agent} was not woken", maybe_not_done=f"{agent} may not have been woken"
     )
 
 
 def send_checked_request(
-    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False
+    result: dict[str, object], done_state: str, *, ack: str, not_done: str, maybe_not_done: str, dry_run: bool = False, timeout: float | None = None
 ) -> dict[str, object]:
     """Send result["request"], which the forced command's own check has passed, to the Mac.
 
@@ -129,6 +132,7 @@ def send_checked_request(
     any other failure keeps the output_state RESULT came with. A dry run stops before ssh and returns done_state.
     """
     request = str(result["request"])
+    timeout = SSH_TIMEOUT_SECONDS if timeout is None else timeout
     try:
         destination = read_mac_ssh_destination(AGENTS_CONFIG_PATH)
     except MacSshDestinationMissing as missing:
@@ -147,12 +151,12 @@ def send_checked_request(
             capture_output=True,
             encoding="utf-8",
             errors="backslashreplace",  # the Mac may already have acted, so an unreadable byte must not hide its answer
-            timeout=SSH_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return {
             **result,
-            "reasons": [f"ssh to the Mac at {destination} didn't finish within {SSH_TIMEOUT_SECONDS:g} seconds, so {maybe_not_done}."],
+            "reasons": [f"ssh to the Mac at {destination} didn't finish within {timeout:g} seconds, so {maybe_not_done}."],
         }
     except OSError as error:
         return {**result, "reasons": [f"Couldn't run {ssh_program}, so {not_done}: {error}."]}

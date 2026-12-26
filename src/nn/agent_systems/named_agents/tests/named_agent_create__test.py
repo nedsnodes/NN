@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main, strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_create import NamedAgentCreatePaths, check_named_agent_name, main
+from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 
 SCRATCHPAD = "intro\n[2026-12-08 17:40 PST — agy → nn-leader] old\n[2026-12-08 17:50 PST — nn-leader → agy] newest\n"
 ROSTER = "## 2. Named Agent Roster\n| Agent Name | Area |\n| --- | --- |\n| docs-manager | docs |\n"
@@ -82,14 +83,16 @@ def paths(tmp_path):
         github_token_folder=tmp_path / "nedsnodes",
         claude_json=tmp_path / ".claude.json",
         state_folder=tmp_path / "state",
-        config=tmp_path / "nn-agents.json",
-        nn_gdocs=tmp_path / "nn-gdocs",
+        config=tmp_path / "nn-agents" / "nn-agents.json",  # in instructions_folder, where named_agent_start reads it
+        nn_gdocs_bin_folder=tmp_path / "gdocs-bin",
+        nn_gdocs=tmp_path / "gdocs-bin" / "nn-gdocs",  # in nn_gdocs_bin_folder, where named_agent_start runs it
         repo=tmp_path / "NN",
     )
+    paths.instructions_folder.mkdir()
     paths.github_token_folder.mkdir()
     paths.github_token("mac-claude").write_text("github_pat_secret\n")
     paths.config.write_text(json.dumps({"folder_id": "FOLDER", "scratchpad_id": "SCRATCH", "agents_roster_id": "ROSTER"}))
-    (tmp_path / "instructions.md").write_text(INSTRUCTIONS)
+    (paths.config.parent / "instructions.md").write_text(INSTRUCTIONS)
     return paths
 
 

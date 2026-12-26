@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -64,9 +65,24 @@ class World:
     failing: set[str] = field(default_factory=set)  # programs that exit 1
     version_fails: bool = False
     mint_problem: Exception | None = None
+    template: Path | None = None  # the folder of another World with the same files and setup, whose repositories are copied to save time
 
     def __post_init__(self) -> None:
-        self.origin = self.folder / "pr-origin"
+        self.origin, self.clone = self.folder / "pr-origin", self.folder / "clone"
+        if self.template:
+            self.copy_repositories(self.template)
+        else:
+            self.make_repositories()
+        self.config = self.folder / "nn-agents.json"
+        self.config.write_text(json.dumps({"scratchpad_id": "SCRATCHPAD"}))
+        self.log, self.pack_dir = self.folder / "logs" / "review.jsonl", self.folder / "packs"
+        self.github = FakeGitHub(login="nn-review1[bot]", user_type="Bot", head=self.head)
+        self.calls: list[tuple[list[str], dict]] = []
+        self.reviews: list[ClaudeCall] = []
+        self.entries: list[list[str]] = []
+        self.minted: list[tuple] = []
+
+    def make_repositories(self) -> None:
         self.origin.mkdir()
         git(self.origin, "init", "--quiet", "--initial-branch=main")
         self.commit(self.base_files, "First")
@@ -76,16 +92,17 @@ class World:
         git(self.origin, "switch", "--quiet", "main")
         git(self.origin, "branch", "--quiet", "-D", "some_agent/a-task")
         git(self.folder, "clone", "--quiet", str(self.origin), "clone")
-        self.clone = self.folder / "clone"
         self.nn_dir = make_nn_checkout(self.folder, self.setup)
-        self.config = self.folder / "nn-agents.json"
-        self.config.write_text(json.dumps({"scratchpad_id": "SCRATCHPAD"}))
-        self.log, self.pack_dir = self.folder / "logs" / "review.jsonl", self.folder / "packs"
-        self.github = FakeGitHub(login="nn-review1[bot]", user_type="Bot", head=self.head)
-        self.calls: list[tuple[list[str], dict]] = []
-        self.reviews: list[ClaudeCall] = []
-        self.entries: list[list[str]] = []
-        self.minted: list[tuple] = []
+
+    def copy_repositories(self, template: Path) -> None:
+        self.nn_dir = self.folder / "nn-checkout"
+        for name in ("pr-origin", "clone", "nn-origin", "nn-checkout"):
+            shutil.copytree(template / name, self.folder / name, symlinks=True)
+        for clone in (self.clone, self.nn_dir):
+            config = clone / ".git/config"
+            config.write_text(config.read_text().replace(f"{template}/", f"{self.folder}/"))  # each clone fetches from the origin beside it
+            git(clone, "update-index", "--refresh")  # as after a real clone, git knows that no file has changed
+        self.head = (self.origin / f".git/refs/pull/{NUMBER}/head").read_text().strip()
 
     def commit(self, files: dict[str, str | bytes | Path | None], message: str) -> str:
         """Commit files on origin's current branch and return the commit."""

@@ -3,7 +3,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -175,7 +177,7 @@ def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, cap
 # --- The promises in section 2 of agent_systems__contract, through the functions that it names.
 
 NAME, ACCOUNT, TOKEN = "trial", "test-account", "github_pat_test_secret"
-SCRATCHPAD_ID, HANDOFF_ID = "SCRATCHPAD", "HANDOFF"
+SCRATCHPAD_ID, HANDOFF_ID, INSTRUCTIONS_ID = "SCRATCHPAD", "HANDOFF", "INSTRUCTIONS"
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
 NEW_ID = "11111111-2222-4333-8444-555555555555"
@@ -460,6 +462,128 @@ def test_presets_needed_is_only_in_a_dry_run_that_would_start(box, start):
     assert "presets_needed" not in start("--dry-run")[1]  # an error
 
 
+OLD_INSTRUCTIONS = "You are trial."
+DOC_WITH_ESCAPES = "Use agent\\_name and \\~/x.\n\n```\necho \\~ a\\_b\n```\n\nThen `c\\_d` and e\\_f.\n"
+TEXT_WITHOUT_ESCAPES = "Use agent_name and ~/x.\n\n```\necho \\~ a\\_b\n```\n\nThen `c\\_d` and e_f.\n"
+
+
+def is_export(command):
+    return is_gdocs(command) and "export" in command
+
+
+def is_list_folder(command):
+    return is_gdocs(command) and "list-folder" in command
+
+
+@pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
+def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes(box, start, crashed):
+    if crashed:
+        crash(box)
+    box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
+    code, output, _ = start()
+    assert (code, output["resumed"], output["warnings"]) == (0, crashed, [])
+    assert box.instructions.read_text().strip() == TEXT_WITHOUT_ESCAPES.strip()
+    [export] = [command for command in box.commands if is_export(command)]
+    assert export[1:3] == ["--account", "claude"]
+
+
+def test_the_instructions_file_is_right_before_the_session_starts(box, start):
+    seen = []
+    box.answers.append(lambda command: seen.append(box.instructions.read_text().strip()) if is_new_session(command) else None)
+    start()
+    assert seen == [box.docs[INSTRUCTIONS_ID]]
+
+
+@pytest.mark.parametrize("title", ["NN trial__instructions", "NN Test — NN trial__instructions", "NN Test — trial__instructions"])
+def test_the_instructions_doc_is_found_by_each_of_its_titles_and_no_other(box, start, title):
+    others = ["NN trial2__instructions", "NN other__instructions", "trial__instructions", "NN trial__instructions (old)", "NN Test — NN trial2__instructions"]
+    box.files[-1:] = [{"id": f"NOT-{number}", "name": name} for number, name in enumerate(others)] + [{"id": INSTRUCTIONS_ID, "name": title}]
+    _, output, _ = start()
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID] and not output["warnings"]
+
+
+def test_an_instructions_file_that_is_already_right_is_not_written_again(box, start):
+    box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
+    start()
+    box.tmux.clear()
+    before = box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino
+    code, output, _ = start("--fresh")
+    assert (code, output["warnings"]) == (0, [])
+    assert (box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino) == before
+
+
+@pytest.mark.parametrize("doc_changed", [True, False])
+def test_a_start_that_fails_in_tmux_counts_a_new_instructions_file_as_a_change(box, start, doc_changed):
+    start()  # makes every other change, so that only the instructions file can still change
+    box.tmux.clear()
+    if doc_changed:
+        box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."
+    box.answers.append(answer(is_new_session))
+    code, output, _ = start()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", doc_changed)
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+
+
+def test_the_instructions_file_is_replaced_in_one_step(box, start):
+    with box.instructions.open() as reader:  # it opened the old file, and reads it only after the start
+        start()
+        assert reader.read() == OLD_INSTRUCTIONS
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+
+
+def export_half_and_fail(command):
+    if not is_export(command):
+        return None
+    Path(command[command.index("-o") + 1]).write_text("You are")
+    return subprocess.CompletedProcess(command, 1, "", "it failed")
+
+
+@pytest.mark.parametrize(
+    "breaking",
+    [
+        lambda box: box.config.unlink(),
+        lambda box: box.write_config(folder_id=None),
+        lambda box: box.files.pop(),
+        lambda box: box.files.append({"id": "SECOND", "name": f"NN {NAME}__instructions"}),
+        lambda box: box.files.append({"id": "SECOND", "name": f"NN Test — {NAME}__instructions"}),
+        lambda box: box.docs.update({INSTRUCTIONS_ID: ""}),
+        lambda box: box.docs.update({INSTRUCTIONS_ID: "\n"}),
+        lambda box: box.answers.append(answer(is_list_folder)),
+        lambda box: box.answers.append(answer(is_gdocs, error=FileNotFoundError("nn-gdocs"))),
+        lambda box: box.answers.append(answer(is_list_folder, error=subprocess.TimeoutExpired("nn-gdocs", 10))),
+        lambda box: box.answers.append(answer(is_export, error=subprocess.TimeoutExpired("nn-gdocs", 10))),
+        lambda box: box.answers.append(export_half_and_fail),
+    ],
+    ids=[
+        "no config", "no folder_id", "no doc", "two docs", "two docs with different titles", "empty doc", "doc with only a line end",
+        "list-folder fails", "no nn-gdocs", "list-folder hangs", "export hangs", "export fails halfway",
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
+def test_when_the_instructions_cannot_be_exported_the_agent_starts_with_the_old_file_and_a_warning(box, start, breaking, crashed):
+    if crashed:
+        crash(box)
+    breaking(box)
+    box.docs["SECOND"] = "You are the second doc."
+    code, output, _ = start()
+    assert (code, output["output_state"], output["resumed"]) == (0, "started", crashed) and box.tmux == {NAME}
+    assert box.instructions.read_text() == OLD_INSTRUCTIONS and output["warnings"]
+
+
+def test_the_export_gets_ten_seconds_in_all(box):
+    calls = []  # (when it was called, its timeout)
+
+    def run(command, **options):
+        if is_gdocs(command):
+            calls.append((time.monotonic(), options["timeout"]))
+            time.sleep(0.05)  # so that the next command has less time left
+        return box.run(command, **options)
+
+    start_named_agent(NAME, ACCOUNT, box.start_paths, run=run)
+    assert len(calls) >= 2
+    assert all(called - calls[0][0] + timeout <= 10.04 for called, timeout in calls)
+
+
 def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     newest = box.move_main()
     assert start()[0] == 0
@@ -714,11 +838,48 @@ def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
 
 def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch):
     given = {"PATH": "/bin", "KEPT": "yes"}
-    promised = {**given, "GH_TOKEN": TOKEN, "IS_DEMO": "1", "NN_GDOCS_DEFAULT_FOLDER": "FOLDER"}
+    promised = {
+        **given,
+        "GH_TOKEN": TOKEN,
+        "IS_DEMO": "1",
+        "NN_GDOCS_DEFAULT_FOLDER": "FOLDER",
+        "CLAUDE_CODE_TMPDIR": str(box.start_paths.state_folder / "claude_tmp" / NAME),
+    }
     assert launch(environment=given)[1] == promised
     folder = box.start_paths.nn_gdocs_bin_folder
     folder.mkdir()
     assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
+
+
+@pytest.mark.parametrize("state_folder_exists", [True, False])
+def test_claude_gets_a_folder_of_its_own_for_temporary_files(box, launch, state_folder_exists):
+    if not state_folder_exists:
+        box.start_paths.state_folder.rmdir()
+    folder = box.start_paths.state_folder / "claude_tmp" / NAME
+    given = {"PATH": "/bin", "CLAUDE_CODE_TMPDIR": "/elsewhere"}
+    assert launch(environment=given)[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
+    (folder / "kept").write_text("from the last session")
+    assert launch(environment=given)[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert (folder / "kept").read_text() == "from the last session"
+
+
+def test_a_temporary_folder_that_others_could_read_is_closed_to_them(box, launch):
+    folder = box.start_paths.state_folder / "claude_tmp" / NAME
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+    assert launch()[1]["CLAUDE_CODE_TMPDIR"] == str(folder)
+    assert folder.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("in_the_way", ["claude_tmp", f"claude_tmp/{NAME}"])
+@pytest.mark.parametrize("given", [{"PATH": "/bin"}, {"PATH": "/bin", "CLAUDE_CODE_TMPDIR": "/elsewhere"}], ids=["not given", "given"])
+def test_claude_starts_without_the_variable_when_its_folder_cannot_be_made(box, launch, in_the_way, given):
+    file = box.start_paths.state_folder / in_the_way
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("a file where the folder should be")
+    command, environment = launch(environment=given)
+    assert "CLAUDE_CODE_TMPDIR" not in environment and environment["GH_TOKEN"] == TOKEN and f"--name={NAME}" in command
 
 
 @pytest.mark.parametrize("config", [None, "{}", "{damaged", "[]", '{"folder_id": ""}'])
@@ -776,6 +937,17 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_only_the_entries(box, p
     assert all(entry in text for entry in NEW) and not any(entry in text for entry in OLD_OR_FOR_OTHERS)
     assert "Do the thing." not in text and "gh api user" not in text and "auth status" not in text
     assert text.splitlines()[-1] == last_line
+
+
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("handoff_is_long", [False, True])
+def test_the_prompt_says_when_the_scratch_folder_is_emptied_and_where_to_keep_files(box, prompt, is_resume, handoff_is_long):
+    box.docs[SCRATCHPAD_ID] = SCRATCHPAD
+    if handoff_is_long:
+        box.docs[HANDOFF_ID] += "x" * 30_000
+    text = " ".join(prompt(session=SessionPlan(OLD_ID, is_resume=is_resume)).split())
+    assert "scratch folder" in text and "90 minutes" in text
+    assert re.search(rf"~/\.local/state/nn-agents/{NAME}(?![\w-])", text)
 
 
 def test_entries_follow_the_last_entry_that_has_the_cursors_header(box, prompt):

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -60,18 +61,14 @@ def answer(kind: str = "answered", *citations: dict[str, str], **more: str) -> d
 class World:
     """A clone of NN, an expert's home, and claude's transcripts. run stands in for subprocess.run."""
 
-    def __init__(self, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        self.capsys, self.folder = capsys, folder
+    capsys: pytest.CaptureFixture[str]
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
         self.repo, self.home, self.projects = folder / "NN", folder / "expert.home", folder / "projects"
         self.paths = DocumentationExpertPaths(home=self.home, repo=self.repo, claude_projects=self.projects)
         self.origin = folder / "origin.git"
-        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin)], check=True)
-        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(self.repo)], check=True)
-        self.git("config", "user.email", "test@example.com")
-        self.git("config", "user.name", "test")
-        self.git("remote", "add", "origin", str(self.origin))
         self.files: dict[str, str] = {}
-        self.commit({**FILES, **OUTSIDE})
         self.answer: Any = answer()
         self.asker: str | None = None
         self.agents = ["tools_manager", "prose_info_manager"]
@@ -87,6 +84,21 @@ class World:
         self.slow = False
         self.expert = "documentation"
         self.during_build: Callable[[], None] | None = None
+
+    def build_repos(self) -> None:
+        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin)], check=True)
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(self.repo)], check=True)
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "test")
+        self.git("remote", "add", "origin", str(self.origin))
+        self.commit({**FILES, **OUTSIDE})
+
+    def copy_repos(self, built: World) -> None:
+        shutil.copytree(built.origin, self.origin)
+        shutil.copytree(built.repo, self.repo)
+        config = self.repo / ".git/config"
+        config.write_text(config.read_text().replace(str(built.origin), str(self.origin)))
+        self.files = dict(built.files)
 
     def git(self, *arguments: str, text: str = "") -> str:
         return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, input=text, capture_output=True, text=True).stdout.strip()
@@ -199,9 +211,20 @@ class World:
         return self.commands[-1][self.commands[-1].index("--resume") + 1]
 
 
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> World:
+    """Its repos are built once and never changed: each test works on a copy of its own, because copying is faster."""
+    built = World(tmp_path_factory.mktemp("built"))
+    built.build_repos()
+    return built
+
+
 @pytest.fixture
-def world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
-    return World(tmp_path, capsys)
+def world(built: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
+    world = World(tmp_path)
+    world.capsys = capsys
+    world.copy_repos(built)
+    return world
 
 
 @pytest.fixture

@@ -111,6 +111,13 @@ def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     return [*tokens, {"kind": "table_end", **by}]
 
 
+def _fields(arguments: dict[str, Any]) -> set[str]:
+    """The names in a request's field mask, without their subfields. Google refuses a request whose mask is empty."""
+    if not arguments.get("fields"):
+        raise BadRequest("At least one field must be listed in 'fields'. (Use '*' to indicate all fields.)")
+    return {name.split(".")[0] for name in arguments["fields"].split(",")}
+
+
 def _part_end(tokens: list[Token], start: int) -> int:
     """Where the part that starts at ``start`` ends: a table, row or cell ends after all that it holds."""
     kind = tokens[start]["kind"]
@@ -446,7 +453,7 @@ class FakeDoc:
     def _do_updateTextStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
-        fields = {name.split(".")[0] for name in arguments["fields"].split(",")}
+        fields = _fields(arguments)
         for token in tab.tokens[start:end]:
             if token["kind"] != "char":
                 continue
@@ -470,7 +477,7 @@ class FakeDoc:
 
     def _do_updateParagraphStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         new = arguments.get("paragraphStyle", {})
-        fields = {name.split(".")[0] for name in arguments["fields"].split(",")}  # one that has no new value is cleared
+        fields = _fields(arguments)  # one that has no new value is cleared
 
         def change(old: dict[str, Any]) -> dict[str, Any]:
             kept = {name: value for name, value in old["paragraph_style"].items() if name not in fields and "*" not in fields}
@@ -511,10 +518,12 @@ class FakeDoc:
         token = self._tab(place).tokens[place["index"]]
         if token["kind"] != "table":
             raise BadRequest("No table starts there.")
+        _fields(arguments)
         for column in arguments.get("columnIndices") or range(len(token["columns"])):
             token["columns"][column] = copy.deepcopy(arguments["tableColumnProperties"])
 
     def _do_updateDocumentStyle(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
+        _fields(arguments)
         self._tab(arguments).document_style.update(copy.deepcopy(arguments["documentStyle"]))
 
     def _do_insertComment(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
