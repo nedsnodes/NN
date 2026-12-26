@@ -87,12 +87,20 @@ def find_no_names(_text: str, _typed_links: list[InlineLinkSpan], _headings: Col
     return NamesFound()
 
 
-def _state_folder() -> Path:
+def state_folder() -> Path:
     return Path.home() / ".local" / "state" / "nn-gdocs"
 
 
+def write_state_json(path: Path, value: Any) -> None:
+    """Replace the file in one step, so that nobody ever reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
+        json.dump(value, new_file, ensure_ascii=False)
+    Path(new_file.name).replace(path)
+
+
 def _kept_titles_path(folder_id: str) -> Path:
-    return _state_folder() / "doc-titles" / f"{folder_id}.json"
+    return state_folder() / "doc-titles" / f"{folder_id}.json"
 
 
 def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Callable[[], Any]) -> Any:
@@ -103,10 +111,7 @@ def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Cal
         if is_fresh and is_usable(kept[key]):
             return kept[key]
     value = load()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
-        json.dump({"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value}, new_file, ensure_ascii=False)
-    Path(new_file.name).replace(path)
+    write_state_json(path, {"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value})
     return value
 
 
@@ -118,7 +123,7 @@ def load_doc_titles(folder_id: str, list_doc_titles: Callable[[], dict[str, str]
 
 def load_glossary_terms(glossary_id: str, read_glossary: Callable[[], dict[str, Any]]) -> list[str]:
     """The terms of the glossary, whose raw doc ``read_glossary`` gives."""
-    path = _state_folder() / "glossary-terms" / f"{glossary_id}.json"
+    path = state_folder() / "glossary-terms" / f"{glossary_id}.json"
     terms: list[str] = _load_kept(
         path, "terms", lambda kept: isinstance(kept, list) and all(isinstance(t, str) and t for t in kept), lambda: glossary_terms(read_glossary())
     )
@@ -291,6 +296,13 @@ class DocNameLinker:
     def _warn_once(self, warning: str) -> None:
         if warning not in self.warnings:
             self.warnings.append(warning)
+
+    def knows_doc(self, doc_id: str) -> bool:
+        """Whether the doc is in the NN folder. Raises ValueError if the titles can't be loaded."""
+        try:
+            return self._load_titles is not None and doc_id in self._load_titles()
+        except Exception as exc:
+            raise ValueError(f"The list of the NN folder's docs couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())}). Try again.") from exc
 
     def is_short_link(self, words: str, url: str) -> bool:
         """Whether [[WORDS]] stands for exactly this link, so that a read may leave out the address."""

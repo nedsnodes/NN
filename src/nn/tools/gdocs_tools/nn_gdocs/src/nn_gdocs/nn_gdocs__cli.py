@@ -36,6 +36,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
+from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
@@ -542,6 +543,17 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--since-modified-time", help="Optional RFC 3339 UTC timestamp; when set, includes comments modified since then.")
     pd.add_argument("--include-comments", action="store_true", help="Include all comments even without --since-modified-time.")
 
+    # list-changes
+    lc = sub.add_parser(
+        "list-changes",
+        help="List the files in the account's Drive that changed since an earlier call.",
+        description=(
+            "List the files that changed after TOKEN, with their modified_time, and give the token for the next call as next_token. "
+            "A rename or a move is listed too, and one change can be listed twice: compare modified_time. Exit 0 if listed, 2 on error."
+        ),
+    )
+    lc.add_argument("--since", metavar="TOKEN", help="The next_token of an earlier call. Without it, no change is listed, and next_token stands for now.")
+
     # watch
     wt = sub.add_parser(
         "watch",
@@ -982,6 +994,12 @@ def build_parser() -> argparse.ArgumentParser:
     ln.add_argument("doc", help="Document ID or URL.")
     ln.add_argument("--tab", help="Optional tab ID or title.")
     ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
+    ln.add_argument(
+        "--unattended",
+        action="store_true",
+        help="For a program that runs this again and again: works on the first tab, never puts back a link that someone took off, and gives a link_state: "
+        "linked, nothing_to_link, or left_alone (exit 1) for a #suggest doc, a website doc or one outside the NN folder.",
+    )
 
     # format-tables
     ft = sub.add_parser(
@@ -1343,7 +1361,15 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "link_doc_names":
-            _print_json(link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run))
+            if args.unattended and args.tab is not None:
+                parser.error("--unattended works on the first tab, so it can't go with --tab.")
+            linked = link_doc_names(client, args.doc, tab_id=args.tab, dry_run=args.dry_run, unattended=args.unattended)
+            _print_json(linked)
+            if linked.get("link_state") == "left_alone":
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(linked['reasons']))}", file=sys.stderr)
+                return 1
+        elif args.command == "list-changes":
+            _print_json(list_drive_changes(client, args.since))
         elif args.command == "format-tables":
             _print_json(
                 _with_output_state(
