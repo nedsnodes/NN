@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -134,12 +135,43 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     assert world.commands[-1][:2] == ["tmux", "new-session"]
 
 
-def test_a_new_agent_does_not_resume_an_earlier_one_of_its_name(paths, capsys):
-    paths.state_folder.mkdir()
-    record = paths.session_record("docs-manager")
-    record.write_text("{}")
-    code, _ = run_main(capsys, paths, FakeWorld(paths), "--no-start")
-    assert code == 0 and not record.exists()
+OLD_SESSION = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+
+
+def leave_an_earlier_session(paths, name):
+    """What an agent that crashed leaves. Returns its session record and its session list."""
+    transcript = paths.claude_projects_folder / "project" / f"{OLD_SESSION}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("{}\n")
+    paths.state_folder.mkdir(exist_ok=True)
+    record, session_list = paths.state_folder / f"{name}-session.json", paths.state_folder / f"{name}_sessions.jsonl"
+    record.write_text(json.dumps({"session_id": OLD_SESSION, "resumed_at": None}))
+    line = {"event": "start", "at": "2026-12-08T16:00:00-08:00", "session_id": OLD_SESSION, "resumed": False, "previous_session_id": None}
+    session_list.write_text(json.dumps(line) + "\n")
+    return record, session_list
+
+
+def test_a_new_agent_does_not_resume_or_follow_an_earlier_one_of_its_name(paths, capsys, tmp_path):
+    paths = replace(paths, claude_projects_folder=tmp_path / "projects")
+    record, session_list = leave_an_earlier_session(paths, "docs-manager")
+    others = leave_an_earlier_session(paths, "docs-manager-2")
+    code, _ = run_main(capsys, paths, FakeWorld(paths))
+    assert code == 0 and all(file.exists() for file in others)
+    [line] = [json.loads(line) for line in session_list.read_text().splitlines()]  # the first start's own
+    assert (line["event"], line["resumed"], line["previous_session_id"]) == ("start", False, None)
+    assert line["session_id"] == json.loads(record.read_text())["session_id"] != OLD_SESSION
+
+
+@pytest.mark.parametrize("case", ["the worktree is there already", "dry run"])
+def test_a_run_that_adds_no_worktree_keeps_the_agents_session_record_and_list(paths, capsys, tmp_path, case):
+    paths = replace(paths, claude_projects_folder=tmp_path / "projects")
+    world = FakeWorld(paths)
+    if case != "dry run":
+        assert run_main(capsys, paths, world, "--no-start")[0] == 0
+    files = leave_an_earlier_session(paths, "docs-manager")
+    before = [file.read_text() for file in files]
+    assert run_main(capsys, paths, world, "--no-start", *(["--dry-run"] if case == "dry run" else []))[0] == 0
+    assert [file.read_text() for file in files] == before
 
 
 def test_a_warning_from_the_start_is_reported(paths, capsys, monkeypatch):
