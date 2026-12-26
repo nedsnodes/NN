@@ -38,7 +38,7 @@ CHOSEN = "2026/12/25/rollout-chosen.jsonl"
 CONTENT = "contentmarker"  # in every file, and never in the output
 GIT_COMMANDS = [
     ["fetch", "--quiet", "origin", "main"],
-    ["diff", "--name-only", "--no-renames", "HEAD...origin/main"],
+    ["rev-list", "HEAD..origin/main"],
     ["merge", "--quiet", "--ff-only", "origin/main"],
     ["rev-parse", "HEAD"],
 ]
@@ -196,7 +196,7 @@ class Mac:
         assert CONTENT not in self.raw
         assert "settingssecret" not in self.raw
         assert "Traceback" not in self.stderr
-        return code, json.loads(captured.out) if "--quiet" not in argv or captured.out else {}
+        return code, json.loads(captured.out)
 
     def push(self) -> dict[str, Any]:
         code, output = self.run("--apply")
@@ -981,7 +981,6 @@ def test_help(mac: Mac) -> None:
 
 
 PARK = "nn.agent_systems.named_agents.named_agent_park"
-TOKEN_STORE = "nn.identity_and_security.github_account_token_store"
 PYTHON = "/Users/x/NN/.venv/bin/python3"
 OLD, NEW = "x = 1\n", "x = 2\n"
 
@@ -1051,22 +1050,9 @@ def test_own_commit_with_nothing_new_on_main_is_up_to_date(mac: Mac, repository:
     assert mac.push()["nn_update"] == "up_to_date" and repository.head() == own
 
 
-SECURITY_FILE = "src/nn/identity_and_security/a.py"
-
-
-@pytest.mark.parametrize(
-    ("module", "files"),
-    [
-        (PARK, ["README.md"]),
-        (TOKEN_STORE, [SECURITY_FILE]),
-        (TOKEN_STORE, ["src/nn/common/deep/a.sh", "a.py"]),
-        (TOKEN_STORE, ["pyproject.toml"]),
-        (TOKEN_STORE, ["uv.lock"]),
-    ],
-)
-def test_update_waits_for_a_program_that_could_load_mixed_code(mac: Mac, repository: Repository, module: str, files: list[str]) -> None:
-    newest = repository.change_main(*files)
-    mac.processes = [f"{PYTHON} -m {module} tester"]
+def test_update_waits_for_named_agent_park(mac: Mac, repository: Repository) -> None:
+    newest = repository.change_main("README.md")
+    mac.processes = [f"{PYTHON} -m {PARK} tester"]
     output = mac.push()
     assert (output["nn_update"], output["warnings"], repository.head()) == ("waiting", [], repository.first)
     assert _git(repository.nn, "status", "--porcelain") == ""
@@ -1075,36 +1061,17 @@ def test_update_waits_for_a_program_that_could_load_mixed_code(mac: Mac, reposit
     assert mac.push()["nn_update"] == "updated" and repository.head() == newest
 
 
-def test_update_waits_when_main_moves_a_file_that_the_token_store_loads(mac: Mac, repository: Repository) -> None:
-    repository.change_main(SECURITY_FILE)
-    mac.push()
-    (repository.other / "src/nn/tools").mkdir()
-    _git(repository.other, "mv", SECURITY_FILE, "src/nn/tools/a.py")
-    repository.change_main("README.md")
-    mac.processes = [f"{PYTHON} -m {TOKEN_STORE}"]
-    assert mac.push()["nn_update"] == "waiting"
-
-
-@pytest.mark.parametrize(
-    "file", ["src/nn/tools/a.py", "src/nn/common_things/a.py", "src/nn/common/a.md", "src/nn/identity_and_security/tests/a.py", "src/nn/tools/uv.lock"]
-)
-def test_the_token_store_delays_only_changes_to_what_it_loads(mac: Mac, repository: Repository, file: str) -> None:
-    newest = repository.change_main(file)
-    mac.processes = [f"{PYTHON} -m {TOKEN_STORE}"]
-    assert mac.push()["nn_update"] == "updated" and repository.head() == newest
-
-
-def test_a_command_line_that_only_mentions_a_module_delays_nothing(mac: Mac, repository: Repository) -> None:
-    repository.change_main(SECURITY_FILE)
-    for module in (PARK, TOKEN_STORE):
-        mac.processes += [
-            f"claude --append-system-prompt As your last act, run uv run python -m {module} tester",
-            f"/bin/zsh -c uv run python -m {module} tester",
-            f"{PYTHON} -m nn.tools.a_tool {module}",
-            f"{PYTHON} -m nn.tools.a_tool python -m {module}",
-            f"{PYTHON} -m {module}_other",
-            f"vim {module}",
-        ]
+def test_other_programs_and_mentions_of_named_agent_park_delay_nothing(mac: Mac, repository: Repository) -> None:
+    repository.change_main("src/nn/identity_and_security/a.py")
+    mac.processes = [
+        f"{PYTHON} -m nn.identity_and_security.github_account_token_store",
+        f"claude --append-system-prompt As your last act, run uv run python -m {PARK} tester",
+        f"/bin/zsh -c uv run python -m {PARK} tester",
+        f"{PYTHON} -m nn.tools.a_tool {PARK}",
+        f"{PYTHON} -m nn.tools.a_tool python -m {PARK}",
+        f"{PYTHON} -m {PARK}_other",
+        f"vim {PARK}",
+    ]
     assert mac.push()["nn_update"] == "updated"
 
 
@@ -1155,15 +1122,17 @@ def test_nn_is_updated_even_if_the_copying_fails(mac: Mac, repository: Repositor
     assert not before_choosing or set(output) == {"output_state", "reasons", "nn_update"}
 
 
-def test_quiet_prints_only_an_update_an_error_or_a_warning(mac: Mac, repository: Repository) -> None:
-    assert mac.run("--quiet") == mac.run("--apply", "--quiet") == (0, {}) and mac.raw == ""
+def test_quiet_shortens_the_output_unless_there_is_something_to_report(mac: Mac, repository: Repository) -> None:
+    pushed = {"output_state": "pushed", "time": mac.run()[1]["time"]}
+    assert mac.run("--quiet") == (0, pushed)
+    assert mac.run("--apply", "--quiet") == (0, pushed | {"nn_update": "up_to_date"}) and mac.stderr == ""
     repository.assert_copied()
     repository.change_main()
     mac.processes = [f"{PYTHON} -m {PARK} tester"]
-    assert mac.run("--apply", "--quiet") == (0, {}) and mac.raw == ""  # it waits
+    assert mac.run("--apply", "--quiet") == (0, pushed | {"nn_update": "waiting"}) and mac.stderr == ""
     mac.processes = []
     code, output = mac.run("--apply", "--quiet")
-    assert (code, output["output_state"], output["nn_update"]) == (0, "pushed", "updated")
+    assert (code, output["output_state"], output["nn_update"]) == (0, "pushed", "updated") and "sources" in output
     mac.failures["git fetch"] = 128
     assert mac.fail("--apply", "--quiet")["nn_update"] == "failed"
     mac.failures = {"rsync": 23}
