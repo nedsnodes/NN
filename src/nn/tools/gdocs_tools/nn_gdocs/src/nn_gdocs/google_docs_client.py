@@ -91,6 +91,7 @@ NN_FOLDER_TRASHABLE_TITLE_PREFIXES = ("NN Test \u2014", "trial_", "[EXP COPY]")
 # trash's user-approved path appends one JSON line here before each trash it makes.
 TRASH_APPROVED_BY_USER_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "trash-approved-by-user.jsonl"
 TRASH_JUNK_LOG = TRASH_APPROVED_BY_USER_LOG.with_name("trash-junk.jsonl")
+TRASHED_DOCS_DIR = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "trashed_docs"  # kept for good
 # One line for each doc that create made. Most agents share a Google account, so Drive can't say which agent made a doc.
 CREATED_DOCS_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 _MAX_FOLDER_DEPTH = 32
@@ -2984,7 +2985,8 @@ class GoogleDocsClient:
         trashing the user approved: pass ``approved_by_user``, the user's words about that very doc, and ``expect_title``. In both cases the doc must still be a Google Doc in
         My Drive that the caller owns and can trash, and its title must match exactly; the NN-folder
         title rule and the sole-editor check are skipped, since others may have edited it. Each real trash
-        of these two kinds first appends a line to ``TRASH_JUNK_LOG`` or ``TRASH_APPROVED_BY_USER_LOG``.
+        of these two kinds first saves the doc's text in ``TRASHED_DOCS_DIR``, unless its title is a throwaway one, and appends a line to ``TRASH_JUNK_LOG``
+        or ``TRASH_APPROVED_BY_USER_LOG``.
         """
         if approved_by_user is not None and junk is not None:
             raise ValueError("Pass junk or approved_by_user, not both.")
@@ -3078,7 +3080,7 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"{refusing}: {' '.join(reasons)}")
 
     def _trash_with_log(self, doc_id: str, meta: dict[str, Any], why: dict[str, str], log_path: Path, *, dry_run: bool) -> dict[str, Any]:
-        """Trash a junk doc, or one the user approved trashing: owner rules only, with ``why`` logged before the write."""
+        """Trash a junk doc, or one the user approved trashing: owner rules only, with its text saved and ``why`` logged before the write."""
         name = meta.get("name")
         result = {**self._trash_result(doc_id, meta, dry_run=dry_run), **why, "log": str(log_path)}
         if meta.get("trashed"):
@@ -3087,6 +3089,11 @@ class GoogleDocsClient:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
         if dry_run:
             return result
+        copy: str | None = None
+        if not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
+            file_title = re.sub(r"[^\w.-]+", "_", str(name))
+            copy = str(TRASHED_DOCS_DIR / f"{file_title}__{doc_id}.md")
+            self.export_markdown(doc_id, output_path=copy)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -3096,11 +3103,12 @@ class GoogleDocsClient:
             "document_id": doc_id,
             "name": name,
             **why,
+            "copy": copy,
         }
         with log_path.open("a", encoding="utf-8") as log:
             log.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._patch_trashed(doc_id)
-        return result
+        return {**result, "copy": copy}
 
     def replace_all(
         self,
