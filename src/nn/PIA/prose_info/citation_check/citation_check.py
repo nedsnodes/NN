@@ -330,18 +330,25 @@ class _CitationCheckArgumentParser(argparse.ArgumentParser):
 
 USER_WORDS_HELP = r"""to check that the user said something:
   In a chat: SOURCE is the agent whose chat it was, usually nn-leader. Add --only_user and --since DATE. A spot marked
-    pasted doesn't count, because the user copied those words from somewhere else. nn-leader's chat record is about a
-    minute behind, so if the words aren't there yet, look again for up to 5 minutes.
+    pasted doesn't count, because the user copied those words from somewhere else.
   In a comment on a Google Doc: SOURCE is the doc's link, without --only_user and --since. The spot must have a
     comment_id, and its author must be the user's own account.
-  In a Google Doc's text, such as after "Answer:": this tool can't tell who typed it. On ned-box, list what the user
-    typed there, as nn-gdocs human-edits-watch reported it to nn-leader:
-      grep -rhoE 'answer.{0,30}DOC_ID[^}]*' ~/.local/state/nn-agents/mac-transcripts/*nn-leader*
+  In a Google Doc's text, such as after "Answer:": this tool can't tell who typed it. On ned-box, list the reports of
+    what the user typed there. They are in nn-leader's chat record, as output of nn-gdocs human-edits-watch, and this
+    command leaves out reports that somebody only quoted in a message. Put the doc's ID in place of DOC_ID:
+      cat ~/.local/state/nn-agents/mac-transcripts/*nn-leader*/*.jsonl | grep -F '\"kind\": \"answer\"' | jq -c '
+        select(.type == "user") | .message.content
+        | if type == "string" then select(startswith("<task-notification>"))
+          else .[] | select(.type == "tool_result") | .content | if type == "array" then .[].text else . end end
+        | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
+        | select(.document_id == "DOC_ID")'
     The words count only if a report has them as its answer, without the tag coalesced_with_agent_edit, which means that
-    an agent may have typed them. If its item_title is null, it doesn't say which question was answered: compare its
-    time with the doc, or ask nn-leader.
-  The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no approval:
-    ask nn-leader."""
+    an agent may have typed them. If the user changed the answer later, only the newest report counts. If item_title is
+    null, or that item of the doc has more than one question, the report doesn't say which question was answered:
+    compare its time with the doc, or ask nn-leader.
+  nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
+  5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
+  approval: ask nn-leader."""
 
 
 def build_citation_check_parser() -> argparse.ArgumentParser:
