@@ -51,6 +51,10 @@ _MARKDOWN_BRACKETS_RE = re.compile(
 )
 
 
+_MARKDOWN_UNDERSCORE_BOLD_RE = re.compile(r"(?<![\w\\])__(?=[^\s_])[^\n]*?[^\s_]__(?!\w)")
+_MARKDOWN_PARAGRAPH_RE = re.compile(r"(?:^[^\n]*\S[^\n]*(?:\n|\Z))+", re.MULTILINE)
+
+
 @dataclass(frozen=True)
 class InlineLinkSpan:
     """UTF-16 range and target URL of a link in new text."""
@@ -161,6 +165,13 @@ def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
     return spans
 
 
+def _paragraphs_with_lone_backtick(markdown: str, code: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
+    """The paragraphs with a backtick outside the code found on one line: backticks added there could pair with it."""
+    for paragraph in _MARKDOWN_PARAGRAPH_RE.finditer(markdown):
+        if any(not _overlaps_any(at, at + 1, code) for at in (paragraph.start() + tick.start() for tick in re.finditer("`", paragraph[0]))):
+            yield paragraph.span()
+
+
 def _parts_outside(text: str, spans: list[tuple[int, int]]) -> list[str]:
     """The parts of the text that are in none of the spans, which may overlap or lie partly outside it."""
     parts, at = [], 0
@@ -248,7 +259,10 @@ class DocNameLinker:
             return frozenset(self._load_terms())
         except Exception as exc:  # noqa: BLE001 - a missing color is no reason to lose the caller's write
             why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
-            self.warnings.append(f"The glossary terms in the new text were not made green, because the glossary couldn't be read ({why}).")
+            self.warnings.append(
+                f"The glossary terms in the new text were not made green, because the glossary couldn't be read ({why}). "
+                "Leave the text as it is; if the next writes warn too, check that glossary_id in nn-agents.json names a doc you can read."
+            )
             return frozenset()
 
     def _term_pattern(self, text: str, code: list[tuple[int, int]], *, markdown: bool = False) -> re.Pattern[str] | None:
@@ -400,9 +414,9 @@ class DocNameLinker:
     def color_terms_in_markdown(self, markdown: str) -> str:
         """The Markdown with backticks around each glossary term, which Drive imports as green text. Names must be links already."""
         code = _code_spans(markdown, TextAround())
-        regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE)
+        regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE, _MARKDOWN_UNDERSCORE_BOLD_RE)
         header = self._lines_without_color(markdown, TextAround(is_whole_text=True), ())
-        taken = [*header, *code, *(m.span() for regex in regexes for m in regex.finditer(markdown))]
+        taken = [*header, *code, *_paragraphs_with_lone_backtick(markdown, code), *(m.span() for regex in regexes for m in regex.finditer(markdown))]
         pattern = self._term_pattern(markdown, taken, markdown=True)
         if pattern is None:
             return markdown

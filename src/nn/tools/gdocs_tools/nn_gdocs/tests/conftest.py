@@ -111,23 +111,25 @@ def _styled(content: str, *names: str) -> list[Token]:
 
 
 CODE_OR_LINK = re.compile(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)")
-EMPHASIS = {1: {"italic": True}, 2: {"bold": True}, 3: {"bold": True, "italic": True}}  # by the number of asterisks
+EMPHASIS = {1: {"italic": True}, 2: {"bold": True}, 3: {"bold": True, "italic": True}}  # by the number of asterisks or underscores
 
 
 def _may_open(line: str, marks: re.Match[str], *, closes: bool = False) -> bool:
-    """CommonMark's rule for asterisks: whether they may open emphasis, or close it. In **`x`**s the last ones can't close it, so all stay as typed."""
+    """CommonMark's rule for asterisks and underscores: whether they may open emphasis, or close it. In **`x`**s the last ones can't close it, so all
+    stay as typed. Underscores inside a word, as in a__b, never can.
+    """
     before, after = line[: marks.start()][-1:] or " ", line[marks.end() :][:1] or " "
     inside, outside = (before, after) if closes else (after, before)
-    return not inside.isspace() and (inside.isalnum() or not outside.isalnum())
+    return not inside.isspace() and (inside.isalnum() or not outside.isalnum()) and not (marks[0][0] == "_" and outside.isalnum())
 
 
 def _from_markdown_words(line: str) -> list[Token]:
-    """Text between backticks is code, [words](address) is a link, and text between asterisks is bold or italic.
+    """Text between backticks is code, [words](address) is a link, and text between asterisks or underscores is bold or italic.
 
     A backslash before a mark goes outside code, and the rest is typed.
     """
     taken = [found.span() for found in CODE_OR_LINK.finditer(line)]
-    marks = [m for m in re.finditer(r"(?<![\\*])\*{1,3}(?!\*)", line) if not any(start <= m.start() < end for start, end in taken)]
+    marks = [m for m in re.finditer(r"(?<![\\*])\*{1,3}(?!\*)|(?<![\\_])_{1,3}(?!_)", line) if not any(start <= m.start() < end for start, end in taken)]
     for number, opening in enumerate(marks):
         for closing in marks[number + 1 :] if _may_open(line, opening) else []:
             if closing[0] == opening[0] and _may_open(line, closing, closes=True):
