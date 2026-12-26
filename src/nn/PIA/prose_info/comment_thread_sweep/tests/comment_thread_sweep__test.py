@@ -563,6 +563,9 @@ print(answer)
 """
 
 
+AGENTS = ("nn-leader", "agent_systems_manager", "pia_manager", "tools_manager", "efficiency_manager")
+
+
 class Command:
     """The command, run in this process, on fake programs in a folder of their own."""
 
@@ -572,7 +575,7 @@ class Command:
         self.config.write_text(json.dumps(CONFIG))
         self.install(self.folder)
         self.unanswered_state, self.agents_config = folder / "told.json", folder / "agents.json"
-        self.agents_config.write_text(json.dumps({"agents": {name: {} for name in ("pia_manager", "tools_manager", "efficiency_manager")}}))
+        self.agents_config.write_text(json.dumps({"agents": {name: {} for name in AGENTS}}))
         self.messages: list[str] = []
         self.unreachable: set[str] = set()  # agents that no message reaches
         self.now = datetime.now(UTC)
@@ -795,6 +798,30 @@ def test_a_thread_is_listed_after_more_than_2_hours_or_without_a_time(drive: Dri
     assert thread_ids(drive.sweep()["unanswered"]) == (["AAAA"] if listed else [])
 
 
+def test_a_thread_whose_time_cannot_be_read_is_listed(drive: Drive) -> None:
+    add_waiting(drive, "DOC", "tools_manager", *({**waiting(f"T{number}"), "time": time} for number, time in enumerate(["soon", "2026-13-45T10:00Z"])))
+    assert thread_ids(drive.sweep()["unanswered"]) == ["T0", "T1"]
+
+
+@pytest.mark.parametrize("owner", ["[+SUGGESTED_INS:agy][-SUGGESTED_DEL:tools_manager]", "[-SUGGESTED_DEL:tools_manager][+SUGGESTED_INS:agy]"])
+def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive, owner: str) -> None:
+    add_waiting(drive, "DOC", owner, waiting("AAAA"))
+    assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
+
+
+def test_docs_whose_read_has_a_warning_are_errors_and_the_others_are_listed(drive: Drive) -> None:
+    for number in range(7):
+        add_waiting(drive, f"W{number}", "tools_manager", waiting(f"in_W{number}"), finished=(thread(f"OLD_{number}", hours=60),))
+        drive.docs[f"W{number}"]["threads_awaiting_agent_warning"] = "another warning" if number == 6 else "agents are unknown"
+    add_waiting(drive, "DOC", "tools_manager", waiting("AAAA"))
+    output = drive.sweep(dry_run=False)
+    assert (output["output_state"], thread_ids(output["unanswered"]), len(output["closed"])) == ("error", ["AAAA"], 7)
+    one, many = sorted((json.dumps(entry) for entry in output["errors"]), key=lambda text: text.count("Page W"))
+    assert "Page W6" in one and "Page W6" not in many
+    named = set(re.findall(r"Page W\d", many))
+    assert len(named) == 5 and "6" in re.sub(r"W\d", "", many)
+
+
 def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
     for doc_id in ("MANIFESTO", "BROKEN", "DOC"):
         add_waiting(drive, doc_id, "tools_manager", waiting(f"in_{doc_id}"))
@@ -804,23 +831,25 @@ def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
 
 
 def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -> None:
-    threads = [waiting(name, now=command.now, words=f"Words in {name}.") for name in ("AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF")]
-    owners = ["tools_manager", "tools-manager", "efficiency_manager", "", "retired_manager"]
+    threads = [waiting(name, now=command.now, words=f"Words in {name}.") for name in ("AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF", "GGGG")]
+    owners = ["tools_manager", "tools-manager", "efficiency_manager", "", "retired_manager", "nn-leader"]
     add_waiting(command.drive, "DOC_1", owners[0], *threads[:2])
     for number, owner in enumerate(owners[1:], start=2):
         add_waiting(command.drive, f"DOC_{number}", owner, threads[number])
     code, output = command.tell()
-    assert (code, output["output_state"], output["closed"]) == (0, "swept", [])
+    assert (code, output["output_state"], output["closed"], output["changed"]) == (0, "swept", [], True)
     expected = {"AAAA": "tools_manager", "BBBB": "tools_manager", "CCCC": "tools_manager"}
-    expected |= {"DDDD": "efficiency_manager", "EEEE": "pia_manager", "FFFF": "pia_manager"}
+    expected |= {"DDDD": "efficiency_manager", "EEEE": "pia_manager", "FFFF": "pia_manager", "GGGG": "agent_systems_manager"}
     assert {entry["id"]: entry["to"] for entry in output["told"]} == expected
-    assert len(command.messages) == 3
-    docs = {"AAAA": "DOC_1", "BBBB": "DOC_1", "CCCC": "DOC_2", "DDDD": "DOC_3", "EEEE": "DOC_4", "FFFF": "DOC_5"}
+    assert len(command.messages) == 4
+    docs = {"AAAA": "DOC_1", "BBBB": "DOC_1", "CCCC": "DOC_2", "DDDD": "DOC_3", "EEEE": "DOC_4", "FFFF": "DOC_5", "GGGG": "DOC_6"}
     for thread_id, agent in expected.items():
         (message,) = [message for message in command.messages if f"--to {agent}" in message]
         link = f"[Page {docs[thread_id]}](https://docs.google.com/document/d/{docs[thread_id]}"
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
+        assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
+        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "prose_info_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
@@ -857,18 +886,30 @@ def test_a_run_on_one_doc_does_not_forget_what_was_reported_in_the_others(comman
     assert (code, len(output["unanswered"]), output["told"], command.messages) == (0, 2, [], [])
 
 
-def test_a_failed_message_is_tried_again_and_the_others_arrive(command: Command) -> None:
-    finished = thread("OLD", hours=60, now=command.now, text_gone=False)
-    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(finished,))
-    add_waiting(command.drive, "DOC_2", "efficiency_manager", waiting("BBBB", now=command.now))
-    command.unreachable = {"tools_manager"}
+@pytest.mark.parametrize("failed, arrived", [("tools_manager", "efficiency_manager"), ("efficiency_manager", "tools_manager")])
+def test_a_failed_message_is_tried_again_and_the_other_owner_is_told_once(command: Command, failed: str, arrived: str) -> None:
+    for number, owner in ((1, "tools_manager"), (2, "efficiency_manager")):
+        add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", now=command.now))
+    command.unreachable = {failed}
     code, output = command.tell()
-    assert (code, output["output_state"], thread_ids(output["told"]), ids(output["closed"])) == (2, "error", ["BBBB"], ["OLD"])
-    assert "tools_manager" in json.dumps(output["errors"]) and "efficiency_manager" not in json.dumps(output["errors"])
-    assert thread_ids(command.alerts()) == ["BBBB"]
+    assert (code, output["output_state"], output["changed"], thread_ids(output["told"])) == (2, "error", True, [f"for_{arrived}"])
+    assert len(command.messages) == 2
+    assert failed in json.dumps(output["errors"]) and arrived not in json.dumps(output["errors"])
+    assert thread_ids(command.alerts()) == [f"for_{arrived}"]
     command.unreachable = set()
     code, output = command.tell(after=timedelta(minutes=5))
-    assert (code, thread_ids(output["told"]), len(command.messages)) == (0, ["AAAA"], 1)
+    assert (code, thread_ids(output["told"]), len(command.messages)) == (0, [f"for_{failed}"], 1)
+    assert f"--to {failed}" in command.messages[0]
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_when_no_message_arrives_only_a_resolved_thread_makes_changed_true(command: Command, finished: bool) -> None:
+    old = thread("OLD", hours=60, now=command.now, text_gone=False)
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now), finished=(old,) if finished else ())
+    add_waiting(command.drive, "DOC_2", "tools_manager")
+    command.unreachable = {"tools_manager"}
+    code, output = command.tell()
+    assert (code, output["told"], output["changed"], ids(output["closed"])) == (2, [], finished, ["OLD"] if finished else [])
 
 
 @pytest.mark.parametrize("damage", [b"", b"{", b"[]", b'"x"', b'{"caf\xe9": 1}'])
