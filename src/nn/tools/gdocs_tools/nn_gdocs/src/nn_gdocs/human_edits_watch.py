@@ -751,6 +751,7 @@ def watch_human_edits(
     err: TextIO = sys.stderr,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.monotonic,
+    utc_now_iso: Callable[[], str] = _utc_now_iso,
 ) -> int:
     """Poll a Google Doc for human edits, answers, suggestions, and comments.
 
@@ -775,7 +776,7 @@ def watch_human_edits(
         print(f"nn-gdocs: {_one_line(msg)}", file=err, flush=True)
 
     # 1. Baseline read (fail immediately on startup error so a bad doc/account never looks quiet).
-    watched_until = started_at = _utc_now_iso()
+    watched_until = started_at = utc_now_iso()
     try:
         init_meta = probe_version()
         init_comments = list_comments(None)
@@ -1098,7 +1099,7 @@ def watch_human_edits(
         sleep(interval)
         tick_now = now()
         emitted_this_tick = False
-        tick_started_at = _utc_now_iso()
+        tick_started_at = utc_now_iso()
 
         try:
             meta = probe_version()
