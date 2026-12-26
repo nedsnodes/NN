@@ -529,17 +529,24 @@ class TextAround:
     is_whole_text: bool = False  # it is the whole text of the doc or tab, which may hold header lines of its own
 
 
-def _green_run_at(elements: list[dict[str, Any]], font_run: dict[str, Any]) -> tuple[str, int]:
-    """The text and start of the green text that ``font_run`` is part of; bold on a part of a term splits it into several runs."""
+def _green_run_at(elements: list[dict[str, Any]], font_run: dict[str, Any]) -> tuple[str, int, int]:
+    """The text, start and end of the green text that ``font_run`` is part of, without a line break at its end.
+
+    Bold on a part of a term splits it into several runs. A run whose deletion is pending belongs to no other run's text.
+    """
 
     def is_green(run: dict[str, Any]) -> bool:
         return is_green_term_style((run.get("textRun") or {}).get("textStyle") or {})
 
-    for green, runs in itertools.groupby(elements, is_green):
-        group = list(runs)
-        if green and any(run is font_run for run in group):
-            return "".join(str(run["textRun"].get("content") or "") for run in group).rstrip("\n"), group[0].get("startIndex", 0)
-    return str((font_run.get("textRun") or {}).get("content") or "").rstrip("\n"), font_run.get("startIndex", 0)
+    group = [font_run]
+    kept = [run for run in elements if run is font_run or not (run.get("textRun") or {}).get("suggestedDeletionIds")]
+    if not (font_run.get("textRun") or {}).get("suggestedDeletionIds"):
+        for green, runs in itertools.groupby(kept, is_green):
+            neighbors = list(runs)
+            if green and any(run is font_run for run in neighbors):
+                group = neighbors
+    texts = [str((run.get("textRun") or {}).get("content") or "") for run in group]
+    return "".join(texts).rstrip("\n"), group[0].get("startIndex", 0), group[-1].get("startIndex", 0) + utf16_len(texts[-1].rstrip("\n"))
 
 
 def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
@@ -563,8 +570,7 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     run_style = (font_run.get("textRun") or {}).get("textStyle") or {}
     in_code_block = any(edge < index <= last_edge for edge, last_edge in _code_block_ranges(body) for index in (start, end))
     fence = _open_fence_at(body, start)
-    run_text, run_start = _green_run_at(last["paragraph"].get("elements") or [], font_run)
-    run_end = run_start + utf16_len(run_text)
+    run_text, run_start, run_end = _green_run_at(last["paragraph"].get("elements") or [], font_run)
     beside_run = end == run_start or (end == run_end and (start == end or start <= run_start))
     is_green = beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
     return TextAround(
