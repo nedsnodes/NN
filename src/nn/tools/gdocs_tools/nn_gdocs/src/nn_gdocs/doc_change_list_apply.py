@@ -23,6 +23,7 @@ caller needs no separate verify read.
 from __future__ import annotations
 
 import bisect
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection
@@ -80,6 +81,7 @@ from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, Wr
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
 CHANGE_OPS = ("replace", "insert_after", "insert_before", "append", "comment", "reply", "table_row_insert", "table_cell_set")
 _PARAGRAPH_CLIP = 240
+_LINE_MARK_RE = re.compile(r"#{1,6} |- ")
 
 
 @dataclass
@@ -405,8 +407,10 @@ def plan_doc_changes(
                     )["requests"]
                     plain, links, list_lines, headings = parse_new_text(new, place, at_start=at_start)
                     words = full_text[pos : pos + match_len]
-                    is_same_text = plain.rstrip(" ") == words.rstrip(" ") and not links and change.get("preserve_link", True)  # a heading loses its last spaces
-                    changes_kind = at_start and is_same_text and bool(list_lines or headings or ends_list)
+                    # A heading loses its last spaces. Words that look like a link, [words](address), are the doc's own if only a mark is new.
+                    is_same_text = plain == words or bool(headings) and plain.rstrip(" ") == words.rstrip(" ")
+                    is_same_text = is_same_text and not links or _LINE_MARK_RE.sub("", text, count=1) == words
+                    changes_kind = at_start and is_same_text and change.get("preserve_link", True) and bool(list_lines or headings or ends_list)
                     if changes_kind:
                         # Only the kind of paragraph changes, so its words stay, with the comments and links on them.
                         reqs = build_paragraph_kind_requests(target, words, list_lines=list_lines, headings=headings, place=place)
@@ -783,7 +787,7 @@ def _apply_in_one_mode(
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
                 new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
-                    new_ids |= {sid for start, end, ids in restyled if start <= last and end > first for sid in ids}
+                    new_ids |= {sid for start, end, ids in restyled if (start < last or start == last == first) and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:
             res["status"] = "unverified"
@@ -814,19 +818,25 @@ def _apply_in_one_mode(
 
 
 def _header_changed(before: dict[str, Any], now: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> bool:
-    """Whether the words or links of the doc differ, with every suggestion rejected, down to the end of the last line that the header changes are in."""
+    """Whether the doc's words or links differ down to the end of the last line that the header changes are in, without the words that are only suggested.
 
-    def accepted(raw: dict[str, Any]) -> tuple[str, list[int], list[tuple[str, Any]]]:
+    They are compared with the words that a suggestion deletes, and without them, as the changes are placed: a new one can hide the words to change.
+    """
+
+    def read(raw: dict[str, Any], without_deleted: bool) -> tuple[str, list[int], list[tuple[str, Any]]]:
         body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
-        text, starts, *_, links = _build_char_index_map_with_links(body, skip_suggested_deletions=False, skip_suggested_insertions=True)
+        text, starts, *_, links = _build_char_index_map_with_links(body, skip_suggested_deletions=without_deleted, skip_suggested_insertions=True)
         return text, starts, list(zip(text, links, strict=True))
 
-    text, starts, old = accepted(before)
     planned = plan_doc_changes(before, changes, mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True).located
-    last = bisect.bisect_left(starts, max((o.end for o in planned if o.indices), default=0))
-    line_end = text.find("\n", max(last - 1, 0))
-    was = old[: line_end + 1] if line_end >= 0 else old
-    return accepted(now)[2][: len(was)] != was
+    for without_deleted in (False, True):
+        text, starts, old = read(before, without_deleted)
+        last = bisect.bisect_left(starts, max((o.end for o in planned if o.indices), default=0))
+        line_end = text.find("\n", max(last - 1, 0))
+        was = old[: line_end + 1] if line_end >= 0 else old
+        if read(now, without_deleted)[2][: len(was)] != was:
+            return True
+    return False
 
 
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:

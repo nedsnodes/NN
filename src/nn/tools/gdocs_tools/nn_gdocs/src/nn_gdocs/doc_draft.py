@@ -125,7 +125,8 @@ def _paragraph_lines(content: list[dict[str, Any]], lists: dict[str, Any], is_sh
             continue  # its line break is only suggested, so it goes on in the next paragraph
         text, at = _runs_as_line(runs, is_short_link)
         newline_at = int(runs[-1]["endIndex"]) - 1
-        kind = f"{(paragraph.get('paragraphStyle') or {}).get('namedStyleType')} {(paragraph.get('bullet') or {}).get('listId')}"
+        bullet = paragraph.get("bullet") or {}
+        kind = f"{(paragraph.get('paragraphStyle') or {}).get('namedStyleType')} {bullet.get('listId')} {bullet.get('nestingLevel', 0)}"
         runs = []
         mark = "" if in_cell or not text else _HEADING_MARKS.get(paragraph.get("paragraphStyle", {}).get("namedStyleType", ""), "")
         if not mark and text and not in_cell and _is_top_level_unordered(paragraph.get("bullet"), lists):
@@ -227,6 +228,11 @@ def _changed_lines(old: Sequence[str], new: Sequence[str], marked: Sequence[bool
     return parts
 
 
+def _words(line: str) -> str:
+    """A line without its mark."""
+    return _MARK_RE.sub("", line, count=1)
+
+
 def merge_texts(
     base: Sequence[str], theirs: Sequence[str], ours: Sequence[str], *, are_lines: bool = True
 ) -> tuple[list[str], list[tuple[list[str], list[str], list[str]]]]:
@@ -234,9 +240,11 @@ def merge_texts(
     find_parts = _changed_lines if are_lines else _changed_parts
     parts = sorted([(*p, 0) for p in find_parts(base, theirs)] + [(*p, 1) for p in find_parts(base, ours)])
     # A line that ours moved must not come back at its new place if theirs removed it, or changed it where it was.
-    changed = [{line for b1, b2, _, _, side in parts if side == n for line in base[b1:b2] if line.strip()} for n in (0, 1)]
-    removed = {line for b1, b2, s1, s2, _ in parts if s1 == s2 for line in base[b1:b2]}
-    gone = (changed[0] & changed[1] & removed) - set(theirs) if are_lines else set()
+    # Its mark may have changed too, and other lines may read the same.
+    changed = [{_words(line) for b1, b2, _, _, side in parts if side == n for line in base[b1:b2] if line.strip()} for n in (0, 1)]
+    removed = {_words(line) for b1, b2, s1, s2, _ in parts if s1 == s2 for line in base[b1:b2]}
+    in_base, in_theirs = (Counter(map(_words, lines)) for lines in (base, theirs))
+    gone = {line for line in changed[0] & changed[1] & removed if in_theirs[line] < in_base[line]} if are_lines else set()
     merged: list[str] = []
     clashes: list[tuple[list[str], list[str], list[str]]] = []
     done = 0
@@ -257,7 +265,7 @@ def merge_texts(
             whole: list[str] = []
             at = start
             for b1, b2, s1, s2, _ in mine:
-                back = [item for item in items[s1:s2] if side and item in gone]
+                back = [item for item in items[s1:s2] if side and _words(item) in gone]
                 clashes += [([item], [], [item]) for item in back]
                 whole += [*base[at:b1], *(item for item in items[s1:s2] if item not in back)]
                 at = b2
@@ -385,10 +393,10 @@ class _ChangeFinder:
         if old.mark == mark or not old.mark and (not mark or old.text.startswith(mark)):
             cut = len(old.mark)
             self.change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut:])
-        elif old.holds_more and mark.startswith("#"):
+        elif old.holds_more:
             self.not_made(
                 new,
-                "This line holds something that the draft doesn't show, so its heading mark can't be changed. Leave the mark, or put the heading on a new line above it.",
+                "This line holds something that the draft doesn't show, so its mark (#, - or none) can't be changed. Leave the mark as it is, or put a heading on a new line above it.",
             )
         elif new[len(mark) :] == old.text[len(old.mark) :]:  # only the mark differs, so the words, their links and comments stay
             self._add("replace", old.start, old.words, new, text=mark + old.words, **({} if mark else {"ends_list": True}))
@@ -576,7 +584,7 @@ def _stretches(old: Sequence[str], new: Sequence[str], marked: Sequence[bool] = 
 
 def _changed_texts(stretch: list[tuple[int, int, int, int]], old: Sequence[str], new: Sequence[str]) -> set[str]:
     """The words of its lines, without marks: a line that moved may have got another one."""
-    return {_MARK_RE.sub("", line, count=1) for a1, a2, b1, b2 in stretch for line in [*old[a1:a2], *new[b1:b2]] if line.strip()}
+    return {_words(line) for a1, a2, b1, b2 in stretch for line in [*old[a1:a2], *new[b1:b2]] if line.strip()}
 
 
 def _loses_words(old: str, new: str) -> bool:
@@ -624,21 +632,27 @@ def find_draft_changes(
             plan = plan_doc_changes(raw, finder.found.changes, mode="edit" if is_edit else "suggest", tab_id=tab_id, tab_id_only=tab_id_only, names=names)
             for result in plan.results:
                 if result["status"] != "would_apply":
-                    failures.append(next((parts, is_new) for end, parts, is_new in made if result["index"] < end))
+                    last, stretch = next((end, parts) for end, parts, _ in made if result["index"] < end)
+                    # New lines below a changed line can be in one change with it.
+                    failures.append((stretch, any(is_new for end, parts, is_new in made if end == last and parts is stretch)))
         failed: set[int] = set()
         for parts, new_lines_failed in failures:
             texts = _changed_texts(parts, old, new)
             texts = texts.union(*(group for group in together if group & texts))
-            failed |= {n for n in set().union(*removed) if _MARK_RE.sub("", old[n], count=1) in texts} | {
-                a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2
-            }
-            if new_lines_failed:  # words taken out of a line beside them may have gone into them
-                failed |= {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 < b2 and lines[a1].newline_at is not None and _loses_words(old[a1], new[b1])}
+            failed |= {n for n in set().union(*removed) if _words(old[n]) in texts} | {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2}
+            if new_lines_failed:  # words taken out of a line that was changed with them may have gone into them
+                failed |= {
+                    a1
+                    for stretch in stretches
+                    if stretch is parts or _changed_texts(stretch, old, new) & texts
+                    for a1, a2, b1, b2 in stretch
+                    if a1 < a2 and b1 < b2 and _loses_words(old[a1], new[b1])
+                }
         if failed <= kept:
             break
         kept |= failed
     for n in sorted(finder.removed | kept):
-        if n not in kept or lines[n].newline_at is None:
+        if n not in kept or lines[n].newline_at is None and n in set().union(*removed):
             finder.remove_line(n)
         elif old[n].strip():
             finder.not_made(old[n], "This line stays, because a change right beside it couldn't be made. If it is to go, delete it by itself.")
@@ -756,6 +770,9 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     reasons += [
         f"conflict: someone changed {c['was']!r} to {c['is_now']!r} after the draft was saved, so that stays, and not {c['yours']!r}" for c in conflicts
     ]
+    # The change list gives the reason for each change that it refused itself.
+    refused = [c for c in result["changes"] if c["index"] < len(found.changes) and "reason" in c]
+    not_made = [*found.not_made, *({"line": found.changes[c["index"]].get("text", "").strip("\n"), "reason": c["reason"]} for c in refused)]
     state = result["output_state"]
     if state in ("applied", "refused") and reasons:
         state = "partly_applied" if result["changed"] else "refused"
@@ -765,7 +782,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             if result["changed"] and not dry_run
             else "Nothing was written."
         )
-    return {**result, "output_state": state, "not_made": found.not_made, "conflicts": conflicts, "reasons": reasons}
+    return {**result, "output_state": state, "not_made": not_made, "conflicts": conflicts, "reasons": reasons}
 
 
 if __name__ == "__main__":

@@ -871,3 +871,93 @@ def test_a_line_above_and_words_in_front_of_the_first_line_below_a_rule(google, 
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied" and "Introduction\nNew Budget approved.\nEnd." in doc.text(), (result, doc.text())
     assert ("h2", "Introduction") in doc.lines() and ("text", "New Budget approved.") in doc.lines(), doc.lines()
+
+
+def test_a_word_that_went_into_a_refused_line_below_stays(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    doc = google.add(google.text(HEADER + "Above.\nBudget 12 approved.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Budget 12 approved.\n", "Budget approved. now\nThe 12 is explained in [[no_such_doc__AA]]\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert "Budget 12 approved." in doc.text(), (result, doc.text())
+    assert any("Budget 12 approved." in item["line"] for item in result.out["not_made"]), result
+
+
+@pytest.mark.parametrize("change", [("## Due soon", "Due soon"), ("## Due soon", "- Due soon")])
+def test_the_mark_of_a_line_that_starts_with_a_chip_is_left_and_reported(google, run_command, draft, change) -> None:
+    doc = google.add(google.text(HEADER), google.chip("dateElement", "Jan 5"), google.text("Due soon\n", style="HEADING_2"), google.text("Below.\n"))
+    file = draft()
+    _edit(file, change)
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "refused" and result.out["not_made"], (result, doc.lines())
+
+
+@pytest.mark.parametrize("header", ["", "Alpha\n"])
+def test_a_line_that_moved_and_got_a_mark_does_not_come_back_when_someone_removed_it(google, run_command, draft, header) -> None:
+    """With another line that reads the same, or without."""
+    doc = google.add(google.text(HEADER + "Bravo\n" + header + "Charlie\nAlpha\nDelta\nEcho\nFoxtrot\nGolf\n"))
+    file = draft()
+    _edit(file, ("Alpha\nDelta\nEcho\nFoxtrot\n", "Delta\nEcho\nFoxtrot\n" + ("Alpha\n" if header else "## Alpha\n")))
+    doc.someone_deletes("Charlie\nAlpha\n")
+    doc.someone_inserts("Delta", "Charlie\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["conflicts"] and doc.text().count("Alpha") == header.count("Alpha"), (result, doc.text())
+
+
+def test_words_that_went_into_a_refused_table_stay_when_someone_types_between(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nCosts: 12\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Costs: 12\n", "Costs:\n| k | v |\n| --- | --- |\n| x | 12 |\n"))
+    doc.someone_inserts("Below.", "Xylophone.\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert "Costs: 12\n" in doc.text() and "Xylophone." in doc.text(), (result, doc.text())
+
+
+def test_words_of_a_cell_that_went_into_a_refused_row_stay(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["Costs", "at 12"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| Costs | at 12 |\n", "| Costs | at |\n| 12 |\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert "at 12" in doc.text() and any("12" in item["line"] and "stays" in item["reason"] for item in result.out["not_made"]), (result, doc.text())
+
+
+def test_a_new_mark_leaves_words_that_look_like_a_link_as_they_are(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Keep [page](https://example.com) here\nEnd.\n"))
+    file = draft()
+    _edit(file, ("Keep [page]", "## Keep [page]"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert ("h2", "Keep [page](https://example.com) here") in doc.lines() and not any(t.get("text_style", {}).get("link") for t in doc.tokens), doc.lines()
+
+
+def test_a_header_word_that_someone_suggests_deleting_between_the_writes_does_not_move_the_edit(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: Bob · Related: Bob · #suggest\nOne two three.\n"))
+    file = draft()
+    _edit(file, ("Owner: Bob", "Owner: Jane"), ("two", "2"))
+
+    def suggest() -> None:
+        if google.writes_received == 1:
+            for token in doc.tokens[7:10]:
+                token["deleted_by"] = ["suggest.b"]
+            doc.revision += 1
+
+    google.after_write = suggest
+    run_command("doc_draft_apply", str(file))
+    assert "Related: Jane" not in doc.text(), doc.text()
+
+
+def test_a_change_that_the_change_list_refuses_is_in_not_made(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    google.add(google.text(HEADER + "Above.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Below.", "[[no_such_doc__AA]]\nBelow."))
+    result = run_command("doc_draft_apply", str(file))
+    assert [item["line"] for item in result.out["not_made"]] == ["[[no_such_doc__AA]]"], result
+
+
+def test_a_space_in_a_new_list_item_is_kept_when_only_part_of_a_word_is_replaced(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "Step1\nEnd.\n"))
+    change = {"op": "replace", "find": "Step", "text": "- Step "}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    assert ("bullet", "Step 1") in doc.lines(), doc.lines()
