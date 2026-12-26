@@ -150,6 +150,11 @@ class NedBox:
 def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[NedBox]:
     box = NedBox(tmp_path, capsys)
     yield box
+    # Pytest can't delete a folder that its owner may not read. The command may have renamed it, so look everywhere.
+    for folder, inner, _ in os.walk(tmp_path):
+        for name in inner:
+            if not (Path(folder) / name).is_symlink():
+                (Path(folder) / name).chmod(0o700)
     assert box.other_commands == []
 
 
