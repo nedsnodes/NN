@@ -361,7 +361,7 @@ def plan_doc_changes(
                         find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
                     takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
-                    new = names.write_out_short_links(text) if names and not is_same else text
+                    new = names.write_out_short_links(text, replaced=find) if names and not is_same else text
                     reqs = build_replace_requests(
                         target,
                         new,

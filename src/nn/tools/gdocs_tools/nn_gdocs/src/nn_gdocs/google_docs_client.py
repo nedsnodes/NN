@@ -1810,7 +1810,17 @@ def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: 
         assert glossary is not None
         return load_glossary_terms(glossary, lambda: client.get_raw_doc(glossary, include_comments=False))
 
-    return DocNameLinker(load_titles if folder else None, doc_id=doc_id, doc_title=doc_title, load_terms=load_terms if glossary else None)
+    def forget_titles() -> None:
+        assert folder is not None
+        delete_kept_titles(extract_folder_id(folder))
+
+    return DocNameLinker(
+        load_titles if folder else None,
+        doc_id=doc_id,
+        doc_title=doc_title,
+        load_terms=load_terms if glossary else None,
+        forget_titles=forget_titles if folder else None,
+    )
 
 
 @contextlib.contextmanager
@@ -2542,7 +2552,7 @@ class GoogleDocsClient:
         place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
-        new_text = replace if is_same else names.write_out_short_links(replace)
+        new_text = replace if is_same else names.write_out_short_links(replace, replaced=find)
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
