@@ -337,15 +337,17 @@ USER_WORDS_HELP = r"""to check that the user said something:
     what the user typed there. They are in nn-leader's chat record, as output of nn-gdocs human-edits-watch, and this
     command leaves out reports that somebody only quoted in a message. Put the doc's ID in place of DOC_ID:
       grep -hF '\"kind\": \"answer\"' ~/.local/state/nn-agents/mac-transcripts/*nn-leader*/*.jsonl | jq -cR '
-        fromjson? | select(.type == "user") | .message.content
-        | if type == "string" then select(startswith("<task-notification>"))
-          else .[] | select(.type == "tool_result") | .content | if type == "array" then .[].text else . end end
+        fromjson?
+        | (select(.type == "user") | .message.content[]? | select(.type == "tool_result") | .content | (.[]?.text, strings)),
+          (select(.origin.kind? == "task-notification") | .message.content),
+          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt)
         | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
         | select(.document_id == "DOC_ID")'
     The words count only if a report has them as its answer, without the tag coalesced_with_agent_edit, which means that
-    an agent may have typed them. If the user changed the answer later, only the newest report counts. If item_title is
-    null, or that item of the doc has more than one question, the report doesn't say which question was answered:
-    compare its time with the doc, or ask nn-leader.
+    an agent may have typed them. If the user changed the answer later, only the newest report counts. No report comes
+    when the user deletes an answer, so if the words are no longer in the doc, ask nn-leader. If item_title is null, or
+    that item of the doc has more than one question, the report doesn't say which question was answered: compare its time
+    with the doc, or ask nn-leader.
   nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
   5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
   approval: ask nn-leader."""
