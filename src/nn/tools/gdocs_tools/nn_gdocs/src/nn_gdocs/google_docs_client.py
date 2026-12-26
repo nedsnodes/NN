@@ -50,6 +50,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ApiPreconditionError,
@@ -1704,10 +1705,11 @@ def _shared_ssl_context() -> ssl.SSLContext:
 
 
 def doc_name_linker(client: GoogleDocsClient, *, doc_id: str | None, doc_title: str) -> DocNameLinker:
-    """The linker for one command's writes to one doc. Without NN_GDOCS_DEFAULT_FOLDER it links nothing."""
-    folder = os.environ.get("NN_GDOCS_DEFAULT_FOLDER", "").strip()
+    """The linker for one command's writes to one doc. Without an NN folder it links nothing."""
+    folder = nn_folder()
 
     def load_titles() -> dict[str, str]:
+        assert folder is not None
         folder_id = extract_folder_id(folder)
         return load_doc_titles(folder_id, lambda: {f["id"]: f["name"] for f in client.list_folder(folder_id) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE})
 
@@ -1720,7 +1722,7 @@ def _titles_change() -> Iterator[None]:
     try:
         yield
     finally:
-        folder = os.environ.get("NN_GDOCS_DEFAULT_FOLDER", "").strip()
+        folder = nn_folder()
         if folder:
             with contextlib.suppress(ValueError):  # the write itself doesn't depend on this folder
                 delete_kept_titles(extract_folder_id(folder))
@@ -2315,6 +2317,7 @@ class GoogleDocsClient:
             "document_id": doc_id,
             "title": created.get("name", title),
             "url": created_url,
+            "folder_id": metadata.get("parents", [None])[0],  # None: the account's own Drive
             "pageless": pageless,
             "warnings": names.warnings,
         }
@@ -2847,7 +2850,7 @@ class GoogleDocsClient:
         reported as trashed with ``changed: false``. Drive keeps a trashed file restorable
         for 30 days.
 
-        Inside the NN folder (``NN_GDOCS_DEFAULT_FOLDER``; refused if unset), at any depth, it also refuses unless the title starts with
+        Inside the NN folder (``nn_folder``; refused if there is none), at any depth, it also refuses unless the title starts with
         one of ``NN_FOLDER_TRASHABLE_TITLE_PREFIXES``: every Claude agent shares one account,
         so the title stands in for "an agent made it as a throwaway".
 
@@ -2883,12 +2886,12 @@ class GoogleDocsClient:
             if name != expect_title:
                 raise SoleEditorRefusedError(f"Refusing trash on {doc_id}: its title is {name!r}, not the expected {expect_title!r}.")
             return self._trash_approved_by_user(doc_id, meta, approved_by_user=str(approved_by_user).strip(), dry_run=dry_run)
-        nn_folder = os.environ.get("NN_GDOCS_DEFAULT_FOLDER", "").strip()
-        if not nn_folder:
+        folder = nn_folder()
+        if not folder:
             raise SoleEditorRefusedError(
-                f"Refusing trash on {doc_id} ({name!r}): NN_GDOCS_DEFAULT_FOLDER is not set, so it cannot tell whether the doc is in the NN folder."
+                f"Refusing trash on {doc_id} ({name!r}): NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
             )
-        if self._is_in_folder(meta.get("parents") or [], extract_folder_id(nn_folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
+        if self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
                 + " or ".join(repr(p) for p in NN_FOLDER_TRASHABLE_TITLE_PREFIXES)

@@ -197,7 +197,7 @@ class DocNameLinker:
                 return match[0]
             if self._load_titles is None:
                 self._warn_once(
-                    f"{match[0]} stays as typed, because NN_GDOCS_DEFAULT_FOLDER isn't set, so the titles of NN docs aren't known. If it came from a read, "
+                    f"{match[0]} stays as typed, because no NN folder is set (NN_GDOCS_DEFAULT_FOLDER, or folder_id in ~/.config/nn-agents/nn-agents.json), so the titles of NN docs aren't known. If it came from a read, "
                     "the link is lost: put it back by replacing these characters with [TITLE](ADDRESS)."
                 )
                 return match[0]

@@ -20,6 +20,7 @@ from nn_gdocs.change_list_apply import apply_change_list
 from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
+from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
@@ -105,7 +106,7 @@ def _client() -> GoogleDocsClient:
 
 
 def _folder(folder_id_or_url: str | None) -> str | None:
-    return folder_id_or_url or os.environ.get("NN_GDOCS_DEFAULT_FOLDER")
+    return folder_id_or_url or nn_folder()
 
 
 @_tool
@@ -117,7 +118,7 @@ def gdocs_whoami() -> dict[str, Any]:
 
 @_tool
 def gdocs_list_folder(folder_id_or_url: str | None = None, include_links: bool = False) -> dict[str, Any]:
-    """List files in the shared folder (default NN_GDOCS_DEFAULT_FOLDER) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
+    """List files in the shared folder (default: the NN folder) and every folder below it as {"output_state": "ok", "folder_id": ..., "files": [...]}; include_links adds mimeType and webViewLink."""
     folder = _folder(folder_id_or_url)
     if not folder:
         raise ValueError("Provide folder_id_or_url or set NN_GDOCS_DEFAULT_FOLDER.")
@@ -258,7 +259,8 @@ def gdocs_suggest_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that doc.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -352,7 +354,8 @@ def gdocs_edit_replace(
 
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
-    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that doc.
+    or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
+    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         return client.replace_text(
@@ -560,7 +563,7 @@ def gdocs_trash(
     """Move a doc you created, and only you have edited, to Drive Trash (restorable for 30 days).
 
     Refused unless the calling account owns it, every Drive revision is its own, and it is
-    in My Drive. Inside the NN folder (NN_GDOCS_DEFAULT_FOLDER; refused if unset) it is also refused unless the title starts with
+    in My Drive. Inside the NN folder (refused if none is set) it is also refused unless the title starts with
     "NN Test —" or "[EXP COPY]". For a doc the user approved trashing, pass approved_by_user (the user's words,
     quoted) and expect_title (its exact title) together: owner rules still apply, the title must
     match, the throwaway-title and sole-editor rules are skipped, and the trash is logged first.
