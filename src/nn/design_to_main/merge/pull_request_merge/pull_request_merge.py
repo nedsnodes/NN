@@ -290,16 +290,20 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
                 if not (others and merge_group(result, note, others, folder, env, gh)):
                     merge_tested_pull_request(result, pr, env, gh)
                 return
-        # Out of the line, so no other run merges it from here on.
-        pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
         result.group = note.group
         result.group_state = "passed" if note.group else None
-        if note.state == "merged" or pr.get("merged"):
-            finish_merged_pull_request(result, pr, note.merged_sha or pr.get("merge_commit_sha"), env, gh)
+        if note.state == "merged":
+            finish_merged_pull_request(result, pr, note.merged_sha, env, gh)
+            return
+        # Another run may have merged it in this very second, or got no clear answer; no other run merges it from here on.
+        result.changed = None
+        pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+        if pr.get("merged"):
+            finish_merged_pull_request(result, pr, pr.get("merge_commit_sha"), env, gh)
         elif note.state == "unknown":
-            result.changed = None
             raise MergeUnknownError(describe_unknown_merge(repo, number, "another run's merge call for this PR got no clear answer"))
         else:
+            result.changed = False
             result.output_state = "blocked"
             result.reasons = [f"another merge into {repo} is still running; run this again"]
     except (GhError, json.JSONDecodeError, KeyError) as exc:
@@ -329,7 +333,7 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     tested = run_pull_request_group_combined_test(repo, {note.number: note.head for note in group}, own.base, PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S)
     result.test_s = round(time.monotonic() - started, 1)
     result.group = [note.number for note in group]
-    result.group_state = "passed" if tested.output_state == "passed" else tested.output_state
+    result.group_state = tested.output_state
     if tested.output_state == "passed" and not all(is_ready(note) for note in others):
         result.group_state = "member_not_ready"
     if result.group_state != "passed":
@@ -457,17 +461,18 @@ def describe_unknown_merge(repo: str, number: int, problem: str) -> str:
 
 def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Squash-merge the PR at this head and return the new commit; raise MergeUnknownError if it may have merged."""
-    for tries_left in reversed(range(PULL_REQUEST_MERGE_TRIES)):
+    tries = 0
+    while True:
         try:
             return json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env)).get("sha")
         except (GhError, json.JSONDecodeError) as exc:
             # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
             if not re.search(r"\(HTTP 4\d\d\)", str(exc)):
                 raise MergeUnknownError(describe_unknown_merge(repo, number, str(exc))) from exc
-            if PULL_REQUEST_MERGE_BASE_MODIFIED not in str(exc) or not tries_left:
+            tries += 1
+            if PULL_REQUEST_MERGE_BASE_MODIFIED not in str(exc) or tries == PULL_REQUEST_MERGE_TRIES:
                 raise
         time.sleep(2)
-    raise AssertionError("unreachable: the last try returns or raises")
 
 
 def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
