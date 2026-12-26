@@ -1,11 +1,12 @@
 """Delete dead threads for good: closed comment threads, comments whose text is gone, and records of decided suggestions.
 
 Google keeps no copy, so each thread is read again just before its deletion. It goes only if it is dead, the calling
-account started it, and an agent has the last word in it. Google itself also lets only a thread's author delete it.
+account started it, and an agent has the last word in it (in an open thread, a Done). Google itself also lets only a thread's author delete it.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
@@ -31,11 +32,21 @@ def _refusal(thread: dict[str, Any], kind: str, is_agent: Callable[[dict[str, An
     head = thread.get("headPost") or {}
     if (head.get("author") or {}).get("me") is not True:
         return f"{_name(head)} started it, not the calling account"
+    posts = [head, *sorted(thread.get("replies") or [], key=lambda post: str(post.get("createTime") or ""))]
     # An accept, a reject or a bare resolve is a post without text, so it doesn't count as a last word.
-    worded = [post for post in [head, *(thread.get("replies") or [])] if (post.get("content") or "").strip()]
+    worded = [post for post in posts if _text(post)]
     if worded and not is_agent(worded[-1].get("author") or {}):
         return f"the last message in it is from {_name(worded[-1])}, not from an agent account"
+    if status == "OPEN":
+        # Its last post must say that the comment was handled: a bare reopen after that, or a question in it, still waits for an answer.
+        last = _text(posts[-1])
+        if not re.match(r"Done\b", last) or "?" in last:
+            return "it is open, and its last post isn't an agent's Done without a question"
     return None
+
+
+def _text(post: dict[str, Any]) -> str:
+    return str(post.get("content") or "").strip()
 
 
 def _threads_by_id(raw: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
