@@ -59,6 +59,8 @@ class RecordingRun:
         self.environments.append(options.get("env"))
         if self.error:
             raise self.error
+        if command[:2] == ["gh", "config"]:  # gh has no saved sign-in
+            return subprocess.CompletedProcess(command, 1, "", "")
         if command[0] == "gh":
             return subprocess.CompletedProcess(command, 0, json.dumps({"login": self.gh_login, "id": 42}), "")
         if command[0].endswith("nn-gdocs"):
@@ -177,6 +179,7 @@ def test_dry_run_of_a_switched_agent_plans_the_app_setup(paths, monkeypatch, cap
 # --- The promises in section 2 of agent_systems__contract, through the functions that it names.
 
 NAME, ACCOUNT, TOKEN = "trial", "test-account", "github_pat_test_secret"
+GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 SCRATCHPAD_ID, HANDOFF_ID, INSTRUCTIONS_ID = "SCRATCHPAD", "HANDOFF", "INSTRUCTIONS"
 CURSOR = "[2026-12-08 15:50 PST — agy → trial]"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
@@ -226,6 +229,10 @@ def is_new_session(command):
 
 def is_gh(command):
     return command[0] == "gh"
+
+
+def is_gh_api(command):
+    return command[:2] == ["gh", "api"]
 
 
 OPEN = {"merged_at": None, "base": {"ref": "main"}}
@@ -893,6 +900,39 @@ def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, la
     assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
 
 
+GIVEN_TOKENS = {variable: "github_pat_given" for variable in GITHUB_TOKEN_VARIABLES}
+
+
+@pytest.mark.parametrize("given", [{}, GIVEN_TOKENS], ids=["no token given", "tokens given"])
+def test_claude_gets_no_token_when_ghs_saved_sign_in_is_the_agents_account(box, launch, given):
+    environment = {"PATH": "/bin", "KEPT": "yes"}
+    _, with_token = launch(environment=environment)
+    box.saved_sign_in = ACCOUNT
+    command, passed_on = launch(environment={**environment, **given})
+    assert with_token.pop("GH_TOKEN") == TOKEN and passed_on == with_token
+    assert "Do the thing." in command[-1] and not any(TOKEN in part or "github_pat_given" in part for part in command)
+
+
+def is_gh_config(command):
+    return command[:3] == ["gh", "config", "get"]
+
+
+NOT_THE_AGENTS_SIGN_IN = {
+    "another account": lambda box: setattr(box, "saved_sign_in", "someone-else"),
+    "an account whose name only starts the same": lambda box: setattr(box, "saved_sign_in", ACCOUNT + "-2"),
+    "no saved sign-in": lambda box: None,
+    "gh hangs": lambda box: box.answers.append(answer(is_gh_config, error=subprocess.TimeoutExpired("gh", 1))),
+    "no gh": lambda box: box.answers.append(answer(is_gh_config, error=FileNotFoundError("gh"))),
+}
+
+
+@pytest.mark.parametrize("change", NOT_THE_AGENTS_SIGN_IN.values(), ids=NOT_THE_AGENTS_SIGN_IN)
+def test_claude_gets_only_the_token_files_token_when_ghs_saved_sign_in_is_not_the_agents(box, launch, change):
+    change(box)
+    _, environment = launch(environment={"PATH": "/bin", **GIVEN_TOKENS})
+    assert {variable: environment[variable] for variable in GITHUB_TOKEN_VARIABLES & set(environment)} == {"GH_TOKEN": TOKEN}
+
+
 @pytest.mark.parametrize("state_folder_exists", [True, False])
 def test_claude_gets_a_folder_of_its_own_for_temporary_files(box, launch, state_folder_exists):
     if not state_folder_exists:
@@ -1108,7 +1148,7 @@ def build_fails(box, match):
     box.answers.append(answer(match, error=RuntimeError("nobody planned for this")))
 
 
-@pytest.mark.parametrize("match", [is_gh, is_gdocs], ids=["gh", "nn-gdocs"])
+@pytest.mark.parametrize("match", [is_gh_api, is_gdocs], ids=["gh", "nn-gdocs"])
 def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_told_to_do_the_reads_itself(box, prompt, match):
     last_line = prompt().splitlines()[-1]
     build_fails(box, match)
