@@ -34,6 +34,7 @@ KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
 _TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
+_DOC_ID_IN_ADDRESS_RE = re.compile(r"https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
 _TERM_NOT_AFTER = r"(?<![\w/.\-#$])"
@@ -87,12 +88,20 @@ def find_no_names(_text: str, _typed_links: list[InlineLinkSpan], _headings: Col
     return NamesFound()
 
 
-def _state_folder() -> Path:
+def state_folder() -> Path:
     return Path.home() / ".local" / "state" / "nn-gdocs"
 
 
+def write_state_json(path: Path, value: Any) -> None:
+    """Replace the file in one step, so that nobody ever reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
+        json.dump(value, new_file, ensure_ascii=False)
+    Path(new_file.name).replace(path)
+
+
 def _kept_titles_path(folder_id: str) -> Path:
-    return _state_folder() / "doc-titles" / f"{folder_id}.json"
+    return state_folder() / "doc-titles" / f"{folder_id}.json"
 
 
 def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Callable[[], Any]) -> Any:
@@ -103,10 +112,7 @@ def _load_kept(path: Path, key: str, is_usable: Callable[[Any], bool], load: Cal
         if is_fresh and is_usable(kept[key]):
             return kept[key]
     value = load()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as new_file:
-        json.dump({"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value}, new_file, ensure_ascii=False)
-    Path(new_file.name).replace(path)
+    write_state_json(path, {"saved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), key: value})
     return value
 
 
@@ -118,7 +124,7 @@ def load_doc_titles(folder_id: str, list_doc_titles: Callable[[], dict[str, str]
 
 def load_glossary_terms(glossary_id: str, read_glossary: Callable[[], dict[str, Any]]) -> list[str]:
     """The terms of the glossary, whose raw doc ``read_glossary`` gives."""
-    path = _state_folder() / "glossary-terms" / f"{glossary_id}.json"
+    path = state_folder() / "glossary-terms" / f"{glossary_id}.json"
     terms: list[str] = _load_kept(
         path, "terms", lambda kept: isinstance(kept, list) and all(isinstance(t, str) and t for t in kept), lambda: glossary_terms(read_glossary())
     )
@@ -292,11 +298,23 @@ class DocNameLinker:
         if warning not in self.warnings:
             self.warnings.append(warning)
 
+    def knows_doc(self, doc_id: str) -> bool:
+        """Whether the doc is in the NN folder. Raises ValueError if the titles can't be loaded."""
+        try:
+            return self._load_titles is not None and doc_id in self._load_titles()
+        except Exception as exc:
+            raise ValueError(f"The list of the NN folder's docs couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())}). Try again.") from exc
+
     def is_short_link(self, words: str, url: str) -> bool:
         """Whether [[WORDS]] stands for exactly this link, so that a read may leave out the address."""
         if self._load_titles is None or not _may_be_title(words) or not url.startswith(_DOC_ADDRESS_START) or not SHORT_LINK_RE.fullmatch(f"[[{words}]]"):
             return False
         return [_address(doc_id) for doc_id in self._doc_ids_by_title.get(words, [])] == [url]
+
+    def is_link_to_its_title(self, words: str, url: str) -> bool:
+        """Whether the link's words are the title of the one NN doc that it leads to, however its address ends (as in /edit?usp=sharing)."""
+        match = _DOC_ID_IN_ADDRESS_RE.match(url)
+        return match is not None and self._load_titles is not None and _may_be_title(words) and self._doc_ids_by_title.get(words) == [match[1]]
 
     def write_out_short_links(self, text: str, *, markdown: bool = False) -> str:
         """The new text with each [[TITLE]] as [TITLE](address); in Markdown for Drive, code stays as it is.
