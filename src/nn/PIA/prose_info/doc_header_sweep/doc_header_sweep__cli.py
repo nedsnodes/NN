@@ -109,6 +109,7 @@ def run_doc_header_sweep_cli(
         if reasons := found.pop("reasons"):
             output["output_state"] = "error"
             output["reasons"] += reasons
+        output["changed"] = output["changed"] or found.pop("changed", False)
         output["new_docs"] = found
     if args.post_problems and not args.dry_run and output["reasons"]:
         text = f"{TOOL_NAME}: the timer run could not finish.\n" + "\n".join(output["reasons"])

@@ -32,13 +32,14 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     parse_doc_header,
     read_doc_tree,
 )
-from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, INLINE_LINK_RE
+from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIRECT_RE, INLINE_LINK_RE, unwrap_google_redirect
 
 WAIT = timedelta(minutes=30)
 DONE = "done"
-# More than this at once is a moved folder or a lost record, not new work: one message must not list the whole Drive folder.
-MAX_NEW_DOCS = 20
-_CODE_RE = re.compile(r"^```.*?^```|`[^`\n]+`", re.MULTILINE | re.DOTALL)
+# An escaped character, a code block or inline code; its delimiters are longer when the code holds backquotes.
+_ESCAPE_OR_CODE_RE = re.compile(
+    r"\\(?P<escaped>.)|^(?P<fence>```+)[^\n]*\n.*?^(?P=fence)|(?<!`)(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)", re.MULTILINE | re.DOTALL
+)
 
 
 def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
@@ -62,19 +63,25 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
     return records
 
 
-def drop_link_lookalikes(markdown: str) -> str:
+def keep_only_real_links(markdown: str) -> str:
     """Without the brackets that are code, or that the export escaped: such text reads like a Markdown link, but can't be clicked."""
-    return re.sub(r"\\[\[\]]", "", _CODE_RE.sub(lambda code: re.sub(r"[\[\]]", "", code[0]), markdown))
+
+    def drop_brackets(match: re.Match[str]) -> str:
+        if match["escaped"]:
+            return "" if match["escaped"] in "[]" else match[0]
+        return re.sub(r"[\[\]]", "", match[0])
+
+    return GOOGLE_REDIRECT_RE.sub(lambda redirect: unwrap_google_redirect(redirect[0]), _ESCAPE_OR_CODE_RE.sub(drop_brackets, markdown))
 
 
 def find_linked_doc_ids(markdown: str) -> set[str]:
-    addresses = (link[2] for link in INLINE_LINK_RE.finditer(drop_link_lookalikes(markdown)))
+    addresses = (link[2] for link in INLINE_LINK_RE.finditer(keep_only_real_links(markdown)))
     return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
 
 
-def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], dict[str, Any]]) -> dict[str, str] | None:
+def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    header = parse_doc_header(drop_link_lookalikes(export_doc(doc.doc_id)["markdown"]))
+    header = parse_doc_header(keep_only_real_links(export_tab(doc.doc_id)["markdown"]))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
@@ -82,8 +89,9 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], di
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
     elif parent and doc.subtype not in SPECIAL_SUBTYPES:
-        page = export_doc(parent.doc_id)
-        if doc.doc_id in find_linked_doc_ids(page["markdown"]) or page.get("skipped_tabs"):  # the link may be on a tab that the export leaves out
+        first_tab = export_tab(parent.doc_id)
+        other_tabs = (export_tab(parent.doc_id, tab["tab_id"]) for tab in first_tab.get("skipped_tabs") or [])
+        if any(doc.doc_id in find_linked_doc_ids(tab["markdown"]) for tab in (first_tab, *other_tabs)):
             return None
         expected, missing = parent.name, "its parent page doesn't link to it"
     else:
@@ -118,25 +126,18 @@ def check_new_docs(
     records = dict(old_records or {})
     unseen = [doc_id for doc_id in tree.docs if doc_id not in records]
     reasons = []
-    too_many = not first_run and len(unseen) > MAX_NEW_DOCS
-    if too_many:
-        names = ", ".join(sorted(f"{tree.docs[doc_id].name} ({doc_id})" for doc_id in unseen))
-        reasons.append(
-            f"{len(unseen)} docs are new at once, more than {MAX_NEW_DOCS}, so they were recorded as old and not checked. "
-            f"prose_info_manager: check their Parent and the link back yourself: {names}"
-        )
-    records |= dict.fromkeys(unseen, DONE if first_run or too_many else now.astimezone(UTC).isoformat())
+    records |= dict.fromkeys(unseen, DONE if first_run else now.astimezone(UTC).isoformat())
 
     @cache
-    def export_doc(doc_id: str) -> dict[str, Any]:
-        return run(["export", doc_id, "--pending-suggestions", "apply"])
+    def export_tab(doc_id: str, tab_id: str = "") -> dict[str, Any]:
+        return run(["export", doc_id, "--pending-suggestions", "apply", *(["--tab", tab_id] if tab_id else [])])
 
     unchecked = [doc for doc_id, doc in tree.docs.items() if records[doc_id] != DONE]
     due = [doc for doc in unchecked if now - datetime.fromisoformat(records[doc.doc_id]) >= WAIT]
     checked, problems = [], []
     for doc in sorted(due, key=lambda doc: (doc.folder, doc.name)):
         try:
-            problem = find_new_doc_problem(doc, tree, export_doc)
+            problem = find_new_doc_problem(doc, tree, export_tab)
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             reasons.append(f"Not checked: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again.")
             continue
@@ -161,7 +162,8 @@ def check_new_docs(
                 log.writelines(json.dumps({"time": now.astimezone(UTC).isoformat(), **found}, ensure_ascii=False) + "\n" for found in problems)
         except OSError as error:
             reasons.append(f"Couldn't write {log_path}: {error}. The message was sent, so nothing else is lost.")
-    return {"checked": len(checked), "waiting": len(unchecked) - len(due), "problems": problems, "reasons": reasons}
+    # Like the header writes: what was done, or in a dry run what would be.
+    return {"changed": bool(problems) and not failure, "checked": len(checked), "waiting": len(unchecked) - len(due), "problems": problems, "reasons": reasons}
 
 
 if __name__ == "__main__":

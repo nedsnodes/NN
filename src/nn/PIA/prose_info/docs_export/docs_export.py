@@ -218,7 +218,7 @@ def make_subprocess_runner(nn_gdocs_bin: str, account: str) -> GdocsRunner:
     return _run
 
 
-def _unwrap_google_redirect(url: str) -> str:
+def unwrap_google_redirect(url: str) -> str:
     if url.startswith("https://www.google.com/url?"):
         qs = parse_qs(urlparse(url).query)
         if qs.get("q"):
@@ -255,7 +255,7 @@ def rewrite_links(
     to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
     """
     redir = redirect_map or {}
-    md = GOOGLE_REDIRECT_RE.sub(lambda m: _unwrap_google_redirect(m.group(0)), markdown)
+    md = GOOGLE_REDIRECT_RE.sub(lambda m: unwrap_google_redirect(m.group(0)), markdown)
 
     def _export_target(did: str, *, record_unlisted: bool = True) -> str | None:
         if did in drive_only_ids:
@@ -267,7 +267,7 @@ def rewrite_links(
 
     ref_defs: dict[str, str] = {}
     for m in REF_DEF_RE.finditer(md):
-        ref_defs[m.group(1)] = _unwrap_google_redirect(m.group(2))
+        ref_defs[m.group(1)] = unwrap_google_redirect(m.group(2))
 
     drive_only_refs: set[str] = set()
     for ref_id, url in ref_defs.items():
@@ -280,7 +280,7 @@ def rewrite_links(
         md = re.sub(rf"^\[{re.escape(ref_id)}\]:.*(?:\n|$)", "", md, flags=re.MULTILINE)
 
     def _strip_or_rewrite_inline(m: re.Match[str]) -> str:
-        label, raw_url = m.group(1), _unwrap_google_redirect(m.group(2))
+        label, raw_url = m.group(1), unwrap_google_redirect(m.group(2))
         dm = DOC_URL_RE.search(raw_url)
         if not dm and DRIVE_URL_RE.match(raw_url):
             return label + DRIVE_ONLY_SUFFIX
