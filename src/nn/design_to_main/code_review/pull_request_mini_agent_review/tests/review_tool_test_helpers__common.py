@@ -52,13 +52,11 @@ class World:
     folder: Path
     capsys: object
     setup: dict = field(default_factory=dict)
-    base_files: dict[str, str | bytes] = field(default_factory=lambda: {"x.py": "x = 0\n", "docs/a.md": "A.\n"})
-    pr_files: dict[str, str | bytes | Path | None] = field(default_factory=lambda: {"x.py": "x = 1\n"})  # None deletes the file, a Path makes a link to it
     claude: object = None  # an answer for both runs, or a list with one for each: an answer or Raw
     claude_fields: dict = field(default_factory=dict)  # more fields of the JSON object that claude prints
     during: Callable[[ClaudeCall], None] | None = None
     mint_problem: Exception | None = None
-    template: Path | None = None  # the folder of another World with the same files and setup, whose repositories are copied to save time
+    template: Path | None = None  # the folder of another World with the same setup, whose repositories are copied to save time
 
     def __post_init__(self) -> None:
         self.origin, self.clone = self.folder / "pr-origin", self.folder / "clone"
@@ -78,9 +76,9 @@ class World:
     def make_repositories(self) -> None:
         self.origin.mkdir()
         git(self.origin, "init", "--quiet", "--initial-branch=main")
-        self.commit(self.base_files, "First")
+        self.commit({"x.py": "x = 0\n", "docs/a.md": "A.\n"}, "First")
         git(self.origin, "switch", "--quiet", "--create", "some_agent/a-task")
-        self.head = self.commit(self.pr_files, "Set x to 1")
+        self.head = self.commit({"x.py": "x = 1\n"}, "Set x to 1")
         git(self.origin, "update-ref", f"refs/pull/{NUMBER}/head", self.head)
         git(self.origin, "switch", "--quiet", "main")
         git(self.origin, "branch", "--quiet", "-D", "some_agent/a-task")
@@ -97,14 +95,12 @@ class World:
             git(clone, "update-index", "--refresh")  # as after a real clone, git knows that no file has changed
         self.head = (self.origin / f".git/refs/pull/{NUMBER}/head").read_text().strip()
 
-    def commit(self, files: dict[str, str | bytes | Path | None], message: str) -> str:
-        """Commit files on origin's current branch and return the commit."""
+    def commit(self, files: dict[str, str | bytes | Path], message: str) -> str:
+        """Commit files on origin's current branch and return the commit. A Path makes a link to it."""
         for name, content in files.items():
             path = self.origin / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            if content is None:
-                path.unlink()
-            elif isinstance(content, Path):
+            if isinstance(content, Path):
                 path.symlink_to(content)
             else:
                 path.write_bytes(content.encode() if isinstance(content, str) else content)
@@ -112,7 +108,7 @@ class World:
         git(self.origin, "commit", "--quiet", "--allow-empty", f"--message={message}")
         return git(self.origin, "rev-parse", "HEAD")
 
-    def push_to_pr(self, files: dict[str, str | bytes | Path | None]) -> str:
+    def push_to_pr(self, files: dict[str, str | bytes | Path]) -> str:
         """Add a commit to the PR, as its author would, and return the new head."""
         git(self.origin, "switch", "--quiet", "--detach", self.head)
         self.head = self.github.head = self.commit(files, "More")
