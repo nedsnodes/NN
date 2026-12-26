@@ -178,7 +178,7 @@ class _Check:
         if again or doc_id not in self.live_docs:
             self.live_docs.pop(doc_id, None)
             try:
-                done = self.call_gdocs(["read", doc_id, "--include-closed", "--link-addresses"])
+                done = self.call_gdocs(["read", doc_id, "--include-closed", "--link_addresses"])
                 doc = json.loads(done.stdout) if done.returncode == 0 else None
             except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
                 raise DocumentationExpertError(f"nn-gdocs couldn't read {path}: {type(error).__name__}: {error}") from error

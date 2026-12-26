@@ -514,7 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Give closed threads too (resolved comments, accepted or rejected suggestions). With a trimmed read, only the kinds it asks for.",
     )
     rd.add_argument(
-        "--link-addresses",
+        "--link_addresses",
         action="store_true",
         help="Give every link's address, also of a link to an NN doc by its title, which otherwise reads as [[TITLE]]. For programs that need the addresses.",
     )

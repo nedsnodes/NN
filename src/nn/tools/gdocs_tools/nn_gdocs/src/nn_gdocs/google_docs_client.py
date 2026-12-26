@@ -516,10 +516,11 @@ def replace_changes_nothing(
 
     The same characters still change the doc when the write turns them into a link, a bullet or a heading, or drops the old link.
     """
-    if text != find or not preserve_link:
+    words = short_links_as_words(find)
+    if text not in (find, words) or not preserve_link:
         return False
-    # The match may be of find as typed, or with each [[WORDS]] in it as WORDS.
-    for found in dict.fromkeys((find, short_links_as_words(find))):
+    # The match may be of find as typed, or with each [[WORDS]] in it as WORDS. In the second case the doc already holds the words.
+    for found in dict.fromkeys((text, words)):
         _, links, list_lines, headings = parse_new_text(found, place, at_start=at_paragraph_start)
         # A "- " found as a real bullet isn't text in the doc, so each such line makes the match that much shorter than find.
         if not links and not headings and target.end_index - target.start_index == utf16_len(found) - len(LIST_MARKER) * len(list_lines):

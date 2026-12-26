@@ -198,7 +198,7 @@ class DocNameLinker:
             if self._load_titles is None:
                 self._warn_once(
                     f"{match[0]} stays as typed, because NN_GDOCS_DEFAULT_FOLDER isn't set, so the titles of NN docs aren't known. If it came from a read, "
-                    "the link is lost: set that variable to the NN folder's ID, and replace the text again."
+                    "the link is lost: put it back by replacing these characters with [TITLE](ADDRESS)."
                 )
                 return match[0]
             doc_ids = self._doc_ids_by_title.get(title, [])

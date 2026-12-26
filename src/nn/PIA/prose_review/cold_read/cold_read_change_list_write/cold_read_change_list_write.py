@@ -312,7 +312,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         if not text.strip():
             raise ColdReadChangeListWriteError(f"--file {args.file} is empty; there is nothing to cold-read")
         return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None)
-    data = _run_nn_gdocs(["read", args.doc, "--link-addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text = visible_text_from_gdocs_read(data["text"])
     if not re.search(r"\w", text):  # an empty table or heading leaves marks such as | and #
         raise ColdReadChangeListWriteError(

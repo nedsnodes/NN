@@ -168,7 +168,7 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
         try:
-            read = run_nn_gdocs(paths, docs_account, ["read", ids[title], "--link-addresses"], run)
+            read = run_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)
