@@ -89,6 +89,7 @@ def run_doc_header_sweep_cli(
     parser = build_doc_header_sweep_parser()
     args = parser.parse_args(argv)
     check_arguments(parser, args)
+    started = now()
     try:
         config = load_doc_header_sweep_config(args.agents_config, args.export_config, args.settled_owners)
         run = wait_out_quota(runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account), sleep)
@@ -102,7 +103,7 @@ def run_doc_header_sweep_cli(
         output = {"output_state": "error", "changed": False, "reasons": [" ".join(str(error).split()) or type(error).__name__]}
     if args.check_new_docs and "written" in output:  # the header writes are finished, so a failure here can't lose them
         try:
-            found = check_new_docs(run, config, args.new_docs_state, now(), lambda text: send_new_docs_message(text, run_message), dry_run=args.dry_run)
+            found = check_new_docs(run, config, args.new_docs_state, started, lambda text: send_new_docs_message(text, run_message), dry_run=args.dry_run)
         except Exception as error:  # noqa: BLE001 - the report on the header writes must still be printed
             found = {"reasons": [f"New docs weren't checked: {' '.join(str(error).split()) or type(error).__name__}"]}
         if reasons := found.pop("reasons"):

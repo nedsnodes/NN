@@ -12,6 +12,7 @@ A doc is checked WAIT after it was first listed, since its author may still be w
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -31,12 +32,13 @@ from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import (
     parse_doc_header,
     read_doc_tree,
 )
-from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE
+from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, INLINE_LINK_RE
 
 WAIT = timedelta(minutes=30)
 DONE = "done"
 # More than this at once is a moved folder or a lost record, not new work: one message must not list the whole Drive folder.
 MAX_NEW_DOCS = 20
+_CODE_RE = re.compile(r"^```.*?^```|`[^`\n]+`", re.MULTILINE | re.DOTALL)
 
 
 def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
@@ -44,28 +46,42 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
     try:
         records = json.loads(state_path.read_text(encoding="utf-8"))
         for value in records.values():
-            if value != DONE and datetime.fromisoformat(value).tzinfo is None:
-                raise ValueError(f"{value!r} has no time zone")
+            if value != DONE:
+                datetime.fromisoformat(value)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, TypeError, AttributeError) as error:
+    except OSError as error:
         raise DocHeaderSweepError(
-            f"can't use the state file {state_path}: {error}. No new doc was checked. prose_info_manager: repair the file, or delete it. "
-            "After that, the next run counts every doc as old."
+            f"can't read the state file {state_path}: {error}. No new doc was checked. Restore access to it, and keep the file."
+        ) from error
+    except (ValueError, TypeError, AttributeError) as error:
+        raise DocHeaderSweepError(
+            f"can't use the state file {state_path}: {error}. No new doc was checked. prose_info_manager: repair it; or delete it, and the next run "
+            "counts every doc as old."
         ) from error
     return records
 
 
-def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], str]) -> dict[str, str] | None:
+def find_linked_doc_ids(markdown: str) -> set[str]:
+    """Only real links count: an address that is plain text or code can't be clicked."""
+    addresses = (link[2] for link in INLINE_LINK_RE.finditer(_CODE_RE.sub("code", markdown)))
+    return {found[1] for address in addresses if (found := DOC_URL_RE.match(address))}
+
+
+def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], dict[str, Any]]) -> dict[str, str] | None:
     """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
-    header = parse_doc_header(export_doc(doc.doc_id))
+    # Brackets that the export escapes are text that only looks like a link, and parse_doc_header would unescape them.
+    header = parse_doc_header(re.sub(r"\\[\[\]]", "", export_doc(doc.doc_id)["markdown"]))
     parent = tree.docs.get(header.parent_id)
     difference = compare_parent(doc, header, tree)
     # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
     if difference and not (difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title)):
         expected = difference.get("should_be") or difference["best_guess"]
         missing = f"its Parent is {header.parent_title}, which is wrong or isn't a link" if header.parent_title else "its header has no Parent"
-    elif parent and doc.subtype not in SPECIAL_SUBTYPES and doc.doc_id not in DOC_URL_RE.findall(export_doc(parent.doc_id)):
+    elif parent and doc.subtype not in SPECIAL_SUBTYPES:
+        page = export_doc(parent.doc_id)
+        if doc.doc_id in find_linked_doc_ids(page["markdown"]) or page.get("skipped_tabs"):  # the link may be on a tab that the export leaves out
+            return None
         expected, missing = parent.name, "its parent page doesn't link to it"
     else:
         return None
@@ -74,7 +90,7 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_doc: Callable[[str], st
 
 def build_new_docs_message(problems: list[dict[str, str]]) -> str:
     lines = [
-        f"- [{found['doc']}](https://docs.google.com/document/d/{found['doc_id']}/edit) (Owner: {found['owner'] or 'none'}): {found['missing']}. "
+        f"- [{re.sub(r'([][])', r'\\\1', found['doc'])}](https://docs.google.com/document/d/{found['doc_id']}/edit) (Owner: {found['owner'] or 'none'}): {found['missing']}. "
         f"Parent page: {found['expected_parent'] or 'unclear from its folder'}."
         for found in problems
     ]
@@ -101,14 +117,19 @@ def check_new_docs(
     reasons = []
     too_many = not first_run and len(unseen) > MAX_NEW_DOCS
     if too_many:
-        reasons.append(f"{len(unseen)} docs are new at once, more than {MAX_NEW_DOCS}, so they were recorded as old and not checked.")
+        names = ", ".join(sorted(f"{tree.docs[doc_id].name} ({doc_id})" for doc_id in unseen))
+        reasons.append(
+            f"{len(unseen)} docs are new at once, more than {MAX_NEW_DOCS}, so they were recorded as old and not checked. "
+            f"prose_info_manager: check their Parent and the link back yourself: {names}"
+        )
     records |= dict.fromkeys(unseen, DONE if first_run or too_many else now.astimezone(UTC).isoformat())
 
     @cache
-    def export_doc(doc_id: str) -> str:
-        return run(["export", doc_id, "--pending-suggestions", "apply"])["markdown"]
+    def export_doc(doc_id: str) -> dict[str, Any]:
+        return run(["export", doc_id, "--pending-suggestions", "apply"])
 
-    due = [doc for doc_id, doc in tree.docs.items() if records[doc_id] != DONE and now - datetime.fromisoformat(records[doc_id]) >= WAIT]
+    unchecked = [doc for doc_id, doc in tree.docs.items() if records[doc_id] != DONE]
+    due = [doc for doc in unchecked if now - datetime.fromisoformat(records[doc.doc_id]) >= WAIT]
     checked, problems = [], []
     for doc in sorted(due, key=lambda doc: (doc.folder, doc.name)):
         try:
@@ -122,21 +143,22 @@ def check_new_docs(
 
     failure = send(build_new_docs_message(problems)) if problems and not dry_run else None
     if failure:
-        reasons.append(f"The message about new docs didn't arrive: {failure}. The next run sends it again.")
+        reasons.append(f"The message about new docs may not have arrived: {failure}. The next run sends it again.")
     reported = {found["doc_id"] for found in problems}
     records |= {doc_id: DONE for doc_id in checked if not (failure and doc_id in reported)}
-    if not dry_run:
+    if not dry_run and records != old_records:
         try:
-            if problems and not failure:
-                state_path.parent.mkdir(parents=True, exist_ok=True)
-                with state_path.with_suffix(".alerts.jsonl").open("a", encoding="utf-8") as log:
-                    log.writelines(json.dumps({"time": now.astimezone(UTC).isoformat(), **found}, ensure_ascii=False) + "\n" for found in problems)
-            if records != old_records:
-                write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
+            write_file_atomically(state_path, json.dumps(records, indent=1, sort_keys=True) + "\n", 0o600)
         except OSError as error:
-            reasons.append(f"Couldn't save {state_path} or its log: {error}. The next run may repeat the message.")
-    waiting = sum(value != DONE for doc_id, value in records.items() if doc_id in tree.docs)
-    return {"checked": len(checked), "waiting": waiting, "problems": problems, "reasons": reasons}
+            reasons.append(f"Couldn't save {state_path}: {error}. The next run may repeat the message.")
+    if not dry_run and problems and not failure:
+        log_path = state_path.with_suffix(".alerts.jsonl")
+        try:
+            with log_path.open("a", encoding="utf-8") as log:
+                log.writelines(json.dumps({"time": now.astimezone(UTC).isoformat(), **found}, ensure_ascii=False) + "\n" for found in problems)
+        except OSError as error:
+            reasons.append(f"Couldn't write {log_path}: {error}. The message was sent, so nothing else is lost.")
+    return {"checked": len(checked), "waiting": len(unchecked) - len(due), "problems": problems, "reasons": reasons}
 
 
 if __name__ == "__main__":
