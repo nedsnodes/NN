@@ -1,10 +1,10 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T12:57Z · #last\_fast\_review: 2026-12-25T09:13Z · #last\_full\_review: 2026-12-26T04:41Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:53Z · #last\_fast\_review: 2026-12-26T16:53Z · #last\_full\_review: 2026-12-26T04:41Z
 
 ---
 
 The tools we build, the outside tools we use, and how to write one. A tool is a program that an agent, another program or a person runs. To find one, look in [tools\_\_list](./tools__list.md) first; it says how to run it.
 
-In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) and [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) are about outside tools, and the other docs are about our own. Two docs are here although their subject isn't tools: [skills\_\_list](./skills__list.md), because a skill often tells an agent which tool to run, and the part of [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) on hooks.
+In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) and [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) are about outside tools, and the other docs are about our own, with two exceptions, whose subject isn't tools: [skills\_\_list](./skills__list.md), because a skill often tells an agent which tool to run, and the part of [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) on hooks.
 
 | **Doc** | **What it covers** |
 | --- | --- |
@@ -26,4 +26,17 @@ In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD
 ## Notes
 
 - The user: internal and external tools are quite different subjects, so keep them apart.
-- The user: Python isn't a top-level subject; python\_tooling could merge into the tools docs. Hooks are a different subject from tools. (Neither is done or planned yet: don't merge or move these docs because of this note.)
+- The user: Python isn't a top-level subject; python\_tooling could merge into the tools docs. Hooks are a different subject from tools. (Neither the merge nor a move of the hooks is done or planned yet, so leave these docs where they are.)
+
+## Working on our tools
+
+For whoever changes them, usually tools\_manager.
+
+- Go ahead without asking in two cases: the code breaks a promise in tools\_\_contract (Drive only) and the fix makes a write safer; or you add a small read-only field or option, with its contract line and test. Ask nn-leader about any other change that lets an agent do something it can't do today, and before you change a promise.
+- NN gets no runtime dependencies: the merge gate runs uv sync on NN as the user that holds the signing keys.
+- Run nn\_gdocs's tests in your own worktree, never in \~/NN: uv leaves a .venv there.
+- To run all checks of a worktree at once, in under a minute, nn\_gdocs's tests included: \~/.local/state/nn-agents/tools-manager/tests\_parallel.sh WORKTREE on ned-box. With gdocs as a second argument, it runs only ruff and nn\_gdocs's tests.
+- Try a bulk rewrite of docs on a throwaway doc first, with numbered and nested lists in it.
+- All Claude agents share one read quota for Google Docs, so space out the reads in a script that reads many docs.
+- Don't use Drive's revisions to find out when a doc's text was edited: a revision's Markdown export shows pending suggestions as if they were in the text.
+- Run nn-gdocs check-table-widths by hand, after a bulk edit or when the user mentions a wide table. It has no schedule.

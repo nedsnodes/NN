@@ -223,6 +223,57 @@ class _FakeClient:
         return WriteResult(document_id=doc_id, url="u", write_mode=payload["writeControl"]["writeMode"], revision_id="rev2")
 
 
+def _ins(text: str, sid: str) -> tuple[str, dict[str, Any]]:
+    return text, {"suggestedInsertionIds": [sid]}
+
+
+def _del(text: str, sid: str) -> tuple[str, dict[str, Any]]:
+    return text, {"suggestedDeletionIds": [sid]}
+
+
+def test_each_change_gets_the_ids_of_its_own_suggestions() -> None:
+    """The IDs are as live Google gave them on 2026-12-26: a change right beside an older suggestion joins it, wholly or in part."""
+    old = [("One ", {}), _del("two", "s.old1"), _ins("2", "s.old1"), (" three.\n", {})]
+    old_too = [("Seven", {}), _ins(" and", "s.old2"), (" eight nine.\n", {})]
+    before = _doc(HEADER_SUGGEST, old, "Four five six.\n", old_too, "Ten eleven.\n")
+    after = _doc(
+        HEADER_SUGGEST,
+        [("One ", {}), _del("two", "s.old1"), _ins("2", "s.old1"), _del(" three", "s.old1"), _ins(" 3", "s.new1"), (".\n", {})],
+        [("Four ", {}), _del("five", "s.new2"), _ins("5", "s.new2"), (" six.\n", {})],
+        [("Seven", {}), _ins(" and", "s.old2"), _del(" eight", "s.old2"), (" nine.\n", {})],
+        [("Ten", {}), _del(" eleven", "s.new3"), (".\n", {})],
+        revision="rev2",
+    )
+    changes = [
+        {"op": "replace", "find": " three", "text": " 3"},
+        {"op": "replace", "find": "five", "text": "5"},
+        {"op": "replace", "find": " eight", "text": ""},
+        {"op": "replace", "find": " eleven", "text": ""},
+    ]
+    out = apply_doc_changes(_FakeClient([before, after]), "doc1", changes)  # type: ignore[arg-type]
+    assert [c.get("suggestion_ids") for c in out["changes"]] == [["s.new1", "s.old1"], ["s.new2"], ["s.old2"], ["s.new3"]], out
+
+
+def test_a_change_beside_an_older_suggestion_that_stays_apart_gives_only_its_own_id() -> None:
+    before = _doc(HEADER_SUGGEST, [("One", {}), _ins(" and", "s.old"), (" two.\n", {})])
+    after = _doc(HEADER_SUGGEST, [("One", {}), _ins(" and", "s.old"), _del(" two", "s.new"), (".\n", {})], revision="rev2")
+    out = apply_doc_changes(_FakeClient([before, after]), "doc1", [{"op": "replace", "find": " two", "text": ""}])  # type: ignore[arg-type]
+    assert out["changes"][0]["suggestion_ids"] == ["s.new"], out
+
+
+def test_a_deletion_right_before_a_chip_gives_its_id() -> None:
+    def doc(run: tuple[str, dict[str, Any]], revision: str) -> dict[str, Any]:
+        raw = _doc(HEADER_SUGGEST, [("Ask ", {}), run, ("\ufffc", {}), (" today.\n", {})], revision=revision)
+        elements = raw["body"]["content"][-1]["paragraph"]["elements"]
+        del elements[2]["textRun"]
+        elements[2]["person"] = {}
+        return raw
+
+    client = _FakeClient([doc(("foo ", {}), "rev1"), doc(_del("foo ", "s.new"), "rev2")])
+    out = apply_doc_changes(client, "doc1", [{"op": "replace", "find": "foo ", "text": ""}])  # type: ignore[arg-type]
+    assert out["changes"][0]["suggestion_ids"] == ["s.new"], out
+
+
 def test_apply_writes_once_pinned_and_returns_the_edited_paragraph() -> None:
     before = _doc(HEADER_SUGGEST, "Alpha beta gamma.\n")
     after = _doc(HEADER_SUGGEST, "Alpha BETA gamma.\n", revision="rev2")

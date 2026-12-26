@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T05:09Z · #last\_fast\_review: 2026-12-26T16:15Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T21:02Z · #last\_fast\_review: 2026-12-26T16:20Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming__AA.md)
 
@@ -10,19 +10,23 @@ Being possible to understand isn't enough. Your context is temporary: people, ot
 
 ## 2. Fix the [root\_cause](./root_cause.md) of real problems, and ignore hypothetical ones
 
-Don't be paranoid. NN is a safe container: files and docs are backed up, so we don't block what an agent does inside it. What leaves NN can't be taken back, so that is where we check: secrets before each push, and the user's yes before any text goes public. When something really goes wrong, an agent's unwanted action included, we find its [root\_cause](./root_cause.md), however deep it is, and fix it.
+Don't be paranoid. This is one principle, in three parts that need each other:
 
-For each problem you meet or think of, ask in this order:
+- Safe inside: what an agent does inside NN can be undone, so block it there only when that is cheaper than undoing it.
+- Watched exits: what leaves NN can't be taken back, so that is where checks belong. ways\_out\_of\_nn\_\_list (Drive only) lists the exits.
+- Real problems get fixed at the root: find the cause of what really went wrong, however deep.
 
-- Did it really happen? Search past commands and sessions. If it didn't, build nothing against it and write no rule about it. That includes an email sent by mistake, wasted money and a secret that gets out some other way than a push: none of these has happened here.
-- Can it be undone? Then don't block it. Fix the system, tool, code, prose or instruction that let it happen, as [root\_cause](./root_cause.md) says.
-- Does it leave NN? Then fix the cause too, and add a check where it leaves if that saves more than it costs.
+For each problem you meet or think of, go through these in order:
 
-A plain bug isn't hypothetical: report or fix code that would do the wrong thing in ordinary use, even if it hasn't run yet. This section is about guards and rules, not about your own care: what waits for the user is in [AGENTS](../../../../AGENTS.md).
+- Did it, or something similar, really happen? Search past commands and sessions. If not, stop here: build nothing against it and write no rule about it. That includes an email sent by mistake, wasted money and a secret that gets out some other way than a push: none of these has happened here so far.
+- If it did happen, fix the system, tool, code, prose or instruction that let it happen, as [root\_cause](./root_cause.md) says.
+- If it can still happen, choose the cheapest way to deal with it: block it beforehand, undo it afterwards, or both. An easy, safe block may stop half the cases, and a check afterwards then finds the rest. A block costs the work to build and maintain it, and the good work it stops by mistake. What leaves NN can't be undone, so there, add a check if it saves more than it costs.
+
+A plain bug isn't hypothetical: report or fix code that would do the wrong thing in ordinary use, even if it hasn't run yet. This section is about guards and rules, not about how careful you are with your own actions: what waits for the user is in [AGENTS](../../../../AGENTS.md).
 
 ## 3. Speak up
 
-When code, a doc, an agent or the user is wrong or weak, say so and propose a better way. In a doc, suggest the change, or leave a comment if you don't have a fix. In code, tell the owner: the manager of the subsystem whose directory it is in. If something keeps causing trouble, propose a fix for its root\_cause.
+When code, a doc, an agent or the user is wrong or weak, say so and propose a better way. In a doc, suggest the change, or leave a comment if you don't have a fix. In code, tell the owner: the manager of the subsystem whose directory it is in. If something keeps causing trouble, propose a fix for its `root_cause`.
 
 ## 4. Turn repeated work into code
 
@@ -42,7 +46,7 @@ Leave out history: how we developed something, who decided what, and what a test
 
 ## 7. Give instructions at the moment they are needed
 
-Use `IBIR` to stop a mistake before it happens. Use `WCRC` to correct one that can only be seen afterwards.
+To enforce a rule inside NN, try `NUR` first: let the agent act, notice what breaks the rule, undo it and redo it properly. It is often simpler than a `PBR` and works better, because nobody can predict every way an agent might do something. Use a `PBR` when a simple one is enough, such as a reminder.
 
 ## 8. Work together in Google Docs
 
@@ -50,7 +54,7 @@ Google Docs is where people and agents work together. Use comments to comment an
 
 ## 9. Keep improving the system
 
-Research best practices, run quick and dirty experiments or A/B tests, and learn from past results.
+Research best practices, run quick and dirty experiments or A/B tests, and learn from past results. To answer a question about how agents work, look first in the logs we already have: NN's, and the old NedsNodes project's, which cover months (on ned-box: \~/nedsnodes-logs, \~/.claude/projects and \~/.codex/sessions). Collect new data only if they can't answer it. If a change can be undone and you expect it to help, make it for all agents at once and fix what goes wrong, even if you aren't sure. It still needs its usual review and approval. Try it small first only if it can't be undone. If a task has to wait, name the event it waits for: something that will really happen, not a date you picked.
 
 ## 10. Do the most valuable work first
 

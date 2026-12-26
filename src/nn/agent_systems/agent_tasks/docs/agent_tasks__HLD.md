@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:07Z · #last\_fast\_review: 2026-12-25T23:52Z · #last\_full\_review: 2026-12-25T23:52Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-26T17:58Z · `#last_fast_review`: 2026-12-25T23:52Z · `#last_full_review`: 2026-12-25T23:52Z
 
 Related: [NN\_principles](../../../common/docs/NN_principles.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [root\_cause](../../../common/docs/root_cause.md)
 
@@ -64,7 +64,7 @@ Except for live state (running programs and services, and messages to people or 
 
 Live (`#live`): the A/B harness (src/nn/operations/efficiency/ab\_benchmark\_run.py); forking a warm agent's session (claude --resume ID --fork-session, codex exec fork ID; measured in [cold\_read\_\_HLD](../../../PIA/prose_review/cold_read/docs/cold_read__HLD.md)); the `#blocked_by` and `#blocking` tags ([NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)); user\_tasks\_\_list (Drive only).
 
-Live (`#live`): the agent\_tasks\_\_list (Drive only) doc; the agent\_tasks\_next\_unblocked\_find reader (src/nn/agent\_systems/agent\_tasks/), which reads that doc's table; a safe way to claim a row or change its $task\_progress (table\_cell\_set in nn-gdocs change-list-apply, which refuses if the cell changed since it was read); and picking the next task from the list, for agents whose instructions say so (8 of 24 managers on 2026-12-24).
+Live (`#live`): the agent\_tasks\_\_list (Drive only) doc; the agent\_tasks\_next\_unblocked\_find reader (src/nn/agent\_systems/agent\_tasks/), which reads that doc's table; a safe way to claim a row or change its $task\_progress (table\_cell\_set in nn-gdocs doc\_change\_list\_apply, which refuses if the cell changed since it was read); and picking the next task from the list, for agents whose instructions say so (8 of 24 managers on 2026-12-24).
 
 Aspirational (`#aspirational`): the gate's stages above as a habit every agent follows, and every named agent picking its next task from the list.
 

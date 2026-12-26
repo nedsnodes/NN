@@ -57,6 +57,75 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
     assert (result.state, result.exit_code) == ("not_found", 1) and doc.snapshot() == before, result
 
 
+@pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
+@pytest.mark.parametrize(
+    ("lacking", "complete", "advice"),
+    [
+        ("Suggested: a shorter sentence.", "Suggested: suggest.abc123, a shorter sentence.", ["suggestion_ids", "nn-gdocs read DOC", "start with Done"]),
+        ("Deferred: next week.", "Deferred: next week, [[agent_tasks__list]].", ["agent_tasks__list", "GitHub issue", "create it first"]),
+        ("Deferred until the tool has changed.", "Deferred until the tool has changed: NN issue #12.", ["GitHub issue"]),
+    ],
+)
+def test_a_reply_to_the_user_names_its_suggestion_or_where_the_work_is_tracked(
+    google, run_command, run_mcp_tool, doc, thread, lacking, complete, advice
+) -> None:
+    kind = "comment" if thread.startswith("comment") else "suggestion"
+    result = run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", lacking)
+    assert (result.state, result.exit_code) == ("refused", 1) and all(a in result.reasons for a in ["send the reply again", *advice]), result
+    out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, text=lacking, **{f"{kind}_id": thread})
+    assert out.get("output_state") == "refused" and "send the reply again" in str(out), out
+    changes = [{"op": "reply", f"{kind}_id": thread, "text": lacking}, {"op": "reply", f"{kind}_id": thread, "text": "Done"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [c["status"] for c in out["changes"]] == ["refused", "applied"], out
+    assert run_command("reply", google.doc_id, f"--{kind}-id", thread, "--text", complete).state == "ok"
+    assert [r["content"] for r in _thread(doc, thread)["replies"]] == ["Done", complete]
+
+
+@pytest.mark.parametrize("is_caller", [True, False], ids=["the caller's thread", "another agent's thread"])
+@pytest.mark.parametrize("text", ["Suggested: shorter.", "Deferred: next week."])
+def test_a_reply_in_an_agents_thread_may_say_what_it_likes(google, run_command, run_mcp_tool, doc, text, is_caller) -> None:
+    _thread(doc, "comment.agent")["headPost"]["author"]["me"] = is_caller
+    result = run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", text)
+    assert result.state == "ok" and not result.out["warnings"], result
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "reply", "comment_id": "comment.agent", "text": text}])
+    assert out["output_state"] == "applied" and not out["warnings"], out
+
+
+def test_a_reply_is_posted_when_who_started_the_thread_can_not_be_told(google, run_command, run_mcp_tool, doc) -> None:
+    del _thread(doc, "comment.agent")["headPost"]["author"]
+    assert run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Deferred: next week.").state == "ok"
+    _watch_file().parent.mkdir(parents=True, exist_ok=True)
+    _watch_file().write_text("not JSON")
+    result = run_command("reply", google.doc_id, "--comment-id", "comment.user", "--text", "Deferred: next week.")
+    assert result.state == "ok" and all(a in str(result.out["warnings"]) for a in ("wasn't checked", "check the reply yourself")), result
+    change = {"op": "reply", "comment_id": "comment.user", "text": "Suggested: shorter."}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert out["output_state"] == "applied" and "wasn't checked" in str(out["warnings"]), out
+
+
+def test_a_reply_refused_beside_its_suggestion_can_be_sent_again_with_the_id_from_the_result(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "One two three.\n"))
+    doc.add_thread("comment", "comment.user", USER)
+    reply = {"op": "reply", "comment_id": "comment.user", "text": "Suggested: a figure."}
+    changes = [{"op": "replace", "find": "two", "text": "2"}, reply]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [c["status"] for c in out["changes"]] == ["applied", "refused"], out
+    again = {**reply, "text": f"Suggested: {out['changes'][0]['suggestion_ids'][0]}, a figure."}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[again])["output_state"] == "applied"
+
+
+def test_a_doc_change_list_gives_the_id_of_each_suggestion_it_makes(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "One two three.\nFour five six.\nSeven eight.\n"))
+    changes = [
+        {"op": "replace", "find": "two", "text": "2"},
+        {"op": "replace", "find": " five", "text": ""},
+        {"op": "insert_after", "find": "Seven", "text": " and"},
+    ]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    ids = [c["suggestion_ids"] for c in out["changes"]]
+    assert all(ids) and {i for found in ids for i in found} == {s["suggestionId"] for s in doc.suggestions}, out
+
+
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     for thread in ("comment.user", "comment.gone"):

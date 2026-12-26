@@ -59,6 +59,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
     ExportTargetExistsError,
     RenameRefusedError,
+    ReplyRefusedError,
     RevisionConflictError,
     SoleEditorRefusedError,
     SuggestionAcceptRefusedError,
@@ -911,7 +912,9 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
-            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD).'
+            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
+            "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
+            "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
@@ -1038,7 +1041,9 @@ def build_parser() -> argparse.ArgumentParser:
     ry = sub.add_parser(
         "reply",
         help="Reply to (or resolve/reopen) an existing comment or suggestion thread.",
-        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if doc/thread not found or the resolve is refused, 2 on error.",
+        description="Reply to a comment or suggestion thread. Exit 0 if posted, 1 if the doc or thread is not found or the reply is refused, 2 on error. "
+        "In a person's thread, a reply that starts with Suggested must name each suggestion's ID, such as suggest.abc123, and one that starts with "
+        "Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
     )
     ry.add_argument("doc", help="Document ID or URL.")
     thread_group = ry.add_mutually_exclusive_group(required=True)
@@ -1465,6 +1470,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         RenameRefusedError,
         SuggestionAcceptRefusedError,
         SuggestTagRefusedError,
+        ReplyRefusedError,
         ThreadSettleRefusedError,
         ExportTargetExistsError,
     ) as exc:
