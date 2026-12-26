@@ -2,6 +2,7 @@
 
 A new doc has one of four problems: its header has no Parent, the Parent isn't the page that compare_parent accepts, it is a handoff outside
 HANDOFFS_FOLDER, or the parent page doesn't link to the doc. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
+Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
 Drive's list has no creation time, so "new" means that no earlier run listed the doc. The state file keeps, per doc, the time it was
@@ -41,7 +42,8 @@ from nn.PIA.prose_info.docs_export.docs_export import DOC_URL_RE, GOOGLE_REDIREC
 WAIT = timedelta(minutes=30)
 WAIT_FOR_AUTHOR = timedelta(hours=24)
 DONE = "done"
-HANDOFFS_FOLDER = "temp/handoffs"
+TEMP_FOLDER = "temp"
+HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
 LAST_RECIPIENT = "pia_manager"
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
@@ -179,14 +181,15 @@ def check_new_docs(
     reasons = []
     authors = read_doc_authors(created_docs_path)
     time = now.astimezone(UTC).isoformat()
-    unseen = [doc_id for doc_id in tree.docs if doc_id not in records]
+    in_pia = [doc_id for doc_id, doc in tree.docs.items() if doc.subtype == "handoff" or doc.folder.split("/")[0] != TEMP_FOLDER]
+    unseen = [doc_id for doc_id in in_pia if doc_id not in records]
     records |= dict.fromkeys(unseen, DONE if first_run else time)
 
     @cache
     def export_tab(doc_id: str, tab_id: str = "") -> dict[str, Any]:
         return run(["export", doc_id, "--pending-suggestions", "apply", *(["--tab", tab_id] if tab_id else [])])
 
-    unchecked = {doc_id: parse_record(records[doc_id]) for doc_id in tree.docs if records[doc_id] != DONE}
+    unchecked = {doc_id: parse_record(records[doc_id]) for doc_id in in_pia if records[doc_id] != DONE}
     due = [tree.docs[doc_id] for doc_id, (_, due_at) in unchecked.items() if now >= due_at]
     told = {doc.doc_id: unchecked[doc.doc_id][0] for doc in due if unchecked[doc.doc_id][0]}
     checked, by_recipient = 0, {}

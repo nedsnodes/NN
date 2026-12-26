@@ -1870,6 +1870,80 @@ def test_a_new_doc_that_the_sweep_leaves_out_is_not_listed(sweep: Sweep, title: 
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 0, "waiting": 0, "problems": []}
 
 
+@pytest.mark.parametrize("folder", ["temp", "temp/docs", HANDOFFS])
+def test_a_new_doc_in_temp_is_left_out_unless_it_is_a_handoff(sweep: Sweep, folder: str) -> None:
+    check(sweep)
+    for title in ("b__HLD", "b__prompt", "NN tools_manager__instructions", "handoff__list"):
+        sweep.drive.add(title, no_parent(), folder)
+    for wait in (timedelta(0), SETTLED, DAY):
+        code, output = check(sweep, after=wait)
+        assert (code, output["new_docs"], sweep.messages) == (0, NO_PROBLEMS, [])
+    sweep.drive.add(HANDOFF, no_parent(), folder)
+    assert check(sweep)[1]["new_docs"]["waiting"] == 1
+    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == [HANDOFF]
+
+
+@pytest.mark.parametrize("folder", ["tools/temp", "temporary", "agents/temp/docs"])
+def test_only_the_top_temp_folder_is_left_out(sweep: Sweep, folder: str) -> None:
+    new_docs(sweep, {"b__HLD": no_parent()}, folder)
+    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == ["b__HLD"]
+
+
+def test_a_doc_that_leaves_temp_is_new_from_then_on(sweep: Sweep) -> None:
+    """early__HLD was in temp/ at the first run, which records the docs elsewhere as old, and late__HLD came later."""
+    sweep.drive.add("early__HLD", no_parent(), "temp")
+    check(sweep)
+    sweep.drive.add("late__HLD", no_parent(), "temp/docs")
+    assert check(sweep, after=DAY)[1]["new_docs"] == NO_PROBLEMS
+    for title in ("early__HLD", "late__HLD"):
+        sweep.drive.folders[title] = "tools/docs"
+    waiting = {**NO_PROBLEMS, "waiting": 2}
+    assert check(sweep, after=DAY)[1]["new_docs"] == waiting
+    assert check(sweep, after=SETTLED - timedelta(seconds=1))[1]["new_docs"] == waiting
+    assert titles(check(sweep, after=timedelta(seconds=1))[1]["new_docs"]["problems"]) == ["early__HLD", "late__HLD"]
+
+
+def test_a_doc_that_moves_to_temp_before_a_check_is_not_checked(sweep: Sweep) -> None:
+    """first__HLD moves before its first check, and second__HLD before its second."""
+    new_docs(sweep, {"first__HLD": no_parent(), "second__HLD": no_parent()})
+    set_authors(sweep, first__HLD="writer_manager", second__HLD="writer_manager")
+    sweep.drive.folders["first__HLD"] = "temp"
+    output = check(sweep, after=SETTLED)[1]
+    assert (output["new_docs"]["checked"], output["new_docs"]["waiting"], titles(output["new_docs"]["problems"])) == (1, 0, ["second__HLD"])
+    sweep.drive.folders["second__HLD"] = "temp/docs"
+    for wait in (timedelta(0), DAY):
+        assert (check(sweep, after=wait)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
+
+
+def test_a_doc_that_was_listed_before_is_not_new_when_it_comes_back_from_temp(sweep: Sweep) -> None:
+    """old__HLD was there at the first run, and checked__HLD has had its only check."""
+    sweep.drive.add("old__HLD", no_parent())
+    new_docs(sweep, {"checked__HLD": no_parent()})
+    assert titles(check(sweep, after=SETTLED)[1]["new_docs"]["problems"]) == ["checked__HLD"]
+    for folder in ("temp", "tools/docs"):
+        for title in ("old__HLD", "checked__HLD"):
+            sweep.drive.folders[title] = folder
+        for wait in (timedelta(0), SETTLED):
+            assert (check(sweep, after=wait)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
+
+
+def test_a_page_in_temp_can_be_the_parent_of_a_new_doc(sweep: Sweep) -> None:
+    sweep.drive.add("draft__list", page(parent="NN__AA", text=link_to("linked__list")), "temp")
+    new_docs(sweep, {title: page("nn-leader", parent="draft__list") for title in ("linked__list", "unlinked__list")}, "agents")
+    output = check(sweep, after=SETTLED)[1]
+    (problem,) = output["new_docs"]["problems"]
+    assert (output["new_docs"]["checked"], problem["doc"], problem["expected_parent"]) == (2, "unlinked__list", "draft__list")
+    assert "doesn't link to it" in problem["missing"]
+
+
+def test_a_run_that_checks_new_docs_still_dates_an_edit_in_temp(sweep: Sweep) -> None:
+    sweep.drive.add("b__HLD", page(), "temp")
+    sweep.run(*LAST_EDIT, "--check_new_docs")
+    edited = sweep.drive.edit("b__HLD", page(text="New."))
+    code, output = sweep.run(*LAST_EDIT, "--check_new_docs")
+    assert (code, sweep.drive.texts["b__HLD"], output["new_docs"]) == (0, page(edited=tag(edited), text="New."), NO_PROBLEMS)
+
+
 def test_a_doc_deleted_before_its_check_is_forgotten(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": no_parent()})
     for kept in (sweep.drive.texts, sweep.drive.folders, sweep.drive.modified):
