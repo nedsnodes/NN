@@ -151,6 +151,9 @@ def delete_kept_titles(folder_id: str) -> None:
         _kept_titles_path(folder_id).unlink(missing_ok=True)
 
 
+_NOTHING_AROUND = TextAround()
+
+
 def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
     """The parts of ``text`` that are code: lines in or on a code fence, and text between backticks on one line."""
     spans: list[tuple[int, int]] = []
@@ -228,11 +231,13 @@ class DocNameLinker:
         doc_id: str | None,
         doc_title: str,
         load_terms: Callable[[], list[str]] | None = None,
+        forget_titles: Callable[[], None] | None = None,
     ) -> None:
         self.warnings: list[str] = []
         self._doc_id = doc_id
         self._doc_title = doc_title
         self._load_titles = load_titles
+        self._forget_titles = forget_titles  # makes the next load list the folder again; None once that was done
         is_left_alone = doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
         self._links_names = load_titles is not None and not is_left_alone
         self._load_terms = None if is_left_alone else load_terms
@@ -310,18 +315,30 @@ class DocNameLinker:
             return False
         return [_address(doc_id) for doc_id in self._doc_ids_by_title.get(words, [])] == [url]
 
-    def write_out_short_links(self, text: str, *, markdown: bool = False) -> str:
+    def _find_doc_ids(self, title: str) -> list[str]:
+        """The docs with that title. The kept list may be out of date, so unless exactly one doc has it, the folder is listed again, once."""
+        doc_ids = self._doc_ids_by_title.get(title, [])
+        if len(doc_ids) != 1 and not self.load_error and self._forget_titles:
+            self._forget_titles()
+            self._forget_titles = None
+            del self._doc_ids_by_title
+            doc_ids = self._doc_ids_by_title.get(title, [])
+        return doc_ids
+
+    def write_out_short_links(self, text: str, *, markdown: bool = False, replaced: str = "", around: TextAround = _NOTHING_AROUND) -> str:
         """The new text with each [[TITLE]] as [TITLE](address); in Markdown for Drive, code stays as it is.
 
-        Raises ValueError if the titles can't be loaded, because the brackets would then land in the doc.
+        Raises ValueError if the titles can't be loaded or not exactly one doc has that title, because the brackets would then land in the doc.
+        Brackets stay if the replaced text of the doc has them too, as many times, or if they are wholly in code, given what the text lands in.
         """
         if not SHORT_LINK_RE.search(text):
             return text
-        code = _code_spans(text, TextAround()) if markdown else []
+        code = _code_spans(text, around)
+        in_code_font = around.is_code and not self._takes_green(around)
 
         def as_link(match: re.Match[str]) -> str:
             title = _without_backslashes(match[1]) if markdown else match[1]
-            if not _may_be_title(title) or _overlaps_any(*match.span(), code):
+            if not _may_be_title(title) or (markdown and _overlaps_any(*match.span(), code)):
                 return match[0]
             if self._load_titles is None:
                 self._warn_once(
@@ -329,14 +346,19 @@ class DocNameLinker:
                     "the link is lost: put it back by replacing these characters with [TITLE](ADDRESS)."
                 )
                 return match[0]
-            doc_ids = self._doc_ids_by_title.get(title, [])
+            doc_ids = self._find_doc_ids(title)
             if self.load_error:
                 raise ValueError(f"The text was not written, because {match[0]} may stand for a link to an NN doc, and {self.load_error}. Try again.")
             if len(doc_ids) == 1:
                 return f"[{match[1]}]({_address(doc_ids[0])})"
             found = f"{len(doc_ids)} docs in the NN folder have" if doc_ids else "no doc in the NN folder has"
-            self._warn_once(f"{match[0]} stays as typed, because {found} that title. For a link, write [WORDS](ADDRESS).")
-            return match[0]
+            is_code = in_code_font or any(start <= match.start() and match.end() <= end for start, end in code)
+            if is_code or text.count(match[0]) <= replaced.count(match[0]):
+                self._warn_once(f"{match[0]} stays as typed, because {found} that title. For a link, write [WORDS](ADDRESS).")
+                return match[0]
+            raise ValueError(
+                f"The text was not written, because {found} the title in {match[0]}. For a link, write [WORDS](ADDRESS); for plain text, leave out the brackets."
+            )
 
         return SHORT_LINK_RE.sub(as_link, text)
 

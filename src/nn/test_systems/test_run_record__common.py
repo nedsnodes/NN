@@ -43,14 +43,6 @@ def write_test_result(output: dict, results_folder: Path, suite: str) -> Path | 
     return alert
 
 
-def read_alert_scratchpad_id(path: Path) -> str:
-    config = json.loads(path.read_text(encoding="utf-8"))
-    scratchpad_id = config.get("scratchpad_id") if isinstance(config, dict) else None
-    if not isinstance(scratchpad_id, str) or not scratchpad_id:
-        raise ValueError(f"{path} has no scratchpad_id")
-    return scratchpad_id
-
-
 def send_test_alert(body: str, alert: Path, *, sender: str, run: Runner) -> str | None:
     """Send body to TEST_ALERT_RECIPIENT; return a warning if it wasn't delivered."""
     outcome = run_send_named_agent_message(sender, TEST_ALERT_RECIPIENT, body, run)
