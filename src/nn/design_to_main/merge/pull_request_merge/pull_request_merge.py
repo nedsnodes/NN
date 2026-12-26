@@ -2,11 +2,9 @@
 
 Agents push branches and open PRs but never merge (NN GitHub Accounts and
 Tokens__hld). This tool merges for them, as the GitHub App nn-merge (--app
-nn-merge, with a token minted for this run) or as the account whose token is in
---token-file, once a PR is ready:
+nn-merge, with a token minted for this run), once a PR is ready:
   - it is open and not a draft;
-  - every status check on its head commit has passed (at least one must exist,
-    unless --no-checks-required is given for a repo with no CI);
+  - every status check on its head commit has passed (at least one must exist);
   - the review tool's App, nn-review1[bot], has approved the current head
     commit (its latest review); no other approval counts (the user,
     2026-12-10). No reviewer's latest review asks for changes. Besides
@@ -25,7 +23,7 @@ It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo and no other
 open PR is based on it (GitHub would close that PR).
 
-The token (minted for --app, or read from --token-file) is passed to gh as
+The token is passed to gh as
 GH_TOKEN for this process only and never printed. Output is one JSON object on
 stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
 "error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
@@ -56,7 +54,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import (
     CombinedTestNotRunError,
-    CombinedTestResult,
     find_newer_nn_files,
     run_pull_request_combined_test,
 )
@@ -133,7 +130,6 @@ PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
 # the checks before and after, must fit in the launcher's limit for a merge (MERGE_GATE_TIMEOUT_S).
 PULL_REQUEST_MERGE_WAIT_LIMIT_S = 1800
 PULL_REQUEST_MERGE_TEST_LIMIT_S = 480  # NN's pytest alone took 145 to 263 seconds on 2026-12-25
-PULL_REQUEST_MERGE_TEST_MINIMUM_S = 300  # with less left, a second test, after the base moved, isn't started
 
 
 class GhError(Exception):
@@ -268,7 +264,6 @@ def merge_pull_request(
     number: int,
     token: str,
     *,
-    checks_required: bool = True,
     dry_run: bool = False,
     gh: GhRunner = run_gh,
 ) -> PullRequestMergeResult:
@@ -280,7 +275,7 @@ def merge_pull_request(
     env = {**{key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}, "GH_TOKEN": token}
     result = PullRequestMergeResult(output_state="error", repo=repo, number=number, dry_run=dry_run)
     try:
-        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh)
         if result.reasons:
             result.output_state = "blocked"
             return result
@@ -295,14 +290,14 @@ def merge_pull_request(
                 result.output_state = "blocked"
                 result.reasons = [f"the merge gate's own files changed on NN's main since this run started ({', '.join(newer)}); run this again"]
                 return result
-            return merge_tested_pull_request(result, pr, env, gh, time.monotonic() + PULL_REQUEST_MERGE_TEST_LIMIT_S, checks_required=checks_required)
+            return merge_tested_pull_request(result, pr, env, gh)
     except (GhError, CombinedTestNotRunError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
 
 
-def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool) -> tuple[dict, list[str]]:
+def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool = True) -> tuple[dict, list[str]]:
     """Read the PR and everything its readiness depends on; return it with why it can't merge yet."""
     pr_path = f"repos/{repo}/pulls/{number}"
     pr = json.loads(gh(["api", pr_path], env))
@@ -367,35 +362,8 @@ def hold_merge_lock(repo: str, wait_deadline: float) -> Iterator[bool]:
         yield True
 
 
-def run_combined_test_on_latest_base(repo: str, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float) -> CombinedTestResult:
-    """Test the PR combined with its base branch, once more if the base moved during the test."""
-    base = pr["base"]["ref"]
-    for _attempt in range(2):
-        left_s = test_deadline - time.monotonic()
-        if left_s < PULL_REQUEST_MERGE_TEST_MINIMUM_S:
-            break
-        tested = run_pull_request_combined_test(repo, pr["number"], pr["head"]["sha"], base, left_s)
-        if tested.output_state == "not_run" or read_branch_commit(repo, base, env, gh) == tested.base_sha:
-            return tested
-    return CombinedTestResult("not_run", reasons=[f"{base} moved during the test, then moved again or left too little time for another test; run this again"])
-
-
 def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner) -> str:
     return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
-
-
-def find_untested_merge_warning(repo: str, merged_sha: str | None, tested: CombinedTestResult, env: dict[str, str], gh: GhRunner) -> str | None:
-    """GitHub can't pin the base branch in a merge, so check afterwards that what merged is what was tested."""
-    if merged_sha is None:
-        return "GitHub merged the PR without naming the new commit, so it couldn't be compared with what was tested: check main's latest CI run, and tell nn-leader if it fails"
-    try:
-        commit = json.loads(gh(["api", f"repos/{repo}/git/commits/{merged_sha}"], env))
-        if commit["tree"]["sha"] == tested.tree_sha and [parent["sha"] for parent in commit["parents"]] == [tested.base_sha]:
-            return None
-        problem = "isn't the combination that was tested"
-    except (GhError, json.JSONDecodeError, KeyError) as exc:
-        problem = f"couldn't be compared with the combination that was tested ({exc})"
-    return f"the merged commit {merged_sha[:7]} {problem}: check its CI run, and tell nn-leader if it fails"
 
 
 def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
@@ -410,35 +378,30 @@ def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str,
 
     try:
         pulls = json.loads(gh(["api", "-X", "GET", f"repos/{repo}/pulls", "-f", "state=open", "-f", f"base={branch}", "-f", "per_page=100"], env))
-        if not isinstance(pulls, list):
-            raise TypeError("GitHub's answer isn't a list")
-        stacked = [int(pull["number"]) for pull in pulls]
-    except (GhError, ValueError, KeyError, TypeError) as exc:
+        stacked = [pull["number"] for pull in pulls]
+    except (GhError, json.JSONDecodeError) as exc:
         return f"couldn't check whether open PRs are based on it ({exc}). List them with: {listing} . {build_advice(['NUMBER'])}"
     if not stacked:
         return None
     return f"open PRs are based on it: {', '.join(str(number) for number in stacked)}. {build_advice(stacked)}"
 
 
-def merge_tested_pull_request(
-    result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner, test_deadline: float, *, checks_required: bool
-) -> PullRequestMergeResult:
+def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
     """Under the merge lock: run the combined test, check again that the PR is ready, and merge it."""
     repo, number, dry_run = result.repo, result.number, result.dry_run
     head = pr["head"]["sha"]
     try:
-        tested = run_combined_test_on_latest_base(repo, pr, env, gh, test_deadline)
-        result.warnings += tested.warnings
+        tested = run_pull_request_combined_test(repo, number, head, pr["base"]["ref"], PULL_REQUEST_MERGE_TEST_LIMIT_S)
         if tested.output_state != "passed":
             result.output_state = "blocked"
             result.reasons = tested.reasons
             return result
         # Waiting and testing take minutes, in which a reviewer may object or the author may push.
-        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh, checks_required=checks_required)
+        pr, result.reasons = read_pull_request_blockers(repo, number, env, gh)
         if pr["head"]["sha"] != head:
             result.reasons.append(f"the head moved from {head[:7]} to {pr['head']['sha'][:7]} during the combined test")
         if read_branch_commit(repo, pr["base"]["ref"], env, gh) != tested.base_sha:
-            result.reasons.append(f"{pr['base']['ref']} moved after the combined test; run this again")
+            result.reasons.append(f"{pr['base']['ref']} moved during the combined test; run this again")
         if result.reasons:
             result.output_state = "blocked"
             return result
@@ -456,8 +419,6 @@ def merge_tested_pull_request(
             return result
         try:
             merged = json.loads(gh(["api", "-X", "PUT", f"repos/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={head}"], env))
-            if not isinstance(merged, dict) or merged.get("merged") is False:
-                raise GhError("GitHub's answer to the merge call doesn't say that it merged")
         except (GhError, json.JSONDecodeError) as exc:
             # Only a 4xx answer says that GitHub refused. After any other failure it may have merged.
             if re.search(r"\(HTTP 4\d\d\)", str(exc)):
@@ -481,9 +442,6 @@ def merge_tested_pull_request(
                 result.warnings.append(
                     f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
                 )
-        warning = find_untested_merge_warning(repo, result.merged_sha, tested, env, gh)
-        if warning:
-            result.warnings.append(warning)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
@@ -513,31 +471,19 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
     )
     parser.add_argument("repo", help="owner/repo, for example nedsnodes/NN")
     parser.add_argument("number", type=int, help="PR number")
-    identity = parser.add_mutually_exclusive_group(required=True)
-    identity.add_argument("--app", metavar="ROLE", help="merge as this GitHub App (nn-merge), with a token minted for this run")
-    identity.add_argument("--token-file", type=Path, help="merge as the account whose token is in this file")
-    parser.add_argument("--no-checks-required", action="store_true", help="allow a PR with no status checks (repo has no CI)")
+    parser.add_argument("--app", metavar="ROLE", required=True, help="merge as this GitHub App (nn-merge), with a token minted for this run")
     parser.add_argument("--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing")
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = parser.parse_args(argv)
     try:
-        if args.app is not None:
-            try:
-                token = mint_token(args.app, [args.repo.rpartition("/")[2]], PULL_REQUEST_MERGE_TOKEN_PERMISSIONS).token
-            except GitHubTokenMintError as exc:
-                return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
-        else:
-            try:
-                token = args.token_file.read_text(encoding="utf-8").strip()
-            except (OSError, UnicodeDecodeError) as exc:
-                return print_pull_request_merge_error(f"can't read token file {args.token_file}: {exc}", args)
-            if not token:
-                return print_pull_request_merge_error(f"token file {args.token_file} is empty", args)
+        try:
+            token = mint_token(args.app, [args.repo.rpartition("/")[2]], PULL_REQUEST_MERGE_TOKEN_PERMISSIONS).token
+        except GitHubTokenMintError as exc:
+            return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
         result = merge_pull_request(
             args.repo,
             args.number,
             token,
-            checks_required=not args.no_checks_required,
             dry_run=args.dry_run,
             gh=gh or run_gh,
         )
@@ -566,8 +512,3 @@ def print_pull_request_merge_error(reason: str, args: argparse.Namespace, change
     json.dump(result.to_json(), sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 2
-
-
-if __name__ == "__main__":
-    sys.stderr.write(f"{PULL_REQUEST_MERGE_TOOL_NAME}: Run the package instead: {PULL_REQUEST_MERGE_COMMAND}\n")
-    sys.exit(2)
