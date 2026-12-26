@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -134,12 +135,43 @@ def test_creates_everything_then_starts_the_agent(paths, capsys):
     assert world.commands[-1][:2] == ["tmux", "new-session"]
 
 
-def test_a_new_agent_does_not_resume_an_earlier_one_of_its_name(paths, capsys):
-    paths.state_folder.mkdir()
-    record = paths.session_record("docs-manager")
-    record.write_text("{}")
-    code, _ = run_main(capsys, paths, FakeWorld(paths), "--no-start")
-    assert code == 0 and not record.exists()
+OLD_SESSION = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+
+
+def leave_an_earlier_session(paths, name):
+    """What an agent that crashed leaves. Returns its session record and its session list."""
+    transcript = paths.claude_projects_folder / "project" / f"{OLD_SESSION}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("{}\n")
+    paths.state_folder.mkdir(exist_ok=True)
+    record, session_list = paths.state_folder / f"{name}-session.json", paths.state_folder / f"{name}_sessions.jsonl"
+    record.write_text(json.dumps({"session_id": OLD_SESSION, "resumed_at": None}))
+    line = {"event": "start", "at": "2026-12-08T16:00:00-08:00", "session_id": OLD_SESSION, "resumed": False, "previous_session_id": None}
+    session_list.write_text(json.dumps(line) + "\n")
+    return record, session_list
+
+
+def test_a_new_agent_does_not_resume_or_follow_an_earlier_one_of_its_name(paths, capsys, tmp_path):
+    paths = replace(paths, claude_projects_folder=tmp_path / "projects")
+    record, session_list = leave_an_earlier_session(paths, "docs-manager")
+    others = leave_an_earlier_session(paths, "docs-manager-2")
+    code, _ = run_main(capsys, paths, FakeWorld(paths))
+    assert code == 0 and all(file.exists() for file in others)
+    [line] = [json.loads(line) for line in session_list.read_text().splitlines()]  # the first start's own
+    assert (line["event"], line["resumed"], line["previous_session_id"]) == ("start", False, None)
+    assert line["session_id"] == json.loads(record.read_text())["session_id"] != OLD_SESSION
+
+
+@pytest.mark.parametrize("case", ["the worktree is there already", "dry run"])
+def test_a_run_that_adds_no_worktree_keeps_the_agents_session_record_and_list(paths, capsys, tmp_path, case):
+    paths = replace(paths, claude_projects_folder=tmp_path / "projects")
+    world = FakeWorld(paths)
+    if case != "dry run":
+        assert run_main(capsys, paths, world, "--no-start")[0] == 0
+    files = leave_an_earlier_session(paths, "docs-manager")
+    before = [file.read_text() for file in files]
+    assert run_main(capsys, paths, world, "--no-start", *(["--dry-run"] if case == "dry run" else []))[0] == 0
+    assert [file.read_text() for file in files] == before
 
 
 def test_a_warning_from_the_start_is_reported(paths, capsys, monkeypatch):
@@ -170,7 +202,7 @@ def test_name_without_roster_row_is_refused_before_any_write(paths, capsys):
     assert world.writes() == []
 
 
-@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"])])
+@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"]), ("docs-coder", [])])
 def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, *extra, name=name)
@@ -187,6 +219,13 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
         "tools_expert_2",
         "tools_tester",
         "code_review_tester_2",
+        "tools_coder",
+        "tools_coder_2",
+        "tools_test_coder",
+        "tools_test_coder_2",
+        "tools_test_manager",
+        "docs-expert",
+        "docs-tester",
         "nn-leader",
     ],
 )
@@ -194,7 +233,21 @@ def test_system_agent_names_are_accepted(name):
     check_named_agent_name(name, trial=False)
 
 
-@pytest.mark.parametrize("name", ["tools", "tools-agent", "Tools_manager", "tools__manager", "tools_manager-2"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tools",
+        "tools-agent",
+        "Tools_manager",
+        "tools__manager",
+        "tools_manager-2",
+        "tools-coder",
+        "tools-test-coder",
+        "tools_coder-2",
+        "tools_coders",
+        "Tools_coder",
+    ],
+)
 def test_other_agent_names_are_refused(name):
     with pytest.raises(ValueError, match="SYSTEM_manager"):
         check_named_agent_name(name, trial=False)
@@ -556,3 +609,16 @@ def test_a_new_handoff_doc_says_in_utc_when_it_was_created(paths, capsys):
     assert code == 0
     header = next(line for line in world.doc(HANDOFF_TITLE).splitlines() if line.strip())
     assert "#last_edit: 2026-12-25T07:59Z" in header
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize(("name", "agents"), [("docs_coder", {}), ("docs_test_coder_2", {}), ("docs_manager", {"docs_manager": {"github_account": "mac-claude", "session_note": True}})])  # fmt: skip
+def test_an_agent_with_session_notes_gets_no_handoff_doc_and_needs_no_folder_for_one(paths, capsys, name, agents, extra):
+    config = {key: value for key, value in CONFIG.items() if key != "handoffs_folder_id"}
+    paths.config.write_text(json.dumps(config | {"agents": agents}))
+    (paths.config.parent / "instructions.md").write_text("You are NAME.\n")
+    world = FakeWorld(paths)
+    world.files["ROSTER"] = ("agents_roster", ROSTER.replace("docs-manager", name))
+    code, output = run_main(capsys, paths, world, *extra, name=name)
+    assert (code, output["reasons"]) == (0, [])
+    assert world.created == ({} if extra else {f"{name}__instructions": "INSTRUCTIONS"})

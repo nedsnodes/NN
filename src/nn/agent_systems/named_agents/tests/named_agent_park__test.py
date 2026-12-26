@@ -42,7 +42,7 @@ def ready(box):
 def park(ready, capsys):
     """Runs the command and returns its exit code and its JSON object."""
 
-    def run_main(*options, name=NAME):
+    def run_main(*options, name=ready.name):
         code = main([name, ACCOUNT, *options], paths=ready.park_paths, run=ready.run, python="PY")
         output = json.loads(capsys.readouterr().out)
         assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons", "warnings"} <= output.keys()
@@ -1041,3 +1041,164 @@ def test_any_other_value_of_session_note_leaves_the_checks_of_the_docs(ready, pa
     ready.docs[HANDOFF_ID] = ready.docs[HANDOFF_ID].replace("Status: active", "Status: parked")
     code, output = park()
     assert code == 0 and "Status to active" in output["next"]
+
+
+# --- a coder, which always has session notes, and whose session record stays when its context has room
+
+CODER = "trial_coder"
+CODERS = pytest.mark.parametrize("agent_name", [CODER, "trial_test_coder", "trial_coder_2"])
+A_CODER = pytest.mark.parametrize("agent_name", [CODER])
+PARKED_RECORD = {"session_id": OLD_ID, "resumed_at": None, "parked": True}
+
+
+def said(tokens, **fields):
+    """An assistant entry with this many tokens of context in use. Each of the three parts counts, and output_tokens doesn't."""
+    usage = {"input_tokens": 2, "cache_read_input_tokens": tokens - 2 - 1_000, "cache_creation_input_tokens": 1_000, "output_tokens": 90_000}
+    return {
+        "type": "assistant",
+        "isSidechain": False,
+        "message": {"role": "assistant", "content": [{"type": "text", "text": "A note."}], "usage": usage},
+        **fields,
+    }
+
+
+USER = {"type": "user", "message": {"role": "user", "content": "Go on."}}
+WITH_ROOM, FULL = said(499_999), said(500_000)
+API_ERROR = {  # Claude Code writes this entry itself when a request fails
+    "type": "assistant",
+    "message": {
+        "model": "<synthetic>",
+        "role": "assistant",
+        "content": [{"type": "text", "text": "API Error"}],
+        "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0},
+    },
+}
+
+
+def write_entries(box, *entries, session_id=OLD_ID):
+    return box.write_transcript(session_id, text="".join(json.dumps(entry) + "\n" for entry in entries))
+
+
+@pytest.fixture
+def close_session(ready):
+    """Runs the helper of an agent whose docs don't matter, to its end. Returns the exit code."""
+
+    def run_helper(*, hand_off=False, quiet_wait_s=0):
+        ready.tmux.add(QUIET.replace("trial", ready.name) if quiet_wait_s else f"{ready.name}-park")
+        return run_named_agent_park_helper(
+            ready.name, ACCOUNT, hand_off=hand_off, cursor="", docs_account="claude", paths=ready.park_paths, quiet_wait_s=quiet_wait_s, run=ready.run,
+            sleep=ready.sleep, log=lambda line: None,
+        )  # fmt: skip
+
+    return run_helper
+
+
+def record_after(box):
+    return json.loads(box.record.read_text()) if box.record.exists() else None
+
+
+@CODERS
+@pytest.mark.parametrize("quiet_wait_s", [0, 60])
+@pytest.mark.parametrize(("entries", "stays"), [([FULL, WITH_ROOM], True), ([WITH_ROOM, FULL], False)], ids=["499,999 tokens", "500,000 tokens"])
+def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session, quiet_wait_s, entries, stays):
+    write_entries(ready, *entries)
+    busy(ready, 0, 5)
+    assert (close_session(quiet_wait_s=quiet_wait_s), ready.alerts) == (0, []) and ready.name not in ready.tmux
+    assert record_after(ready) == (PARKED_RECORD if stays else None)
+
+
+@A_CODER
+@pytest.mark.parametrize(
+    ("entries", "stays"),
+    [
+        ([WITH_ROOM, said(900_000, isSidechain=True), USER], True),
+        ([FULL, said(20_000, isSidechain=True), USER], False),
+        ([WITH_ROOM, API_ERROR], True),
+        ([FULL, API_ERROR], False),
+        ([API_ERROR], False),
+        ([said(20_000, isSidechain=True)], False),
+        ([USER], False),
+        ([], False),
+        (None, False),
+    ],
+    ids=[
+        "a full subagent",
+        "a subagent with room",
+        "room, then an API error",
+        "full, then an API error",
+        "only an API error",
+        "only a subagent",
+        "no assistant entry",
+        "an empty transcript",
+        "no transcript",
+    ],
+)
+def test_only_the_coders_own_last_entry_says_how_full_its_context_is(ready, close_session, entries, stays):
+    if entries is None:
+        ready.transcript.unlink()
+    else:
+        write_entries(ready, *entries)
+    busy(ready, 0, 5)
+    assert (close_session(), ready.alerts) == (0, []) and record_after(ready) == (PARKED_RECORD if stays else None)
+
+
+@A_CODER
+def test_the_context_counts_as_it_is_at_the_end_of_the_session(ready, close_session):
+    """The turn that parks goes on after the helper has started, and its last messages can pass the limit."""
+    write_entries(ready, WITH_ROOM)
+    busy(ready, 0, 100)
+    ready.at(90, lambda: write_entries(ready, WITH_ROOM, FULL))
+    assert close_session() == 0 and record_after(ready) is None
+
+
+@A_CODER
+@pytest.mark.parametrize("ended_by_itself", [False, True])
+def test_a_coders_record_names_the_session_that_ran_last(ready, close_session, ended_by_itself):
+    """A session's ID can change while it runs, and the record then names an older one. A resumed session's record also holds resumed_at."""
+    older = "00000000-0000-4000-8000-000000000000"
+    ready.record.write_text(json.dumps({"session_id": OLD_ID if ended_by_itself else older, "resumed_at": 10_000}))
+    write_entries(ready, FULL, session_id=older)
+    write_entries(ready, WITH_ROOM)
+    if ended_by_itself:
+        ready.end_session()
+    else:
+        busy(ready, 0, 5)
+    assert close_session() == 0 and record_after(ready) == PARKED_RECORD
+
+
+@A_CODER
+def test_a_coders_hand_off_starts_a_new_session_even_with_room(ready, close_session):
+    write_entries(ready, WITH_ROOM)
+    busy(ready, 0, 5)
+    assert (close_session(hand_off=True), ready.alerts) == (0, [])
+    record = record_after(ready)
+    assert record["session_id"] != OLD_ID and "parked" not in record and ready.session_list()[-1]["resumed"] is False
+
+
+@A_CODER
+def test_a_coders_cancelled_park_leaves_its_record_as_it_was(ready, close_session):
+    write_entries(ready, WITH_ROOM)
+    before = ready.record.read_text()
+    busy(ready, 0, 5)
+    busy(ready, 30, 40)
+    assert close_session(quiet_wait_s=60) == 0 and ready.name in ready.tmux and ready.record.read_text() == before
+
+
+@pytest.mark.parametrize("agent_name", [NAME, "trial_coders", "trial_coder_x"])
+def test_the_record_of_an_agent_that_is_no_coder_is_deleted_even_with_room(ready, close_session):
+    ready.use_session_notes()
+    write_entries(ready, said(20_000))
+    busy(ready, 0, 5)
+    assert close_session() == 0 and record_after(ready) is None
+
+
+@CODERS
+@pytest.mark.parametrize("agents", [{}, None, "session_note false"])
+def test_a_coder_parks_with_session_notes_whatever_the_config_says(ready, park, agent_name, agents):
+    if agents == "session_note false":
+        agents = {agent_name: {"github_account": ACCOUNT, "session_note": False}}
+    ready.write_config(agents=agents)
+    ready.files.pop(0)  # it has no handoff doc
+    code, output = park()
+    assert (code, output["output_state"]) == (0, "parking")
+    assert re.search(r"\bsession note\b", output["next"], re.IGNORECASE) and "Status" not in output["next"]

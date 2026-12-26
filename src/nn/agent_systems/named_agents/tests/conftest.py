@@ -37,11 +37,11 @@ Do the thing.
 
 
 class Machine:
-    def __init__(self, folder: Path, sockets: Path) -> None:
+    def __init__(self, folder: Path, sockets: Path, name: str = NAME) -> None:
         from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths
         from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths
 
-        self.folder, self.sockets = folder, sockets
+        self.folder, self.sockets, self.name = folder, sockets, name
         shared = {
             "worktrees_folder": folder / "worktrees",
             "instructions_folder": folder / "instructions",
@@ -57,21 +57,21 @@ class Machine:
         self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder, nn_gdocs=folder / "gdocs-bin" / "nn-gdocs")
         for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects"):
             (folder / path).mkdir()
-        self.worktree = folder / "worktrees" / NAME
-        self.instructions = folder / "instructions" / f"{NAME}__instructions.md"
+        self.worktree = folder / "worktrees" / name
+        self.instructions = folder / "instructions" / f"{name}__instructions.md"
         self.instructions.write_text("You are trial.")
         self.token = folder / "tokens" / f"{ACCOUNT}.token"
         self.token.write_text(TOKEN + "\n")
-        self.record = folder / "state" / f"{NAME}-session.json"
+        self.record = folder / "state" / f"{name}-session.json"
         self.claude_json = folder / "claude.json"
         self.write_config()
 
         self.tmux: set[str] = set()
         self.docs = {SCRATCHPAD_ID: f"{CURSOR} old message\n", HANDOFF_ID: HANDOFF_TEXT, INSTRUCTIONS_ID: "You are trial, as the doc says now."}
         self.files = [
-            {"id": HANDOFF_ID, "name": f"{NAME}__handoff"},
+            {"id": HANDOFF_ID, "name": f"{name}__handoff"},
             {"id": "OTHER", "name": "other__handoff"},
-            {"id": INSTRUCTIONS_ID, "name": f"{NAME}__instructions"},
+            {"id": INSTRUCTIONS_ID, "name": f"{name}__instructions"},
         ]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
@@ -89,15 +89,15 @@ class Machine:
     # --- setting things up
 
     def write_config(self, **changes) -> None:
-        agents = {NAME: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
+        agents = {self.name: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
         config = {"folder_id": FOLDER_ID, "scratchpad_id": SCRATCHPAD_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
 
     def use_session_notes(self, value=True, **changes) -> None:
-        self.write_config(agents={NAME: {"github_account": ACCOUNT, "session_note": value}}, **{"agent_tasks_id": TASKS_ID, **changes})
+        self.write_config(agents={self.name: {"github_account": ACCOUNT, "session_note": value}}, **{"agent_tasks_id": TASKS_ID, **changes})
 
     def session_list(self) -> list[dict]:
-        file = self.folder / "state" / f"{NAME}_sessions.jsonl"
+        file = self.folder / "state" / f"{self.name}_sessions.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
     def git(self, *arguments: str, folder: Path | None = None, check=True) -> str:
@@ -127,7 +127,7 @@ class Machine:
         for source, target in ((template.origin, self.origin), (template.repository, self.repository), (template.worktree, self.worktree)):
             shutil.copytree(source, target, symlinks=True)
         for file in (self.worktree / ".git", self.repository / ".git" / "config", self.repository / ".git" / "worktrees" / NAME / "gitdir"):
-            file.write_text(file.read_text().replace(str(template.folder), str(self.folder)))
+            file.write_text(file.read_text().replace(str(template.worktree), str(self.worktree)).replace(str(template.folder), str(self.folder)))
 
     def move_main(self) -> str:
         """A commit reaches origin's main that this machine hasn't fetched."""
@@ -145,8 +145,9 @@ class Machine:
             os.utime(transcript, (written_at, written_at))
         return transcript
 
-    def start_session(self, name: str = NAME, status: str = "idle", **fields) -> str:
+    def start_session(self, name: str | None = None, status: str = "idle", **fields) -> str:
         """Claude Code runs as name, in a tmux session. Returns its socket's path."""
+        name = name or self.name
         self.end_session(name)
         path = str(self.sockets / f"{name}.sock")
         listener = socket.socket(socket.AF_UNIX)
@@ -159,11 +160,12 @@ class Machine:
         self.tmux.add(name)
         return path
 
-    def change_session(self, name: str = NAME, **fields) -> None:
-        file = self.sessions_folder / f"{name}.json"
+    def change_session(self, name: str | None = None, **fields) -> None:
+        file = self.sessions_folder / f"{name or self.name}.json"
         file.write_text(json.dumps({**json.loads(file.read_text()), **fields}))
 
-    def end_session(self, name: str = NAME) -> None:
+    def end_session(self, name: str | None = None) -> None:
+        name = name or self.name
         self.tmux.discard(name)
         if listener := self.listeners.pop(name, None):
             listener.close()
@@ -311,12 +313,18 @@ def box(box_without_git, machine_with_a_repository):
 
 
 @pytest.fixture
-def box_without_git(tmp_path, monkeypatch):
+def agent_name():
+    """The name of the machine's agent. A test that needs a coder parametrizes it."""
+    return NAME
+
+
+@pytest.fixture
+def box_without_git(tmp_path, monkeypatch, agent_name):
     """For the daemon and the message hook, which use no repository."""
     set_git_environment(monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
     with tempfile.TemporaryDirectory() as sockets:  # a socket's path must be short, and tmp_path may not be
-        machine = Machine(tmp_path, Path(sockets))
+        machine = Machine(tmp_path, Path(sockets), agent_name)
         yield machine
         assert machine.unlisted == []
         for name in list(machine.listeners):
