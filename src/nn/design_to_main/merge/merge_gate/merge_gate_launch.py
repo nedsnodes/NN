@@ -336,6 +336,8 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
             reasons.append("this is the merge gate's own agy sign-in, so signing in as yourself doesn't help: tell nn-leader, since only the user can renew it")
     json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": reasons}, sys.stdout, indent=2)
     sys.stdout.write("\n")
+    if reasons:
+        print(f"{MERGE_GATE_TOOL_NAME}: {state}: {reasons[0]}", file=sys.stderr)
     return exit_code
 
 
