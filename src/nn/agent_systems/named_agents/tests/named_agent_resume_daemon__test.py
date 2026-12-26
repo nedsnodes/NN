@@ -86,8 +86,8 @@ class _FakeTmuxRunner:
             return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[0] == "git" and "config" in cmd:  # named_agent_start's git-author step: already set
             return subprocess.CompletedProcess(cmd, 0, GIT_AUTHOR_ALREADY_SET[cmd[-1]], "")
-        if cmd[0] == "git" and "symbolic-ref" in cmd:  # its worktree refresh: on a branch, so it stays
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "git":  # its worktree refresh: git fails, so the worktree stays
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal: not a git repository")
         raise AssertionError(f"Unexpected command: {cmd}")
 
 
