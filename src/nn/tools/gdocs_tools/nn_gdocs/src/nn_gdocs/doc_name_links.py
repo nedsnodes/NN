@@ -29,6 +29,7 @@ _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
 _TERM_NOT_AFTER = r"(?<![\w/.\-#$])"
 _TERM_NOT_BEFORE = r"(?![\w/\-]|\.\w)"
+_TERM_NOT_BEFORE_IN_MARKDOWN = r"(?!`|\\?[\w/\-]|\\?\.\w)"
 _MARKDOWN_HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$|^[^\n]*\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$", re.MULTILINE)
 _BARE_URL_RE = re.compile(r"https?://[^\s|<>]+")
 _BACKTICK_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n\x0b]*?(?<!`)\1(?!`)")
@@ -247,7 +248,9 @@ class DocNameLinker:
         """Matches any glossary term, the longest first; None if the text outside ``code`` can't hold one."""
         if self._load_terms is None or not any(c.isalpha() for part in _parts_outside(text, code) for c in part) or not self._terms:
             return None
-        return re.compile(f"{_TERM_NOT_AFTER}(?:{_longest_first(self._terms, markdown=markdown)}){_TERM_NOT_BEFORE}")
+        # In Markdown, backticks beside other backticks would no longer be read as marks, and would land in the doc.
+        not_after, not_before = (_TERM_NOT_AFTER + "(?<!`)", _TERM_NOT_BEFORE_IN_MARKDOWN) if markdown else (_TERM_NOT_AFTER, _TERM_NOT_BEFORE)
+        return re.compile(f"{not_after}(?:{_longest_first(self._terms, markdown=markdown)}){not_before}")
 
     def _url_of(self, title: str) -> str | None:
         """The address a name links to, or None if it stays plain: the doc's own title, or one that several docs share."""
