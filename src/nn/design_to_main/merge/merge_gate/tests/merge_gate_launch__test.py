@@ -13,10 +13,13 @@ from nn.design_to_main.merge.merge_gate import merge_gate_launch as launch
 SETUP_TOKEN = Path(".config/nn-merge-gate/claude-oauth-token")
 SIGN_IN = Path(".claude/.credentials.json")
 CODEX_TOKEN = Path(".config/nn-codex/github-token")
-# For each review by another AI: its GitHub token and its sign-in, in the gate's home.
+# For each review by another AI: the module that runs it, then its GitHub token and its sign-in, in the gate's home.
 REVIEW_LOGINS = {
-    "codex-review": (CODEX_TOKEN, Path(".codex/auth.json")),
-    "agy-review": (Path(".config/nn-agy/github-token"), Path(".gemini/antigravity-cli/antigravity-oauth-token")),
+    "codex-review": ("nn.design_to_main.code_review.pull_request_codex_review", (CODEX_TOKEN, Path(".codex/auth.json"))),
+    "agy-review": (
+        "nn.design_to_main.code_review.pull_request_agy_review",
+        (Path(".config/nn-agy/github-token"), Path(".gemini/antigravity-cli/antigravity-oauth-token")),
+    ),
 }
 
 
@@ -406,24 +409,25 @@ def test_a_leftover_run_folder_never_collides_with_a_new_run(tmp_path, monkeypat
 
 
 def give_the_gate_review_logins(home: Path, left_out: tuple[Path, ...] = ()) -> None:
-    for path in (path for paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
+    for path in (path for _, paths in REVIEW_LOGINS.values() for path in paths if path not in left_out):
         (home / path).parent.mkdir(parents=True, exist_ok=True)
         (home / path).write_text("secret\n")
 
 
 @pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
 def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path, subcommand):
+    module, (token_file, _) = REVIEW_LOGINS[subcommand]
     give_the_gate_review_logins(tmp_path)
     runner = FakeRunner(tool_exit=1)
     assert run(tmp_path, [subcommand, "9", "--repo", "nedsnodes/nn-gdocs", "--dry-run"], runner) == 1
     cmd, kwargs = find_tool_call(runner)
     assert cmd[cmd.index("-m") + 1 :] == [
-        f"nn.design_to_main.code_review.pull_request_{subcommand.replace('-', '_')}",
+        module,
         "9",
         "--repo",
         "nedsnodes/nn-gdocs",
         "--token-file",
-        str(tmp_path / REVIEW_LOGINS[subcommand][0]),
+        str(tmp_path / token_file),
         "--dry-run",
     ]
     assert kwargs["timeout"] == 3600
@@ -435,7 +439,7 @@ def test_a_review_by_another_ai_runs_mains_tool_with_its_own_token_file(tmp_path
 @pytest.mark.parametrize("subcommand", REVIEW_LOGINS)
 def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_runs_nothing(tmp_path, capsys, subcommand, missing):
     """The other AI's logins are there, and don't help."""
-    paths = REVIEW_LOGINS[subcommand]
+    _, paths = REVIEW_LOGINS[subcommand]
     give_the_gate_review_logins(tmp_path, left_out=tuple(paths[i] for i in missing))
     runner = FakeRunner()
     assert run(tmp_path, [subcommand, "9"], runner) == 2
