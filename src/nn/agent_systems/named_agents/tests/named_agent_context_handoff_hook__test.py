@@ -10,7 +10,11 @@ import pytest
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 
-CODERS = ("trial_coder", "trial_test_coder", "trial_coder_2")
+LIMITS = {
+    **dict.fromkeys(("trial-manager", "nn-leader"), 33),
+    **dict.fromkeys(("trial_coder", "trial_test_coder", "trial_coder_2"), 50),
+    **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 90),
+}
 
 
 def assistant(tokens: int, sidechain: bool = False) -> str:
@@ -20,8 +24,7 @@ def assistant(tokens: int, sidechain: bool = False) -> str:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    (tmp_path / "NN-worktrees" / "trial-manager").mkdir(parents=True)
-    for name in ("trial-expert", "trial_expert", "trial_expert_2", *CODERS):
+    for name in LIMITS:
         (tmp_path / "NN-worktrees" / name).mkdir(parents=True)
     return tmp_path
 
@@ -44,8 +47,27 @@ def test_name_pattern_matches_named_agent_create():
     assert hook.NAMED_AGENT_NAME_PATTERN.pattern == NAMED_AGENT_NAME_PATTERN.pattern
 
 
-def test_below_threshold_is_silent(home):
-    assert run(home, write_transcript(home, assistant(320_000))) == ""
+@pytest.mark.parametrize(("agent", "limit"), LIMITS.items())
+def test_each_kind_of_agent_is_reminded_just_above_its_limit(home, agent, limit):
+    assert run(home, write_transcript(home, assistant(limit * 10_000 - 1)), project=agent) == ""
+    assert run(home, write_transcript(home, assistant(limit * 10_000 + 1)), project=agent) != ""
+
+
+@pytest.mark.parametrize(("agent", "limit"), LIMITS.items())
+def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent, limit):
+    transcript = write_transcript(home, assistant((limit + 2) * 10_000))
+    reminder = json.loads(run(home, transcript, project=agent))["hookSpecificOutput"]["additionalContext"]
+    assert f"{limit + 2}%" in reminder and f"{limit}%" in reminder
+    command = rf"named_agent_park {agent} \S+ --hand-off"
+    assert re.search(command, reminder)
+    # An agent with no work left leaves out --hand-off, and nn-leader keeps it. The exact words aren't promised.
+    said = [sentence for sentence in re.split(r"(?<=[.;:])\s+", re.sub(command, "", reminder)) if "--hand-off" in sentence]
+    of_nn_leader = [sentence for sentence in said if "nn-leader" in sentence]
+    leaves_out = re.compile(r"\b(without|leaves? out|omits?|drops?)\b.*--hand-off")
+    assert any(leaves_out.search(sentence) for sentence in said if sentence not in of_nn_leader)
+    assert any(re.search(r"\b(keeps?|still|always)\b", sentence) for sentence in of_nn_leader) and not any(
+        leaves_out.search(sentence) for sentence in of_nn_leader
+    )
 
 
 def test_past_threshold_reminds_once_per_session(home):
@@ -56,20 +78,6 @@ def test_past_threshold_reminds_once_per_session(home):
     assert "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park trial-manager nn-claude --hand-off" in reminder["additionalContext"]
     assert run(home, transcript) == ""
     assert run(home, transcript, session="s2") != ""
-
-
-@pytest.mark.parametrize("expert", ["trial-expert", "trial_expert", "trial_expert_2"])
-def test_expert_threshold_is_90_percent(home, expert):
-    assert run(home, write_transcript(home, assistant(800_000)), project=expert) == ""
-    assert "past the 90%" in run(home, write_transcript(home, assistant(910_000)), project=expert, session="s3")
-
-
-@pytest.mark.parametrize("coder", CODERS)
-def test_coder_threshold_is_50_percent(home, coder):
-    assert run(home, write_transcript(home, assistant(490_000)), project=coder) == ""
-    reminder = json.loads(run(home, write_transcript(home, assistant(520_000)), project=coder))["hookSpecificOutput"]["additionalContext"]
-    assert "52%" in reminder and "50%" in reminder and "33%" not in reminder
-    assert re.search(rf"named_agent_park {coder} \S+ --hand-off", reminder)
 
 
 def test_sidechain_and_zero_usage_entries_are_skipped(home):

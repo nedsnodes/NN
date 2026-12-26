@@ -458,8 +458,9 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_t
 folder = Path(sys.argv[1])
 def send_sigterm_and_go_on(call):
     (folder / "cwd").write_text(str(call.cwd))
-    script = f"echo $$ > '{folder}/pid'; kill -TERM $PPID; exec sleep 50"
-    subprocess.run(["sh", "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The script waits for the input, which subprocess.run writes only once it can stop the child. An earlier signal would leave the child running.
+    script = f"echo $$ > '{folder}/pid'; read -r ready; kill -TERM $PPID; exec sleep 50"
+    subprocess.run(["sh", "-c", script], input=b"\\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 world = World(folder / "world", None, during=send_sigterm_and_go_on)
 real_cli = tool.run_pull_request_mini_agent_review_cli
 def cli_with_fakes(argv=None):
