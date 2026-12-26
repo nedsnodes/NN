@@ -94,7 +94,8 @@ COMMIT_SUBJECT_AFTER_LINK = re.compile(r"\s+" + QUOTED)
 CITATION_LINK_START = re.compile(r"(?:PR|GHI) \[", re.IGNORECASE)
 GITHUB_URL = re.compile(
     rf"https://github\.com/(?P<repo>{REPO})/(?P<kind>pull|issues|commit)/(?P<ref>{SHA}|\d+)"
-    r"(?P<fragment>[#?][^\s)\]]*[^\s)\].,;:!?])?(?![\w/])"
+    # Ends at a letter or digit, so that Markdown marks and punctuation after the address stay in the text.
+    r"(?P<fragment>[#?][^\s)\]*<>\"`]*[A-Za-z0-9])?(?![A-Za-z0-9/])"
 )
 GOOGLE_DOC_URL = re.compile(r"https://docs\.google\.com/document/d/[A-Za-z0-9_-]+(?:[^\s)\]]*[^\s)\].,;:!?])?")
 # One pass over the text finds, whichever starts first: a fenced block, a
