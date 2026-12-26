@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 
 OLD, NEW = "old__page", "new__page"
@@ -154,6 +155,19 @@ def test_a_doc_that_fails_stays_as_it_is_and_the_run_is_unfinished(google, add, 
     assert f"See [{NEW}]({URL})." in page.view() and other.view() == f"See [{NEW}]({URL}).\n"
 
 
+def test_a_doc_whose_export_times_out_is_read_instead(google, target, page, run_command) -> None:
+    google.drive_failures[PAGE, "export"] = httpx.ReadTimeout
+    result = run_command("rename", TARGET, "--title", NEW)
+    assert (result.state, result.exit_code, result.out["docs_failed"]) == ("renamed", 0, []), result
+    assert f"See [{NEW}]({URL})." in page.view()
+
+
+def test_when_the_rename_may_have_landed_the_reason_gives_the_old_title(google, target, page, run_command) -> None:
+    google.write_failure, google.write_lands = 503, True
+    result = run_command("rename", TARGET, "--title", NEW)
+    assert (result.state, result.exit_code, target.title) == ("error", 2, NEW) and OLD in result.reasons, result
+
+
 @pytest.mark.parametrize("how", ["one", "changes"])
 def test_a_dry_run_says_what_would_change_and_writes_nothing(google, target, page, run_command, tmp_path, how) -> None:
     before = [target.snapshot(), page.snapshot()]
@@ -216,6 +230,16 @@ def test_the_state_of_changes_when_a_rename_is_refused_or_fails(google, target, 
     change = {"doc": TARGET, "title": NEW} | ({} if failure else {"expect_title": "another title"})
     result = run_command("rename", "--changes", write_list(tmp_path, [change]))
     assert (result.state, result.exit_code, result.out["changed"], target.title) == (state, exit_code, False, OLD), result
+
+
+def test_changes_finishes_the_links_of_the_others_when_a_rename_ends_in_an_error(google, add, target, page, run_command, tmp_path) -> None:
+    second = add(SECOND, "second__page")
+    google.drive_failures[SECOND, "file"] = httpx.ReadTimeout
+    changes = [{"doc": TARGET, "title": NEW}, {"doc": SECOND, "title": "fresh__page"}]
+    result = run_command("rename", "--changes", write_list(tmp_path, changes))
+    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
+    assert [r["output_state"] for r in result.out["renames"]] == ["renamed", "error"], result
+    assert [target.title, second.title] == [NEW, "second__page"] and f"See [{NEW}]({URL})." in page.view()
 
 
 @pytest.mark.parametrize(
