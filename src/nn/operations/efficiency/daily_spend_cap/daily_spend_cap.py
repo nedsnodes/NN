@@ -63,7 +63,10 @@ def reserve_daily_spend(
         total = cost_usd
         ledger.seek(0)
         for line in ledger:
-            entry = json.loads(line)
+            try:
+                entry = json.loads(line)
+            except ValueError as exc:
+                raise ValueError(f"{path} has a line that isn't JSON ({exc}). Ask efficiency_manager to repair it; no run is recorded until then.") from exc
             if entry["job"] == job and timestamp - _DAY_SECONDS < entry["timestamp"] <= timestamp:
                 total += Decimal(entry["cost_usd"])
 
