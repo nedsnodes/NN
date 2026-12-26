@@ -520,8 +520,10 @@ class TextAround:
     after: str = ""
     fence: str | None = None  # the typed code fence that is open here
     is_code: bool = False  # in one of Google's own code blocks, or takes a monospaced font
-    green_run: str | None = None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side
-    replaces_green_run: bool = False  # it takes the place of exactly that run
+    green_run: str | None = (
+        None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side; empty in an empty paragraph
+    )
+    replaces_green_run: bool = False  # it takes the place of exactly that run, which has text
     in_header: bool = False  # it starts in one of the doc's header lines
     is_whole_text: bool = False  # it is the doc's whole text, which may hold header lines of its own
 
@@ -551,14 +553,14 @@ def text_around(body: list[dict[str, Any]], start: int, end: int) -> TextAround:
     run_start = font_run.get("startIndex", 0)
     run_end = run_start + utf16_len(run_text)
     beside_run = end in (run_start, run_end) if start == end else start <= run_start and end == run_end
-    is_green = bool(run_text) and beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
+    is_green = beside_run and not in_code_block and fence is None and is_green_term_style(run_style)
     return TextAround(
         before=before,
         after=after,
         fence=fence,
         is_code=in_code_block or _is_monospace_font((run_style.get("weightedFontFamily") or {}).get("fontFamily")),
         green_run=run_text if is_green else None,
-        replaces_green_run=is_green and (start, end) == (run_start, run_end),
+        replaces_green_run=is_green and bool(run_text) and (start, end) == (run_start, run_end),
         in_header=any(first is el for _, elements in find_header_lines(body) for el in elements),
     )
 
