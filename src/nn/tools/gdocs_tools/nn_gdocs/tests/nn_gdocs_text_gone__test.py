@@ -42,7 +42,7 @@ def test_every_comment_has_its_own_text_gone(google, run_command) -> None:
     _comment(doc, "Some words", thread_id="comment.stays")
     _comment(doc, "Other words", thread_id="comment.gone")
     _comment(doc, "Other words", thread_id="comment.closed", status="RESOLVED")
-    comments = run_command("read", google.doc_id).out["comments"]
+    comments = run_command("read", google.doc_id, "--include-closed").out["comments"]
     assert [comment["text_gone"] for comment in comments] == [False, True, True], comments
 
 
