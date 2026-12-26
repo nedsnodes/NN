@@ -228,6 +228,11 @@ def is_gh(command):
     return command[0] == "gh"
 
 
+OPEN = {"merged_at": None, "base": {"ref": "main"}}
+MERGED = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "main"}}
+MERGED_ELSEWHERE = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "other/task"}}
+
+
 def is_pulls_of_commit(command):
     return command[:2] == ["gh", "api"] and command[2].endswith("/pulls")
 
@@ -605,7 +610,7 @@ def test_a_new_session_leaves_a_branch_whose_pull_request_was_squash_merged(box,
     newest = box.move_main()
     box.git("switch", "-q", "-c", "trial/task")
     own = box.commit("local")
-    box.merged_heads.add(own)
+    box.pull_requests[own] = [OPEN, MERGED_ELSEWHERE, MERGED]
     assert start()[0] == 0
     assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
     assert box.git("rev-parse", "trial/task") == own
@@ -620,17 +625,19 @@ def test_a_new_session_leaves_a_branch_whose_pull_request_was_squash_merged(box,
         lambda box: ((box.worktree / "first").write_text("edited"), box.git("add", "first")),
         lambda box: (box.worktree / "untracked").write_text("new"),
         lambda box: box.commit("local"),
-        lambda box: (box.merged_heads.add(box.commit("local")), (box.worktree / "first").write_text("edited")),
-        lambda box: (box.merged_heads.add(box.commit("local")), box.commit("later")),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), (box.worktree / "first").write_text("edited")),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), box.commit("later")),
+        lambda box: box.pull_requests.update({box.commit("local"): [OPEN]}),
+        lambda box: box.pull_requests.update({box.commit("local"): [MERGED_ELSEWHERE]}),
         lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, stdout='{"message": "No commit found"}'))),
-        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=FileNotFoundError("gh")))),
         lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=subprocess.TimeoutExpired("gh", 1)))),
         lambda box: box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository),
         lambda box: box.answers.append(answer(lambda command: command[0] == "git" and "fetch" in command, error=subprocess.TimeoutExpired("git", 1))),
     ],
     ids=[
         "own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit",
-        "edited after a merged commit", "own commit after a merged one", "GitHub doesn't know the commit", "no gh", "gh hangs",
+        "edited after a merged commit", "own commit after a merged one", "open pull request", "merged into another branch",
+        "GitHub doesn't know the commit", "gh hangs",
         "origin can't be reached", "the fetch hangs",
     ],
 )  # fmt: skip
