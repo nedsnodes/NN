@@ -249,7 +249,7 @@ def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google,
     assert doc.lines() == [*lines, ("h2", "Top"), ("text", "End.")]
 
 
-@pytest.mark.parametrize("level", [1], ids=["same_level"])
+@pytest.mark.parametrize("level", [1, 3], ids=["same_level", "another_level"])
 def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style(google, write, level) -> None:
     doc = google.add(google.text("Old\n", style=f"HEADING_{level}"), google.text("Top\n", style="HEADING_1"), google.text("End.\n"))
     write("replace", "Old\n", "New\n")
