@@ -169,7 +169,7 @@ RULES_FOR_EVERY_DOC = [
     ("gdocs_tools__runbook", "read"),
 ]
 RULES_FOR_A_SUGGEST_DOC = [
-    ("sort", "pac"),
+    ("sort", "changes"),
     ("pac", "directly", "--mode edit", "apart"),
     ("every other", "suggestion", "header line"),
     ("rule", "pac", "only", "user", "approved"),
