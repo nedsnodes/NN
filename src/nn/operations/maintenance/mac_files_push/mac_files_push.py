@@ -394,7 +394,7 @@ def update_nn_checkout(home: Path, run: Runner) -> tuple[str, str | None]:
     git = ["git", "-C", str(home / "NN")]
     try:
         read([*git, "fetch", "--quiet", "origin", "main"])
-        changed = read([*git, "diff", "--name-only", "HEAD", "origin/main"]).splitlines()
+        changed = read([*git, "diff", "--name-only", "--no-renames", "HEAD...origin/main"]).splitlines()
         if not changed:
             return "up_to_date", None
         commands = read(["ps", "-axww", "-o", "command="])
