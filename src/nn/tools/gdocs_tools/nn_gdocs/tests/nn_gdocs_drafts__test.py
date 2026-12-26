@@ -633,3 +633,106 @@ def test_a_mistake_in_the_comments_file_is_named(google, run_command, draft) -> 
     file.with_suffix(".comments.json").write_text('[{"op": "comment",}]')
     result = run_command("doc_draft_apply", str(file))
     assert result.exit_code == 2 and ".comments.json" in str(result), result
+
+
+def _comment_on(google, run_mcp_tool, words: str) -> None:
+    change = {"op": "comment", "find": words, "text": "Why?"}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+
+
+@pytest.mark.parametrize("new, kind", [("### The plan", "h3"), ("- The plan", "bullet"), ("The plan", "text")])
+def test_a_line_that_only_gets_another_mark_keeps_its_comments_and_links(google, run_command, run_mcp_tool, draft, new, kind) -> None:
+    doc = google.add(
+        google.text(HEADER),
+        google.text("The ", style="HEADING_2"),
+        google.text("plan", link="mailto:a@example.com", style="HEADING_2"),
+        google.text("\n", style="HEADING_2"),
+    )
+    doc.tokens.extend(google.text("End.\n"))
+    _comment_on(google, run_mcp_tool, "The plan")
+    file = draft()
+    _edit(file, ("## The plan", new))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and (kind, "The plan") in doc.lines(), (result, doc.lines())
+    assert "{The plan: Why?}" in doc.view().replace("[plan](mailto:a@example.com)", "plan") and "mailto:" in doc.view(), doc.view()
+
+
+def test_a_suggested_mark_has_its_suggestion_ids(google, run_command, draft) -> None:
+    google.add(google.text(SUGGEST_HEADER + "The plan\nEnd.\n"))
+    file = draft()
+    _edit(file, ("The plan", "## The plan"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and result.out["changes"][0]["suggestion_ids"], result
+
+
+def test_a_line_stays_when_the_doc_change_list_refuses_what_replaces_it(google, run_command, draft, monkeypatch) -> None:
+    from nn_gdocs import doc_draft
+
+    doc = google.add(google.text(HEADER + "Above.\nBudget approved.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Budget approved.\n", "Quite other words\nand two lines of them\n"))
+    plan_all = doc_draft.plan_doc_changes
+
+    def plan(raw, changes, **options):
+        found = plan_all(raw, changes, **options)
+        found.results[0] |= {"status": "refused", "reason": "test"}
+        return found
+
+    monkeypatch.setattr(doc_draft, "plan_doc_changes", plan)
+    assert run_command("doc_draft_apply", str(file)).out["not_made"]
+    assert "Budget approved." in doc.text(), doc.text()
+
+
+def test_lines_that_a_table_was_to_replace_stay_when_someone_types_between_them(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nAlpha one.\nBravo two.\nBelow.\n"))
+    file = draft()
+    _edit(file, ("Alpha one.\nBravo two.\n", "| k | v |\n| --- | --- |\n| q | r |\n"))
+    doc.someone_inserts("Bravo", "Xylophone.\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.out["not_made"] and "Alpha one.\nXylophone.\nBravo two.\n" in doc.text(), (result, doc.text())
+
+
+def test_a_link_on_a_second_header_line_that_someone_changes_between_the_writes_stays(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text("Owner: Bob · #suggest\nRelated: "), google.text("Page", link="https://example.com/a"), google.text(" · x\n\nOne two three.\n")
+    )
+    file = draft()
+    _edit(file, ("[Page](https://example.com/a) · x", "[Page](https://example.com/a) · y"), ("two", "2"))
+
+    def change_link() -> None:
+        if google.writes_received == 1:
+            for token in doc.tokens:
+                if token.get("text_style", {}).get("link"):
+                    token["text_style"] = {"link": {"url": "https://example.com/b"}}
+            doc.revision += 1
+
+    google.after_write = change_link
+    run_command("doc_draft_apply", str(file))
+    assert "https://example.com/b" in doc.view(accepted=False), doc.view()
+
+
+def test_a_line_above_and_words_in_front_of_the_first_line_below_a_table(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"], ["1", "2"]), google.text("Budget approved.\nEnd.\n"))
+    file = draft()
+    _edit(file, ("Budget approved.", "Introduction.\nNew Budget approved."))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Introduction.\nNew Budget approved.\nEnd." in doc.text(), (result, doc.text())
+
+
+def test_the_first_row_of_a_table_is_added_when_its_separator_is_written_anew(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| --- |", "|:-----------:|\n| Bob |"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Name\nBob\n" in doc.text(), (result, doc.text())
+
+
+def test_words_are_added_right_in_front_of_a_picture(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "See it"), google.picture(), google.text("\nEnd.\n"))
+    file = draft()
+    _edit(file, ("See it", "See it now"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    units = [t.get("unit") for t in doc.tokens]
+    assert [t["kind"] for t in doc.tokens if t["kind"] not in ("section", "char")], doc.tokens
+    picture = next(n for n, t in enumerate(doc.tokens) if t["kind"] not in ("section", "char"))
+    assert units[picture - 4 : picture + 2] == [" ", "n", "o", "w", None, "\n"], units

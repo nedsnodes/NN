@@ -868,6 +868,28 @@ def build_replace_requests(
     return {"requests": requests, "writeControl": write_control}
 
 
+def build_paragraph_kind_requests(
+    target: TextRange, plain_text: str, *, list_lines: frozenset[int], headings: Mapping[int, int], place: ParagraphPlace
+) -> list[dict[str, Any]]:
+    """Make the paragraph that starts with target the heading or list item that its new mark says, or normal text without one, and leave its words alone."""
+    if list_lines or headings:
+        return build_list_paragraph_requests(
+            base_index=target.start_index,
+            plain_text=plain_text,
+            list_lines=list_lines,
+            last_line_ends_paragraph=True,
+            headings=headings,
+            place=place,
+            tab_id=target.tab_id,
+        )
+    rng = target.to_api_range()
+    fields = "namedStyleType,spaceBelow,indentStart,indentFirstLine"
+    return [
+        {"deleteParagraphBullets": {"range": rng}},
+        {"updateParagraphStyle": {"range": rng, "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}, "fields": fields}},
+    ]
+
+
 def build_insert_after_requests(
     anchor: TextRange,
     text: str,
