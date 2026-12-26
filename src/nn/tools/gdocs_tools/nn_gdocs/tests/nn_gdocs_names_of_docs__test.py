@@ -1,5 +1,5 @@
-"""tools__contract, sections 2, 4, 8 and 9: names of NN docs in new text become links, which names stay plain text, the kept list of titles, and the short
-form [[TITLE]] of such a link, in new text, in text to find and in a read.
+"""tools__contract, sections 2, 4, 7, 8 and 9: names of NN docs in new text become links, which names stay plain text, the kept list of titles, the short
+form [[TITLE]] of such a link, in new text, in text to find and in a read, and link_doc_names, which links the names in the text that a doc already has.
 
 In the expected text of these tests, <TITLE> stands for a link to the doc with that title.
 """
@@ -1516,3 +1516,408 @@ def test_archived_entries_never_get_the_short_form(google, titles, run_ok) -> No
     run_ok("archive-entries", "--archive-title-prefix", "Archive", "--folder", google.nn_folder_id, "--apply")
     (archive,) = [other for other in google.docs.values() if other is not doc]
     assert "tools__contract" in archive.text() and "[[" not in archive.text()
+
+
+# Section 7: link_doc_names.
+
+
+def _linked_names(doc, tab: int, before: list[dict]) -> list[tuple[str, str]]:
+    """The names that got a link since ``before``, in order. Fails if anything else in the tabs changed."""
+    found, last = [], None
+    after = doc.tabs[tab].tokens
+    for position, (old, new) in enumerate(zip(before, after, strict=True)):
+        old_url, new_url = (token.get("text_style", {}).get("link", {}).get("url") for token in (old, new))
+        kept = [name for name in old if name != "text_style"]
+        assert [old[name] for name in kept] == [new[name] for name in kept], (position, old, new)
+        if old_url or old_url == new_url:
+            assert old_url == new_url, (position, old, new)
+            last = None
+        elif last == (position - 1, new_url):
+            found[-1][0].append(new["unit"])
+            last = (position, new_url)
+        else:
+            found.append(([new["unit"]], new_url))
+            last = (position, new_url)
+    return [("".join(units).encode("utf-16-le", "surrogatepass").decode("utf-16-le"), url) for units, url in found]
+
+
+@pytest.fixture
+def link_names(google, run_ok):
+    """Run link_doc_names three times, and give the real run's result: a dry run lists the same links and writes nothing, the real run changes only links
+    and lists them, and the run after it finds nothing to do. For docs without #last_edit, which would change too."""
+
+    def run(*argv: str, tab: int = 0) -> dict:
+        doc = google.docs[google.doc_id]
+        before, tabs, writes = doc.snapshot(), json.loads(json.dumps([t.tokens for t in doc.tabs])), google.writes_received
+        dry = run_ok("link_doc_names", *argv, "--dry-run")
+        assert doc.snapshot() == before and google.writes_received == writes and dry["dry_run"] is True, dry
+        out = run_ok("link_doc_names", *argv)
+        assert (dry["links"], dry["changed"], dry["warnings"]) == (out["links"], out["changed"], out["warnings"]), (dry, out)
+        assert [(link["title"], link["url"]) for link in out["links"]] == _linked_names(doc, tab, tabs[tab]), out
+        assert all(link["title"] in link["context"] for link in out["links"]), out
+        assert all(t.tokens == old for i, (t, old) in enumerate(zip(doc.tabs, tabs, strict=True)) if i != tab)
+        assert out["changed"] is bool(out["links"]) and google.writes_received == writes + bool(out["links"]), out
+        after = doc.snapshot()
+        again = run_ok("link_doc_names", *argv)
+        assert again["changed"] is False and again["links"] == [] and doc.snapshot() == after, again
+        assert google.writes_received == writes + bool(out["links"])
+        return out
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("tools__contract", "<tools__contract>"),
+        ("🎉🎉 tools__contract 🙂, NN Glossary, tools__contract.", "🎉🎉 <tools__contract> 🙂, <NN Glossary>, <tools__contract>."),
+        ("NN Glossary Words, NN Glossary and NN rules (v1.2)", "<NN Glossary Words>, <NN Glossary> and <NN rules (v1.2)>"),
+        ('(tools__contract) "tools__contract", **tools__contract** [tools__contract]', None),
+        ("NN Glossary Words.md", "<NN Glossary> Words.md"),
+        ("```uv sync``` and tools__contract", "```uv sync``` and <tools__contract>"),
+        ("`a` tools__contract `b`", "`a` <tools__contract> `b`"),
+        ("https://example.com/search?q=path: tools__contract", "https://example.com/search?q=path: <tools__contract>"),
+    ],
+    ids=["alone", "emoji", "longer_titles", "other_marks", "longer_one_in_a_path", "one_line_fence", "between_two_codes", "after_an_address"],
+)
+def test_names_already_in_the_text_become_links(google, titles, link_names, line, expected) -> None:
+    doc = google.add(google.text(f"{line}\nThen {CONTROL}.\n"), title=OWN_TITLE)
+    assert link_names()["warnings"] == []
+    assert doc.view() == real(f"{expected or line.replace('tools__contract', '<tools__contract>')}\nThen <{CONTROL}>.\n")
+
+
+STAY_PLAIN = [
+    *(f"{before}tools__contract" for before in ("a", "é", "7", "_", "/", "\\", ".", "-", "#", "$", "@", "=", "~")),
+    *(f"tools__contract{after}" for after in ("a", "é", "7", "_", "/", "\\", "-", "(", "=", ".md", ".7", "._")),
+    "[tools__contract](notes.md)",
+    "src/nn/tools/docs/tools__contract.md",
+    "https://example.com/search?q=path:tools__contract",
+    "`cat tools__contract`",
+    "Tools__contract, nn Glossary, Meeting notes, NNotes",
+    OWN_TITLE,
+    "[[tools__contract]]",
+    "[[all of tools__contract here]]",
+]
+
+
+@pytest.mark.parametrize("line", STAY_PLAIN)
+def test_names_already_in_the_text_stay_plain_where_new_ones_would(google, titles, link_names, line) -> None:
+    doc = google.add(google.text(f"See {line}\nThen {CONTROL}.\n"), title=OWN_TITLE)
+    link_names()
+    assert doc.view() == real(f"See {line}\nThen <{CONTROL}>.\n")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "```\nuv sync\n\nThen more.\ntools__contract\nNN Glossary\n```\n",
+        "~~~\nuv sync\n```\ntools__contract\n~~~\n",
+        "```python\ntools__contract\n```\n",
+        "\ue907uv sync\nMore.\ntools__contract\nNN Glossary\n\ue907\n",
+    ],
+    ids=["backticks", "tildes_around_backticks", "with_a_language", "googles_own"],
+)
+def test_names_in_code_blocks_stay_plain_and_those_after_them_become_links(google, titles, link_names, block) -> None:
+    doc = google.add(google.text(f"🎉 {CONTROL}\n{block}tools__contract and {CONTROL}.\n"), title=OWN_TITLE)
+    link_names()
+    assert doc.view() == real(f"🎉 <{CONTROL}>\n{block}<tools__contract> and <{CONTROL}>.\n")
+
+
+def test_a_name_after_the_edge_of_googles_own_code_block_becomes_a_link(google, titles, link_names) -> None:
+    doc = google.add(google.text("\ue907uv sync tools__contract\n\ue907 See tools__contract.\n"), title=OWN_TITLE)
+    link_names()
+    assert doc.view() == real("\ue907uv sync tools__contract\n\ue907 See <tools__contract>.\n")
+
+
+@pytest.mark.parametrize("coded", ["tools__contract", "t", "__", "contract"])
+@pytest.mark.parametrize("font", ["Courier New", "Roboto Mono", "Menlo"])
+def test_one_monospaced_character_keeps_a_name_plain(google, titles, link_names, coded, font) -> None:
+    doc = google.add(google.text(f"Then {CONTROL}, tools__contract.\n"), title=OWN_TITLE)
+    style_words(doc, coded if coded != "t" else "tools", weightedFontFamily={"fontFamily": font})
+    link_names()
+    assert doc.view() == real(f"Then <{CONTROL}>, tools__contract.\n")
+
+
+def test_a_name_beside_monospaced_text_or_in_another_font_becomes_a_link(google, titles, link_names) -> None:
+    code = google.text("uv sync ", font="Courier New")
+    doc = google.add(
+        code, google.text("tools__contract"), google.text(" run", font="Courier New"), google.text(f" {CONTROL}\n", font="Georgia"), title=OWN_TITLE
+    )
+    link_names()
+    assert doc.view() == real(f"uv sync <tools__contract> run <{CONTROL}>\n")
+
+
+def test_names_in_and_after_tables_pictures_chips_and_lines_become_links(google, titles, link_names) -> None:
+    doc = google.add(
+        google.text("About tools__contract\n", style="HEADING_1"),
+        google.table(["🎉 NN Glossary", "src/tools__contract"], ["tools__contract", "NN Glossary, tools__contract"]),
+        google.picture(),
+        google.text("tools__contract"),
+        google.picture(),
+        google.text(" and "),
+        google.chip("person", "Someone"),
+        google.text("NN Glossary\n"),
+        google.horizontal_line(),
+        google.text("- 🙂 tools__contract\n", bullet=True),
+        title=OWN_TITLE,
+    )
+    kinds = [kind for kind, _ in doc.lines()]
+    link_names()
+    cells = "🎉 <NN Glossary>\nsrc/tools__contract\n<tools__contract>\n<NN Glossary>, <tools__contract>\n"
+    assert doc.view() == real(f"About <tools__contract>\n{cells}<tools__contract> and <NN Glossary>\n\n- 🙂 <tools__contract>\n")
+    assert [kind for kind, _ in doc.lines()] == kinds
+
+
+@pytest.mark.parametrize("between", ["picture", "chip", "line_break", "cell_edge"])
+def test_words_that_something_parts_are_not_a_name(google, titles, link_names, between) -> None:
+    middle = {"picture": google.picture(), "chip": google.chip("person", "Someone"), "line_break": google.text("\n"), "cell_edge": []}[between]
+    parts = [google.table(["NN", "Glossary"])] if between == "cell_edge" else [google.text("See NN "), middle, google.text("Glossary\n")]
+    doc = google.add(*parts, google.text("Then tools__contract.\n"), title=OWN_TITLE)
+    assert [link["title"] for link in link_names()["links"]] == ["tools__contract"], doc.view()
+
+
+@pytest.mark.parametrize("way", ["title", "id", "address"])
+def test_only_the_tab_that_is_named_changes(google, titles, link_names, run_command, way) -> None:
+    doc = google.add(google.text("🎉 First tools__contract.\n"), title=OWN_TITLE)
+    google.add_tab(doc, google.text("Second: 🎉 tools__contract and NN Glossary.\n"))
+    if way == "address":
+        assert run_command("link_doc_names", f"https://docs.google.com/document/d/{google.doc_id}/edit?tab=t.second").state == "ok"
+    else:
+        link_names("--tab", {"title": "Second", "id": "t.second"}[way], tab=1)
+    assert dataclasses.replace(doc, tabs=[doc.tabs[1]]).view() == real("Second: 🎉 <tools__contract> and <NN Glossary>.\n")
+    assert doc.view() == "🎉 First tools__contract.\n"
+    link_names()
+    assert doc.view() == real("🎉 First <tools__contract>.\n")
+
+
+# Existing links and pending suggestions.
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [("tools__contract", OTHER)],
+        [("tools__contract", CONTRACT_URL)],
+        [("all of tools__contract here", OTHER)],
+        [("tools__", OTHER), ("contract", None)],
+        [("tools__", None), ("contract", OTHER)],
+        [("tools", None), ("_", OTHER), ("_contract", None)],
+        [("NN Glossary", OTHER), (" Words", None)],
+        [("NN Glossary", None), (" Words", OTHER)],
+    ],
+    ids=["another_address", "its_own_address", "inside", "first_part", "last_part", "middle", "short_name_in_a_longer_one", "end_of_a_longer_one"],
+)
+def test_a_name_that_a_link_touches_stays_as_it_is(google, titles, link_names, parts) -> None:
+    linked = [google.text(words, link=url) for words, url in parts]
+    doc = google.add(google.text("🎉 See "), *linked, google.text(f" and {CONTROL}.\n"), title=OWN_TITLE)
+    before = doc.view()
+    link_names()  # it also checks that every old link keeps its address
+    assert doc.view() == before.replace(f" and {CONTROL}.", real(f" and <{CONTROL}>."))
+
+
+def test_a_name_beside_a_link_becomes_a_link_of_its_own(google, titles, link_names) -> None:
+    doc = google.add(
+        google.text("See "), google.text("this: ", link=OTHER), google.text("tools__contract"), google.text(", that", link=OTHER), google.text(".\n")
+    )
+    doc.title = OWN_TITLE
+    link_names()
+    assert doc.view() == real(f"See [this: ]({OTHER})<tools__contract>[, that]({OTHER}).\n")
+
+
+PENDING = {
+    "inserted": [("tools__contract", "inserted_by")],
+    "partly_inserted": [("tools__", None), ("contract", "inserted_by")],
+    "around_an_insertion": [("tools__", None), ("new", "inserted_by"), ("contract", None)],
+    "deleted": [("tools__contract", "deleted_by")],
+    "partly_deleted": [("tools__", "deleted_by"), ("contract", None)],
+    "around_a_deletion": [("tools__", None), ("old", "deleted_by"), ("contract", None)],
+}
+
+
+@pytest.mark.parametrize("parts", PENDING.values(), ids=PENDING)
+def test_a_name_with_a_pending_insertion_or_deletion_stays_plain(google, titles, link_names, parts) -> None:
+    pieces = [google.text(words, **({kind: "suggest.a"} if kind else {})) for words, kind in parts]
+    doc = google.add(google.text("🎉 See "), *pieces, google.text(f" and {CONTROL}.\n"), title=OWN_TITLE)
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert [link["title"] for link in link_names()["links"]] == [CONTROL]
+
+
+@pytest.mark.parametrize("words", ["tools__contract", "__"], ids=["all_of_it", "part_of_it"])
+@pytest.mark.parametrize("style", [{"link": {"url": OTHER}}, {"bold": True}], ids=["link", "format"])
+def test_a_name_with_a_pending_link_or_format_stays_plain(google, titles, link_names, words, style) -> None:
+    doc = google.add(google.text(f"🎉 See {CONTROL} and tools__contract.\n"), title=OWN_TITLE)
+    units = [token.get("unit", "") for token in doc.tokens]
+    start = next(i for i in range(len(units)) if "".join(units[i : i + len(words)]) == words)
+    for token in doc.tokens[start : start + len(words)]:
+        token["style_changes"] = {"suggest.a": style}
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    link_names()
+    assert doc.view(accepted=False) == real(f"🎉 See <{CONTROL}> and tools__contract.\n")
+
+
+@pytest.mark.parametrize("kind", ["inserted_by", "deleted_by"])
+def test_a_name_in_a_table_row_that_is_only_suggested_stays_plain(google, titles, link_names, kind) -> None:
+    doc = google.add(google.table(["NN Glossary", "x"], ["tools__contract", "y"]), google.text(f"Then {CONTROL}.\n"), title=OWN_TITLE)
+    row = [i for i, token in enumerate(doc.tokens) if token["kind"] == "row"][1]
+    for token in doc.tokens[row:]:
+        if token["kind"] == "table_end":
+            break
+        if token["kind"] in ("row", "cell"):
+            token[kind] = ["suggest.a"]
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert [link["title"] for link in link_names()["links"]] == ["NN Glossary", CONTROL]
+
+
+# Warnings, docs that are left out, and results without a write.
+
+
+def test_link_doc_names_warns_of_a_title_that_two_docs_have(google, titles, link_names) -> None:
+    doc = google.add(google.text(f"See {TWIN} and {CONTROL}.\n"), title=OWN_TITLE)
+    assert TWIN in "\n".join(link_names()["warnings"])
+    assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n")
+
+
+def test_the_context_shows_the_text_around_each_name(google, titles, link_names) -> None:
+    google.add(google.text("🎉 Before tools__contract between.\nLater NN Glossary after.\n"), title=OWN_TITLE)
+    first, second = (link["context"] for link in link_names()["links"])
+    assert "Before" in first and "between" in first and "Later" in second and "after" in second, (first, second)
+
+
+@pytest.mark.parametrize("ending", ["__prompt", "__instructions", "__handoff"])
+def test_link_doc_names_links_nothing_in_a_doc_with_such_a_title(google, titles, link_names, ending) -> None:
+    doc = google.add(google.text(f"{NEW}\n"), title=f"some{ending}")
+    assert link_names()["links"] == []
+    doc.title = f"some{ending}_notes"
+    link_names()
+    assert doc.view() == real("<tools__contract>, or <NN Glossary>.\n")
+
+
+SUGGEST = "Owner: x · #suggest\n"
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
+@pytest.mark.parametrize("words", [NEW, "Plain words."], ids=["names", "nothing_to_link"])
+@pytest.mark.parametrize("tab", ["first", "second"])
+def test_link_doc_names_is_refused_on_a_suggest_doc(google, titles, run_command, tab, words, options) -> None:
+    doc = google.add(google.text(f"{SUGGEST}{words}\n"), title=OWN_TITLE)
+    google.add_tab(doc, google.text(f"Owner: x · #edit\n{words}\n"))
+    before = doc.snapshot()
+    result = run_command("link_doc_names", google.doc_id, *(["--tab", "Second"] if tab == "second" else []), *options)
+    assert (result.state, result.exit_code) == ("refused", 1) and google.writes_received == 0 and doc.snapshot() == before, result
+
+
+def test_link_doc_names_is_refused_when_only_its_own_tab_has_the_suggest_tag(google, titles, run_command) -> None:
+    doc = google.add(google.text(f"Owner: x · #edit\n{NEW}\n"), title=OWN_TITLE)
+    google.add_tab(doc, google.text(f"{SUGGEST}{NEW}\n"))
+    before = doc.snapshot()
+    assert run_command("link_doc_names", google.doc_id, "--tab", "Second").state == "refused" and doc.snapshot() == before
+
+
+def test_link_doc_names_has_no_mode_option(google, titles, run_command) -> None:
+    doc = google.add(google.text(f"{SUGGEST}{NEW}\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("link_doc_names", google.doc_id, "--mode", "edit")
+    assert wrong_usage.value.code == 2 and google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["real", "dry_run"])
+@pytest.mark.parametrize("why", ["no_folder", *NO_LIST], ids=lambda why: getattr(why, "__name__", str(why)))
+def test_link_doc_names_without_a_folder_or_its_titles_is_an_error(google, folder, run_command, monkeypatch, why, options) -> None:
+    doc = google.add(google.text(f"{NEW}\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    if why == "no_folder":
+        monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    else:
+        google.list_failure = why
+    result = run_command("link_doc_names", google.doc_id, *options)
+    assert (result.state, result.exit_code) == ("error", 2) and google.writes_received == 0 and doc.snapshot() == before, result
+
+
+def test_link_doc_names_needs_no_list_for_text_that_can_hold_no_name(google, folder, link_names) -> None:
+    google.list_failure = 503
+    google.add(google.text("Plain words, NNotes and NN.\n"), title=OWN_TITLE)
+    assert link_names()["links"] == [] and google.lists_received == 0
+
+
+def test_link_doc_names_on_a_doc_or_tab_that_is_not_there_is_not_found(google, titles, run_command) -> None:
+    assert run_command("link_doc_names", google.doc_id).state == "not_found"
+    google.add(google.text(f"{NEW}\n"), title=OWN_TITLE)
+    assert run_command("link_doc_names", google.doc_id, "--tab", "Nowhere").state == "not_found" and google.writes_received == 0
+
+
+# The write, and #last_edit.
+
+
+@pytest.mark.parametrize("change", ["words_above", "name_deleted", "words_below"])
+def test_a_change_before_the_write_of_link_doc_names_is_a_conflict(google, titles, run_command, change) -> None:
+    doc = google.add(google.text(f"First words.\nSee {NEW}\nEnd.\n"), title=OWN_TITLE)
+    left = []
+
+    def someone_else_writes() -> None:
+        if change == "name_deleted":
+            doc.someone_deletes("tools__contract")
+        else:
+            doc.someone_inserts("First" if change == "words_above" else "End", "More. ")
+        left.append(doc.snapshot())
+
+    google.before_write = someone_else_writes
+    result = run_command("link_doc_names", google.doc_id)
+    assert (result.state, result.exit_code) == ("conflict", 1) and [doc.snapshot()] == left, result
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503, 403], ids=lambda failure: getattr(failure, "__name__", str(failure)))
+def test_a_failed_write_of_link_doc_names_says_whether_it_may_have_landed(google, titles, run_command, failure) -> None:
+    doc = google.add(google.text(f"{NEW}\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    google.write_failure = failure
+    result = run_command("link_doc_names", google.doc_id)
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    may_have_landed = re.search(r"\b(may|might|could) have\b", result.reasons, re.IGNORECASE)
+    assert bool(may_have_landed) == (failure != 403) and google.writes_received == 1, result
+
+
+OLD_TIME = "2020-01-02T03:04Z"
+
+
+@pytest.mark.parametrize(
+    ("field", "body", "is_stamped"),
+    [
+        ("tools__contract", "Plain words.", False),
+        ("nobody", f"See {CONTROL}.", True),
+        ("tools__contract", f"See {CONTROL}.", True),
+    ],
+    ids=["only_the_header", "only_the_text", "both"],
+)
+def test_last_edit_is_set_only_when_the_text_below_the_header_gets_a_link(google, titles, run_ok, field, body, is_stamped) -> None:
+    doc = google.add(google.text(f"Parent: {field} · Owner: x · #edit · #last_edit: {OLD_TIME}\n{body}\n"), title=OWN_TITLE)
+    before = doc.snapshot()
+    dry = run_ok("link_doc_names", "--dry-run")
+    assert doc.snapshot() == before and (dry["last_edit"]["action"] == "would_stamp") == is_stamped, dry
+    out = run_ok("link_doc_names")
+    time = re.search(r"#last_edit: (\S+)\n", doc.view())[1]
+    assert (time != OLD_TIME) == is_stamped == out["last_edit"]["stamped"] and google.writes_received == 1, out
+    expected = f"Parent: {field} · Owner: x · #edit · #last_edit: {time}\n{body}\n".replace("tools__contract", "<tools__contract>")
+    assert doc.view() == real(expected.replace(CONTROL, f"<{CONTROL}>"))
+    after = doc.snapshot()
+    assert run_ok("link_doc_names")["changed"] is False and doc.snapshot() == after
+
+
+# Section 8: links in pending suggestions, in a read.
+
+
+def test_a_read_shows_only_the_words_of_a_linked_name_that_is_pending_deletion(google, titles, read) -> None:
+    google.add(google.text("See "), google.text("tools__contract", link=CONTRACT_URL, deleted_by="suggest.a"), google.text(" now.\n"), title=OWN_TITLE)
+    out = read(include_links=True)
+    assert "tools__contract" in out["text"] and "[[" not in out["text"] and CONTRACT_URL not in out["text"], out
+    assert CONTRACT_URL in json.dumps(out["links"])
+
+
+def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok) -> None:
+    doc = google.add(google.text("See this now.\n"), title=OWN_TITLE)
+    for token in doc.tokens[5:9]:
+        token["style_changes"] = {"suggest.a": {"link": {"url": OTHER}}}
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    out = run_ok("read")
+    assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
+    assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
