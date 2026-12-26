@@ -1,6 +1,6 @@
 """Run only the tests that this worktree's changes can affect.
 
-Usage, from inside the worktree whose changes you want to test (not with --project, which would run another checkout's code):
+Usage, from the top directory of the worktree whose changes you want to test (not with --project, which would run another checkout's code):
     uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [-- PYTEST_OPTIONS]
 
 The changes are everything that differs from the commit where the branch left --base (origin/main): commits, uncommitted edits and new files.
@@ -23,6 +23,7 @@ reads that aren't Python, and would then silently select nothing.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -40,7 +41,6 @@ AFFECTED_TESTS_LIMIT_S = 1200
 NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
-FROM_IMPORT = re.compile(r"^\s*from\s+(nn[\w.]*|\.[\w.]*)\s+import\s+(\((?:#[^\n]*|[^)#])*\)|[^\n]*)", re.MULTILINE)
 MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
 
@@ -66,6 +66,20 @@ def is_untested_by_design(path: str) -> bool:
     return page or path.endswith("__outside_dependency_test.py") or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
 
 
+def read_imports(path: str, text: str) -> set[str]:
+    """The full names that from ... import statements bring in. MODULE_NAME finds plain imports, and all there is in a file with a syntax error."""
+    try:
+        nodes = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.ImportFrom)]
+    except (SyntaxError, ValueError):
+        return set()
+    names = set()
+    for node in nodes:
+        above = PurePosixPath(path.removeprefix("src/")).parts[: -node.level] if node.level else ()  # one dot is the file's own package
+        package = ".".join([*above, *filter(None, [node.module])])
+        names |= {f"{package}.{alias.name}" for alias in node.names}
+    return names
+
+
 def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, set[str]]:
     """For each Python file, the files that it imports or names. sources maps its path to its text; files are all that a link can lead to."""
     modules: dict[str, str] = {}
@@ -77,14 +91,9 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
     unusual_names = [name for name in by_name if "." in name and not FILE_NAME.fullmatch(name)]  # such as one with a space
     links = {}
     for path, text in sources.items():
-        found = {f"{folder}/conftest.py" for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
+        found = {str(folder / "conftest.py") for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
         names = set(MODULE_NAME.findall(text))
-        for package, imported in FROM_IMPORT.findall(text):
-            if package.startswith("."):  # one dot is the file's own package, and each further dot the one above
-                name = package.lstrip(".")
-                above = PurePosixPath(path.removeprefix("src/")).parts[: -(len(package) - len(name))]
-                package = ".".join([*above, *filter(None, [name])])
-            names |= {f"{package}.{name}" for name in re.findall(r"\w+", imported)}
+        names |= read_imports(path, text)
         if "/tests/" in path:
             for start in {"".join(groups) for groups in MODULE_NAME_START.findall(text)}:
                 found |= {file for module, file in modules.items() if module.startswith(start) and not is_test(file)}
@@ -190,7 +199,7 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
             results[name] = run_pytest(command, directory, run)
         except AffectedTestsError as error:
             results[name] = "error"
-            return output | {"output_state": "error", "reasons": [str(error)]}
+            return output | {"output_state": "error", "reasons": [str(error), *everything]}
     return output | {"output_state": "failed" if "failed" in results.values() else "passed"}
 
 
@@ -200,7 +209,7 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
-            "Run it from inside the worktree. It runs all tests when it can't tell which ones a change affects."
+            "Run it from the worktree's top directory. It runs all tests when it can't tell which ones a change affects."
         ),
     )
     parser.add_argument("--base", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
@@ -211,11 +220,17 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None = None, run: Runner = subprocess.run) -> int:
     """folder is where the command is run (the current directory), code is this module's own file, and run stands in for subprocess.run."""
-    options = build_affected_tests_run_parser().parse_args(arguments)
+    parser = build_affected_tests_run_parser()
+    options = parser.parse_args(arguments)
+    if options.pytest_options and "--" not in arguments:  # a path given here would replace the tests to run
+        parser.error("it chooses the tests itself, so it takes no paths. Put options for pytest after --")
     try:
         root = Path(git(folder or Path.cwd(), run, "rev-parse", "--show-toplevel")[0]).resolve()
         if not is_code_of(root, code or Path(__file__)):
-            raise AffectedTestsError(f"this code isn't the one in {root}, so its tests would check another checkout: run it from {root} without --project")
+            raise AffectedTestsError(
+                f"this code isn't the one in {root}, so its tests would check another checkout. Run this instead: "
+                f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
+            )
         output = run_affected_tests(root, options.base, options.pytest_options, run, dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
