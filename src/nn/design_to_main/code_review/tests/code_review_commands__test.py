@@ -1,4 +1,4 @@
-"""What the contract promises of all five commands, checked by starting them as real programs."""
+"""What the contract promises of all four commands, checked by starting them as real programs."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ COMMANDS = [
     "pull_request_mini_agent_review",
     "pull_request_codex_review",
     "pull_request_agy_review",
-    "pull_request_review",
     "pull_request_review_rounds_report",
 ]
 

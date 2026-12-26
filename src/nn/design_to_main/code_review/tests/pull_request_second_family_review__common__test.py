@@ -1,5 +1,5 @@
 """What codex's and agy's tools both promise, in section 3 of the contract. Each test runs both commands, and agy's with and without --token-file,
-with the real pull_request_review behind them."""
+with the real review_pull_request behind them."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def test_a_head_or_base_that_changes_during_the_review_gets_no_review(setting, p
 
 @pytest.mark.parametrize("size", [DIFF_LIMIT_BYTES, DIFF_LIMIT_BYTES + 1])
 def test_a_diff_over_200000_bytes_is_too_large(setting, size):
-    github = setting.github(diff=b"+" * size)
+    github = setting.github(diff=b"+" * (size % 2) + "é".encode() * (size // 2))  # in characters of two bytes
     if size > DIFF_LIMIT_BYTES:
         assert_posts_nothing(setting, github, 1, "too_large", reviewed=False)
     else:
@@ -178,8 +178,9 @@ def test_a_reviewer_without_a_usable_answer_is_an_error(setting, given):
     assert_posts_nothing(setting, setting.github(), 2, "error", setting.reviewers(given), reviewed=True)
 
 
-def test_a_link_that_leaves_the_repo_is_an_error(setting):
-    assert_posts_nothing(setting, setting.github(links={"docs/link.md": "/etc/passwd"}), 2, "error", reviewed=False)
+@pytest.mark.parametrize("target", ["/etc/passwd", "../../outside.md"])
+def test_a_link_that_leaves_the_repo_is_an_error(setting, target):
+    assert_posts_nothing(setting, setting.github(links={"docs/link.md": target}), 2, "error", reviewed=False)
 
 
 @pytest.mark.parametrize("problem", ["refused", "saved"])
