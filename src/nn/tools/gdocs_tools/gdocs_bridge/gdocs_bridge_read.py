@@ -35,7 +35,7 @@ MARKER_PREFIXES: tuple[tuple[str, str], ...] = (
 )
 
 # How a read without --link-addresses shows a link to an NN doc: [[TITLE]].
-_SHORT_LINK_RE = re.compile(r"\[\[(?:NN |[^\[\]\n]*_)[^\[\]\n]*\]\]")
+_SHORT_LINK_RE = re.compile(r"\[\[(?! )(?:NN |[^\[\]\n]*_)[^\[\]\n]*(?<! )\]\]")
 _INLINE_LINK_RE = re.compile(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)$")
 _SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _SUBPROCESS_TIMEOUT_S = 60.0

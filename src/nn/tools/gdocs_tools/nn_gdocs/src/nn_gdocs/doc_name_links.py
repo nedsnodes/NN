@@ -187,13 +187,19 @@ class DocNameLinker:
 
         Raises ValueError if the titles can't be loaded, because the brackets would then land in the doc.
         """
-        if self._load_titles is None or not SHORT_LINK_RE.search(text):
+        if not SHORT_LINK_RE.search(text):
             return text
         code = _code_spans(text, TextAround()) if markdown else []
 
         def as_link(match: re.Match[str]) -> str:
             title = re.sub(r"\\(\W|_)", r"\1", match[1]) if markdown else match[1]
             if not _may_be_title(title) or _overlaps_any(*match.span(), code):
+                return match[0]
+            if self._load_titles is None:
+                self._warn_once(
+                    f"{match[0]} stays as typed, because NN_GDOCS_DEFAULT_FOLDER isn't set, so the titles of NN docs aren't known. If it came from a read, "
+                    "the link is lost: set that variable to the NN folder's ID, and replace the text again."
+                )
                 return match[0]
             doc_ids = self._doc_ids_by_title.get(title, [])
             if self._load_error:
