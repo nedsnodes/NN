@@ -650,6 +650,37 @@ def test_the_manager_with_the_ordinary_name_comes_first_but_after_a_tester_for_a
     assert (code, output["differences"]) == (0, [])
 
 
+@pytest.mark.parametrize(
+    "folder, live, owner",
+    [
+        ("test_systems", ["test_systems_test_manager", "test_systems_tester", "test_systems_manager"], "test_systems_test_manager"),
+        ("test_systems", ["test_systems_tester", "test_systems_manager"], "test_systems_tester"),
+        ("code_review", ["code_review_system_test_manager", "code_review_system_tester", "code_review_system_manager"], "code_review_system_test_manager"),
+        ("code_review", ["code_review_system_test_manager", "code_review_tester", "code_review_manager"], "code_review_system_test_manager"),
+        ("code_review", ["code_review_test_manager", "code_review_system_tester", "code_review_manager"], "code_review_test_manager"),
+        ("code_review", ["design_to_main_test_manager", "code_review_system_tester"], "code_review_system_tester"),
+        ("code_review", ["design_to_main_test_manager", "code_review_system_manager"], "code_review_system_manager"),
+        ("code_review", ["design_to_main_test_manager"], "design_to_main_test_manager"),
+    ],
+)
+def test_a_test_plan_belongs_to_the_test_manager_then_the_tester_then_the_manager(sweep: Sweep, folder: str, live: list[str], owner: str) -> None:
+    add_code_review(sweep.drive, *live)
+    sweep.drive.add("b__test_plan", page(owner), f"design_to_main/{folder}/docs")
+    assert "b__test_plan" not in {title for title, _ in differing(sweep.run("--field", "owner")[1])}
+    for other in {*live, "design_to_main_tester", "design_to_main_manager"} - {owner}:
+        sweep.drive.add("b__test_plan", page(other), f"design_to_main/{folder}/docs")
+        entry = difference(sweep.run("--field", "owner")[1], "b__test_plan", "owner")
+        assert entry["kind"] == "decide" and f"its folder says {owner}" in entry["why"], other
+
+
+def test_a_test_manager_owns_only_the_test_plan(sweep: Sweep) -> None:
+    add_code_review(sweep.drive, "test_systems_test_manager", "test_systems_manager")
+    sweep.drive.add("b__HLD", page("test_systems_manager"), "design_to_main/test_systems/docs")
+    assert "b__HLD" not in {title for title, _ in differing(sweep.run("--field", "owner")[1])}
+    sweep.drive.add("b__HLD", page("test_systems_test_manager"), "design_to_main/test_systems/docs")
+    assert "its folder says test_systems_manager" in difference(sweep.run("--field", "owner")[1], "b__HLD", "owner")["why"]
+
+
 def test_a_settled_owner_wins_over_the_folder(sweep: Sweep) -> None:
     sweep.paths["settled_owners"].write_text('{"a__HLD": {"owner": "agy"}}')
     entry = difference(sweep.run()[1], "a__HLD", "owner")
