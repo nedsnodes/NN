@@ -525,12 +525,12 @@ def test_a_spot_in_a_doc_has_a_link_and_a_heading() -> None:
     assert not spot.get("pending_suggestions")
 
 
-@pytest.mark.parametrize("variable, account", [(None, "claude"), ("agy", "agy")])
+@pytest.mark.parametrize("variable, account", [(None, "claude"), ("agy", "agy"), ("", "")])
 def test_nn_gdocs_is_called_with_the_account_in_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str | None, account: str) -> None:
     program = write(tmp_path / "nn-gdocs", "#!/bin/sh\nexit 9\n")
     program.chmod(0o755)
     monkeypatch.setenv("NN_GDOCS_BIN", str(program))
-    if variable:
+    if variable is not None:
         monkeypatch.setenv("NN_GDOCS_ACCOUNT", variable)
     else:
         monkeypatch.delenv("NN_GDOCS_ACCOUNT", raising=False)

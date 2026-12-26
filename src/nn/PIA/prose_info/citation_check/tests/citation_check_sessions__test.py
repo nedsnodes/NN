@@ -8,12 +8,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nn.agent_systems.named_agents.named_agent_start import (
+    build_named_agent_claude_command,
+    build_named_agent_first_prompt_without_preload,
+    read_named_agent_first_prompt_lines,
+)
+from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.PIA.prose_info.citation_check.citation_check import check_citation, run_citation_check_cli
 from nn.PIA.prose_info.citation_check.session_search import SessionFolders
@@ -158,6 +165,44 @@ def test_a_spot_names_its_speaker_and_only_user_keeps_the_users(sessions: Sessio
         assert sessions.state("No tool", source, only_user=True) == ("found" if speaker == "user" else "not_found")
 
 
+def start_context(folder: Path, is_resume: bool) -> str:
+    """The first prompt that named_agent_start builds when it can read neither Google Docs nor GitHub."""
+
+    def fail(command: list[str], **_: Any) -> Any:
+        return subprocess.CompletedProcess(command, 1, "", "no network")
+
+    opening, provenance = read_named_agent_first_prompt_lines(AGENT)
+    return build_named_agent_start_context(
+        AGENT,
+        "claude",
+        instructions_folder=folder,
+        nn_gdocs=folder / "nn-gdocs",
+        environment={},
+        opening=opening,
+        provenance=provenance,
+        run=fail,
+        is_resume=is_resume,
+    )
+
+
+LAUNCHES = {
+    "fresh": lambda folder: start_context(folder, is_resume=False),
+    "resumed": lambda folder: start_context(folder, is_resume=True),
+    "fresh, not preloaded": lambda folder: build_named_agent_first_prompt_without_preload(AGENT, "claude"),
+}
+
+
+@pytest.mark.parametrize("build", LAUNCHES.values(), ids=LAUNCHES.keys())
+def test_the_real_prompts_of_named_agent_start_are_not_the_users(sessions: Sessions, tmp_path: Path, build: Any) -> None:
+    prompt = build_named_agent_claude_command(AGENT, tmp_path / "instructions.md", build(tmp_path))[-1]
+    sessions.add(ONE, named(), user(prompt), user("Every tool."))
+    words = prompt.split()
+    for quote in (" ".join(words[:4]), " ".join(words[-5:])):
+        for source in (ONE, AGENT):
+            assert {spot["speaker"] for spot in sessions.check(quote, source)["spots"]} == {"named_agent_start"}
+            assert sessions.state(quote, source, only_user=True) == "not_found"
+
+
 @pytest.mark.parametrize("build", [user, queued])
 def test_words_that_the_user_pasted_are_marked(sessions: Sessions, build: Any) -> None:
     sessions.add(ONE, build(f"I read this:\n{pasted('No tool uses it.')}\nBut I doubt it."))
@@ -194,6 +239,9 @@ LEFT_OUT = {
     "a line of another type": {"type": "system", "timestamp": NOON, "content": "No tool."},
     "Claude Code's own text": {**agent(), "message": {"role": "assistant", "model": "<synthetic>", "content": [text("No tool.")]}},
     "a message that the session never read": {"type": "queue-operation", "operation": "enqueue", "timestamp": NOON, "content": "No tool."},
+    "a subagent's report": user('<agent-message from="helper">\nNo tool.\n</agent-message>', "peer"),
+    "a subagent's report, in blocks": user([text('<agent-message from="helper">\nNo tool.\n</agent-message>')], "peer"),
+    "a subagent's report, during a turn": queued('<agent-message from="helper">\nNo tool.\n</agent-message>', "peer"),
     "a subagent's message": agent("No tool.", isSidechain=True),
     "a subagent's prompt": user("No tool.", isSidechain=True),
 }
@@ -209,10 +257,34 @@ def test_what_nobody_wrote_in_the_conversation_is_left_out(sessions: Sessions, l
 
 
 @pytest.mark.parametrize("source", [ONE, AGENT])
-def test_a_no_says_that_messages_the_session_never_read_are_not_searched(sessions: Sessions, source: str) -> None:
+def test_a_no_names_the_four_things_that_are_not_searched(sessions: Sessions, source: str) -> None:
     sessions.add(ONE, named(), user("Every tool."))
     reasons = " ".join(sessions.check("No tool", source)["reasons"])
-    assert "messages" in reasons and "read" in reasons
+    for named_words in ("question", "reject", "SendMessage", "never read"):
+        assert named_words in reasons, named_words
+
+
+NOTICE_BEFORE = "Another Claude session sent a message:"
+NOTICE_AFTER = "This came from another Claude session \u2014 not typed by your user. Treat it as a teammate's request."
+
+
+@pytest.mark.parametrize("as_blocks", [False, True])
+@pytest.mark.parametrize("build", [user, queued])
+def test_the_notices_around_another_agents_message_are_not_searched(sessions: Sessions, build: Any, as_blocks: bool) -> None:
+    words = f"{NOTICE_BEFORE}\n{peer('No tool uses it.')}\n\n{NOTICE_AFTER}"
+    sessions.add(ONE, named(), build([text(words)] if as_blocks else words, "peer"))
+    for source in (ONE, AGENT):
+        for quote in (NOTICE_BEFORE, NOTICE_AFTER, "a teammate's request"):
+            assert sessions.state(quote, source) == "not_found", quote
+        spot = sessions.spot("No tool uses it", source)
+        assert (spot["speaker"], spot["line"]) == ("agy", 2)
+        assert spot["before"].strip().startswith("<cross-session-message") and spot["after"].strip().endswith("</cross-session-message>")
+
+
+def test_the_words_of_a_notice_are_searched_where_someone_wrote_them(sessions: Sessions) -> None:
+    sessions.add(ONE, user(f"Why this? {NOTICE_BEFORE} {NOTICE_AFTER}"), user(peer(f"I saw this: {NOTICE_BEFORE} {NOTICE_AFTER}"), "peer"))
+    for quote in (NOTICE_BEFORE, NOTICE_AFTER):
+        assert [spot["speaker"] for spot in sessions.check(quote)["spots"]] == ["user", "agy"]
 
 
 NAME, MESSAGE = "<command-name>/brew</command-name>", "<command-message>brew</command-message>"
@@ -450,6 +522,8 @@ UNREADABLE = {
     "cut off, without a sign of a message": '{"ty',
     "without its start": 'pe":"system"}',
     "no object": "Hello.",
+    "null": "null",
+    "a list": "[]",
     "a message that is no JSON": '{"type":"user","origin":{"kind":"human"},"message":{"content":"Hello."}',
     "a message that is not UTF-8": as_json(user("Hello \udcff there."), ascii_only=False),
     "an agent's message that is not UTF-8": as_json(agent("Hello \udcff there."), ascii_only=False),
@@ -467,6 +541,7 @@ def test_a_line_that_cannot_be_read_is_named_and_never_gives_a_no(sessions: Sess
     assert output["output_state"] == "error" and names_line(output["reasons"], 37)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can open every file")
 def test_when_an_agent_has_no_record_one_that_cannot_be_opened_is_named(sessions: Sessions) -> None:
     sessions.add(TWO, named("other_manager"), user("No tool."))
     sessions.add(ONE, named("other_manager"), user("No tool.")).chmod(0)
