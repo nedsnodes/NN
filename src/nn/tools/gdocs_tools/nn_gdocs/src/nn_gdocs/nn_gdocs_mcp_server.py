@@ -313,7 +313,7 @@ def gdocs_doc_change_list_apply(
     Prefer this over several gdocs_edit_* / gdocs_suggest_* / gdocs_comment / gdocs_reply calls, and
     skip the read-back: each applied text change returns its edited ``paragraph``. Each change is
     {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes),
-    {"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW},
+    {"op": "insert_after", "find": T, "text": NEW} or "insert_before", {"op": "append", "text": NEW},
     {"op": "comment", "find": T, "text": COMMENT}, or
     {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?} (resolve is refused unless an agent started the thread), or
     {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row), or

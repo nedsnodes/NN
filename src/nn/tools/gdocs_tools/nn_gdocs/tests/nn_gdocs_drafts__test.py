@@ -140,12 +140,84 @@ def test_words_with_a_pending_suggestion_are_left_and_reported(google, run_comma
     assert "pending suggestion" in result.reasons
 
 
+def test_a_new_table_below_a_table_is_reported_and_not_put_into_it(google, run_command, draft) -> None:
+    _doc(google)
+    file = draft()
+    before = file.read_text()
+    _edit(file, ("| beta |  |\n", "| beta |  |\n| gamma | on |\n\nA second table:\n| x | y |\n| --- | --- |\n| 1 | 2 |\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "A new table can't be added this way" in result.reasons, result
+    assert draft("again").read_text() == before.replace("| beta |  |\n", "| beta |  |\n| gamma | on |\nA second table:\n")
+
+
+def test_a_table_can_be_written_with_other_marks_and_any_empty_cell_filled(google, run_command, draft) -> None:
+    google.add(google.text(HEADER), google.table(["", "State"], ["", "on"], ["a", ""], ["a", ""]), google.text("End.\n"))
+    file = draft()
+    text = file.read_text()
+    new = text.replace("| --- | --- |", "|---|:--:|").replace("|  | State |", "| Name | State |").replace("|  | on |", "| z | on |")
+    file.write_text(new[::-1].replace("a |  |"[::-1], "a | off |"[::-1], 1)[::-1])
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == HEADER + "| Name | State |\n| --- | --- |\n| z | on |\n| a |  |\n| a | off |\nEnd.\n"
+
+
+@pytest.mark.parametrize("below", ["## Next\n", "- item\n", "[Page](https://example.com/a) explains.\n", ""], ids=["heading", "item", "link", "end"])
+def test_text_between_a_table_and_what_is_below_it_can_be_rewritten(google, run_command, draft, below) -> None:
+    parts = {"## Next\n": google.text("Next\n", style="HEADING_2"), "- item\n": google.text("item\n", bullet=True), "": []}
+    link = [*google.text("Page", link="https://example.com/a"), *google.text(" explains.\n")]
+    google.add(google.text(HEADER), google.table(["a", "b"]), google.text("TBD\n"), parts.get(below, link))
+    file = draft()
+    _edit(file, ("TBD\n", "The first of two whole new paragraphs.\nAnd here is the second, of other words.\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text().rstrip("\n") == file.read_text().rstrip("\n")
+
+
+def test_words_that_look_like_a_list_item_are_changed_where_they_stand(google, run_command, draft) -> None:
+    items = google.text("high priority first\nhigh again\n", bullet=True)
+    google.add(google.text(HEADER + "Cost - high now, and so on.\nText.\n"), items, google.text("End.\n"))
+    file = draft()
+    _edit(file, ("Cost - high now", "Cost low now"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+def test_a_link_whose_address_has_brackets_stays_a_link(google, run_command, draft) -> None:
+    google.add(google.text(HEADER + "See "), google.text("Foo", link="https://example.com/Foo_(bar)"), google.text(" for more of this.\n"))
+    file = draft()
+    _edit(file, ("[Foo]", "[Food]"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+@pytest.mark.parametrize("by", ["--tab", "title", "address"])
+def test_a_draft_of_a_second_tab_changes_only_that_tab(google, run_command, tmp_path, by) -> None:
+    doc = _doc(google)
+    google.add_tab(doc, google.text("One two in the second tab.\n"))
+    first = doc.text(0)
+    where = (
+        [google.doc_id, "--tab", "t.second" if by == "--tab" else "Second"]
+        if by != "address"
+        else [f"https://docs.google.com/document/d/{google.doc_id}/edit?tab=t.second"]
+    )
+    file = Path(run_command("doc_draft_save", *where, "--dir", str(tmp_path)).out["draft"])
+    _edit(file, ("two", "2"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.text(1) == "One 2 in the second tab.\n" and doc.text(0) == first
+
+
+def test_the_mode_can_be_chosen(google, run_command, draft) -> None:
+    doc = _doc(google, SUGGEST_HEADER)
+    file = draft()
+    _edit(file, ("two", "2"))
+    assert run_command("doc_draft_apply", str(file), "--mode", "edit").out["write_mode"] == "EDIT"
+    assert "One 2 three" in doc.text(accepted=False)
+
+
 def test_what_can_not_be_done_is_reported_and_the_rest_is_done(google, run_command, draft) -> None:
     doc = _doc(google)
     file = draft()
     _edit(file, ("two", "2"), ("| beta |  |\n", ""), ("Before the table.\n", "Before the table.\n| x | y |\n| --- | --- |\n| 1 | 2 |\nBetween.\n"))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "One 2 three" in doc.text(), result
+    assert result.state == "partly_applied" and "One 2 three" in doc.text() and "Before the table.\nBetween.\n" in doc.text(), (result, doc.text())
     assert "A table row can't be deleted this way" in result.reasons and "A new table can't be added this way" in result.reasons
 
 
@@ -202,3 +274,194 @@ def test_a_line_that_someone_removed_does_not_come_back_among_lines_like_it(goog
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "partly_applied" and result.out["conflicts"], result
     assert "Bob" not in doc.text() and "by Dee.\nAlso: the page on" in doc.text(), doc.text()
+
+
+@pytest.mark.parametrize("below", ["Text below.\n", "## A heading\n", "- an item\n"])
+@pytest.mark.parametrize("thing", ["horizontal_line", "picture", "picture after text"])
+def test_new_lines_go_below_a_horizontal_line_or_a_picture_and_it_stays(google, run_command, draft, thing, below) -> None:
+    style = {"## A": "HEADING_2"}.get(below[:4])
+    things = google.horizontal_line() if thing == "horizontal_line" else [*google.picture(), *google.text("\n")]
+    before = "See" if thing == "picture after text" else ""
+    doc = google.add(
+        google.text(HEADER + "Above.\n" + before), things, google.text(below.lstrip("#- "), style=style, bullet=below.startswith("-")), google.text("End.\n")
+    )
+    size = len(doc.tokens)
+    file = draft()
+    _edit(file, ("Above.\n" + before + "\n", "Above.\n" + before + "\nNew one.\nNew two.\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and len(doc.tokens) == size + len("New one.\nNew two.\n"), result
+    assert draft("again").read_text() == file.read_text()
+
+
+@pytest.mark.parametrize("thing", ["horizontal_line", "picture"])
+def test_a_line_that_holds_something_the_draft_does_not_show_is_not_deleted(google, run_command, draft, thing) -> None:
+    things = google.horizontal_line() if thing == "horizontal_line" else [*google.picture(), *google.text("\n")]
+    doc = google.add(google.text(HEADER + "Above.\n"), things, google.text("Below.\nEnd.\n"))
+    before = doc.snapshot()
+    file = draft()
+    _edit(file, ("Above.\n\n", "Above.\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "refused" and "holds something" in result.reasons and doc.snapshot() == before, result
+
+
+@pytest.mark.parametrize("after", ["", "After.\n", "## Heading\n"], ids=["at the end", "above text", "above a heading"])
+@pytest.mark.parametrize("new", ["\nA plain line.\n", "A plain line.\n", "\nA plain line.\nAnother.\n- item\nPlain again.\n"])
+def test_a_line_without_a_mark_below_a_list_is_plain_text(google, run_command, draft, new, after) -> None:
+    google.add(google.text(HEADER), google.text("one\ntwo\n", bullet=True), google.text(after.lstrip("# "), style="HEADING_2" if "#" in after else None))
+    file = draft()
+    _edit(file, ("- two\n", "- two\n" + new))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text().replace("\n\n", "\n")
+
+
+def test_words_at_the_end_of_the_last_line_and_a_line_below_it_are_both_added(google, run_command, draft) -> None:
+    _doc(google)
+    file = draft()
+    _edit(file, ("The last line.\n", "The last line. More words.\nAnd a line.\n- and an item\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+def test_the_text_is_printed_only_when_asked_for(google, run_command, tmp_path) -> None:
+    _doc(google)
+    assert "text" not in run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "a")).out
+    shown = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "b"), "--with-text").out
+    assert shown["text"] == Path(shown["draft"]).read_text(encoding="utf-8")
+
+
+def test_comments_left_from_an_earlier_draft_are_not_posted_again(google, run_command, draft, tmp_path) -> None:
+    _doc(google)
+    file = draft()
+    file.with_suffix(".comments.json").write_text("[]")
+    file.unlink()
+    file.with_suffix(".base.json").unlink()
+    refused = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft"))
+    assert (refused.state, refused.exit_code) == ("refused", 1) and "comments.json" in refused.reasons, refused
+
+
+@pytest.mark.parametrize("text", ["New.\\n", "New"])
+def test_insert_before_puts_text_in_front_of_what_it_finds(google, run_mcp_tool, text) -> None:
+    text = text.replace("\\n", "\n")
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("Heading\n", style="HEADING_2"), google.text("End.\n"))
+    change = {"op": "insert_before", "find": "Heading", "text": text}
+    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
+    expected = [("text", "New."), ("h2", "Heading")] if text.endswith("\n") else [("h2", "NewHeading")]
+    assert doc.lines()[2:-1] == expected, doc.lines()
+
+
+def test_a_draft_goes_back_to_its_tab_when_the_tabs_are_moved(google, run_command, draft) -> None:
+    doc = _doc(google)
+    google.add_tab(doc, google.text("One two in the second tab.\n"))
+    file = draft()
+    _edit(file, ("two", "2"))
+    doc.tabs.reverse()
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.text(0) == "One two in the second tab.\n" and "One 2 three" in doc.text(1)
+
+
+def test_a_header_that_someone_changes_between_the_two_writes_is_left(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: Bob · #suggest\nOne two three.\n"))
+    file = draft()
+    _edit(file, ("Bob", "Jane"), ("two", "2"))
+    google.after_write = lambda: doc.someone_inserts(" · #suggest", "by") if google.writes_received == 1 else None
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "partly_applied" and "Bobby" in doc.text() and "Jane" not in doc.text(), (result, doc.text())
+    assert "One 2 three" in doc.text(accepted=True)
+
+
+def test_words_between_two_changed_ones_are_not_touched(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "one important three.\n"))
+    doc.comment_on("important", "comment.user", "The user")
+    file = draft()
+    _edit(file, ("one important three", "1 important 3"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and len(result.out["changes"]) == 2 and "1 important 3" in doc.text(), result
+
+
+def test_a_removed_heading_does_not_come_back_as_text(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("## First part", "First part"))
+    doc.someone_deletes("First part\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert "First part" not in doc.text() and result.out["conflicts"], result
+
+
+@pytest.mark.parametrize("gone", ["B\n", "A\nB\n", "- item\nA\nB\n"])
+def test_the_last_lines_can_be_deleted(google, run_command, draft, gone) -> None:
+    google.add(google.text(HEADER), google.text("Part\n", style="HEADING_2"), google.text("item\n", bullet=True), google.text("A\nB\n"))
+    file = draft()
+    _edit(file, (gone, ""))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    # Where the last kept line has another style, Google's last line break stays as an empty line.
+    assert draft("again").read_text() in (file.read_text(), file.read_text() + "\n")
+
+
+def test_an_empty_doc_can_be_filled_and_headings_at_the_top_changed(google, run_command, draft) -> None:
+    google.add(google.text("\n"))
+    file = draft()
+    file.write_text("# Title\nText.\n- item\n")
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    again = draft("again")
+    assert again.read_text().rstrip("\n") == "# Title\nText.\n- item"
+    again.write_text("Title\n## Text.\n- item\n")
+    assert run_command("doc_draft_apply", str(again)).state == "applied"
+    assert draft("third").read_text().rstrip("\n") == "Title\n## Text.\n- item"
+
+
+def test_empty_lines_are_added_where_the_doc_has_them(google, run_command, draft) -> None:
+    google.add(google.text("Owner: x · #edit\n\nOne.\n\nTwo.\nThree.\n"))
+    file = draft()
+    _edit(file, ("Two.\n", "Two.\n\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+def test_a_draft_that_was_refused_whole_can_be_corrected_and_applied(google, run_command, draft) -> None:
+    doc = _doc(google)
+    before = doc.snapshot()
+    file = draft()
+    _edit(file, ("| beta |  |\n", ""))
+    result = run_command("doc_draft_apply", str(file))
+    assert (result.state, result.exit_code) == ("refused", 1) and "can't be deleted" in result.stderr and doc.snapshot() == before, result
+    _edit(file, ("| alpha | on |\n", "| alpha | on |\n| beta |  |\n"), ("two", "2"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "One 2 three" in doc.text()
+
+
+def test_a_comment_for_another_doc_is_refused(google, run_command, draft) -> None:
+    _doc(google)
+    file = draft()
+    file.with_suffix(".comments.json").write_text(json.dumps([{"op": "comment", "find": "nine", "text": "Why?", "doc": "another"}]))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.exit_code == 2 and "leave" in result.reasons and google.writes_received == 0, result
+
+
+def test_a_row_goes_below_one_whose_cells_hold_links_and_several_paragraphs(google, run_command, draft) -> None:
+    google.add(google.text(HEADER), google.table(["a", "b"], ["foo\nbar", "c"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| foo bar | c |\n", "| foo bar | c |\n| new | d |\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+def test_the_name_of_a_doc_goes_back_as_its_link(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    url = "https://docs.google.com/document/d/other-doc-0123456789-ABCDEFGHIJ/edit"
+    google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
+    google.add(google.text(HEADER + "See "), google.text("naming__AA", link=url), google.text(" for more of this.\nEnd.\n"))
+    file = draft()
+    assert "See [[naming__AA]] for" in file.read_text()
+    _edit(file, ("See [[naming__AA]] for more", "Read [[naming__AA]] for all"), ("End.\n", "End.\nAgain [[naming__AA]].\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("again").read_text() == file.read_text()
+
+
+def test_a_write_without_a_clear_answer_is_not_made_twice(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("two", "two and more"))
+    google.write_failure, google.write_lands = 503, True
+    assert run_command("doc_draft_apply", str(file)).exit_code == 2
+    google.write_failure = None
+    again = run_command("doc_draft_apply", str(file))
+    assert again.exit_code == 2 and "applied already" in again.reasons and doc.text().count("and more") == 1, again

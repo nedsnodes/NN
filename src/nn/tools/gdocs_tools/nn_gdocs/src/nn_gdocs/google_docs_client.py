@@ -601,7 +601,7 @@ def build_list_paragraph_requests(
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
     - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
-      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append) ends the list instead.
+      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append, or a change with ends_list) ends the list instead.
 
     ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
@@ -878,12 +878,14 @@ def build_insert_after_requests(
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
+    ends_list: bool = False,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload inserting ``text`` immediately after ``anchor``.
 
     Line-start ``- `` lines become real bullets; ``at_paragraph_start`` says
     ``anchor.end_index`` starts a paragraph and ``at_paragraph_end`` that it is that
     paragraph's closing newline. ``place`` is ``anchor.end_index`` in the doc; without it, ``# `` lines stay as typed.
+    With ``ends_list``, new lines without a mark below a list item are normal text, not more items.
     """
     if not text:
         raise ValueError("Inserted text must not be empty.")
@@ -918,6 +920,7 @@ def build_insert_after_requests(
             plain_text=plain_text,
             list_lines=list_lines,
             last_line_ends_paragraph=at_paragraph_end,
+            clear_inherited_bullets=ends_list,
             headings=headings,
             place=place,
             tab_id=anchor.tab_id,

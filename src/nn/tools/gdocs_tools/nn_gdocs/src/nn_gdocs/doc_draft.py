@@ -11,6 +11,7 @@ import bisect
 import difflib
 import json
 import re
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from nn_gdocs.doc_text_index import (
     _has_insertion_marker,
     _is_top_level_unordered,
     bulleted_paragraph_starts,
+    fence_after,
     find_needle_positions,
     resolve_write_mode,
     select_tab,
@@ -35,15 +37,13 @@ from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_u
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
-_TOKEN_RE = re.compile(r"\[\[[^\[\]\n]+\]\]|\[[^\]\n]+\]\([^)\s]+\)|\w+|\s+|[^\w\s]")
+_TOKEN_RE = re.compile(r"\[\[[^\[\]\n]+\]\]|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|\w+|\s+|[^\w\s]")
 _LINK_TOKEN_RE = re.compile(r"\[\[.+\]\]|\[.+\]\(.+\)")
 _MARK_RE = re.compile(r"#{1,6} |- ")
 _ROW_RE = re.compile(r"\|.*\|\s*")
 _RULE_ROW_RE = re.compile(r"\|(\s*:?-{3,}:?\s*\|)+\s*")
-_FENCE_RE = re.compile(r"\s*(```|~~~)")
 _ANCHOR_LENGTH = 60
 _LEAST_LIKENESS = 0.3  # below this, two lines are a removed one and a new one
-_LEAST_WORDS_APART = 3  # changes in one line with fewer unchanged words between them become one
 _ATTEMPTS = 3
 _NO_MARK = -1
 
@@ -56,6 +56,8 @@ class DraftLine:
     at: tuple[int, ...] = ()
     newline_at: int | None = None  # the doc index of the paragraph's line break; None for a table's lines
     cells: tuple[DraftLine, ...] = ()
+    kind: str = ""  # the paragraph's style and list
+    holds_more: bool = False  # something that the text doesn't show: a horizontal line, a picture, a chip or a suggested insertion
 
     @property
     def mark(self) -> str:
@@ -104,22 +106,27 @@ def _paragraph_lines(content: list[dict[str, Any]], lists: dict[str, Any], is_sh
     """The lines of paragraphs as they read with every pending suggestion rejected."""
     lines: list[DraftLine] = []
     runs: list[dict[str, Any]] = []
+    holds_more = False
     for element in content:
         if "table" in element:
             lines += _table_lines(element["table"], lists, is_short_link)
         paragraph = element.get("paragraph")
         if not isinstance(paragraph, dict):
             continue
-        runs += [e for e in paragraph.get("elements", []) if e.get("textRun") and not e["textRun"].get("suggestedInsertionIds")]
+        shown = [e for e in paragraph.get("elements", []) if e.get("textRun") and not e["textRun"].get("suggestedInsertionIds")]
+        runs += shown
+        holds_more |= len(shown) < len(paragraph.get("elements", []))
         if not runs or not runs[-1]["textRun"].get("content", "").endswith("\n"):
             continue  # its line break is only suggested, so it goes on in the next paragraph
         text, at = _runs_as_line(runs, is_short_link)
         newline_at = int(runs[-1]["endIndex"]) - 1
+        kind = f"{(paragraph.get('paragraphStyle') or {}).get('namedStyleType')} {(paragraph.get('bullet') or {}).get('listId')}"
         runs = []
         mark = "" if in_cell or not text else _HEADING_MARKS.get(paragraph.get("paragraphStyle", {}).get("namedStyleType", ""), "")
         if not mark and text and not in_cell and _is_top_level_unordered(paragraph.get("bullet"), lists):
             mark = "" if text.startswith(LIST_MARKER) else LIST_MARKER
-        lines.append(DraftLine(mark + text, (*[_NO_MARK] * len(mark), *at), newline_at))
+        lines.append(DraftLine(mark + text, (*[_NO_MARK] * len(mark), *at), newline_at, kind=kind, holds_more=holds_more))
+        holds_more = False
     return lines
 
 
@@ -132,12 +139,15 @@ def _table_lines(table: dict[str, Any], lists: dict[str, Any], is_short_link: Is
             continue
         cells = []
         for cell in row.get("tableCells", []):
-            text, at = "", []
+            if _has_insertion_marker(cell):
+                continue
+            text, at, end = "", [], None
             for line in _paragraph_lines(cell.get("content", []), lists, is_short_link, in_cell=True):
+                end = line.newline_at
                 if line.text:
                     text, at = (text + " ", [*at, _NO_MARK]) if text else (text, at)
                     text, at = text + line.text, [*at, *line.at]
-            cells.append(DraftLine(text, tuple(at)))
+            cells.append(DraftLine(text, tuple(at), end))
         lines.append(DraftLine("| " + " | ".join(c.text.replace("|", r"\|") for c in cells) + " |", cells=tuple(cells)))
         if len(lines) == 1:
             lines.append(DraftLine("| " + " | ".join("---" for _ in cells) + " |"))
@@ -158,12 +168,14 @@ def _likeness(old: str, new: str) -> float:
     return match.ratio() if match.real_quick_ratio() >= _LEAST_LIKENESS and match.quick_ratio() >= _LEAST_LIKENESS else 0.0
 
 
-def _pair_lines(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int]]:
-    """Say which old line became which new one: the pairs, in the order of both, that are the most alike taken together."""
+def _pair_lines(old: Sequence[str], new: Sequence[str], *, in_place: bool) -> list[tuple[int, int]]:
+    """Say which old line became which new one: the pairs, in the order of both, that are the most alike taken together.
+
+    With in_place, a heading or list item doesn't become plain text, because its paragraph can't: it is removed, and the text added.
+    """
 
     def likeness(before: str, after: str) -> float:
-        # A heading or list item can't become plain text where it stands, so it is removed, and the text added.
-        if not before.strip() or not after.strip() or _is_row(before) != _is_row(after) or (_MARK_RE.match(before) and not _MARK_RE.match(after)):
+        if not before.strip() or not after.strip() or _is_row(before) != _is_row(after) or (in_place and _MARK_RE.match(before) and not _MARK_RE.match(after)):
             return 0.0
         alike = _likeness(before, after)
         return alike if alike >= _LEAST_LIKENESS or len(old) != 1 or len(new) != 1 else _LEAST_LIKENESS
@@ -187,11 +199,11 @@ def _pair_lines(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int]]
     return pairs
 
 
-def _changed_lines(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int, int]]:
+def _changed_lines(old: Sequence[str], new: Sequence[str], *, in_place: bool = False) -> list[tuple[int, int, int, int]]:
     """The changed parts, with each changed line on its own: one line that became another, one that was removed, or lines that were added."""
     parts: list[tuple[int, int, int, int]] = []
     for a1, a2, b1, b2 in _changed_parts(old, new):
-        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2])}
+        became = {a1 + i: b1 + j for i, j in _pair_lines(old[a1:a2], new[b1:b2], in_place=in_place)}
         taken = b1
         for n in range(a1, a2):
             if n not in became:
@@ -273,6 +285,7 @@ class _ChangeFinder:
         self.bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
         self.lines = lines
         self.removed: set[int] = set()  # the numbers of the lines that the draft leaves out
+        self.last_insert: int | None = None  # where in the text the last change was, if it only added something
         self.found = DraftChanges()
 
     def not_made(self, line: str, reason: str) -> None:
@@ -289,7 +302,21 @@ class _ChangeFinder:
             )
             self.not_made(line, why)
             return
+        if op == "insert_after" and self.last_insert == end:  # new lines below a line that got new words at its end
+            self.found.changes[-1] |= {"text": self.found.changes[-1]["text"] + more["text"], **{k: v for k, v in more.items() if k != "text"}}
+            return
+        self.last_insert = end if op == "insert_after" else None
         hits = [at for at, _ in find_needle_positions(self.text, self.starts, words, self.bullets)]
+        while pos not in hits:  # "- x" is found only as a real bullet when there is one, so take in the character before it
+            if not pos or self.text[pos - 1] == "\n" or self.starts[pos - 1] + utf16_len(self.text[pos - 1]) != self.starts[pos]:
+                self.not_made(
+                    line, "These words can't be told from a list item elsewhere in the doc. Use doc_change_list_apply with more of the text around them."
+                )
+                return
+            pos, words = pos - 1, self.text[pos - 1] + words
+            if op == "replace":
+                more["text"] = words[0] + more["text"]
+            hits = [at for at, _ in find_needle_positions(self.text, self.starts, words, self.bullets)]
         where = {"occurrence": hits.index(pos) + 1} if len(hits) > 1 else {}
         self.found.changes.append({"op": op, "find": words, **more, **where})
 
@@ -302,7 +329,8 @@ class _ChangeFinder:
         new_tokens = _TOKEN_RE.findall(new)
         parts: list[list[int]] = []
         for part in _changed_parts(tokens, new_tokens):
-            if parts and sum(t[0].isalnum() or len(t) > 1 for t in tokens[parts[-1][1] : part[0]] if t.strip()) < _LEAST_WORDS_APART:
+            between = tokens[parts[-1][1] : part[0]] if parts else []
+            if parts and not any(char.isalnum() for char in "".join(between)):  # only spaces or punctuation between them
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
@@ -318,6 +346,8 @@ class _ChangeFinder:
 
     def change_line(self, n: int, new: str) -> None:
         old = self.lines[n]
+        if not old.at and _RULE_ROW_RE.fullmatch(old.text):
+            return
         if old.cells or _is_row(new) and not old.at:
             self._change_row(n, new)
             return
@@ -329,7 +359,8 @@ class _ChangeFinder:
             cut = len(old.mark)
             self.change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut:])
         else:
-            self._add("replace", old.start, old.words, new, text=new)
+            had_link = any(_LINK_TOKEN_RE.fullmatch(t) for t in _TOKEN_RE.findall(old.text))
+            self._add("replace", old.start, old.words, new, text=new, **({"preserve_link": False} if had_link else {}))
 
     def _change_row(self, n: int, new: str) -> None:
         cells = _row_cells(new) if _is_row(new) else []
@@ -337,61 +368,89 @@ class _ChangeFinder:
         if len(cells) != len(old.cells):
             self.not_made(new, f"The table has {len(old.cells)} columns, and this line {len(cells)}. Write | inside a cell as \\|.")
             return
-        for column, (old_cell, cell) in enumerate(zip(old.cells, cells, strict=True)):
+        for old_cell, cell in zip(old.cells, cells, strict=True):
             if old_cell.text.strip() == cell:
                 continue
             if old_cell.text:
                 self.change_words(old_cell, cell)
             else:
-                self._fill_cell(n, column, cell)
-
-    def _fill_cell(self, n: int, column: int, text: str) -> None:
-        top = next(i for i in range(n, -1, -1) if self.lines[i].cells and i + 1 < len(self.lines) and _RULE_ROW_RE.fullmatch(self.lines[i + 1].text))
-        row_key, header = self.lines[n].cells[0].words, self.lines[top].cells[column].words
-        self.found.changes.append({"op": "table_cell_set", "row_key": row_key, "column": header, "text": text, "expect": ""})
+                self._add("insert_before", old_cell.newline_at or 0, "\n", new, text=cell)
 
     def add_lines(self, n: int, new: list[str]) -> None:
         """Add lines above line n of the doc."""
         while new and not new[-1].strip() and n == len(self.lines):
             new = new[:-1]
-        if not any(line.strip() for line in new):
+        if not new:
             return
         above = n - 1
         while above in self.removed:
             above -= 1
+        place = above + 1
         if above >= 0 and _RULE_ROW_RE.fullmatch(self.lines[above].text) and not self.lines[above].at:
             above -= 1
-        rows = [line for line in new if _is_row(line)]
-        if above >= 0 and self.lines[above].cells and rows:
-            self._add_rows(self.lines[above], rows)
-            new = [line for line in new if not _is_row(line)]
-            if not any(line.strip() for line in new):
+        if not (above >= 0 and self.lines[above].at and _is_row(self.lines[above].text)):  # rows below a row that is typed as text are text too
+            new = self._add_table_lines(self.lines[above] if above >= 0 else None, new)
+            if not new:
                 return
-        elif rows and not (above >= 0 and self.lines[above].at and _is_row(self.lines[above].text)):  # rows typed as text go on as text
-            self.not_made(rows[0], "A new table can't be added this way. Ask tools_manager, or make the doc again with nn-gdocs create --from-md.")
-            return
         text = "\n".join(new)
         # After the last text above, over any empty lines between them.
         last = above
-        while last >= 0 and not self.lines[last].text and self.lines[last].newline_at is not None and last - 1 not in self.removed:
+        while (
+            last >= 0
+            and not self.lines[last].text
+            and self.lines[last].newline_at is not None
+            and not self.lines[last].holds_more
+            and last - 1 not in self.removed
+        ):
             last -= 1
-        if last >= 0 and not self.lines[last].cells and self.lines[last].newline_at is not None:
-            end = bisect.bisect_left(self.starts, self.lines[last].newline_at or 0) + above - last
-            line_start = self.text.rfind("\n", 0, end - (above - last)) + 1
-            start = end
-            while start > max(line_start, end - _ANCHOR_LENGTH) and (
-                start == end or self.starts[start] == self.starts[start - 1] + utf16_len(self.text[start - 1])
-            ):
-                start -= 1
-            if 0 < end <= len(self.starts) and start < end and self.text[end - (above - last) : end] == "\n" * (above - last):
-                self._add("insert_after", self.starts[start], self.text[start:end], new[0], text="\n" + text)
+        if last >= 0 and self.lines[last].newline_at is not None:
+            anchor = self.lines[last]
+            newline = bisect.bisect_left(self.starts, anchor.newline_at or 0)
+            end = newline + above - last
+            is_text_to_the_end = bool(anchor.words) and newline > 0 and self.starts[newline - 1] + utf16_len(self.text[newline - 1]) == anchor.newline_at
+            if is_text_to_the_end and self.text[newline:end] == "\n" * (above - last):
+                start = end
+                while start > max(self.text.rfind("\n", 0, newline) + 1, end - _ANCHOR_LENGTH) and (
+                    start == end or self.starts[start] == self.starts[start - 1] + utf16_len(self.text[start - 1])
+                ):
+                    start -= 1
+                ends_list = {"ends_list": True} if anchor.mark == LIST_MARKER and above == last else {}
+                self._add("insert_after", self.starts[start], self.text[start:end], new[0], text="\n" + text, **ends_list)
                 return
-        below = self.lines[n] if n < len(self.lines) else None
-        if below and below.at and not below.cells and not below.mark:
-            words = below.words.split()[0] if below.words.split() else below.words
-            self._add("replace", below.start + below.words.index(words), words, new[0], text=f"{text}\n{words}")
+        below = self.lines[place] if place < len(self.lines) else None  # maybe a line that is removed: its place is still there
+        if below and below.newline_at is not None and place in self.removed and not below.mark and not below.holds_more:
+            # The old line's paragraph takes the new text, which would get the style of the line below it otherwise.
+            self.removed.discard(place)
+            self._add("replace" if below.words else "insert_before", below.start, below.words or "\n", new[0], text=text)
             return
+        after = next((line for m, line in enumerate(self.lines) if m > place and m not in self.removed), None)
+        if below and place in self.removed and below.mark == LIST_MARKER and after and after.mark not in ("", LIST_MARKER):
+            self.removed.discard(place)  # the new text would become part of the heading below, so the item stays
+            self.not_made(new[0], f"The list item {below.words!r} can't become this text here. Add the text elsewhere, and delete the item by itself.")
+            return
+        if (
+            last >= 0 and self.lines[last].newline_at is not None and above == last and place < len(self.lines) and not self.lines[place].cells
+        ):  # the line ends in a picture or the like, so go to the start of the next
+            self._add("insert_after", self.lines[last].newline_at or 0, "\n", new[0], text=text + "\n")
+            return
+        if below and below.newline_at is not None and not (below.holds_more and not below.words):
+            first_word = _TOKEN_RE.match(below.words)
+            self._add("insert_before", below.start, first_word[0] if first_word else "\n", new[0], text=text + "\n")
+            return
+        self.removed.discard(place)  # an old line stays when the one instead of it can't be placed
         self.not_made(new[0], "There is no text just above or below this place to put the new lines beside. Add them to a line that has text.")
+
+    def _add_table_lines(self, above: DraftLine | None, new: list[str]) -> list[str]:
+        """Add the rows among the new lines to the table above, and return the lines that aren't in a table."""
+        rows = 0
+        while above and above.cells and rows < len(new) and _is_row(new[rows]) and not (rows + 1 < len(new) and _RULE_ROW_RE.fullmatch(new[rows + 1])):
+            rows += 1
+        if above and rows:
+            self._add_rows(above, new[:rows])
+        rest = new[rows:]
+        if table := [line for line in rest if _is_row(line)]:
+            self.not_made(table[0], "A new table can't be added this way. Ask tools_manager, or make the doc again with nn-gdocs create --from-md.")
+        return [line for line in rest if not _is_row(line)]
 
     def _add_rows(self, above: DraftLine, rows: list[str]) -> None:
         cell = next((c for c in above.cells if c.words), None)
@@ -399,22 +458,42 @@ class _ChangeFinder:
             cells = _row_cells(row)
             if _RULE_ROW_RE.fullmatch(row):
                 continue
-            if cell is None or len(cells) != len(above.cells):
+            if cell is None:
+                self.not_made(row, "The row above is empty, so the new one can't be placed. Fill the row above first.")
+                continue
+            if len(cells) != len(above.cells):
                 self.not_made(row, f"The table has {len(above.cells)} columns, and this row {len(cells)}. Write | inside a cell as \\|.")
                 continue
-            unbroken = [char for n, (char, at) in enumerate(zip(cell.text, cell.at, strict=True)) if at == cell.start + n]  # its first paragraph, to any link
-            words = "".join(unbroken) or cell.words[0]
+            words, end = "", cell.start  # its first paragraph, up to any link
+            for char, at in zip(cell.text, cell.at, strict=True):
+                if at == end:
+                    words, end = words + char, end + utf16_len(char)
+                elif words:
+                    break
             self._add("table_row_insert", cell.start, words, row, cells=cells)
 
     def remove_line(self, n: int) -> None:
         line = self.lines[n]
         if line.cells:
             self.not_made(line.text, "A table row can't be deleted this way. gdocs_tools__runbook, under Gotchas, says how.")
+        elif line.holds_more:
+            why = (
+                "This line holds something that the draft doesn't show: a horizontal line, a picture, a chip or a suggested insertion. So it was left as it is."
+            )
+            self.not_made(line.text, why)
         elif line.newline_at is not None:
-            is_last = n + 1 == len(self.lines) or bool(self.lines[n + 1].cells)
-            if not is_last:
+            first, following = n, n + 1
+            while first - 1 in self.removed:
+                first -= 1
+            while following in self.removed:
+                following += 1
+            kept = self.lines[first - 1] if first else None
+            # Google keeps a doc's last line break, and with it the last line's style, so it can end the kept line only if that has the same.
+            if following == len(self.lines) and kept and kept.newline_at is not None and kept.kind == self.lines[-1].kind:
+                self._add("replace", self.lines[n - 1].newline_at or 0, "\n" + line.words, line.text, text="")
+            elif n + 1 < len(self.lines) and not self.lines[n + 1].cells:
                 self._add("replace", line.start, line.words + "\n", line.text, text="")
-            elif line.words:  # Google keeps the line break at the end of a doc and above a table
+            elif line.words:  # the last line, or one above a table
                 self._add("replace", line.start, line.words, line.text, text="")
 
 
@@ -424,10 +503,10 @@ def _without_added_blank_lines(old: Sequence[str], new: list[str]) -> list[str]:
     if sum(not line.strip() for line in old) * 3 >= texts > 0:
         return new
     keep = [True] * len(new)
-    in_fence, fenced = False, []
+    fence, fenced = None, []
     for line in new:
-        in_fence ^= bool(_FENCE_RE.match(line))
-        fenced.append(in_fence)
+        fence = fence_after(line, fence)
+        fenced.append(fence is not None)
     for _, _, b1, b2 in _changed_parts(old, new):
         for n in range(b1, b2):
             keep[n] = bool(new[n].strip()) or fenced[n]
@@ -441,15 +520,17 @@ def find_draft_changes(
     old = [line.text for line in lines]
     new = _without_added_blank_lines(old, new)
     finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab_id, tab_id_only=tab_id_only)
-    parts = _changed_lines(old, new)
+    parts = _changed_lines(old, new, in_place=True)
     finder.removed = {a1 for a1, a2, b1, b2 in parts if a1 < a2 and b1 == b2}
     for a1, a2, b1, b2 in parts:
         if a1 == a2:
             finder.add_lines(a1, new[b1:b2])
         elif b1 == b2:
-            finder.remove_line(a1)
+            continue
         else:
             finder.change_line(a1, new[b1])
+    for n in sorted(finder.removed):
+        finder.remove_line(n)
     return finder.found
 
 
@@ -457,15 +538,19 @@ def _paths(draft: Path) -> tuple[Path, Path, Path]:
     return draft.with_suffix(".base.json"), draft.with_suffix(".threads.json"), draft.with_suffix(".comments.json")
 
 
-def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, tab_id: str | None = None) -> dict[str, Any]:
+def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, tab_id: str | None = None, with_text: bool = False) -> dict[str, Any]:
     """Write a doc's text to TITLE.md in folder, for editing, with a copy to compare it with and the open threads in files beside it."""
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     raw = client.get_raw_doc(doc_id, include_comments=True)
     title = str(raw.get("title") or doc_id)
+    _, tab = select_tab(raw, tab_id=tab, id_only=tab_id_only)  # its ID, so that the draft goes back to it when tabs are moved or renamed
+    tab_id_only = tab is not None
     draft = folder / (re.sub(r"[^\w.-]+", "_", title).strip("_.") + ".md")
     base_file, threads_file, comments_file = _paths(draft)
-    if taken := [p for p in (draft, base_file) if p.exists()]:
-        raise ExportTargetExistsError(f"{taken[0]} is already there, and may hold edits that aren't in the doc yet. Give another --dir, or delete it first.")
+    if taken := [p for p in (draft, base_file, threads_file, comments_file) if p.exists()]:
+        raise ExportTargetExistsError(
+            f"Already there: {', '.join(map(str, taken))}. They may hold edits that aren't in the doc yet. Give another --dir, or delete them first."
+        )
     names = doc_name_linker(client, doc_id=doc_id, doc_title="")
     lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
     text = "\n".join(line.text for line in lines) + "\n"
@@ -484,10 +569,11 @@ def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, ta
         "open_comments": len(threads["comments"]),
         "open_suggestions": len(threads["suggestions"]),
         "next": (
-            f"Edit {draft}, then run nn-gdocs --account {client.account} doc_draft_apply {draft}. The draft leaves pending suggestions out. To comment or "
+            f"Edit {draft}, then run nn-gdocs --account {client.account} doc_draft_apply {shlex.quote(str(draft))}. The draft leaves pending suggestions out. To comment or "
             f"reply too, first write {comments_file}: a JSON list of the comment and reply changes that doc_change_list_apply --help describes."
         ),
         "warnings": names.warnings,
+        **({"text": text} if with_text else {}),
     }
 
 
@@ -497,6 +583,8 @@ def _load_comments(path: Path) -> list[dict[str, Any]]:
     changes = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(changes, list) or not all(isinstance(c, dict) and c.get("op") in ("comment", "reply") for c in changes):
         raise ValueError(f'{path} must hold a JSON list of objects whose "op" is "comment" or "reply". Edit the text in the draft itself.')
+    if any("doc" in c for c in changes):
+        raise ValueError(f'{path}: a comment or reply beside a draft goes to the draft\'s own doc, so leave "doc" out.')
     return changes
 
 
@@ -509,9 +597,14 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if not base_file.exists():
         raise FileNotFoundError(f"{base_file} isn't there, so the draft can't be compared with the doc. Save a new one with doc_draft_save.")
     base = json.loads(base_file.read_text(encoding="utf-8"))
-    if base.get("applied"):
-        raise ValueError(f"{draft} was applied already. For more changes, save a new draft with doc_draft_save {base['document_id']} --dir NEW-FOLDER.")
     comments = _load_comments(comments_file)
+    save_again = (
+        f"nn-gdocs --account {client.account} doc_draft_save {base['document_id']}"
+        + (f" --tab {base['tab_id']}" if base["tab_id"] else "")
+        + " --dir NEW-FOLDER"
+    )
+    if base.get("applied"):
+        raise ValueError(f"{draft} was applied already. For more changes, save a new draft: {save_again}")
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
@@ -540,7 +633,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if result["changed"] is not False and not dry_run:
         base_file.write_text(json.dumps({**base, "applied": True}), encoding="utf-8")
     conflicts = [{"was": "\n".join(old), "is_now": "\n".join(theirs), "yours": "\n".join(ours)} for old, theirs, ours in clashes]
-    reasons = [r for r in result["reasons"] if not r.startswith("Fix the refused changes")]
+    reasons = [r for r in result["reasons"] if not r.startswith(("Fix the refused changes", "Nothing was written."))]
     reasons += [f"not made: {item['line']!r}: {item['reason']}" for item in found.not_made]
     reasons += [
         f"conflict: someone changed {c['was']!r} to {c['is_now']!r} after the draft was saved, so that stays, and not {c['yours']!r}" for c in conflicts
@@ -550,7 +643,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         state = "partly_applied" if result["changed"] else "refused"
     if reasons and state != "error":
         reasons.append(
-            f"The rest is done. For what is left, save a new draft (nn-gdocs doc_draft_save {doc_id} --dir NEW-FOLDER) or use doc_change_list_apply."
+            f"The rest is done. For what is left, save a new draft ({save_again}) or use doc_change_list_apply."
             if result["changed"] and not dry_run
             else "Nothing was written."
         )

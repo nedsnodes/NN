@@ -2,7 +2,8 @@
 
 Each change is one of:
   {"op": "replace", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (NEW_TEXT "" deletes)
-  {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}
+  {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?, "ends_list": bool?}   (ends_list: below a list item, new lines without "- " are normal text)
+  {"op": "insert_before", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (whole lines before the first words of a paragraph end with a line break)
   {"op": "append", "text": NEW_TEXT}
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
@@ -25,7 +26,7 @@ import bisect
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
@@ -39,6 +40,7 @@ from nn_gdocs.doc_text_index import (
     TextRange,
     _all_positions,
     _build_char_index_map_with_links,
+    _tab_header_text,
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
@@ -75,7 +77,7 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
-CHANGE_OPS = ("replace", "insert_after", "append", "comment", "reply", "table_row_insert", "table_cell_set")
+CHANGE_OPS = ("replace", "insert_after", "insert_before", "append", "comment", "reply", "table_row_insert", "table_cell_set")
 _PARAGRAPH_CLIP = 240
 
 
@@ -339,7 +341,11 @@ def plan_doc_changes(
                     continue
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
-                if op == "insert_after":
+                if op in ("insert_after", "insert_before"):
+                    if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts
+                        in_link = bool(target.link or target.link_url)
+                        target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=in_link)
+                        match_len = 0
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     reqs = build_insert_after_requests(
@@ -350,6 +356,7 @@ def plan_doc_changes(
                         at_paragraph_end=place.at_text_end,
                         place=place,
                         find_names=find_names_at(*span),
+                        ends_list=change.get("ends_list") is True,
                     )["requests"]
                     new_text = parse_new_text(text, place, at_start=place.at_start)[0]
                     loc = _Located([i], *span, reqs, text_pos=pos + match_len, new_text=new_text)
@@ -390,7 +397,7 @@ def plan_doc_changes(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
             continue
-        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after") and _may_edit_directly(body, [loc])):
+        if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
             continue
         stacked_rows = op == "table_row_insert"  # rows below the same row stack; the write order keeps the caller's order
@@ -636,6 +643,7 @@ def _apply_in_one_mode(
     *,
     raw: dict[str, Any] | None,
     may_plan_again: bool,
+    header_as_in: dict[str, Any] | None,
     mode: ChangeMode,
     header_only: bool,
     tab_id: str | None,
@@ -650,6 +658,8 @@ def _apply_in_one_mode(
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=False)
+        if header_as_in is not None and _header_text(raw, tab_id, tab_id_only) != _header_text(header_as_in, tab_id, tab_id_only):
+            raise RevisionConflictError(f"The header of doc {doc_id} changed before its changes were written, so they weren't. Read it again.")
         plan = plan_doc_changes(
             raw,
             changes,
@@ -766,6 +776,10 @@ def _apply_in_one_mode(
     }
 
 
+def _header_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> str:
+    return _tab_header_text(select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0])
+
+
 def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab_id: str | None, tab_id_only: bool) -> list[int]:
     """Return which changes to make directly on a #suggest doc: those to its header alone, found at the same place in either mode.
 
@@ -774,7 +788,7 @@ def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab
     body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
     direct, comments = [], []
     for i, change in enumerate(changes):
-        if change.get("op") not in ("replace", "insert_after", "comment"):
+        if change.get("op") not in ("replace", "insert_after", "insert_before", "comment"):
             continue
         as_edit = plan_doc_changes(raw, [change], mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True)
         spot = [(o.start, o.end) for o in as_edit.located if o.indices]
@@ -827,6 +841,7 @@ def apply_doc_changes(
             [changes[i] for i in picked],
             raw=raw if first or dry_run else None,
             may_plan_again=read is None or not first,
+            header_as_in=read if header_only and not first else None,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,

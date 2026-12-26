@@ -912,6 +912,7 @@ def build_parser() -> argparse.ArgumentParser:
     ds.add_argument("doc", help="Document ID or URL.")
     ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
     ds.add_argument("--tab", help="Optional tab ID or title.")
+    ds.add_argument("--with-text", action="store_true", help="Print the text too, so that you needn't read the file.")
     da = sub.add_parser(
         "doc_draft_apply",
         help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
@@ -937,7 +938,7 @@ def build_parser() -> argparse.ArgumentParser:
             'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
-            '{"op": "insert_after", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
+            '{"op": "insert_after", "find": T, "text": NEW}, {"op": "insert_before", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
@@ -1372,10 +1373,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "doc_draft_save":
-            _print_json(save_draft(client, args.doc, folder=args.dir, tab_id=args.tab))
+            _print_json(save_draft(client, args.doc, folder=args.dir, tab_id=args.tab, with_text=args.with_text))
         elif args.command == "doc_draft_apply":
             out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
             _print_json(out)
+            if out["output_state"] != "applied":
+                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
             res = client.link_text(
