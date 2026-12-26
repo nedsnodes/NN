@@ -221,7 +221,7 @@ def build_check_prompt(check: _Check, old: str, new: str, changed: list[tuple[st
     if len(changes.encode()) > MAX_DIFF_BYTES:
         changes = "The diff is too long to show. You hold the new text of each changed file (A added, M changed, D deleted):\n"
         changes += "\n".join(f"{status} {path}" for status, path in changed)
-    recent = [f for f in check.findings if datetime.fromisoformat(f["found_at"]) > check.now - REPEAT_AFTER]
+    recent = [f for f in check.findings if f.get("why") != "not_in_files" and datetime.fromisoformat(f["found_at"]) > check.now - REPEAT_AFTER]
     earlier = "\n".join(json.dumps({key: f[key] for key in ("doc", "quote", "problem")}, ensure_ascii=False) for f in recent)
     return read_documentation_expert_prompt(DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE, earlier=earlier or "(none)", changes=changes)
 
@@ -274,6 +274,8 @@ def why_dropped(check: _Check, finding: Finding, commit: str, corpus_files: set[
             return "not_in_files"
     quote = normalize_for_match(finding["quote"])
     for other in earlier:
+        if other.get("why") == "not_in_files":  # its quotes were wrong, so it must not hide a right finding
+            continue
         other_quote = normalize_for_match(other["quote"])
         if other["doc"] == finding["doc"] and other_quote and (quote in other_quote or other_quote in quote):
             return "repeat"
@@ -424,7 +426,11 @@ def check_documentation(check: _Check, since: str | None) -> str:
             f"documentation-expert's session was built with other instructions or another reading list; run {_CONFIG.refresh_command}"
         )
 
+    old = run_git(paths, ["rev-parse", "--verify", f"{since}^{{commit}}"], check.run).strip() if since else record.get("checked_commit")
+
     def save_record(**fields: object) -> None:
+        if since:  # an ordinary run still checks everything after its own last commit, so that no change is skipped
+            return
         output["changed"] = True
         if check.apply:
             write_file_atomically(paths.checks_file, json.dumps({**record, **fields}, indent=1) + "\n")
@@ -434,7 +440,6 @@ def check_documentation(check: _Check, since: str | None) -> str:
     deliver(check, waiting)
 
     new = state["corpus_commit"]
-    old = run_git(paths, ["rev-parse", "--verify", f"{since}^{{commit}}"], check.run).strip() if since else record.get("checked_commit")
     output.update(from_commit=old, to_commit=new)
     if not old or old == new:
         if not old:
