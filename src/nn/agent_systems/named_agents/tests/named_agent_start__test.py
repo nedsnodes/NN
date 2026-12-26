@@ -228,6 +228,10 @@ def is_gh(command):
     return command[0] == "gh"
 
 
+def is_pulls_of_commit(command):
+    return command[:2] == ["gh", "api"] and command[2].endswith("/pulls")
+
+
 def is_gdocs(command):
     return command[0].endswith("nn-gdocs")
 
@@ -597,6 +601,16 @@ def test_a_new_session_leaves_a_branch_without_own_commits_and_the_branch_stays_
     assert box.git("rev-parse", "trial/task") == old
 
 
+def test_a_new_session_leaves_a_branch_whose_pull_request_was_squash_merged(box, start):
+    newest = box.move_main()
+    box.git("switch", "-q", "-c", "trial/task")
+    own = box.commit("local")
+    box.merged_heads.add(own)
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == own
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -606,11 +620,20 @@ def test_a_new_session_leaves_a_branch_without_own_commits_and_the_branch_stays_
         lambda box: ((box.worktree / "first").write_text("edited"), box.git("add", "first")),
         lambda box: (box.worktree / "untracked").write_text("new"),
         lambda box: box.commit("local"),
+        lambda box: (box.merged_heads.add(box.commit("local")), (box.worktree / "first").write_text("edited")),
+        lambda box: (box.merged_heads.add(box.commit("local")), box.commit("later")),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, stdout='{"message": "No commit found"}'))),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=FileNotFoundError("gh")))),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=subprocess.TimeoutExpired("gh", 1)))),
         lambda box: box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository),
         lambda box: box.answers.append(answer(lambda command: command[0] == "git" and "fetch" in command, error=subprocess.TimeoutExpired("git", 1))),
     ],
-    ids=["own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit", "origin can't be reached", "the fetch hangs"],
-)
+    ids=[
+        "own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit",
+        "edited after a merged commit", "own commit after a merged one", "GitHub doesn't know the commit", "no gh", "gh hangs",
+        "origin can't be reached", "the fetch hangs",
+    ],
+)  # fmt: skip
 def test_any_other_worktree_stays_as_it_was_and_the_agent_starts(box, start, change):
     box.move_main()
     change(box)

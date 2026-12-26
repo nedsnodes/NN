@@ -72,6 +72,7 @@ class Machine:
             {"id": INSTRUCTIONS_ID, "name": f"{NAME}__instructions"},
         ]
         self.login = ACCOUNT  # whose token GitHub says it is
+        self.merged_heads: set[str] = set()  # commits that GitHub lists in a pull request that was merged into main
         self.commands: list[list[str]] = []
         self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
@@ -195,6 +196,9 @@ class Machine:
         if command[:3] == ["gh", "api", "user"]:
             assert options["env"]["GH_TOKEN"] == TOKEN
             return done(command, 0, json.dumps({"login": self.login, "id": 42}))
+        if command[:2] == ["gh", "api"] and command[2].startswith("repos/{owner}/{repo}/commits/") and command[2].endswith("/pulls"):
+            assert command[3] == "--jq" and len(command) == 5 and Path(options["cwd"]) == self.worktree, (command, options.get("cwd"))
+            return done(command, 0, "true\n" if command[2].split("/")[4] in self.merged_heads else "false\n")
         if program == "nn-gdocs" and command[1] == "--account":
             return done(command, *self._nn_gdocs(command[2], command[3:]))
         if command[1:3] == ["-m", MODULES + "send_named_agent_alert"]:
