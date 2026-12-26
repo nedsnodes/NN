@@ -41,7 +41,11 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
         try:
             return in_address.search(client.export_html(file["id"])) is not None
         except RuntimeError:  # Drive doesn't export a doc with big pictures
+            pass
+        try:
             return doc_id in json.dumps(client.get_raw_doc(file["id"], include_comments=False))
+        except RuntimeError as exc:  # not as it is: a 404 would read as if the junk doc were missing
+            raise RuntimeError(f"Nothing was trashed: couldn't look for links in {file['name']!r} ({file['id']}): {exc}") from exc
 
     with ThreadPoolExecutor(_EXPORTS_AT_ONCE) as pool:
         return [file["name"] for file, found in zip(docs, pool.map(links_to_it, docs), strict=True) if found]
