@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
-from nn.identity_and_security.mac_requests.mac_request_send import send_checked_request
+from nn.identity_and_security.mac_requests.mac_request_send__common import send_checked_request
 
 PROGRAM = "open_doc_on_mac"
 _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}

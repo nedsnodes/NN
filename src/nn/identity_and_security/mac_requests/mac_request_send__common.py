@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
@@ -140,3 +141,13 @@ def send_checked_request(
     if not forced_command_answered:
         reasons.append("The Mac may not be able to run NN's forced command; check that the file its authorized_keys line names exists.")
     return {**result, "reasons": [*reasons, *mac_said]}
+
+
+if __name__ == "__main__":
+    print(
+        "mac_request_send__common: nothing was sent, because this is a library. Run one of these on ned-box:\n"
+        "uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_doc_on_mac URL\n"
+        "uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
