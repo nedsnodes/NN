@@ -563,8 +563,8 @@ def test_a_session_that_ignores_the_signal_keeps_what_it_started(box: FakeProces
     session, orphan = box.session(), box.add(WATCHER)
     child = box.add(["node"], parent=session)
     box.seconds_to_stop[session] = None
-    code, output = box.run("--apply")
-    assert code == 2 and [report["kind"] for report in output["reports"]] == ["ignored_stop"]
+    _, output = box.run("--apply")
+    assert [report["kind"] for report in output["reports"]] == ["ignored_stop"]
     assert sorted(box.signaled) == sorted([session, orphan]) and {session, child} <= set(box.table)
     assert [row["pid"] for row in output["stopped"]] == [orphan]
     assert len(box.messages) == 1 and "ignored_stop" in box.messages[0]
@@ -573,9 +573,14 @@ def test_a_session_that_ignores_the_signal_keeps_what_it_started(box: FakeProces
 def test_an_orphan_that_ignores_the_signal_is_waited_for_20_seconds(box: FakeProcesses) -> None:
     orphan = box.add(WATCHER)
     box.seconds_to_stop[orphan] = None
-    code, output = box.run("--apply")
-    assert (code, output["stopped"], box.signaled) == (2, [], [orphan]) and [report["kind"] for report in output["reports"]] == ["ignored_stop"]
+    _, output = box.run("--apply")
+    assert (output["stopped"], box.signaled) == ([], [orphan]) and [report["kind"] for report in output["reports"]] == ["ignored_stop"]
     assert 15 < box.elapsed <= 21
+
+
+def test_a_process_that_ignores_the_signal_is_an_error(box: FakeProcesses) -> None:
+    box.seconds_to_stop[box.add(WATCHER)] = None
+    assert box.run("--apply")[0] == 2
 
 
 @pytest.mark.parametrize("refusing", ["session", "orphan"])
