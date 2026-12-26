@@ -447,21 +447,28 @@ def test_github_gets_only_the_one_review(world):
 
 
 def test_sigterm_stops_claude_deletes_the_temporary_folder_and_prints_an_error(tmp_path):
-    """In a process of its own, because the signal would end pytest if the tool didn't handle it."""
+    """Runs the package as python -m does, in a process of its own, because only the program handles the signal, not the function."""
     program = """
+import runpy
 import subprocess
 import sys
 from pathlib import Path
-from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World, run_pull_request_mini_agent_review_cli
+from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review as tool
+from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World
 folder = Path(sys.argv[1])
 def send_sigterm_and_go_on(call):
     (folder / "cwd").write_text(str(call.cwd))
     script = f"echo $$ > '{folder}/pid'; kill -TERM $PPID; exec sleep 50"
     subprocess.run(["sh", "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 world = World(folder / "world", None, during=send_sigterm_and_go_on)
-code = run_pull_request_mini_agent_review_cli(world.argv(), **world.fakes())
-(folder / "posts").write_text(str(len(world.github.posts)))
-sys.exit(code)
+real_cli = tool.run_pull_request_mini_agent_review_cli
+def cli_with_fakes(argv=None):
+    code = real_cli(argv, **world.fakes())
+    (folder / "posted_and_logged").write_text(f"{len(world.github.posts)} {len(world.logged())}")
+    return code
+tool.run_pull_request_mini_agent_review_cli = cli_with_fakes
+sys.argv = ["pull_request_mini_agent_review", *world.argv()]
+runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review", run_name="__main__", alter_sys=True)
 """
     temporary = tmp_path / "temporary"
     temporary.mkdir()
@@ -470,7 +477,8 @@ sys.exit(code)
     done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=40, env={**os.environ, "TMPDIR": str(temporary)})
     assert done.returncode == 2, done.stdout
     result = json.loads(done.stdout)
-    assert (result["output_state"], result["changed"], (tmp_path / "posts").read_text()) == ("error", None, "0") and result["reasons"]
+    assert (result["output_state"], result["changed"]) == ("error", None) and result["reasons"]
+    assert (tmp_path / "posted_and_logged").read_text() == "0 0"
     assert Path((tmp_path / "cwd").read_text()).is_relative_to(temporary) and list(temporary.iterdir()) == []
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
