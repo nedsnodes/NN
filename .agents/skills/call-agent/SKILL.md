@@ -26,7 +26,7 @@ The other agent has none of your context and may not have loaded AGENTS.md. Spel
 
 Call SendMessage with to set to the agent's name, such as tools_manager. ListAgents shows who is running. If two sessions share the name, add the ref ListAgents shows, as in tools_manager [a1b2c3]. A named agent that isn't listed is parked (its session has ended until it is needed): send to it all the same. The send starts it, which usually takes 10 to 30 seconds, and then delivers the message.
 
-To find whom to message about something: a doc names its Owner in its header, and so does the Google Doc master of a skill or prompt. Any other file belongs to the Owner of the nearest __AA page in its folder or above. If that is only NN__AA at the top of the repo, as for experiments/ and the hooks, ask the agent named in the branch of the last pull request that changed the file. If you still can't tell, ask nn-leader.
+To find whom to message about something: a doc names its Owner in its header, and so does the Google Doc master of a skill or prompt. A file in a tests/ folder belongs to its subsystem's tester or test_manager, if the subsystem has one. Any other file in a subsystem's folder belongs to the Owner of the nearest __AA page in that folder or above. Outside the subsystems' folders, src/nn/common/ and its tests belong to nn-leader, and everything else to misc_manager (directory_structure__AA). If you still can't tell, ask nn-leader.
 
 - Send only to agents who must act: each message starts a turn in the agent that gets it.
 - Put the point in the first line. People see only that line until they expand the message.
