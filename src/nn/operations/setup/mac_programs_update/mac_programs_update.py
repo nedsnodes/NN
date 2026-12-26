@@ -29,8 +29,9 @@ STEPS = {
         *(CODEX_CHECK_TEST, "-k", "codex"),
     ],
 }
-SEND_FROM_NED_BOX = (
-    f"~/.local/bin/uv run --frozen --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from mac-programs-update --to {RECIPIENT}"
+SEND_FROM_NED_BOX = (  # The sender runs claude, which is in ~/.local/bin, as uv is.
+    'PATH="$HOME/.local/bin:$PATH" uv run --frozen --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message '
+    f"--from mac-programs-update --to {RECIPIENT}"
 )
 SEND = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "ned-box", SEND_FROM_NED_BOX]
 STEP_TIMEOUT_S = 900
