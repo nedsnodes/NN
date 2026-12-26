@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 from collections.abc import Callable
@@ -64,6 +65,10 @@ class Mac:
         self.failures: dict[str, Failure] = {}  # program, or "delete" for an ssh that is given paths
         self.failure_stderr = ""
         self.on_command: Callable[[str], None] = lambda program: None
+        self.after_rsync: Callable[[], None] = lambda: None
+        self.quick_copy = False  # copy in place of rsync, which takes most of a test's time
+        self.keeps_source_modes = False  # as the Mac's own rsync does, which ignores the receiver's umask
+        self.rsync_exit: int | None = None  # given in place of rsync's own, after it has copied
         self.box_path = os.environ["PATH"]
         self.platform = "darwin"
         self.stderr = ""
@@ -135,6 +140,8 @@ class Mac:
 
     def _rsync(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         assert command[-1] == "ned-box:.local/state/nn-agents/"
+        if self.quick_copy:
+            return self._copy(command)
         rest = command[1:]
         for option in ("-e", "--rsh"):
             if option in rest:
@@ -148,7 +155,21 @@ class Mac:
             f'cd {shlex.quote(str(self.box))} || exit 99\nexec env {variables} sh -c "$*"\n'
         )
         self.shell.chmod(0o700)
-        return subprocess.run(["rsync", "-e", str(self.shell), *rest], check=False, capture_output=True, text=True, timeout=60)
+        if self.keeps_source_modes:
+            rest.append("-p")  # last, so that it wins over an option of the tool's
+        done = subprocess.run(["rsync", "-e", str(self.shell), *rest], check=False, capture_output=True, text=True, timeout=60)
+        self.after_rsync()
+        if self.rsync_exit is not None:
+            done.returncode = self.rsync_exit
+        return done
+
+    def _copy(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        """Copy the folders that rsync was given, for tests of what is chosen. Every other test runs the real rsync."""
+        folders = [Path(part) for part in command[1:-1] if part.startswith("/") and not part.endswith("/")]
+        assert folders and all(folder.is_dir() for folder in folders), "rsync was given something other than folders"
+        for folder in folders:
+            shutil.copytree(folder, self.box / STATE / folder.name, symlinks=True, dirs_exist_ok=True)
+        return subprocess.CompletedProcess(command, 0, "", "")
 
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
         self.commands = []
@@ -178,6 +199,20 @@ class Mac:
 def mac(tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> Mac:
     # Not tmp_path: its name has underscores, and the contract says only how / is written in the name of a transcript folder.
     return Mac(tmp_path_factory.mktemp("push"), capsys)
+
+
+def test_quick_copy_is_what_rsync_copies(mac: Mac) -> None:
+    mac.session(CHOSEN, {"cwd": "HOME/NN"})
+    mac.session("2026/other.jsonl")
+    mac.write(f".claude/projects/{str(mac.home).replace('/', '-')}-NN/deep/a.jsonl", CONTENT)
+    mac.push()
+    by_rsync = {name: entry for name, entry in _tree(mac.box).items() if entry[0] != "folder"}
+    shutil.rmtree(mac.box / STATE)
+    (mac.box / STATE).mkdir()
+    mac.quick_copy = True
+    mac.push()
+    by_copy = {name: entry for name, entry in _tree(mac.box).items() if entry[0] != "folder"}
+    assert {name: (kind, content) for name, (kind, _, content) in by_copy.items()} == {name: (kind, content) for name, (kind, _, content) in by_rsync.items()}
 
 
 def _call(text: str, key: str = "arguments") -> dict[str, Any]:
@@ -289,7 +324,8 @@ UNREADABLE: dict[str, list[Any]] = {
 }
 
 
-def _assert_stays(mac: Mac, reason: str | None) -> None:
+def _assert_stays(mac: Mac, reason: str | None, *, quick_copy: bool = True) -> None:
+    mac.quick_copy = quick_copy
     mac.session(CHOSEN)
     code, planned = mac.run()
     assert code == 0
@@ -356,7 +392,7 @@ def test_record_nested_too_deep_to_read_keeps_only_its_own_session(mac: Mac, pla
 
 def test_session_that_cannot_be_opened_stays_and_its_earlier_copy_too(mac: Mac) -> None:
     mac.session(KEPT).chmod(0)
-    _assert_stays(mac, "file_unreadable")
+    _assert_stays(mac, "file_unreadable", quick_copy=False)
     (mac.home / ".codex/sessions" / KEPT).chmod(0o600)
     mac.push()
     assert mac.on_box("mac-codex-sessions") == {CHOSEN, KEPT}
@@ -408,7 +444,7 @@ def test_links_to_sessions_are_not_followed(mac: Mac) -> None:
     (mac.home / ".codex/sessions/2026/12/25").mkdir(parents=True)
     (mac.home / f".codex/sessions/{KEPT}").symlink_to(elsewhere)
     (mac.home / ".codex/sessions/2027").symlink_to(elsewhere.parent)
-    _assert_stays(mac, None)
+    _assert_stays(mac, None, quick_copy=False)
 
 
 def test_reasons_are_counted_apart(mac: Mac) -> None:
@@ -449,6 +485,7 @@ INSIDE: dict[str, list[Any]] = {
 
 @pytest.mark.parametrize("records", INSIDE.values(), ids=INSIDE.keys())
 def test_session_that_worked_only_in_nn_is_copied(mac: Mac, records: list[Any]) -> None:
+    mac.quick_copy = True
     (mac.home / "private/way-in").symlink_to(mac.home / "NN")
     path = mac.session(CHOSEN, *records)
     assert mac.push()["sources"]["codex"] == {"files": 1, "kept_on_mac": {}}
@@ -640,6 +677,7 @@ def test_logs_instructions_and_status(mac: Mac) -> None:
 @pytest.mark.parametrize("failure", [1, OSError("missing"), subprocess.TimeoutExpired("x", 1)], ids=["exit 1", "missing", "hangs"])
 @pytest.mark.parametrize("program", ["git", "launchctl"])
 def test_status_says_unknown(mac: Mac, program: str, failure: Failure) -> None:
+    mac.quick_copy = True
     mac.failures[program] = failure
     mac.session(CHOSEN)
     mac.push()
@@ -670,6 +708,7 @@ def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:
 
 @pytest.mark.parametrize("missing", [f"{STATE}/{LOGS[2]}", ".codex/AGENTS.md", ".claude/mac-window-opened-for-ned-box.log"])
 def test_missing_file_is_a_warning(mac: Mac, missing: str) -> None:
+    mac.quick_copy = True
     before = len(mac.push()["warnings"])
     (mac.home / missing).unlink()
     mac.session(CHOSEN)
@@ -707,6 +746,7 @@ def test_tool_call_lines(mac: Mac) -> None:
     ],
 )
 def test_tool_call_line_not_known_to_be_in_nn_is_not_copied(mac: Mac, line: str | bytes) -> None:
+    mac.quick_copy = True
     good = mac._line({"cwd": "HOME/NN", "command": CONTENT})
     mac.write(f"{STATE}/agent_tool_call_check.jsonl", b"\n".join([good, mac._line(line), good]) + b"\n")
     mac.push()
@@ -749,17 +789,69 @@ def test_modes_on_ned_box(mac: Mac) -> None:
     _assert_private(mac)
 
 
+def _break_chmod(mac: Mac, folder: Path) -> None:
+    """From now on, every chmod on ned-box fails."""
+    chmod = folder / "chmod"
+    chmod.write_text("#!/bin/sh\necho 'chmod: Operation not permitted' >&2\nexit 1\n")
+    chmod.chmod(0o700)
+    mac.box_path = f"{folder}:{mac.box_path}"
+
+
+def _open_to_all(mac: Mac) -> None:
+    """Give every source on the Mac the modes that let others read it."""
+    for path in mac.home.rglob("*"):
+        if not path.is_symlink():
+            path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+@pytest.mark.parametrize("rsync_exit", [None, 23], ids=["rsync succeeds", "rsync copies and then fails"])
+def test_modes_when_rsync_keeps_those_of_the_mac(mac: Mac, rsync_exit: int | None) -> None:
+    mac.keeps_source_modes = True
+    mac.rsync_exit = rsync_exit
+    right_after: list[dict[str, int]] = []
+    mac.after_rsync = lambda: right_after.append({name: stat.S_IMODE((mac.box / STATE / name).stat().st_mode) for name in COPIED_FOLDERS})
+    _fill(mac)
+    for more in (CHOSEN, "2027/new folder/later.jsonl"):  # the second run copies into folders that the first one closed
+        mac.session(more)
+        _open_to_all(mac)
+        before = _mac_files(mac)
+        if rsync_exit:
+            mac.fail("--apply")
+        else:
+            mac.push()
+        assert more in mac.on_box("mac-codex-sessions")
+        _assert_private(mac)
+        assert _mac_files(mac) == before
+    # The top folders are closed before anything else runs, so nobody can reach the new copies meanwhile.
+    assert right_after and all(modes == dict.fromkeys(COPIED_FOLDERS, 0o700) for modes in right_after)
+
+
 def test_nothing_is_copied_when_modes_cannot_be_set(mac: Mac, tmp_path: Path) -> None:
     _fill(mac)
     old = mac.box / STATE / "mac-transcripts/old.jsonl"
     old.parent.mkdir()
     old.write_text("old")
-    chmod = tmp_path / "chmod"
-    chmod.write_text("#!/bin/sh\necho 'chmod: Operation not permitted' >&2\nexit 1\n")
-    chmod.chmod(0o700)
-    mac.box_path = f"{tmp_path}:{mac.box_path}"
+    _break_chmod(mac, tmp_path)
     mac.fail("--apply")
     assert mac.on_box() == {"mac-transcripts/old.jsonl"}
+
+
+def test_modes_that_cannot_be_set_after_the_copy(mac: Mac, tmp_path: Path) -> None:
+    _fill(mac)
+    _open_to_all(mac)
+    mac.keeps_source_modes = True
+    working_path = mac.box_path
+    mac.after_rsync = lambda: _break_chmod(mac, tmp_path)
+    mac.fail("--apply")
+    assert mac.on_box("mac-codex-sessions") == {CHOSEN}
+    assert len(mac.on_box("mac-transcripts")) == 1
+    assert "mac-status.txt" in mac.on_box("mac-state")
+    for folder in COPIED_FOLDERS:
+        assert stat.S_IMODE((mac.box / STATE / folder).stat().st_mode) == 0o700
+    mac.after_rsync = lambda: None
+    mac.box_path = working_path
+    mac.push()  # the next run tries again
+    _assert_private(mac)
 
 
 def _mac_files(mac: Mac) -> dict[str, tuple[str, int, bytes]]:

@@ -18,7 +18,12 @@ The send then goes to that session's socket (`to` becomes "uds:" and its path), 
 session that has just started twice, once more over Remote Control, and refuses its name as ambiguous; and a [ref] is
 out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in
 bypassPermissions mode gets this, because auto mode can deny a call that a hook changed.
-Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched.
+Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched, except nn-leader.
+
+On ned-box, a send to nn-leader, which runs on the Mac, first runs OPEN_NN_LEADER_MODULE. That opens nn-leader if it is
+closed and returns its Remote Control session ID. The send then goes to "bridge:" and that ID, because the desktop app
+can give nn-leader's session another title. The hook does this only if nn-agents.json has mac_ssh_destination, so a test
+with a config of its own never opens the real nn-leader.
 
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
 there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If NAME runs but
@@ -52,6 +57,11 @@ WAKE_DEADLINE_S = 180
 SSH_TIMEOUT_S = WAKE_DEADLINE_S + 10
 HOOK_TIMEOUT_S = SSH_TIMEOUT_S + 10  # as in .claude/settings.json
 CHECK_EVERY_S = 0.5
+NN_LEADER = "nn-leader"
+MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"  # in nn-agents.json; OPEN_NN_LEADER_MODULE reads it too
+# Run as a program, because this file is stdlib only. It has its own, shorter time limit.
+OPEN_NN_LEADER_MODULE = "nn.identity_and_security.mac_requests.open_nn_leader_on_mac"
+OPEN_NN_LEADER_TIMEOUT_S = 150
 REQUEST_SUFFIX = ".request.json"
 REPLY_SUFFIX = ".reply.json"
 DAEMON_PID_FILE_NAME = "daemon.pid"
@@ -60,6 +70,7 @@ SCRIPT_ON_NED_BOX = "NN/src/nn/agent_systems/named_agents/named_agent_message_wa
 # Spelled out, because this file is stdlib only; a test compares it with the tool's own COMMAND.
 CHECK_REMOTE_CONTROL_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control"
 NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
+BRIDGE_SESSION_ID_PATTERN = re.compile(r"session_[A-Za-z0-9]+")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -233,6 +244,30 @@ def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | 
         return None
 
 
+def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Runner) -> dict:
+    """Open nn-leader on the Mac if it is closed, then send to its Remote Control session, or deny the send."""
+    command = [sys.executable, "-m", OPEN_NN_LEADER_MODULE]
+    try:
+        done = run(command, capture_output=True, text=True, timeout=OPEN_NN_LEADER_TIMEOUT_S, stdin=subprocess.DEVNULL)
+        answer = json.loads(done.stdout)
+        state, session_id, reasons = answer["output_state"], answer["bridge_session_id"], " ".join(answer["reasons"])
+        if state in ("opened", "already_open") and session_id and not BRIDGE_SESSION_ID_PATTERN.fullmatch(session_id):
+            raise ValueError(f"unexpected bridge_session_id {session_id!r}")
+    except Exception as error:  # noqa: BLE001 - denied, because a send to nn-leader's name can reach nobody
+        return build_denial(describe_failure(NN_LEADER, error))
+    if state not in ("opened", "already_open"):
+        retry = "Send again once; if that is refused too, tell" if state == "not_opened" else "Don't send again. Tell"
+        return build_denial(f"nn-leader couldn't be opened on the Mac ({state}): {reasons} {retry} coordination_manager.")
+    if not session_id:
+        return build_denial(
+            "nn-leader is open on the Mac but isn't on Remote Control, so no message can reach it. Don't send again. Tell coordination_manager."
+        )
+    address = f"bridge:{session_id}"
+    if permission_mode != "bypassPermissions":
+        return build_denial(f"nn-leader is open on the Mac, but its name may not reach it. Send the message to this address instead: {address}")
+    return {"updatedInput": {**tool_input, "to": address}}
+
+
 def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform, sender: str | None = None) -> dict | None:
     """Return the hook's decision (deny the send, or change its address), or None to let it go as it is.
 
@@ -251,6 +286,8 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
         refusal = ask_ned_box(name, sender, destination, run)
         return build_denial(refusal) if refusal else None
     if not is_named_agent(name, paths.config):
+        if name == NN_LEADER and read_config(paths.config).get(MAC_SSH_DESTINATION_KEY):
+            return decide_nn_leader_send(tool_input, event.get("permission_mode"), run)
         return None
     try:
         result = wake_named_agent(name, sender, paths, run=run)
@@ -290,7 +327,7 @@ def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_c
 def main(arguments: list[str]) -> int:
     defaults = WakePaths()
     parser = argparse.ArgumentParser(
-        prog=TOOL_NAME, description="Exit 0 if NAME can receive a message (or, as a hook, always), 1 if it can't, 2 if it could not tell."
+        prog=TOOL_NAME, allow_abbrev=False, description="Exit 0 if NAME can receive a message (or, as a hook, always), 1 if it can't, 2 if it could not tell."
     )
     parser.add_argument("--wake", metavar="NAME", help="wake NAME and print the result, instead of reading a hook's input on stdin")
     parser.add_argument("--sender", help="who is sending, for the daemon's log (default: the name of the session's folder)")

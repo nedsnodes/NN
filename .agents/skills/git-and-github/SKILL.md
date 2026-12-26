@@ -7,10 +7,12 @@ description: Start a task's branch and open its pull request in NN. Use before y
 
 Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/NN is shared: it stays on main and nobody edits it.
 
+Put related changes on one branch and in one pull request, even if they were assigned as separate tasks: changes to the same subsystem or files that are ready at about the same time. Open a separate one for an urgent fix, a risky change that may have to be reverted alone, a change to a protected file (the merge skill lists them), or changes that together are too much to review well. Don't hold a finished change for hours to wait for another.
+
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
    It makes AGENT/TASK from the newest main. Read the open pull requests it lists: if one already does your task, stop and message the agent its branch is named for (the call-agent skill says how). To stack on another pull request's branch, run `start TASK --dry-run` instead, with a new TASK name if you have already run `start`. It makes the same checks and lists the same pull requests but makes no branch. If it isn't blocked, run `git switch --no-track --create AGENT/TASK origin/BRANCH && uv sync`.
-2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest`, and the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
+2. **Work.** Commit as you go. Run `uv run ruff format .`, `uv run ruff check .` and `uv run pytest -n 6`, and the other checks in step 1 of code_review__runbook (src/nn/design_to_main/code_review/docs/code_review__runbook.md), such as the privacy check: the repo is public.
 3. **Open.** Write the description to a file outside your worktree, then:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title TITLE --body-file FILE`
    It pushes the branch and opens the pull request. Add `--draft` if the change waits on the user's ruling, and `--base BRANCH` if it is stacked on another pull request's branch.
