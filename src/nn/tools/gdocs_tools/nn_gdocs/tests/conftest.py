@@ -532,6 +532,7 @@ class FakeDoc:
         action = post.get("commentAction")
         reply = {"author": author, "content": post.get("content", ""), "createTime": "2026-01-02T00:00:00Z", "postId": self.new_id("post")}
         thread["replies"].append(reply | ({"commentAction": action} if action else {}))
+        thread["headPost"]["updateTime"] = reply["createTime"]  # Google does this for every reply, whoever wrote the first post
         if action in ("RESOLVE", "REOPEN"):
             thread["status"] = "RESOLVED" if action == "RESOLVE" else "OPEN"
 

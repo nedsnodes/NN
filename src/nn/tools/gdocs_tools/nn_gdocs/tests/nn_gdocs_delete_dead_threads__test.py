@@ -144,10 +144,10 @@ def test_a_resolved_comment_needs_no_done(delete, doc, words) -> None:
 # What it refuses.
 
 
-def _assert_refused(google, delete, doc, thread_id: str) -> None:
+def _assert_refused(google, delete, doc, thread_id: str, options: tuple[str, ...] = ()) -> None:
     before = doc.snapshot()
-    for options, state in (((), "refused"), (("--dry-run",), None)):
-        result = delete(thread_id, options=options)
+    for more, state in (((), "refused"), (("--dry-run",), None)):
+        result = delete(thread_id, options=(*options, *more))
         assert result.exit_code == 1 and _statuses(result) == [(thread_id, "refused")] and result.state == (state or result.state), result
     assert result.out["changed"] is False and google.writes_received == 0 and doc.snapshot() == before
 
@@ -231,11 +231,118 @@ def test_a_thread_that_is_not_there_is_not_found_also_when_it_was_deleted_before
     assert google.writes_received == 1
 
 
+# When its posts were written and edited. Half a second later sorts as earlier when times are compared as text.
+
+DONE_AT, LATER = "2026-01-02T00:00:00Z", "2026-01-02T00:00:00.500Z"
+
+
+def _set_posts(doc, thread_id: str, *replies: dict[str, Any]) -> None:
+    """Give a thread these replies. As Google does, set the first post's updateTime to the last reply's createTime."""
+    thread = _thread(doc, thread_id)
+    thread["replies"] = list(replies)
+    thread["headPost"]["updateTime"] = replies[-1]["createTime"]
+
+
+@pytest.mark.parametrize("thread_id", DEAD)
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done")],
+        [_post(USER, "No, wait", updateTime=LATER), _post(USER, "Thanks"), _post(AGENT, "Done")],
+        [_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done"), _post(USER, createTime="2026-01-03T00:00:00Z")],
+    ],
+    ids=["just_before_the_answer", "an_early_post", "before_a_later_post_without_words"],
+)
+def test_words_that_the_user_edited_after_the_last_words_are_refused(google, delete, doc, replies, thread_id) -> None:
+    _set_posts(doc, thread_id, *replies)
+    _assert_refused(google, delete, doc, thread_id)
+
+
+def test_an_open_comment_whose_words_the_user_edited_after_the_agents_done_is_refused(google, delete, doc) -> None:
+    _add_open_comment(doc, _post(USER, "Why?", updateTime=LATER), _post(AGENT, "Done"))
+    _assert_refused(google, delete, doc, "comment.open")
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [_post(USER, "Why?", updateTime=DONE_AT), _post(AGENT, "Done", createTime=LATER)],
+        [_post(USER, "Why?", updateTime=DONE_AT), _post(AGENT, "Done")],
+        [_post(AGENT, "One", updateTime=LATER), _post(AGENT, "Two", me=False, updateTime=LATER), _post(AGENT, "Done", updateTime=LATER)],
+        [_post(AGENT, "Done"), _post(USER, updateTime=LATER)],
+    ],
+    ids=["before_the_answer", "at_the_same_time", "by_agents", "a_post_without_words"],
+)
+def test_other_edits_do_not_keep_a_thread(delete, doc, replies) -> None:
+    _set_posts(doc, COMMENT, *replies)
+    assert delete(COMMENT).state == "deleted" and COMMENT not in _left(doc)
+
+
+@pytest.mark.parametrize(
+    ("newest", "limit"),
+    [
+        (LATER, DONE_AT),
+        ("2026-01-02T00:00:01Z", LATER),
+        (DONE_AT, "2026-01-02T08:00:00+09:00"),
+    ],
+    ids=["by_half_a_second", "than_a_time_with_a_fraction", "than_a_time_in_another_zone"],
+)
+@pytest.mark.parametrize("field", ["createTime", "updateTime"])
+@pytest.mark.parametrize("place", ["first_post", "agents_words", "post_without_words"])
+def test_a_thread_with_a_post_written_or_edited_later_than_the_given_time_is_refused(google, delete, doc, place, field, newest, limit) -> None:
+    early = "2026-01-01T00:00:00Z"
+    _set_posts(doc, COMMENT, _post(AGENT, "Done", createTime=early), _post(USER, createTime=early))
+    thread = _thread(doc, COMMENT)
+    post = {"first_post": thread["headPost"], "agents_words": thread["replies"][0], "post_without_words": thread["replies"][1]}[place]
+    post[field] = newest
+    _assert_refused(google, delete, doc, COMMENT, options=("--not-newer-than", limit))
+
+
+@pytest.mark.parametrize(
+    ("newest", "limit"),
+    [(DONE_AT, DONE_AT), (LATER, LATER), (DONE_AT, LATER), (DONE_AT, "2026-01-02T00:00:00.000Z"), (DONE_AT, "2026-01-01T16:00:00-08:00")],
+    ids=["same", "same_with_a_fraction", "half_a_second_older", "same_but_written_with_a_fraction", "same_in_another_zone"],
+)
+@pytest.mark.parametrize("thread_id", DEAD)
+def test_a_thread_with_nothing_later_than_the_given_time_is_deleted(delete, doc, thread_id, newest, limit) -> None:
+    _set_posts(doc, thread_id, _post(AGENT, "Done", createTime=newest, updateTime=newest))
+    assert delete(thread_id, options=("--not-newer-than", limit)).state == "deleted" and thread_id not in _left(doc)
+
+
+def test_a_post_without_words_that_comes_during_the_run_is_later_than_the_given_time(google, delete, doc) -> None:
+    def the_user_accepts_it() -> None:
+        google.after_write = None
+        _set_posts(doc, ACCEPTED, _post(USER, suggestionAction="ACCEPT", createTime=LATER))
+
+    google.after_write = the_user_accepts_it
+    result = delete(*DEAD, options=("--not-newer-than", DONE_AT))
+    assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, "refused"), (REJECTED, "deleted")] and ACCEPTED in _left(doc), result
+
+
+@pytest.mark.parametrize("options", [(), ("--not-newer-than", "2026-02-01T00:00:00Z")], ids=["no_limit", "limit"])
+@pytest.mark.parametrize("change", [{"createTime": None}, {"createTime": "soon"}, {"updateTime": "soon"}], ids=["no_createTime", "createTime", "updateTime"])
+@pytest.mark.parametrize("place", ["first_post", "users_words", "agents_words", "post_without_words"])
+def test_a_thread_with_a_missing_or_unreadable_time_is_refused(google, delete, doc, place, change, options) -> None:
+    _set_posts(doc, COMMENT, _post(USER, "Why?"), _post(AGENT, "Done"), _post(USER))
+    thread = _thread(doc, COMMENT)
+    post = dict(zip(("first_post", "users_words", "agents_words", "post_without_words"), (thread["headPost"], *thread["replies"]), strict=True))[place]
+    for name, value in change.items():
+        if value is None:
+            del post[name]
+        else:
+            post[name] = value
+    _assert_refused(google, delete, doc, COMMENT, options=options)
+
+
 # A thread that changes during the run.
 
 DURING_THE_RUN = {
     "reopened": (lambda doc: _thread(doc, "comment.second").update(status="OPEN"), "refused"),
     "answered_by_the_user": (lambda doc: _thread(doc, "comment.second")["replies"].append(_post(USER, "No, wait")), "refused"),
+    "answer_edited_by_the_user": (
+        lambda doc: _thread(doc, "comment.second").update(replies=[_post(USER, "No, wait", updateTime=LATER), _post(AGENT, "Done")]),
+        "refused",
+    ),
     "deleted": (lambda doc: doc.comments.remove(_thread(doc, "comment.second")), "not_found"),
 }
 
@@ -349,10 +456,17 @@ def test_the_calling_account_is_an_agent_even_if_the_list_does_not_name_it(delet
 # How it can be called.
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--all"]], ids=["no_thread", "dry_run", "all"])
+@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--all"], ["--not-newer-than", "2026-01-02T00:00:00Z"]], ids=["no_thread", "dry_run", "all", "time"])
 def test_threads_must_be_named(google, run_command, doc, capsys, options) -> None:
     with pytest.raises(SystemExit) as wrong_usage:
         run_command("delete-dead-threads", google.doc_id, *options)
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0
+
+
+@pytest.mark.parametrize("time", ["yesterday", "2026-01-02", "2026-01-02T00:00:00"], ids=["words", "date", "no_zone"])
+def test_a_time_that_is_not_iso_8601_with_a_zone_is_wrong_usage(google, run_command, doc, capsys, time) -> None:
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("delete-dead-threads", google.doc_id, "--comment-id", COMMENT, "--not-newer-than", time)
     assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0
 
 
