@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -149,12 +150,27 @@ def test_own_process_and_user(proc: Path) -> None:
     assert (processes.own_pid, processes.own_uid) == (os.getpid(), os.getuid())
 
 
+def _wait_for_command_line(pid: int, expected: bytes) -> None:
+    """Popen can return a moment before Linux fills in the new program's command line, and until then it reads as empty."""
+    deadline = time.monotonic() + 10
+    while (cmdline := Path(f"/proc/{pid}/cmdline").read_bytes()) != expected:
+        if time.monotonic() > deadline:
+            pytest.fail(f"after 10 s, the command line of the test's child is {cmdline!r}")
+        time.sleep(0.001)
+
+
 @pytest.fixture
 def child(monkeypatch: pytest.MonkeyPatch) -> Iterator[subprocess.Popen[bytes]]:
     """A real child process, and the only one that may get a signal."""
     if sys.platform != "linux":
         pytest.skip("the real /proc and pidfd exist only on Linux")
     child = subprocess.Popen(["sleep", "60"])
+    try:
+        _wait_for_command_line(child.pid, b"sleep\x0060\0")
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
     for name in ("kill", "killpg", "pidfd_open"):
         original = getattr(os, name)
 
