@@ -722,9 +722,11 @@ def build_session_note_next_step(name: str, *, hand_off: bool, quiet_wait_s: int
     return (
         "end your turn now with your session note: your next session gets your last message word for word, with this session's dialog. Write at most about ten lines, "
         "and only what no doc, task row, Git or GitHub holds: what you are in the middle of and the next step; who waits for whom; what you deliberately aren't doing yet. "
-        "If there is nothing, say so in one line. If a message has just arrived, act on it first. If it needs more than this turn, such as background work, "
-        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}). A later turn may cancel it too. "
-        "Whenever it was cancelled, run the same command again when your work is done, and end with a new session note"
+        "If there is nothing, say so in one line. Only your last message is passed on, so if you get another turn after this one, end that one with your whole session note again. "
+        "If a message has just arrived, act on it first. If it needs more than this turn, such as background work, "
+        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}). "
+        f"{'A later turn usually cancels the park too. ' if quiet_wait_s else ''}"
+        "Once it is cancelled, run the same command again when your work is done"
     )
 
 
