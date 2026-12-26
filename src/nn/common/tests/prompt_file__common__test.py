@@ -9,7 +9,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_re
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
 from nn.PIA.prose_info.documentation_expert import documentation_expert_shared as expert
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write import cold_read_change_list_write as cold_read
+from nn.PIA.prose_review.cold_read.run_cold_read import run_cold_read as cold_read
 from nn.tools.browser_use import browser_use_runbook_hook
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -30,7 +30,7 @@ REAL_PROMPT_FILES = {
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
     expert.DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE: {"paths": "a.md"},
     mini_agent_start.MINI_AGENT_START_PROMPT_FILE: {"kind": "code-review"},
-    cold_read.COLD_READ_ZERO_CONTEXT_PACK_FILE: {},
+    cold_read.COLD_READ_ZERO_CONTEXT_READER_FILE: {},
     cold_read.COLD_READ_ABOUT_DOCUMENT_FILE: {"title": "x__AA", "kind": "__AA: top page", "header": "Owner: x", "tags": "- it has no tags"},
     pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH: {},

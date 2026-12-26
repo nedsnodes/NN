@@ -71,7 +71,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "cold_read__fast_clarify__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__fast_clarify__zero_context__prompt.md",
     "cold_read__defect_hunt__zero_context__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__defect_hunt__zero_context__prompt.md",
-    "cold_read__zero_context_pack__prompt": "src/nn/PIA/prose_review/cold_read/cold_read__zero_context_pack__prompt.md",
+    "cold_read_zero_context_reader__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_zero_context_reader__prompt.md",
     "cold_read_about_document__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_about_document__prompt.md",
     "cold_read_linked_docs_hook__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
     "pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",

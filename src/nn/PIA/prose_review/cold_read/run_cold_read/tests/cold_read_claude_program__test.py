@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
-from nn.PIA.prose_review.cold_read.cold_read_change_list_write.cold_read_change_list_write import run_cold_read_change_list_write_cli
+from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 SETUP = json.loads((REPO / "src/nn/PIA/prose_review/cold_read/cold_read__mini_agent_setup.json").read_text(encoding="utf-8"))
@@ -46,8 +46,8 @@ def run(tmp_path, capsys):
     def run(claude, *argv):
         doc = tmp_path / "doc.md"
         doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
-        code = run_cold_read_change_list_write_cli(
-            ["--file", str(doc), "--change-list-file", str(tmp_path / "cl.json"), *argv],
+        code = run_cold_read_cli(
+            ["--file", str(doc), "--doc_change_list_file", str(tmp_path / "cl.json"), *argv],
             runner=lambda *args, **kwargs: pytest.fail("nn-gdocs has no part in this"),
             job_runner=functools.partial(run_mini_agent_job, runner=claude),
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
@@ -77,7 +77,7 @@ def test_with_zero_context_claude_gets_no_context_file(run):
     assert AGENTS_MD not in call["context"] and AGENTS_MD not in call["input"]
 
 
-def test_what_claude_replies_becomes_the_change_list_and_the_report(run):
+def test_what_claude_replies_becomes_the_doc_change_list_and_the_report(run):
     text = f"What it says.\n\n```json\n{reply([GOOD])}\n```"
     code, result, changes = run(Claude(printed(text)))
     (row,) = result["readers"]
