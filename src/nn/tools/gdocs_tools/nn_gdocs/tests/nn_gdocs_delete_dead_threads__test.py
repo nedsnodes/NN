@@ -13,6 +13,7 @@ import pytest
 HEADER = "Owner: x · #suggest · #last_edit: 2026-01-01T00:00Z\n"
 USER = "The user"
 AGENT = "Agent"
+RUN_AGAIN = re.compile(r"\b(run|try)\b.*\bagain\b", re.IGNORECASE)
 MAY_BE_GONE = re.compile(r"\b(may|might|could) (be|have)\b", re.IGNORECASE)
 COMMENT, ACCEPTED, REJECTED = "comment.resolved", "suggest.accepted", "suggest.rejected"
 DEAD = [COMMENT, ACCEPTED, REJECTED]
@@ -87,14 +88,12 @@ def test_a_dry_run_deletes_nothing_and_foretells_the_real_run(google, delete, do
     assert (result.state, result.exit_code) == ("would_delete", 0) and _statuses(result) == [(i, "would_delete") for i in DEAD], result
     _thread(doc, ACCEPTED)["status"] = "OPEN"
     changed = doc.snapshot()
-    result = delete(*DEAD, "comment.gone", options=("--dry-run",))
-    assert result.exit_code == 1 and dict(_statuses(result)) == {
-        COMMENT: "would_delete",
-        "comment.gone": "not_found",
-        ACCEPTED: "refused",
-        REJECTED: "would_delete",
-    }
+    dry = delete(*DEAD, "comment.gone", options=("--dry-run",))
+    assert dict(_statuses(dry)) == {COMMENT: "would_delete", "comment.gone": "not_found", ACCEPTED: "refused", REJECTED: "would_delete"}
     assert google.writes_received == 0 and doc.snapshot() == changed != before
+    real = delete(*DEAD, "comment.gone")
+    assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
+    assert _statuses(real) == [(i, status.replace("would_delete", "deleted")) for i, status in _statuses(dry)]
 
 
 @pytest.mark.parametrize(
@@ -146,9 +145,9 @@ def test_a_resolved_comment_needs_no_done(delete, doc, words) -> None:
 
 def _assert_refused(google, delete, doc, thread_id: str, options: tuple[str, ...] = ()) -> None:
     before = doc.snapshot()
-    for more, state in (((), "refused"), (("--dry-run",), None)):
+    for more in ((), ("--dry-run",)):
         result = delete(thread_id, options=(*options, *more))
-        assert result.exit_code == 1 and _statuses(result) == [(thread_id, "refused")] and result.state == (state or result.state), result
+        assert (result.state, result.exit_code) == ("refused", 1) and _statuses(result) == [(thread_id, "refused")], result
     assert result.out["changed"] is False and google.writes_received == 0 and doc.snapshot() == before
 
 
@@ -373,6 +372,56 @@ def test_an_open_comment_whose_words_come_back_before_its_turn_is_refused(google
     assert _statuses(delete(COMMENT, "comment.open")) == [(COMMENT, "deleted"), ("comment.open", "refused")] and "comment.open" in _left(doc)
 
 
+# Each changes the doc, but leaves every dead thread one that may be deleted.
+JUST_BEFORE_A_DELETION = {
+    "a_reply_in_that_thread": lambda doc, thread_id: _thread(doc, thread_id)["replies"].append(_post(AGENT, "Done")),
+    "a_reply_in_another_thread": lambda doc, _: _thread(doc, "suggest.open")["replies"].append(_post(USER, "Why?")),
+    "another_thread_reopened": lambda doc, _: _thread(doc, "comment.bystander").update(status="OPEN"),
+    "an_edit_of_the_text": lambda doc, _: doc.someone_inserts("Text", "New "),
+}
+
+
+def _just_before_deletion(google, number: int, change) -> None:
+    """Make the change when Google gets that deletion, counted from 1, and before it carries it out."""
+    google.before_write = lambda: change() if google.writes_received == number else None
+
+
+@pytest.mark.parametrize("thread_id", DEAD)
+@pytest.mark.parametrize("change", JUST_BEFORE_A_DELETION.values(), ids=JUST_BEFORE_A_DELETION)
+def test_a_thread_stays_when_the_doc_changes_between_its_read_and_its_deletion(google, delete, doc, change, thread_id) -> None:
+    def someone_changes_the_doc() -> None:
+        change(doc, thread_id)
+        doc.revision += 1
+
+    _just_before_deletion(google, DEAD.index(thread_id) + 1, someone_changes_the_doc)
+    result = delete(*DEAD)
+    assert (result.state, result.exit_code, result.out["changed"]) == ("partly_applied", 1, True), result
+    assert _statuses(result) == [(i, "refused" if i == thread_id else "deleted") for i in DEAD] and google.writes_received == 3
+    assert set(DEAD) & _left(doc) == {thread_id}
+    reason = next(t["reason"] for t in result.out["threads"] if t["id"] == thread_id)
+    assert RUN_AGAIN.search(reason), reason
+    assert delete(thread_id).state == "deleted" and thread_id not in _left(doc)
+
+
+def test_the_users_words_that_come_just_before_the_deletion_keep_the_thread(google, delete, doc) -> None:
+    def the_user_answers() -> None:
+        _thread(doc, COMMENT)["replies"].append(_post(USER, "No, wait"))
+        doc.revision += 1
+
+    _just_before_deletion(google, 1, the_user_answers)
+    result = delete(COMMENT)
+    assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False) and _statuses(result) == [(COMMENT, "refused")], result
+    assert _thread(doc, COMMENT)["replies"][-1]["content"] == "No, wait"
+
+
+def test_when_google_no_longer_finds_the_first_thread_the_result_still_has_all_threads(google, delete, doc) -> None:
+    # The doc's version stays, so Google answers with 404, not with a refusal of the version.
+    _just_before_deletion(google, 1, lambda: doc.comments.remove(_thread(doc, COMMENT)))
+    result = delete(*DEAD)
+    assert result.exit_code != 0 and [i for i, _ in _statuses(result)] == DEAD, result
+    assert _statuses(result)[0][1] in ("not_found", "failed"), result
+
+
 # When Google fails.
 
 
@@ -395,7 +444,7 @@ def test_after_no_clear_answer_it_stops_and_says_that_the_thread_may_be_gone(goo
 def test_after_no_clear_answer_it_says_to_run_it_again_which_shows_what_happened(google, delete, doc, lands) -> None:
     google.write_failure, google.write_lands = httpx.ReadTimeout, lands
     reason = delete(*DEAD).out["threads"][0]["reason"]
-    assert re.search(r"\b(run|try)\b.*\bagain\b", reason, re.IGNORECASE), reason
+    assert RUN_AGAIN.search(reason), reason
     google.write_failure = None
     assert _statuses(delete(*DEAD)) == [(COMMENT, "not_found" if lands else "deleted"), (ACCEPTED, "deleted"), (REJECTED, "deleted")]
     assert not set(DEAD) & _left(doc)
