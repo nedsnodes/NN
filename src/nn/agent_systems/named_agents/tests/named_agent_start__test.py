@@ -1486,6 +1486,23 @@ def test_a_new_session_with_notes_is_told_where_its_work_stands(parked, start_an
     assert "scratch folder" in text and "90 minutes" in text
 
 
+def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
+    parked.docs["TASKS"] = (
+        TASKS_HEADER
+        + "| own-mixed | T | trial | $agent_task_proposed | closed-done, of-other, event |  |  | S |\n"
+        + "| own-freed | T | trial | $agent_task_proposed | closed-done, closed-dropped |  |  | S |\n"
+        + "| own-never | T | trial | $agent_task_proposed | none |  |  | S |\n"
+        + "| of-other | T | other | $agent_task_proposed | none |  |  | S |\n"
+        + "| closed-done | T | other | $agent_task_done | none |  |  | S |\n"
+        + "| closed-dropped | T | other | $agent_task_dropped | none |  |  | S |\n"
+    )
+    _, text = start_and_read_prompt()
+    mixed, freed, never = ([line for line in text.splitlines() if task in line] for task in ("own-mixed", "own-freed", "own-never"))
+    assert re.search(r"\bof-other\b.*\bevent\b", "\n".join(mixed))
+    assert "closed-done" not in text and "closed-dropped" not in text
+    assert freed and [line.replace("own-freed", "own-never") for line in freed] == never  # no blocker, as for a row that never had one
+
+
 def test_a_first_session_is_told_that_no_earlier_one_is_recorded(noted, start_and_read_prompt):
     _, text = start_and_read_prompt()
     assert text.startswith("Start up as trial.") and re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE)
