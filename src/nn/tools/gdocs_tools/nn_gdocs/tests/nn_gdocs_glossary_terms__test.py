@@ -429,10 +429,10 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
     [
         ("A tester, or test plan row.", "A {tester}, or {test plan row}."),
         ("read\\_it, \\#edit, read_it, #edit", "{read_it}, {#edit}, {read_it}, {#edit}"),
-        ("src\\_tester, tester\\_x, \\#tester", "src_tester, tester_x, #tester"),
+        ("src\\_tester, tester\\_x, \\#tester, tester\\-x, tester\\.py", "src_tester, tester_x, #tester, tester-x, tester.py"),
         ("**tester** (tester) tester's", "**{tester}** ({tester}) {tester}'s"),
-        ("`uv sync`tester", "{uv synctester}"),
-        ("tester`uv sync`", "{testeruv sync}"),
+        ("`uv sync`tester", "{uv sync}tester"),
+        ("tester`uv sync`", "tester{uv sync}"),
         ("`a tester b` `read\\_it`", "{a tester b} {read\\_it}"),
         ("# A tester", "A tester"),
         ("## A tester, `uv sync`", "A tester, {uv sync}"),
