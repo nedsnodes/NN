@@ -394,7 +394,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Read a doc before you change it: read's how_to_change says what its #edit or #suggest tag allows. Before your first change in a "
-            "session, auth whoami must name your own agent account (agy, claude or codex), never the user's; if it doesn't, change nothing and tell "
+            "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
             "whoever gave you the task."
         ),
     )

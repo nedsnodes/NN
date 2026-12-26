@@ -1707,7 +1707,7 @@ def how_to_change(*, is_suggest: bool) -> str:
     )
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one change-list-apply (its --help gives the format). "
-        "Start each reply to a thread with Done, Suggested, Question or Deferred, and never resolve the user's threads. "
+        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
         "Before you create, trash or export a doc, or change tables, links or layout, read gdocs_tools__runbook."
     )
 
