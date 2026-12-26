@@ -152,12 +152,12 @@ def is_code_of(root: Path, code: Path) -> bool:
 def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
     """passed or failed. The tests' output goes to stderr, because stdout holds only this tool's result."""
     # Runs that share pytest's usual folder in /tmp can delete each other's files.
-    with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", ignore_cleanup_errors=True) as temporary:
-        environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", ignore_cleanup_errors=True) as temporary:
+            environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
             code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=AFFECTED_TESTS_LIMIT_S).returncode
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise AffectedTestsError(f"pytest in {folder} didn't finish: {error}") from error
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AffectedTestsError(f"pytest in {folder} didn't finish: {error}") from error
     if code not in (0, 1, 2):  # with -x, pytest-xdist exits 2 at the first failure
         raise AffectedTestsError(f"pytest in {folder} exited {code}, so there is no verdict: its output above says why")
     return "failed" if code else "passed"
@@ -187,10 +187,12 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     if dry_run:
         return output | {"output_state": "planned"}
     processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
-    paths = ["src"] if everything else tests  # always named, so a path among the options only adds tests and never replaces these
+    # The tests are always named, so a path among the options only adds to them, and named first, so an option without its value can't take one:
+    # pytest would empty the folder that --basetemp names.
+    paths = ["src"] if everything else tests
     commands = {
-        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *pytest_options, *paths], root),
-        "nn_gdocs": (nn_gdocs, ["uv", "run", "--frozen", "pytest", "-q", *pytest_options], root / NN_GDOCS_PROJECT),
+        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *paths, *pytest_options], root),
+        "nn_gdocs": (nn_gdocs, ["uv", "run", "--frozen", "pytest", "-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT),
     }
     results = {name: "not_run" for name, (needed, _, _) in commands.items() if needed}
     output["results"] = results
