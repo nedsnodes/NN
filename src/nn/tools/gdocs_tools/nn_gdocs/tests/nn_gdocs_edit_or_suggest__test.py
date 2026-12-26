@@ -153,11 +153,12 @@ def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, 
 RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
     ("change-list-apply", "one"),
-    ("done", "suggested", "question", "deferred"),
+    ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
 ]
 RULES_FOR_A_SUGGEST_DOC = [("--mode edit", "user", "approved"), ("edit-replace-all", "format-tables", "refused")]
+RULES_FOR_AN_EDIT_DOC = [("edit-replace-all", "no one else", "edits", "comments")]
 
 
 def _has_rule(words: str, rule: tuple[str, ...]) -> bool:
@@ -165,12 +166,16 @@ def _has_rule(words: str, rule: tuple[str, ...]) -> bool:
     return any(all(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sentence) for word in rule) for sentence in sentences)
 
 
-@pytest.mark.parametrize(("header", "is_suggest_doc"), [(EDIT_HEADER, False), (SUGGEST_HEADER, True)], ids=["edit_doc", "suggest_doc"])
-def test_read_gives_the_rules_for_changing_this_kind_of_doc(google, run_command, header, is_suggest_doc) -> None:
+@pytest.mark.parametrize(
+    ("header", "rules", "rules_for_the_other_kind"),
+    [(EDIT_HEADER, RULES_FOR_AN_EDIT_DOC, RULES_FOR_A_SUGGEST_DOC), (SUGGEST_HEADER, RULES_FOR_A_SUGGEST_DOC, RULES_FOR_AN_EDIT_DOC)],
+    ids=["edit_doc", "suggest_doc"],
+)
+def test_read_gives_the_rules_for_changing_this_kind_of_doc(google, run_command, header, rules, rules_for_the_other_kind) -> None:
     google.add(google.text(header + BODY))
     words = run_command("read", google.doc_id).out["how_to_change"]
-    assert [rule for rule in RULES_FOR_EVERY_DOC if not _has_rule(words, rule)] == [], words
-    assert [rule for rule in RULES_FOR_A_SUGGEST_DOC if _has_rule(words, rule)] == (RULES_FOR_A_SUGGEST_DOC if is_suggest_doc else []), words
+    assert [rule for rule in RULES_FOR_EVERY_DOC + rules if not _has_rule(words, rule)] == [], words
+    assert [rule for rule in rules_for_the_other_kind if _has_rule(words, rule)] == [], words
 
 
 def test_the_help_says_to_check_the_account_before_the_first_change(run_command, capsys) -> None:
