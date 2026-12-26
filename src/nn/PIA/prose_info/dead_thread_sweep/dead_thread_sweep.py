@@ -1,0 +1,440 @@
+"""Delete dead comment threads and the records of decided suggestions in NN's Google Docs.
+
+Plain code, no model. Without --apply it only lists them. Google keeps no copy of a deleted thread, so each one is
+saved to a file, and the file read back, before nn-gdocs delete-dead-threads deletes it. That command reads the thread
+again and refuses one that is no longer dead. After each doc, this reads the doc again and stops if anything else changed.
+
+The rules and promises are in prose_info__contract, section 10. It is separate from comment_thread_sweep, which promises
+never to touch a thread that an agent started.
+
+    uv run python -m nn.PIA.prose_info.dead_thread_sweep --doc ID_OR_URL --apply
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import (
+    DEFAULT_CONFIG_PATH,
+    SweepConfig,
+    SweepError,
+    SweepNotFoundError,
+    load_sweep_config,
+    make_gdocs_runner,
+    resolve_nn_gdocs_bin,
+)
+
+DEFAULT_COPIES_DIR = Path.home() / ".local" / "state" / "nn-agents" / "deleted_threads"
+DEFAULT_MAX_DELETE = 20
+_DELETE_TIMEOUT_S = 60.0
+_GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
+_TOOL_NAME = "dead_thread_sweep"
+_DONE_RE = re.compile(r"Done\b")
+_SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+")
+_DOC_URL_RE = re.compile(r"/document/d/([A-Za-z0-9_-]+)")
+_CLOSED_STATUSES = {"comment": {"RESOLVED"}, "suggestion": {"ACCEPTED", "REJECTED"}}
+
+ThreadKey = tuple[str, str]  # kind ("comment" or "suggestion") and ID
+
+
+class _StopRunError(Exception):
+    """Something went wrong after which no more threads may be deleted."""
+
+    def __init__(self, message: str, thread_id: str | None = None):
+        super().__init__(message)
+        self.thread_id = thread_id
+
+
+@dataclass
+class _Run:
+    """What one run found and did; the fields are the output's."""
+
+    dead: list[dict[str, Any]] = field(default_factory=list)
+    capped: list[dict[str, Any]] = field(default_factory=list)
+    deleted: list[dict[str, Any]] = field(default_factory=list)
+    not_deleted: list[dict[str, Any]] = field(default_factory=list)
+    kept: list[dict[str, Any]] = field(default_factory=list)
+    skipped_docs: list[dict[str, Any]] = field(default_factory=list)
+    copies: list[str] = field(default_factory=list)
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    docs_scanned: int = 0
+    stopped: bool = False
+
+
+# --- Which threads are dead ---
+
+
+def _posts(thread: dict[str, Any]) -> list[dict[str, Any]]:
+    return [thread.get("headPost") or {}, *(thread.get("replies") or [])]
+
+
+def _text(post: dict[str, Any]) -> str:
+    return str(post.get("content") or "").strip()
+
+
+def _time(raw: Any) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else None
+
+
+def _threads(doc: dict[str, Any]) -> dict[ThreadKey, dict[str, Any]]:
+    """Every thread of the doc by kind and ID: comments first, each kind in the order the threads were started."""
+    found: dict[ThreadKey, dict[str, Any]] = {}
+    for kind, list_key, id_key in (("comment", "comments", "commentId"), ("suggestion", "suggestion_threads", "suggestionId")):
+        threads = doc.get(list_key)
+        if not isinstance(threads, list) or not all(isinstance(t, dict) and t.get(id_key) for t in threads):
+            raise SweepError(f"read gave no usable list of {list_key}")
+        for thread in sorted(threads, key=lambda t: (str((t.get("headPost") or {}).get("createTime") or ""), t[id_key])):
+            found[(kind, thread[id_key])] = thread
+    return found
+
+
+def _suggestions_named_in_open_threads(threads: dict[ThreadKey, dict[str, Any]]) -> set[str]:
+    # A thread whose status is missing may be open.
+    return {
+        suggestion_id
+        for (kind, _), thread in threads.items()
+        if thread.get("status") not in _CLOSED_STATUSES[kind]
+        for post in _posts(thread)
+        for suggestion_id in _SUGGESTION_ID_RE.findall(str(post.get("content") or ""))
+    }
+
+
+def _is_ours(thread: dict[str, Any]) -> bool:
+    return ((thread.get("headPost") or {}).get("author") or {}).get("me") is True
+
+
+def _is_finished(kind: str, thread: dict[str, Any]) -> bool:
+    """Whether the thread is closed or decided, or is an open comment whose text is gone."""
+    gone = kind == "comment" and thread.get("status") == "OPEN" and thread.get("text_gone") is True
+    return gone or thread.get("status") in _CLOSED_STATUSES[kind]
+
+
+def _why_kept(key: ThreadKey, thread: dict[str, Any], *, named: set[str], agent_ids: frozenset[str], now: datetime, min_age_hours: float) -> list[str]:
+    """Why a finished thread that this account started must stay; empty if it is dead."""
+    kind, thread_id = key
+    why: list[str] = []
+    timed = [(_time(post.get("createTime")), post) for post in _posts(thread)]
+    edits = [_time(post["updateTime"]) for post in _posts(thread) if post.get("updateTime") is not None]
+    if None in edits or any(created is None for created, _ in timed):
+        return ["a post has no readable time"]
+    posts = [post for _, post in sorted(timed, key=lambda pair: pair[0])]
+    newest = max([created for created, _ in timed] + edits)
+    if (now - newest).total_seconds() < min_age_hours * 3600:
+        why.append(f"its newest post or edit is less than {min_age_hours:g} hours old")
+
+    def by_agent(post: dict[str, Any]) -> bool:
+        return (post.get("author") or {}).get("user") in agent_ids
+
+    with_text = [post for post in posts if _text(post)]
+    if with_text and not by_agent(with_text[-1]):
+        why.append("its last message isn't by an agent")
+    if kind == "suggestion" and thread_id in named:
+        why.append("an open thread names this suggestion")
+    if thread.get("status") == "OPEN":
+        last = posts[-1]
+        done = by_agent(last) and _DONE_RE.match(_text(last)) and "?" not in _text(last)
+        if not done or last.get("deleted") is True or last.get("commentAction", "NO_COMMENT_ACTION_CHANGE") != "NO_COMMENT_ACTION_CHANGE":
+            why.append("it is open, and its last post isn't an agent's Done without a question")
+    return why
+
+
+# --- Saving and deleting ---
+
+
+def _save_copy(copies_dir: Path, doc_id: str, doc_title: str, threads: dict[ThreadKey, dict[str, Any]]) -> Path:
+    """Save the threads in a new file that only this user can read, and check that it reads back the same."""
+    now = datetime.now(UTC)
+    copy = {
+        "doc_id": doc_id,
+        "doc_title": doc_title,
+        "saved_at_utc": now.isoformat(),
+        "threads": [{"kind": kind, "id": thread_id, "thread": thread} for (kind, thread_id), thread in threads.items()],
+    }
+    path = copies_dir / doc_id / f"{now:%Y-%m-%dT%H%M%S.%fZ}.json"
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
+            json.dump(copy, file, ensure_ascii=False, indent=1)
+            file.flush()
+            os.fsync(file.fileno())
+        same = json.loads(path.read_text(encoding="utf-8")) == copy
+    except (OSError, ValueError) as exc:
+        raise _StopRunError(f"The copy {path} couldn't be saved and read back, so nothing in this doc was deleted: {exc}") from exc
+    if not same:
+        raise _StopRunError(f"The copy {path} doesn't read back the same, so nothing in this doc was deleted.")
+    return path
+
+
+def _make_deleter(nn_gdocs_bin: str, account: str | None) -> Callable[[str, ThreadKey], tuple[str, str]]:
+    """Return a function that deletes one thread and gives nn-gdocs's status for it and the reason.
+
+    nn-gdocs gives its result as JSON whatever the exit code, so make_gdocs_runner, which drops the output of a failed call, doesn't fit.
+    """
+
+    def _delete(doc_id: str, key: ThreadKey) -> tuple[str, str]:
+        kind, thread_id = key
+        account_args = ["--account", account] if account else []
+        command = [nn_gdocs_bin, *account_args, "delete-dead-threads", doc_id, f"--{kind}-id", thread_id]
+        try:
+            done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=_DELETE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return "unknown", f"nn-gdocs gave no answer in {_DELETE_TIMEOUT_S:g} seconds"
+        except OSError as exc:
+            return "failed", f"nn-gdocs didn't run: {exc}"
+        try:
+            [thread] = json.loads(done.stdout)["threads"]
+            if thread["id"] != thread_id:
+                raise ValueError("the result is for another thread")
+            return str(thread["status"]), str(thread.get("reason") or "")
+        except (ValueError, KeyError, TypeError):
+            said = " ".join((done.stderr or done.stdout).split())[:400]
+            return "unknown", f"nn-gdocs gave no clear result (exit {done.returncode}): {said}"
+
+    return _delete
+
+
+def _read(run_gdocs: Callable[[list[str]], Any], doc_id: str) -> tuple[dict[str, Any], dict[ThreadKey, dict[str, Any]]]:
+    doc = run_gdocs(["read", doc_id, "--include-closed"])
+    if not isinstance(doc, dict) or not isinstance(doc.get("text"), str):
+        raise SweepError("read gave no text")
+    return doc, _threads(doc)
+
+
+def _delete_in_doc(
+    run: _Run,
+    doc: dict[str, Any],
+    before: dict[ThreadKey, dict[str, Any]],
+    records: dict[ThreadKey, dict[str, Any]],
+    *,
+    copies_dir: Path,
+    run_gdocs: Callable[[list[str]], Any],
+    delete: Callable[[str, ThreadKey], tuple[str, str]],
+) -> None:
+    """Save and delete these threads of one doc, then check the doc. Raises _StopRunError if the run must stop."""
+    doc_id, doc_title = next((r["doc_id"], r["doc_title"]) for r in records.values())
+    run.copies.append(str(_save_copy(copies_dir, doc_id, doc_title, {key: before[key] for key in records})))
+
+    unclear: tuple[ThreadKey, str] | None = None
+    said_deleted: list[ThreadKey] = []
+    for key, record in records.items():
+        status, reason = delete(doc_id, key)
+        if status == "deleted":
+            said_deleted.append(key)
+            run.deleted.append(record)
+        elif status in ("refused", "not_found"):
+            run.not_deleted.append({**record, "why": [reason or status]})
+        else:
+            unclear = key, reason or status
+            break
+
+    try:
+        doc_after, after = _read(run_gdocs, doc_id)
+    except SweepError as exc:
+        unsettled = f" The deletion of {unclear[0][1]} had no clear result: {unclear[1]}." if unclear else ""
+        raise _StopRunError(f"The doc couldn't be read again after the deletions, so it is unchecked: {exc}.{unsettled}") from exc
+
+    if unclear and unclear[0] not in after:
+        run.deleted.append(records[unclear[0]])
+    still_there = [key for key in said_deleted if key in after]
+    run.deleted[:] = [r for r in run.deleted if r["doc_id"] != doc_id or (r["kind"], r["id"]) not in still_there]
+    problems = [f"nn-gdocs said that these were deleted, but they are still there: {', '.join(i for _, i in still_there)}"] if still_there else []
+    lost = [thread_id for kind, thread_id in before if (kind, thread_id) not in after and (kind, thread_id) not in records]
+    if lost:
+        problems.append(f"threads that this run didn't delete are gone: {', '.join(lost)}")
+    if doc_after["text"] != doc["text"]:
+        problems.append("the doc's text changed during the deletions; someone may have edited it at that moment")
+    if unclear:
+        problems.append(f"the deletion of {unclear[0][1]} failed or had no clear result: {unclear[1]}")
+    if problems:
+        raise _StopRunError("; ".join(problems), unclear[0][1] if unclear else None)
+
+
+# --- The run ---
+
+
+def _docs_to_scan(config: SweepConfig, run_gdocs: Callable[[list[str]], Any], wanted: list[str] | None) -> list[tuple[str, str]]:
+    listing = run_gdocs(["list-folder", config.folder_id])
+    files = listing.get("files") if isinstance(listing, dict) else None
+    if not isinstance(files, list):
+        raise SweepError("list-folder gave no list of files")
+    docs = {str(f["id"]): str(f.get("name") or "") for f in files if isinstance(f, dict) and f.get("id") and f.get("mimeType") == _GOOGLE_DOC_MIME}
+    if wanted:
+        ids = {match.group(1) if (match := _DOC_URL_RE.search(doc)) else doc.strip() for doc in wanted}
+        if missing := sorted(ids - set(docs)):
+            raise SweepNotFoundError(f"Not a Google Doc in folder {config.folder_id}: {', '.join(missing)}")
+        docs = {doc_id: title for doc_id, title in docs.items() if doc_id in ids}
+    return sorted(docs.items(), key=lambda pair: (pair[1].casefold(), pair[1], pair[0]))
+
+
+def _is_protected(doc_id: str, title: str, config: SweepConfig) -> bool:
+    return doc_id in config.skip_doc_ids or title.strip().casefold() in config.skip_doc_titles
+
+
+def _sweep_doc(
+    run: _Run,
+    doc_id: str,
+    title: str,
+    *,
+    config: SweepConfig,
+    apply: bool,
+    max_delete: int,
+    min_age_hours: float,
+    copies_dir: Path,
+    run_gdocs: Callable[[list[str]], Any],
+    delete: Callable[[str, ThreadKey], tuple[str, str]],
+) -> None:
+    if _is_protected(doc_id, title, config):
+        run.skipped_docs.append({"doc_id": doc_id, "doc_title": title, "reason": "protected_doc"})
+        return
+    try:
+        doc, threads = _read(run_gdocs, doc_id)
+    except SweepError as exc:
+        run.errors.append({"doc_id": doc_id, "doc_title": title, "error": str(exc)})
+        return
+    title = str(doc.get("title") or title)
+    if _is_protected(doc_id, title, config):
+        run.skipped_docs.append({"doc_id": doc_id, "doc_title": title, "reason": "protected_doc"})
+        return
+
+    run.docs_scanned += 1
+    named = _suggestions_named_in_open_threads(threads)
+    records: dict[ThreadKey, dict[str, Any]] = {}
+    for key, thread in threads.items():
+        kind, thread_id = key
+        if not _is_ours(thread) or not _is_finished(kind, thread):
+            continue
+        about = thread.get("summaryText") if kind == "suggestion" else _text(thread.get("headPost") or {})
+        record = {"doc_id": doc_id, "doc_title": title, "kind": kind, "id": thread_id, "preview": " ".join(str(about or "").split())[:120]}
+        why = _why_kept(key, thread, named=named, agent_ids=config.agent_user_ids, now=datetime.now(UTC), min_age_hours=min_age_hours)
+        if why:
+            run.kept.append({**record, "why": why})
+        elif len(run.dead) >= max_delete:
+            run.capped.append(record)
+        else:
+            run.dead.append(record)
+            records[key] = record
+
+    if apply and records:
+        try:
+            _delete_in_doc(run, doc, threads, records, copies_dir=copies_dir, run_gdocs=run_gdocs, delete=delete)
+        except _StopRunError as exc:
+            run.stopped = True
+            thread = {"id": exc.thread_id} if exc.thread_id else {}
+            run.errors.append({"doc_id": doc_id, "doc_title": title, **thread, "error": str(exc)})
+
+
+def _positive_int(raw: str) -> int:
+    value = int(raw)
+    if value < 1:
+        raise ValueError
+    return value
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m nn.PIA.prose_info.dead_thread_sweep",
+        description=(
+            "List, or with --apply delete for good, the dead threads that this account started in NN's Google Docs: accepted or "
+            "rejected suggestions, resolved comments, and open comments whose text is gone and that end in an agent's Done. "
+            "A copy is saved first. Exit 0 if it finished, 1 if a --doc isn't in the folder, 2 if anything failed."
+        ),
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Only list the dead threads (default).")
+    mode.add_argument("--apply", action="store_true", help="Save a copy of the dead threads and delete them.")
+    parser.add_argument("--doc", dest="docs", action="append", metavar="ID_OR_URL", help="Only this doc; may be repeated (default: every doc in the folder).")
+    parser.add_argument("--max-delete", default=str(DEFAULT_MAX_DELETE), help=f"The most threads to delete in one run (default: {DEFAULT_MAX_DELETE}).")
+    parser.add_argument("--min-age-hours", default="0", help="Keep a thread with a post or edit newer than this (default: 0).")
+    parser.add_argument("--copies-dir", type=Path, default=DEFAULT_COPIES_DIR, help=f"Where to save the copies (default: {DEFAULT_COPIES_DIR}).")
+    parser.add_argument("--folder", help="Drive folder ID (default: folder_id in the config).")
+    parser.add_argument("--account", "-a", help="nn-gdocs account (default: NN_GDOCS_ACCOUNT).")
+    parser.add_argument(
+        "--config", type=Path, default=DEFAULT_CONFIG_PATH, help=f"Config file, the one of comment_thread_sweep (default: {DEFAULT_CONFIG_PATH})."
+    )
+    parser.add_argument("--nn-gdocs-bin", help="Path of nn-gdocs.")
+    return parser
+
+
+def run_dead_thread_sweep_cli(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    run = _Run()
+    base = {"dry_run": not args.apply, "changed": False}
+    try:
+        try:
+            max_delete = _positive_int(args.max_delete)
+        except ValueError:
+            raise SweepError(f"--max-delete must be a whole number of at least 1, not {args.max_delete!r}") from None
+        try:
+            min_age_hours = float(args.min_age_hours)
+        except ValueError:
+            min_age_hours = math.nan
+        if not (math.isfinite(min_age_hours) and min_age_hours >= 0):
+            raise SweepError(f"--min-age-hours must be a finite number of at least 0, not {args.min_age_hours!r}")
+        config = load_sweep_config(args.config, folder_override=args.folder)
+        nn_gdocs_bin = resolve_nn_gdocs_bin(args.nn_gdocs_bin)
+        run_gdocs = make_gdocs_runner(nn_gdocs_bin, account=args.account)
+        started = datetime.now(UTC)
+        for doc_id, title in _docs_to_scan(config, run_gdocs, args.docs):
+            _sweep_doc(
+                run,
+                doc_id,
+                title,
+                config=config,
+                apply=args.apply,
+                max_delete=max_delete,
+                min_age_hours=min_age_hours,
+                copies_dir=args.copies_dir,
+                run_gdocs=run_gdocs,
+                delete=_make_deleter(nn_gdocs_bin, args.account),
+            )
+            if run.stopped:
+                break
+    except SweepNotFoundError as exc:
+        print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
+        print(json.dumps({"output_state": "not_found", **base, "reasons": [str(exc)]}, indent=2, ensure_ascii=False))
+        return 1
+    except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
+        reason = " ".join(str(exc).split()) or type(exc).__name__
+        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
+        done = {"changed": bool(run.deleted), "deleted": run.deleted, "copies": run.copies}
+        print(json.dumps({"output_state": "error", **base, **done, "reasons": [reason]}, indent=2, ensure_ascii=False))
+        return 2
+
+    for error in run.errors:
+        print(f"{_TOOL_NAME}: {error['doc_title']}: {error['error']}", file=sys.stderr)
+    lists = {name: getattr(run, name) for name in ("dead", "capped", "deleted", "not_deleted", "kept", "errors")}
+    output = {
+        "output_state": "error" if run.errors else "swept",
+        **base,
+        "changed": bool(run.deleted),
+        "stopped": run.stopped,
+        "run_at_utc": started.isoformat(),
+        "min_age_hours": min_age_hours,
+        "max_delete": max_delete,
+        "counts": {"docs_scanned": run.docs_scanned, "docs_skipped": len(run.skipped_docs), **{name: len(items) for name, items in lists.items()}},
+        **lists,
+        "skipped_docs": run.skipped_docs,
+        "copies": run.copies,
+    }
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+    return 2 if run.errors else 0
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: uv run python -m nn.PIA.prose_info.dead_thread_sweep\n")
+    sys.exit(2)
