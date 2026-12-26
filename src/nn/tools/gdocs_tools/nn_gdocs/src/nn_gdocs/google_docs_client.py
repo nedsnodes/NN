@@ -1703,12 +1703,12 @@ def how_to_change(*, is_suggest: bool) -> str:
         "#suggest doc: the edit commands and change-list-apply turn a change into a suggestion by themselves, except one inside a header line. "
         "edit-replace-all and format-tables can't, so they are refused. Pass --mode edit only for a direct edit that the user approved."
         if is_suggest
-        else "#edit doc: edit it directly."
+        else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one change-list-apply (its --help gives the format). "
         "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
-        "Before you create, trash or export a doc, or change tables, links or layout, read gdocs_tools__runbook."
+        "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
     )
 
 
