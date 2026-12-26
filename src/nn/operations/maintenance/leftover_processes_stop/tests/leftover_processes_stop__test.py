@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 from collections.abc import Callable, Iterator
@@ -21,7 +22,7 @@ INIT, USER_SYSTEMD, OWN = 1, 900, 5000
 PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
 WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
 PRIVATE = "private-words"  # in command lines, session names and folders, and never in what the command prints, sends or logs
-OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports", "warnings"}
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports"}
 SECOND, MINUTE, HOUR, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 
 
@@ -197,11 +198,28 @@ class FakeProcesses:
             assert self.stderr and all(line.startswith("leftover_processes_stop") for line in self.stderr.splitlines())
         else:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--apply" not in arguments)
+            self._check_changes(output, files.get(str(self.reported)))
         for text in (printed.out, printed.err, *self.messages, self.log.read_text() if self.log.exists() else ""):
             assert PRIVATE not in text
         if "--apply" not in arguments:
-            assert (self.signaled, self.messages, self.files()) == ([], [], files) and not output.get("changed")
+            assert (self.signaled, self.messages, self.files()) == ([], [], files)
         return code, output
+
+    def _check_changes(self, output: dict[str, Any], reported: tuple[int, bytes] | None) -> None:
+        """changed is true to the facts, and planned_actions has what a run with --apply would do. reported is the file as it was before the run."""
+        known = json.loads(reported[1]) if reported else []
+        pairs = [[report["kind"], report["program"]] for report in output["reports"]]
+        new = [pair for pair in pairs if pair not in known]
+        assert ("planned_actions" in output) is output["dry_run"]
+        if output["dry_run"]:
+            planned = output["planned_actions"]
+            assert len(planned) == len(output["stopped"]) + len(new) and all(isinstance(line, str) for line in planned)
+            assert all(any(program in line for line in planned) for program in [row["program"] for row in output["stopped"]] + [pair[1] for pair in new])
+            if output["stopped"] or new or sorted(pairs) != sorted(known):
+                assert output["changed"] is True
+        else:
+            now = self.reported.read_bytes() if self.reported.exists() else None
+            assert output["changed"] is bool(output["stopped"] or self.messages or now != (reported[1] if reported else None))
 
     def stopped(self) -> list[int]:
         """Run without --apply and then with it, without an error, and return the PIDs that got a signal, sorted. Both runs must say the same."""
@@ -213,7 +231,7 @@ class FakeProcesses:
         assert sorted(row["pid"] for row in output["stopped"]) == sorted(row["pid"] for row in planned["stopped"]) == pids
         assert planned["output_state"] == ("found" if pids or planned["reports"] else "nothing_found")
         assert output["output_state"] == ("done" if pids or output["reports"] else "nothing_found")
-        assert output["reports"] == planned["reports"]
+        assert (output["reports"], output["changed"]) == (planned["reports"], planned["changed"])
         return pids
 
     def reports(self, kind: str) -> list[dict[str, Any]]:
@@ -241,6 +259,8 @@ HELPERS = [
     WATCHER,
     [PYTHON, GDOCS, "watch", "DOC"],
     [PYTHON, GDOCS, "--account", "claude", "human-edits-watch", "DOC"],
+    [PYTHON, GDOCS, "--account=claude", "watch", "DOC"],
+    [PYTHON, GDOCS, "-a", "claude", "human-edits-watch", "DOC"],
 ]
 LEFTOVERS = [
     [PYTHON, "/x/bin/pytest", "-q"],
@@ -305,6 +325,7 @@ def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesse
         [PYTHON, GDOCS],
         [PYTHON, GDOCS, "read", "watch"],
         [PYTHON, GDOCS, "--account", "watch", "read", "DOC"],
+        [PYTHON, GDOCS, "-a", "watch", "read", "DOC"],
         [PYTHON, GDOCS, "--account", "claude", "entry-post", "DOC", "--to", "agy", "human-edits-watch"],
     ],
     ids=str,
@@ -501,7 +522,7 @@ CONTAINERS = ["docker", "dockerd", "containerd", "containerd-shim", "containerd-
 DATABASES = ["postgres", "mysqld", "mariadbd", "mongod", "redis-server"]
 EDITORS = ["gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", "nano", "emacs", "soffice.bin"]
 NAMED_AGENTS = [["claude", "--name", "one"], ["/x/bin/claude", "--resume", "x", "--name=one"]]
-KEPT_AND_REPORTED = [*([f"/usr/bin/{name}", PRIVATE] for name in CONTAINERS + DATABASES + EDITORS), *NAMED_AGENTS]
+KEPT_AND_REPORTED = [*([f"/usr/bin/{name}", PRIVATE] for name in CONTAINERS + DATABASES + EDITORS), ["/usr/bin/redis-server 127.0.0.1:6379"], *NAMED_AGENTS]
 KEPT = [["tmux", "new-session"], ["/usr/sbin/sshd", "-D"], ["/usr/lib/systemd/systemd", "--user"]]
 
 
@@ -600,7 +621,7 @@ def test_a_session_that_ignores_the_signal_keeps_what_it_started(box: FakeProces
     assert [report["kind"] for report in output["reports"]] == ["ignored_stop"]
     assert sorted(box.signaled) == sorted([session, orphan]) and {session, child} <= set(box.table)
     assert [row["pid"] for row in output["stopped"]] == [orphan]
-    assert len(box.messages) == 1 and "ignored_stop" in box.messages[0]
+    assert len(box.messages) == 1 and all(word in box.messages[0] for word in ("ignored_stop", "signal", "still"))
 
 
 def test_an_orphan_that_ignores_the_signal_is_waited_for_20_seconds(box: FakeProcesses) -> None:
@@ -628,32 +649,35 @@ def test_a_signal_that_is_not_permitted_is_an_error_and_the_rest_is_stopped(box:
     assert sorted(row["pid"] for row in output["stopped"]) == sorted(box.signaled)
 
 
-def test_processes_that_cannot_be_listed_again_are_not_stopped_blindly(box: FakeProcesses) -> None:
-    session = box.session()
+@pytest.mark.parametrize("ends", [True, False])
+@pytest.mark.parametrize("lists", [1, 2, 3, 5, 20])
+def test_processes_that_cannot_be_listed_after_a_signal(box: FakeProcesses, lists: int, ends: bool) -> None:
+    session, orphan = box.session(), box.add(WATCHER)
     child = box.add(["node"], parent=session)
+    box.seconds_to_stop = {session: 0.1 if ends else None, orphan: None, child: None}
+    box.after_list = [*[lambda: None] * lists, *[_fail] * 500]
+    box.swap = 60
+    code, output = box.run("--apply")
+    assert code == 2 and (ends or child not in box.signaled)
+    assert all(re.search(rf"\b{pid}\b", " ".join(output["reasons"])) for pid in box.signaled)
+    assert not {row["pid"] for row in output.get("stopped", [])} & set(box.signaled)
+    assert "ignored_stop" not in [report["kind"] for report in output.get("reports", [])]
+    assert len(box.messages) == 1 and "swap_high" in box.messages[0]  # the rest is still done
 
-    def fail() -> None:
-        raise OSError("no /proc")
 
-    box.seconds_to_stop[session] = None
-    box.after_list = [lambda: None, *[fail] * 500]
-    code, _ = box.run("--apply")
-    assert code == 2 and child not in box.signaled
+def _fail() -> None:
+    raise OSError("no /proc")
 
 
 @pytest.mark.parametrize("arguments", [(), ("--apply",)])
-def test_processes_that_cannot_be_listed_at_all(box: FakeProcesses, arguments: tuple[str, ...]) -> None:
-    def fail() -> None:
-        raise OSError("no /proc")
-
-    box.after_list = [fail] * 500
+@pytest.mark.parametrize("unknown", ["processes", "swap"])
+def test_if_the_processes_or_the_swap_cannot_be_read_nothing_is_stopped(box: FakeProcesses, unknown: str, arguments: tuple[str, ...]) -> None:
+    box.add(WATCHER)
+    if unknown == "swap":
+        box.swap = OSError("no /proc/meminfo")
+    else:
+        box.after_list = [_fail] * 500
     assert box.run(*arguments)[0] == 2 and box.signaled == []
-
-
-def test_unknown_swap_is_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
-    orphan = box.add(WATCHER)
-    box.swap = OSError("no /proc/meminfo")
-    assert box.run("--apply")[0] == 2 and box.signaled == [orphan]
 
 
 # --- reports ---
@@ -746,13 +770,24 @@ def test_a_report_whose_message_failed_is_sent_by_the_next_run(box: FakeProcesse
 
 
 @pytest.mark.parametrize("content", [b"", b"{oops", b"{}", b"null", b"[1]", b'[["swap_high"]]', b'["ab"]', b'[["swap_high", 1]]', b"\xff\xfe"])
-def test_an_unusable_file_of_reports_is_replaced_and_all_are_sent(box: FakeProcesses, content: bytes) -> None:
+def test_a_damaged_file_of_reports_ends_the_run_and_is_kept(box: FakeProcesses, content: bytes) -> None:
     box.state.mkdir(parents=True)
     box.reported.write_bytes(content)
     box.swap = 60
-    code, output = box.run("--apply")
-    assert (code, len(box.messages)) == (0, 1) and output["warnings"]
-    assert json.loads(box.reported.read_text()) == [["swap_high", "swap"]]
+    box.add(WATCHER)
+    for arguments, lines in (((), 0), (("--apply",), 1)):
+        code, output = box.run(*arguments)
+        assert (code, box.signaled, box.messages, box.reported.read_bytes()) == (2, [], [], content)
+        assert any("delete" in reason.lower() and box.reported.name in reason for reason in output["reasons"])
+        assert (len(box.log.read_text().splitlines()) if box.log.exists() else 0) == lines
+
+
+def test_a_file_of_reports_that_cannot_be_opened_ends_the_run(box: FakeProcesses) -> None:
+    box.add(WATCHER)
+    box.state.mkdir(parents=True)
+    box.reported.write_text("[]")
+    box.reported.chmod(0)
+    assert box.run("--apply")[0] == 2 and box.signaled == []
 
 
 def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> None:
@@ -768,9 +803,13 @@ def test_each_run_with_apply_adds_one_line_to_the_log(box: FakeProcesses) -> Non
 def test_files_that_cannot_be_written_are_an_error_and_the_rest_is_done(box: FakeProcesses) -> None:
     orphan = box.add(WATCHER)
     box.swap = 60
-    box.state.parent.mkdir(parents=True)
-    box.state.write_text("not a folder")
-    assert box.run("--apply")[0] == 2 and box.signaled == [orphan] and len(box.messages) == 1
+    box.state.mkdir(parents=True)
+    box.state.chmod(0o555)
+    try:
+        code, _ = box.run("--apply")
+    finally:
+        box.state.chmod(0o755)
+    assert (code, box.signaled, len(box.messages)) == (2, [orphan], 1)
 
 
 @pytest.mark.parametrize(("argument", "code"), [("--help", 0), ("--nope", 2), ("--appl", 2), ("extra", 2)])

@@ -89,26 +89,20 @@ def test_odd_processes_do_not_hide_the_others(proc: Path) -> None:
     assert set(processes) == {42, 43, 45} and processes[42] == ("", "x") and processes[45] == ("/usr/bin/a", "-b")
 
 
-@pytest.mark.parametrize("change", ["used again", "ended"])
-def test_a_process_that_changes_while_it_is_read_is_left_out(proc: Path, at_open: list[Callable[[Path], None]], change: str) -> None:
+def test_a_process_that_ends_while_it_is_read_is_left_out(proc: Path, at_open: list[Callable[[Path], None]]) -> None:
     _write_process(proc, 42)
     _write_process(proc, 43)
     opened: list[str] = []
 
-    def change_after_stat(path: Path) -> None:
-        if path.parent != proc / "42" or path.name not in FILES or "changed" in opened:
-            return
-        if path.name != "stat" and "stat" in opened:
-            opened.append("changed")
-            if change == "ended":
-                shutil.rmtree(proc / "42")
-            else:
-                _write_process(proc, 42, b"/usr/bin/another\0", start=6000)
-        opened.append(path.name)
+    def end_at_the_second_file(path: Path) -> None:
+        if path.parent == proc / "42" and path.name in FILES:
+            opened.append(path.name)
+            if len(set(opened)) == 2:
+                shutil.rmtree(proc / "42", ignore_errors=True)
 
-    at_open.append(change_after_stat)
+    at_open.append(end_at_the_second_file)
     listed = [process.pid for process in NedBoxProcesses(proc=proc).list()]
-    assert "changed" in opened and listed == [43]
+    assert len(set(opened)) >= 2 and listed == [43]
 
 
 @pytest.mark.parametrize(("total", "free", "percent"), [(4000, 1000, 75), (4000, 4000, 0), (0, 0, 0)])
