@@ -228,6 +228,15 @@ def is_gh(command):
     return command[0] == "gh"
 
 
+OPEN = {"merged_at": None, "base": {"ref": "main"}}
+MERGED = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "main"}}
+MERGED_ELSEWHERE = {"merged_at": "2026-12-08T10:00:00Z", "base": {"ref": "other/task"}}
+
+
+def is_pulls_of_commit(command):
+    return command[:2] == ["gh", "api"] and command[2].endswith("/pulls")
+
+
 def is_gdocs(command):
     return command[0].endswith("nn-gdocs")
 
@@ -589,19 +598,49 @@ def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
 
 
+def test_a_new_session_leaves_a_branch_without_own_commits_and_the_branch_stays_as_it_was(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
+    old, newest = box.git("rev-parse", "HEAD"), box.move_main()
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest != old and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == old
+
+
+def test_a_new_session_leaves_a_branch_whose_pull_request_was_squash_merged(box, start):
+    newest = box.move_main()
+    box.git("switch", "-q", "-c", "trial/task")
+    own = box.commit("local")
+    box.pull_requests[own] = [OPEN, MERGED_ELSEWHERE, MERGED]
+    assert start()[0] == 0
+    assert box.git("rev-parse", "HEAD") == newest and box.git("branch", "--show-current") == ""
+    assert box.git("rev-parse", "trial/task") == own
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        lambda box: box.git("switch", "-q", "-c", "trial/task"),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), box.commit("local")),
+        lambda box: (box.git("switch", "-q", "-c", "trial/task"), (box.worktree / "first").write_text("edited")),
         lambda box: (box.worktree / "first").write_text("edited"),
         lambda box: ((box.worktree / "first").write_text("edited"), box.git("add", "first")),
         lambda box: (box.worktree / "untracked").write_text("new"),
         lambda box: box.commit("local"),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), (box.worktree / "first").write_text("edited")),
+        lambda box: (box.pull_requests.update({box.commit("local"): [MERGED]}), box.commit("later")),
+        lambda box: box.pull_requests.update({box.commit("local"): [OPEN]}),
+        lambda box: box.pull_requests.update({box.commit("local"): [MERGED_ELSEWHERE]}),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, stdout='{"message": "No commit found"}'))),
+        lambda box: (box.commit("local"), box.answers.append(answer(is_pulls_of_commit, error=subprocess.TimeoutExpired("gh", 1)))),
         lambda box: box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository),
         lambda box: box.answers.append(answer(lambda command: command[0] == "git" and "fetch" in command, error=subprocess.TimeoutExpired("git", 1))),
     ],
-    ids=["on a branch", "edited", "staged", "untracked", "own commit", "origin can't be reached", "the fetch hangs"],
-)
+    ids=[
+        "own commit on a branch", "edited on a branch", "edited", "staged", "untracked", "own commit",
+        "edited after a merged commit", "own commit after a merged one", "open pull request", "merged into another branch",
+        "GitHub doesn't know the commit", "gh hangs",
+        "origin can't be reached", "the fetch hangs",
+    ],
+)  # fmt: skip
 def test_any_other_worktree_stays_as_it_was_and_the_agent_starts(box, start, change):
     box.move_main()
     change(box)
@@ -651,7 +690,8 @@ def test_the_token_is_on_no_command_line_or_in_tmuxs_environment_and_the_handoff
 # --- a new session, or the crashed one again
 
 
-def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
+def test_a_crashed_session_is_resumed_on_the_branch_and_commit_it_was_on(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
     crash(box)
     box.move_main()
     head = box.git("rev-parse", "HEAD")
@@ -660,6 +700,7 @@ def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
     assert box.git("rev-parse", "HEAD") == head
     record = json.loads(box.record.read_text())
     assert record["session_id"] == OLD_ID and record["resumed_at"] > 1_700_000_000
+    assert box.git("branch", "--show-current") == "trial/task"
 
 
 @pytest.mark.parametrize(

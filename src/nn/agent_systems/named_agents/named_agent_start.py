@@ -579,11 +579,7 @@ def main(
                 )
                 + [f"export {args.name}'s instructions doc to {paths.instructions(args.name)}"]
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
-                + (
-                    []
-                    if result.session.is_resume
-                    else [f"move {paths.worktree(args.name)} to origin/main if it is detached, clean and has no commit origin/main lacks"]
-                )
+                + ([] if result.session.is_resume else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"])
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
                     + (f", resuming crashed session {result.session.session_id}" if result.session.is_resume else "")

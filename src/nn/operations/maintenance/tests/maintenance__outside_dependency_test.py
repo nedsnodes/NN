@@ -132,6 +132,7 @@ def test_gh_pull_requests_of_a_commit() -> None:
     _require(isinstance(pulls, list) and [pull.get("number") for pull in pulls] == [NUMBER], "the commit's one pull request, with number")
     (pull,) = pulls
     _require(_has_login(pull.get("user")), "user.login")
+    _require(_is_time(pull.get("merged_at")), "merged_at, a time, on a merged pull request")
     _require(
         (pull["head"]["ref"], pull["head"]["repo"]["full_name"], pull["base"]["ref"]) == (BRANCH, REPO, "main"), "head.ref, head.repo.full_name and base.ref"
     )
