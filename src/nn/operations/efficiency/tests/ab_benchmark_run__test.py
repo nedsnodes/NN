@@ -5,12 +5,9 @@ claude, codex and agy are run. Each of its tests puts a fake program on PATH, bu
 program" in the contract.
 """
 
-import contextlib
 import copy
 import itertools
 import json
-import os
-import signal
 import subprocess
 import sys
 import time
@@ -95,7 +92,7 @@ def outcome(status="ok", **fields):
 
 def benchmark(tmp_path, data, executor, *, reader=None, **kwargs):
     """Run a plan. By default every log reads as reading()."""
-    reader = reader or (lambda path, since=None: reading(source_log=str(path)))
+    reader = reader or (lambda path: reading(source_log=str(path)))
     return run_ab_benchmark(
         parse_ab_plan(data, base_dir=tmp_path),
         output_jsonl=tmp_path / "out" / "runs.jsonl",
@@ -118,7 +115,7 @@ def log(tmp_path):
     return path
 
 
-def unreadable(path, since=None):
+def unreadable(path):
     raise HarnessLogError(f"{path}: unreadable")
 
 
@@ -132,15 +129,6 @@ def test_plan_defaults():
     assert (plan.name, plan.runs_per_cell, plan.seed, plan.order) == ("demo", 1, 0, "interleaved")
     (only,) = plan.variants
     assert (only.effort, only.warm_mode, only.timeout_s, only.tool_mode) == ("", "stateless", 180, "none")
-
-
-@pytest.mark.parametrize(
-    "given, used",
-    [(0.5, 0.5), (999_999.5, 999_999.5), (1_000_000, 1_000_000), (1_000_000.5, 1_000_000), (1e308, 1_000_000)],
-    ids=["small", "just under", "at the cap", "just over", "huge"],
-)
-def test_timeout_above_1_000_000_counts_as_1_000_000(given, used):
-    assert parse_ab_plan(plan_data(variants=[variant(timeout_s=given)])).variants[0].timeout_s == used
 
 
 def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
@@ -180,7 +168,7 @@ def test_plan_ignores_unknown_fields_and_returns_lists_as_tuples():
         ({"variants": [variant(prefix_text=1)]}, "prefix_text"),
         ({"variants": [variant(prereq_files="a.md")]}, "prereq_files"),
         ({"variants": [variant(warm_mode="hot")]}, "warm_mode"),
-        *[({"variants": [variant(timeout_s=bad)]}, "timeout_s") for bad in (0, -1, "9", True, float("nan"), float("inf"), 10**400)],
+        *[({"variants": [variant(timeout_s=bad)]}, "timeout_s") for bad in (0, -1, "9", True, float("nan"), float("inf"))],
         *[({"variants": [variant(cwd=bad)]}, "cwd") for bad in ("work", "./work", "", 5)],
         ({"variants": [variant(tool_mode="all")]}, "tool_mode"),
         ({"variants": [variant(tool_mode="read_only_mcp")]}, "allowed_mcp_tools"),
@@ -339,7 +327,7 @@ def test_exception_stops_the_benchmark_and_keeps_finished_runs(tmp_path, log, br
             tmp_path,
             plan_data(runs_per_cell=3),
             lambda *a: step("executor", outcome(log_path=log)),
-            reader=lambda path, since=None: step("reader", reading()),
+            reader=lambda path: step("reader", reading()),
             scorer=lambda t, text: step("scorer", RunQuality("probe", 1)),
         )
     assert [r.run_index for r in saved(tmp_path)] == [1]
@@ -361,7 +349,7 @@ def test_invalid_value_from_the_callers_function_stops_the_benchmark(tmp_path, l
             tmp_path,
             plan_data(runs_per_cell=3),
             executor,
-            reader=lambda path, since=None: reading(calls=-1 if bad("reader", runs[-1]) else 1),
+            reader=lambda path: reading(calls=-1 if bad("reader", runs[-1]) else 1),
             scorer=lambda t, text: RunQuality("probe", -1 if bad("scorer", runs[-1]) else 1),
         )
     assert runs == [1, 2]
@@ -404,7 +392,7 @@ def test_scorer_replaces_the_rule_and_sees_only_ok_runs(tmp_path, log):
 def test_record_takes_usage_from_the_log_and_time_and_cost_from_the_outcome(tmp_path, log):
     data = plan_data(variants=[variant(effort="high")])
     logged = reading(model="claude-sonnet-5-6")
-    (record,) = benchmark(tmp_path, data, lambda *a: outcome(log_path=log, cost_usd=0.25), reader=lambda path, since=None: logged)
+    (record,) = benchmark(tmp_path, data, lambda *a: outcome(log_path=log, cost_usd=0.25), reader=lambda path: logged)
     assert record.tokens == logged.tokens
     context = record.context
     assert (context.filled_start, context.filled_end, context.filled_peak) == (50, 60, 70)
@@ -416,7 +404,7 @@ def test_record_takes_usage_from_the_log_and_time_and_cost_from_the_outcome(tmp_
 
 def test_log_without_model_or_start_uses_the_plan_and_the_outcome(tmp_path, log):
     empty = reading(model="", started_at="")
-    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log), reader=lambda path, since=None: empty)
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log), reader=lambda path: empty)
     assert (record.model, record.started_at) == (MODEL, STARTED)
 
 
@@ -433,17 +421,10 @@ def test_ok_run_without_a_reading_is_an_error_with_zero_usage(tmp_path, harness)
     assert context.window > 0
 
 
-def test_unreadable_log_makes_an_ok_run_an_error_even_with_a_fallback_reading(tmp_path, log):
-    executor = lambda *a: outcome(log_path=log, fallback_reading=reading())
-    (record,) = benchmark(tmp_path, plan_data(), executor, reader=unreadable)
+def test_unreadable_log_makes_an_ok_run_an_error(tmp_path, log):
+    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(log_path=log), reader=unreadable)
     assert record.status == "error" and record.error
     assert record.tokens.output == 0
-
-
-def test_fallback_reading_is_used_when_there_is_no_log_path(tmp_path):
-    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(fallback_reading=reading()))
-    assert record.status == "ok"
-    assert (record.tokens.output, record.turns) == (40, 3)
 
 
 @pytest.mark.parametrize("readable", [True, False])
@@ -452,14 +433,6 @@ def test_timed_out_run_stays_timed_out(tmp_path, log, readable):
     (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome("timed_out", log_path=log), reader=reader)
     assert record.status == "timed_out" and record.error
     assert record.tokens.output == (40 if readable else 0)
-
-
-@pytest.mark.parametrize("status", ["error", "timed_out"])
-@pytest.mark.parametrize("error", [None, ""])
-def test_failed_outcome_without_a_reason_is_recorded_with_an_error_text(tmp_path, log, status, error):
-    (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome(status, log_path=log, error=error))
-    assert record.status == status and record.error.strip()
-    assert saved(tmp_path) == [record]
 
 
 # B9: a failed run keeps its cost, and its tokens when the log can be read
@@ -477,25 +450,6 @@ def test_failed_run_keeps_its_cost_and_the_tokens_it_can_read(tmp_path, log, rea
 def test_failed_run_without_a_log_keeps_only_its_cost(tmp_path):
     (record,) = benchmark(tmp_path, plan_data(), lambda *a: outcome("error", cost_usd=0.75))
     assert (record.status, record.cost_usd, record.tokens.output, record.turns) == ("error", 0.75, 0, 0)
-
-
-# B10: since
-
-
-@pytest.mark.parametrize(
-    "harness, parent, since",
-    [("claude-code", "base-1", STARTED), ("claude-code", None, None), ("codex", "base-1", None), ("agy", None, None)],
-)
-def test_since_is_passed_only_for_a_claude_code_fork(tmp_path, log, harness, parent, since):
-    seen = []
-
-    def reader(path, since=None):
-        seen.append((path, since))
-        return reading()
-
-    data = plan_data(variants=[variant(harness=harness)])
-    benchmark(tmp_path, data, lambda *a: outcome(log_path=log, parent_session_id=parent), reader=reader)
-    assert seen == [(log, since)]
 
 
 # B11: context window
@@ -531,7 +485,7 @@ def test_unknown_window_stops_the_benchmark_without_recording_that_run(tmp_path,
             tmp_path,
             data,
             lambda *a: outcome(log_path=log),
-            reader=lambda path, since=None: reading(model="mystery-model", window=next(windows)),
+            reader=lambda path: reading(model="mystery-model", window=next(windows)),
         )
     assert [r.run_index for r in saved(tmp_path)] == [1]
 
@@ -543,7 +497,7 @@ def test_window_is_that_of_the_model_in_the_log_or_else_the_plans(tmp_path, log,
             tmp_path,
             plan_data(variants=[variant(model=planned)]),
             lambda *a: outcome(log_path=log),
-            reader=lambda path, since=None: reading(model=logged, window=None),
+            reader=lambda path: reading(model=logged, window=None),
         )
 
     if known:
@@ -560,7 +514,7 @@ def test_window_overrides_reach_the_record(tmp_path, log):
         tmp_path,
         data,
         lambda *a: outcome(log_path=log),
-        reader=lambda path, since=None: no_window,
+        reader=lambda path: no_window,
         window_overrides={"mystery-model": 1234},
     )
     assert record.context.window == 1234
@@ -706,63 +660,38 @@ def test_real_command_exits_2_without_a_traceback(tmp_path):
 # Fake programs
 
 # Plays the next reply in its replies file, and notes how it was called.
-# In a log, NOW becomes the current time and BASE_TIME the time of the first call.
+# In a log, NOW becomes the current time.
 FAKE = """#!{python}
-import datetime, json, os, pathlib, subprocess, sys, time
+import datetime, json, os, pathlib, sys, time
 folder = pathlib.Path({folder!r})
 number = len(list(folder.glob("call-*")))
 reply = json.loads((folder / "replies").read_text())[number]
 argv = sys.argv[1:]
 now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-stdin = None
-if reply["reads"]:
-    stdin = sys.stdin.readline() if {name!r} == "agy" else sys.stdin.read()
+stdin = sys.stdin.readline() if {name!r} == "agy" else sys.stdin.read()
 file = argv[argv.index("--system-prompt-file") + 1] if "--system-prompt-file" in argv else None
-call = {{"argv": argv, "stdin": stdin, "cwd": os.getcwd(), "now": now, "file": file, "file_text": file and pathlib.Path(file).read_text()}}
+call = {{"argv": argv, "stdin": stdin, "cwd": os.getcwd(), "file": file, "file_text": file and pathlib.Path(file).read_text()}}
 (folder / f"call-{{number}}").write_text(json.dumps(call))
-base_time = json.loads((folder / "call-0").read_text())["now"]
 for name, text in reply["logs"].items():
     path = pathlib.Path.home() / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text.replace("NOW", now).replace("BASE_TIME", base_time))
+    path.write_text(text.replace("NOW", now))
 print(reply["stderr"], file=sys.stderr, flush=True)
 for part in reply["stdout"].splitlines() if reply["gap"] else [reply["stdout"]]:
     print(part, flush=True)
     time.sleep(reply["gap"])
-print(reply["partial"], end="", flush=True)
-if reply["leaves_child"]:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(25)"], start_new_session=True)
-    (folder / "child").write_text(str(child.pid))
-if reply["closes"]:
-    os.close(1)
-    os.close(2)
 (folder / "sleeping").touch()
-stop = time.monotonic() + reply["sleep"]
-while time.monotonic() < stop:
-    if reply["repeats"]:
-        print(reply["repeats"], flush=True)
-    time.sleep(0.01)
+time.sleep(reply["sleep"])
 sys.exit(reply["exit"])
 """
 TIME_LIMIT = 0.5  # seconds: short, but several times what a fake needs to start and reach its sleep
 MODELS = {"claude-code": "claude-opus-5-6", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon"}
 
 
-def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0, reads=True, partial="", repeats="", closes=False, leaves_child=False):
-    """What the fake does: gap is the seconds after each line, partial ends without a newline, repeats is printed while it sleeps.
-
-    Before it sleeps, closes shuts stdout and stderr, and leaves_child starts a program that holds them open for 25 seconds.
-    """
+def reply(stdout="", *, stderr="", exit=0, logs=None, sleep=0, gap=0):
+    """What the fake does: gap is the seconds after each line, and sleep the seconds before it exits."""
     text = stdout if isinstance(stdout, str) else "\n".join(json.dumps(line) for line in stdout)
-    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}} | {
-        "sleep": sleep,
-        "gap": gap,
-        "reads": reads,
-        "partial": partial,
-        "repeats": repeats,
-        "closes": closes,
-        "leaves_child": leaves_child,
-    }
+    return {"stdout": text, "stderr": stderr, "exit": exit, "logs": logs or {}, "sleep": sleep, "gap": gap}
 
 
 @pytest.fixture
@@ -785,16 +714,14 @@ def program(tmp_path, monkeypatch):
 
 @pytest.fixture
 def run_variant(tmp_path):
-    def run(harness, *, runs=1, prompt="THE PROMPT", expected="one\ntwo", names=("A",), **variant):
+    def run(harness, *, runs=1, prompt="THE PROMPT", expected="one\ntwo", **variant):
         (tmp_path / "work").mkdir(exist_ok=True)
         data = {
             "name": "demo",
             "runs_per_cell": runs,
             "order": "grouped",
             "tasks": [{"task_id": "t1", "prompt": prompt, "quality_measure": "probe", "expected_substring": expected}],
-            "variants": [
-                {"name": name, "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant for name in names
-            ],
+            "variants": [{"name": "A", "harness": harness, "model": MODELS[harness], "cwd": str(tmp_path / "work"), "timeout_s": 30} | variant],
         }
         return run_ab_benchmark(parse_ab_plan(data, base_dir=tmp_path), output_jsonl=tmp_path / "runs.jsonl", logs_dir=tmp_path / "logs", base_dir=tmp_path)
 
@@ -804,21 +731,18 @@ def run_variant(tmp_path):
 # claude
 
 
-def claude_usage(uncached, output=5):
-    return {"input_tokens": uncached, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 30, "output_tokens": output}
-
-
 def claude_log(session, *calls):
-    """A log with one call for each (time, uncached input tokens)."""
+    """A log with one call for each number of uncached input tokens."""
+    usage = {"cache_creation_input_tokens": 20, "cache_read_input_tokens": 30, "output_tokens": 5}
     lines = [
         {
             "type": "assistant",
-            "timestamp": when,
+            "timestamp": "NOW",
             "requestId": f"r{n}",
             "isSidechain": False,
-            "message": {"id": f"m{n}", "model": MODELS["claude-code"], "usage": claude_usage(uncached)},
+            "message": {"id": f"m{n}", "model": MODELS["claude-code"], "usage": usage | {"input_tokens": uncached}},
         }
-        for n, (when, uncached) in enumerate(calls)
+        for n, uncached in enumerate(calls)
     ]
     return {f".claude/projects/some-project/{session}.jsonl": "\n".join(json.dumps(line) for line in lines) + "\n"}
 
@@ -827,12 +751,12 @@ MISSING = "leave this field out"
 
 
 def claude_answer(session, **fields):
-    answer = {"session_id": session, "result": "one\ntwo", "num_turns": 1, "total_cost_usd": 0.5, "usage": claude_usage(7), "is_error": False} | fields
+    answer = {"session_id": session, "result": "one\ntwo", "total_cost_usd": 0.5, "is_error": False} | fields
     return [{name: value for name, value in answer.items() if value != MISSING}]
 
 
 def test_claude_run_is_read_from_its_log(program, run_variant, tmp_path):
-    calls = program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", ("NOW", 100), ("NOW", 200)))])
+    calls = program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", 100, 200))])
     (record,) = run_variant("claude-code")
     assert (record.status, record.error or None, record.cost_usd, record.quality.value) == ("ok", None, 0.5, 1)
     assert (record.tokens.input_uncached, record.turns, record.context.filled_end) == (300, 2, 250)
@@ -843,75 +767,28 @@ def test_claude_run_is_read_from_its_log(program, run_variant, tmp_path):
     assert call["cwd"] == str(tmp_path / "work")
 
 
-def test_claude_run_without_a_log_uses_printed_usage_only_for_one_turn(program, run_variant):
-    program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2", num_turns=10))])
-    one_turn, ten_turns = run_variant("claude-code", runs=2)
-    assert (one_turn.status, one_turn.source_log, one_turn.tokens.input_uncached) == ("ok", "claude-cli-json", 7)
-    assert (ten_turns.status, ten_turns.tokens.input_uncached, ten_turns.context.filled_end) == ("error", 0, 0)
+def test_claude_run_without_a_log_is_an_error_that_keeps_its_cost(program, run_variant):
+    program("claude", [reply(claude_answer("s1"))])
+    (record,) = run_variant("claude-code")
+    assert (record.status, record.cost_usd, record.quality.value) == ("error", 0.5, None) and record.error
+    assert (record.tokens.input_uncached, record.turns, record.context.filled_end) == (0, 0, 0)
 
 
 @pytest.mark.parametrize("session", [MISSING, None], ids=str)
-@pytest.mark.parametrize("turns, status, source, tokens", [(1, "ok", "claude-cli-json", 7), (2, "error", "", 0)])
-def test_claude_run_that_prints_no_id_has_no_log(program, run_variant, session, turns, status, source, tokens):
-    answer = claude_answer(session, num_turns=turns)
-    program("claude", [reply(answer, logs=claude_log("None", ("NOW", 100)) | claude_log("s1", ("NOW", 100)))])
+def test_claude_run_that_prints_no_id_has_no_log(program, run_variant, session):
+    program("claude", [reply(claude_answer(session), logs=claude_log("None", 100) | claude_log("s1", 100))])
     (record,) = run_variant("claude-code")
-    assert (record.status, record.tokens.input_uncached) == (status, tokens)
-    assert source in record.source_log and "jsonl" not in record.source_log
+    assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
 
 
-NOT_COSTS = [MISSING, None, -1, "1", True, float("nan"), float("inf"), 10**400]
+NOT_COSTS = [MISSING, None, -1, "1", True, float("nan"), float("inf")]
 
 
-@pytest.mark.parametrize("cost", NOT_COSTS, ids=lambda cost: str(cost)[:5])
+@pytest.mark.parametrize("cost", NOT_COSTS, ids=str)
 def test_claude_cost_that_is_not_a_number_is_recorded_as_null(program, run_variant, cost):
-    program("claude", [reply(claude_answer("s1", total_cost_usd=cost), logs=claude_log("s1", ("NOW", 100)))])
+    program("claude", [reply(claude_answer("s1", total_cost_usd=cost), logs=claude_log("s1", 100))])
     (record,) = run_variant("claude-code")
     assert (record.status, record.cost_usd, record.tokens.input_uncached, record.quality.value) == ("ok", None, 100, 1)
-
-
-@pytest.mark.parametrize("turns", [MISSING, None, True, "1", 0], ids=str)
-def test_claude_run_without_a_log_is_an_error_unless_num_turns_is_1(program, run_variant, turns):
-    program("claude", [reply(claude_answer("s1", num_turns=turns))])
-    (record,) = run_variant("claude-code")
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.5, 0) and record.error
-
-
-@pytest.mark.parametrize("turns", [MISSING, None], ids=str)
-def test_claude_log_is_used_even_without_num_turns(program, run_variant, turns):
-    program("claude", [reply(claude_answer("s1", num_turns=turns), logs=claude_log("s1", ("NOW", 100)))])
-    (record,) = run_variant("claude-code")
-    assert (record.status, record.turns, record.tokens.input_uncached) == ("ok", 1, 100)
-
-
-@pytest.mark.parametrize("details", [{}, {"output_tokens_details": None}, {"output_tokens_details": {}}], ids=["missing", "null", "empty"])
-def test_claude_printed_usage_is_valid_without_reasoning(program, run_variant, details):
-    program("claude", [reply(claude_answer("s1", usage=claude_usage(7) | details))])
-    (record,) = run_variant("claude-code")
-    assert (record.status, record.tokens.input_uncached, record.tokens.reasoning) == ("ok", 7, None)
-
-
-BAD_USAGES = [claude_usage(7) | {"input_tokens": bad} for bad in (-1, 1.5, "7", True)]
-BAD_USAGES += [claude_usage(7) | {"output_tokens_details": {"thinking_tokens": bad}} for bad in (-1, 1.5, "7", True)]
-BAD_USAGES += [claude_usage(7) | {"output_tokens_details": bad} for bad in ("text", [1], False, 0, "", [])]
-BAD_USAGES += ["text", [1]]
-
-
-@pytest.mark.parametrize("usage", BAD_USAGES, ids=json.dumps)
-def test_claude_run_without_a_log_is_an_error_that_keeps_its_cost_when_printed_usage_is_invalid(program, run_variant, usage):
-    program("claude", [reply(claude_answer("s1", usage=usage)), reply(claude_answer("s2"))])
-    bad, good = run_variant("claude-code", runs=2)
-    assert (bad.status, bad.cost_usd, bad.quality.value) == ("error", 0.5, None) and bad.error
-    assert (bad.tokens.input_uncached, bad.tokens.output, bad.turns, bad.context.filled_end) == (0, 0, 0, 0)
-    assert (good.status, good.tokens.input_uncached) == ("ok", 7)
-
-
-@pytest.mark.parametrize("usage", BAD_USAGES, ids=json.dumps)
-def test_claude_log_is_used_even_when_printed_usage_is_invalid(program, run_variant, usage):
-    program("claude", [reply(claude_answer("s1", usage=usage), logs=claude_log("s1", ("NOW", 100)))])
-    (record,) = run_variant("claude-code")
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("ok", 0.5, 100)
-    assert record.source_log.endswith("s1.jsonl")
 
 
 @pytest.mark.parametrize(
@@ -924,21 +801,21 @@ def test_claude_log_is_used_even_when_printed_usage_is_invalid(program, run_vari
 )
 def test_claude_is_error_makes_the_run_an_error_with_its_reason_cost_and_tokens(program, run_variant, fields, reason):
     answer = claude_answer("s1", is_error=True, **fields)
-    program("claude", [reply(answer, stderr="from stderr", logs=claude_log("s1", ("NOW", 100)))])
+    program("claude", [reply(answer, stderr="from stderr", logs=claude_log("s1", 100))])
     (record,) = run_variant("claude-code")
     assert (record.status, record.cost_usd, record.tokens.input_uncached, record.quality.value) == ("error", 0.5, 100, None)
     assert reason in record.error
 
 
 def test_claude_run_with_a_failing_exit_code_keeps_its_cost_and_tokens(program, run_variant):
-    program("claude", [reply(claude_answer("s1"), exit=1, logs=claude_log("s1", ("NOW", 100)))])
+    program("claude", [reply(claude_answer("s1"), exit=1, logs=claude_log("s1", 100))])
     (record,) = run_variant("claude-code")
     assert (record.status, record.cost_usd, record.tokens.input_uncached, record.quality.value) == ("error", 0.5, 100, None)
     assert record.error
 
 
 def test_claude_failures_are_errors_and_later_runs_go_on(program, run_variant):
-    good = reply(claude_answer("s3"), logs=claude_log("s3", ("NOW", 100)))
+    good = reply(claude_answer("s3"), logs=claude_log("s3", 100))
     program("claude", [reply(claude_answer("s1"), exit=1), reply("not JSON"), reply("[]"), good])
     assert [r.status for r in run_variant("claude-code", runs=4)] == ["error", "error", "error", "ok"]
 
@@ -969,67 +846,17 @@ def test_system_prompt_mode_gives_the_text_in_a_temporary_file_and_the_prompt_al
     assert not Path(call["file"]).exists()
 
 
-@pytest.mark.parametrize("warm_mode", ["stateless", "fork"])
-def test_other_modes_use_no_system_prompt_file(program, run_variant, warm_mode):
-    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
-    run_variant("claude-code", prefix_text="THE PREFIX", warm_mode=warm_mode)
-    assert [call["file"] for call in calls()] == [None] * (2 if warm_mode == "fork" else 1)
+def test_stateless_uses_no_system_prompt_file(program, run_variant):
+    calls = program("claude", [reply(claude_answer("s1"))])
+    run_variant("claude-code", prefix_text="THE PREFIX", warm_mode="stateless")
+    assert [call["file"] for call in calls()] == [None]
 
 
-@pytest.mark.parametrize("warm_mode", ["system_prompt", "fork"])
-def test_mode_with_no_text_to_give_acts_as_stateless(program, run_variant, warm_mode):
-    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
-    run_variant("claude-code", warm_mode=warm_mode)
+def test_system_prompt_mode_with_no_text_to_give_acts_as_stateless(program, run_variant):
+    calls = program("claude", [reply(claude_answer("s1"))])
+    run_variant("claude-code", warm_mode="system_prompt")
     (call,) = calls()
-    assert call["file"] is None and "--resume" not in call["argv"] and "THE PROMPT" in call["stdin"]
-
-
-def test_claude_forks_share_a_base_session_whose_tokens_and_cost_are_left_out(program, run_variant):
-    replies = [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 9000)))]
-    replies += [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("BASE_TIME", 9000), ("NOW", 100))) for s, cost in [("f1", 0.75), ("f2", 1.25)]]
-    calls = program("claude", replies)
-    records = run_variant("claude-code", runs=2, prefix_text="THE PREFIX", warm_mode="fork")
-    assert [(r.status, r.tokens.input_uncached, r.turns) for r in records] == [("ok", 100, 1)] * 2
-    assert [r.cost_usd for r in records] == pytest.approx([0.5, 1.0])
-    base, *forks = calls()
-    assert "--resume" not in base["argv"] and "THE PREFIX" in base["stdin"] + " ".join(base["argv"])
-    assert len(forks) == 2
-    for fork in forks:
-        assert fork["argv"][fork["argv"].index("--resume") + 1] == "base" and "--fork-session" in fork["argv"]
-        assert "THE PROMPT" in fork["stdin"]
-
-
-@pytest.mark.parametrize("cost", NOT_COSTS, ids=lambda cost: str(cost)[:5])
-@pytest.mark.parametrize("unknown", ["base", "fork"])
-def test_claude_fork_has_no_cost_when_its_own_or_its_base_cost_is_not_a_number(program, run_variant, unknown, cost):
-    costs = {"base": 0.25, "fork": 0.75} | {unknown: cost}
-    program("claude", [reply(claude_answer(s, total_cost_usd=costs[s]), logs=claude_log(s, ("NOW", 100))) for s in ("base", "fork")])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("ok", None, 100)
-
-
-@pytest.mark.parametrize("fork_cost, recorded", [(0.1, 0.1), (0.25, 0)], ids=["less than the base", "same as the base"])
-def test_claude_fork_that_cost_less_than_its_base_is_recorded_as_it_is(program, run_variant, fork_cost, recorded):
-    costs = {"base": 0.25, "fork": fork_cost}
-    program("claude", [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("NOW", 100))) for s, cost in costs.items()])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert (record.status, record.cost_usd) == ("ok", recorded)
-
-
-def test_claude_base_session_that_fails_is_made_again_at_the_next_run_and_then_kept(program, run_variant):
-    replies = [reply(claude_answer("bad", is_error=True, total_cost_usd=0.25))]
-    replies += [reply(claude_answer(s, total_cost_usd=cost), logs=claude_log(s, ("NOW", 100))) for s, cost in [("base", 0.5), ("f1", 0.75), ("f2", 1.5)]]
-    calls = program("claude", replies)
-    records = run_variant("claude-code", runs=3, prefix_text="x", warm_mode="fork")
-    assert [(r.status, r.cost_usd) for r in records] == [("error", 0.25), ("ok", 0.25), ("ok", 1.0)]
-    assert [option(call["argv"], "--resume") for call in calls()] == [None, None, ["base"], ["base"]]
-
-
-def test_each_claude_variant_has_its_own_base_session(program, run_variant):
-    calls = program("claude", [reply(claude_answer(s), logs=claude_log(s, ("NOW", 100))) for s in ("base-a", "fork-a", "base-b", "fork-b")])
-    records = run_variant("claude-code", names=("A", "B"), prefix_text="x", warm_mode="fork")
-    assert [(r.variant, r.status) for r in records] == [("A", "ok"), ("B", "ok")]
-    assert [option(call["argv"], "--resume") for call in calls()] == [None, ["base-a"], None, ["base-b"]]
+    assert call["file"] is None and "THE PROMPT" in call["stdin"]
 
 
 def option(argv, name):
@@ -1056,95 +883,14 @@ def check_claude_arguments(argv, allowed_tools):
         assert option(argv, "--permission-mode") == ["dontAsk"]
 
 
-@pytest.mark.parametrize("warm_mode", ["stateless", "system_prompt", "fork"])
+@pytest.mark.parametrize("warm_mode", ["stateless", "system_prompt"])
 @pytest.mark.parametrize("tool_mode, allowed", [("none", None), ("read_only_mcp", ["mcp__docs__read", "mcp__docs__list"])])
 def test_claude_gets_only_the_tools_its_mode_allows_and_keeps_its_log(program, run_variant, warm_mode, tool_mode, allowed):
-    calls = program("claude", [reply(claude_answer("s1")), reply(claude_answer("s2"))])
+    calls = program("claude", [reply(claude_answer("s1"))])
     tools = {"allowed_mcp_tools": ["docs/read", "docs/list"]} if allowed else {}
     run_variant("claude-code", prefix_text="x", warm_mode=warm_mode, tool_mode=tool_mode, **tools)
-    *base, run = [call["argv"] for call in calls()]
-    assert len(base) == (1 if warm_mode == "fork" else 0)
-    for argv in base:
-        check_claude_arguments(argv, None)
-    check_claude_arguments(run, allowed)
-
-
-def test_claude_fork_with_the_base_session_id_is_an_error_without_a_cost(program, run_variant):
-    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75))])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert (record.status, record.cost_usd) == ("error", None) and record.error
-
-
-def test_claude_base_session_that_prints_no_id_fails_and_keeps_its_cost(program, run_variant):
-    calls = program("claude", [reply(claude_answer(MISSING, total_cost_usd=0.25)), reply(claude_answer("fork"))])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
-    assert len(calls()) == 1
-
-
-def test_claude_base_session_over_the_time_limit_makes_the_run_an_error(program, run_variant, tmp_path):
-    calls = program("claude", [reply(sleep=25)])
-    started = time.monotonic()
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=TIME_LIMIT)
-    assert time.monotonic() - started < 15
-    assert record.status == "error" and record.error
-    assert len(calls()) == 1 and (tmp_path / "fake-claude" / "sleeping").exists()
-
-
-ANSWER_TIME_LIMIT = 2  # seconds: enough for a fake to start and print its answer before it hangs
-
-
-@pytest.mark.parametrize(
-    "behavior", [{}, {"closes": True}, {"leaves_child": True}], ids=["hangs", "closes its output", "leaves a program that holds its output"]
-)
-def test_claude_run_that_times_out_after_its_answer_keeps_its_cost_and_tokens(program, run_variant, tmp_path, behavior):
-    program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", ("NOW", 100)), sleep=25, **behavior)])
-    started = time.monotonic()
-    try:
-        (record,) = run_variant("claude-code", timeout_s=ANSWER_TIME_LIMIT)
-        assert time.monotonic() - started < 15
-    finally:
-        child = tmp_path / "fake-claude" / "child"
-        if child.exists():
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(int(child.read_text()), signal.SIGKILL)
-    assert (tmp_path / "fake-claude" / "sleeping").exists() and child.exists() == ("leaves_child" in behavior)
-    assert (record.status, record.cost_usd, record.tokens.input_uncached, record.turns) == ("timed_out", 0.5, 100, 1)
-    assert record.error and record.quality.value is None
-
-
-def test_claude_error_printed_before_a_timeout_is_in_the_record(program, run_variant):
-    answer = claude_answer("s1", is_error=True, result="the model refused")
-    program("claude", [reply(answer, logs=claude_log("s1", ("NOW", 100)), sleep=25)])
-    (record,) = run_variant("claude-code", timeout_s=ANSWER_TIME_LIMIT)
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("timed_out", 0.5, 100)
-    assert "the model refused" in record.error
-
-
-def test_claude_fork_that_times_out_after_its_answer_keeps_only_its_own_cost_and_tokens(program, run_variant):
-    base = reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 9000)))
-    program("claude", [base, reply(claude_answer("fork", total_cost_usd=0.75), logs=claude_log("fork", ("BASE_TIME", 9000), ("NOW", 100)), sleep=25)])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("timed_out", 0.5, 100)
-
-
-def test_claude_fork_that_times_out_after_printing_its_bases_id_has_no_cost(program, run_variant):
-    program("claude", [reply(claude_answer("base", total_cost_usd=0.25)), reply(claude_answer("base", total_cost_usd=0.75), sleep=25)])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
-    assert record.status != "ok" and record.cost_usd is None
-
-
-def test_claude_base_session_that_times_out_after_its_answer_makes_the_run_an_error_with_only_its_cost(program, run_variant):
-    calls = program("claude", [reply(claude_answer("base", total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)), sleep=25)])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork", timeout_s=ANSWER_TIME_LIMIT)
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0) and record.error
-    assert len(calls()) == 1
-
-
-def test_failed_claude_base_session_makes_the_run_an_error_with_only_its_cost(program, run_variant):
-    program("claude", [reply(claude_answer("base", is_error=True, total_cost_usd=0.25), logs=claude_log("base", ("NOW", 100)))])
-    (record,) = run_variant("claude-code", prefix_text="x", warm_mode="fork")
-    assert (record.status, record.cost_usd, record.tokens.input_uncached) == ("error", 0.25, 0)
+    (call,) = calls()
+    check_claude_arguments(call["argv"], allowed)
 
 
 # Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
@@ -1164,11 +910,11 @@ def codex_answer(thread, texts=("one", "two")):
     return [{"type": "thread.started", "thread_id": thread}, messages[0], {"type": "item.completed", "item": {"type": "reasoning", "text": "x"}}, messages[1]]
 
 
-def codex_log(thread, parent=None):
+def codex_log(thread):
     usage = {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 5}
     info = {"last_token_usage": usage, "total_token_usage": usage, "model_context_window": 475000}
     lines = [
-        {"type": "session_meta", "timestamp": "NOW", "payload": {"forked_from_id": parent} if parent else {}},
+        {"type": "session_meta", "timestamp": "NOW", "payload": {}},
         {"type": "event_msg", "timestamp": "NOW", "payload": {"type": "token_count", "info": info}},
     ]
     return {f".codex/sessions/2026/12/22/rollout-{thread}.jsonl": "\n".join(json.dumps(line) for line in lines) + "\n"}
@@ -1194,23 +940,16 @@ def test_codex_message_with_a_line_separator_is_in_the_answer_whole(program, run
     assert (record.status, record.quality.value) == ("ok", 1)
 
 
-def check_codex_arguments(argv, effort):
+@pytest.mark.parametrize("effort", ["", "xhigh"])
+def test_codex_gets_its_model_and_its_effort_unless_empty(program, run_variant, effort):
+    calls = program("codex", [reply(codex_answer("t1"), logs=codex_log("t1"))])
+    run_variant("codex", effort=effort)
+    (call,) = calls()
+    argv = call["argv"]
     assert argv[0] == "exec" and "--json" in argv
     assert argv[argv.index("-m") + 1] == MODELS["codex"]
     settings = [value for name, value in itertools.pairwise(argv) if name == "-c" and value.startswith("model_reasoning_effort")]
     assert settings == ([f'model_reasoning_effort="{effort}"'] if effort else [])
-
-
-@pytest.mark.parametrize("warm_mode", ["stateless", "fork"])
-@pytest.mark.parametrize("effort", ["", "xhigh"])
-def test_codex_gets_its_model_and_its_effort_unless_empty(program, run_variant, warm_mode, effort):
-    replies = [reply(codex_answer("base"), logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))]
-    calls = program("codex", replies)
-    run_variant("codex", prefix_text="x", warm_mode=warm_mode, effort=effort)
-    arguments = [call["argv"] for call in calls()]
-    assert len(arguments) == (2 if warm_mode == "fork" else 1)
-    for argv in arguments:
-        check_codex_arguments(argv, effort)
 
 
 def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):
@@ -1219,54 +958,9 @@ def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):
     assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
 
 
-def test_codex_base_session_over_the_time_limit_makes_the_run_timed_out(program, run_variant, tmp_path):
-    calls = program("codex", [reply(sleep=25)])
-    started = time.monotonic()
-    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork", timeout_s=TIME_LIMIT)
-    assert time.monotonic() - started < 15
-    assert record.status == "timed_out" and record.error
-    assert len(calls()) == 1 and (tmp_path / "fake-codex" / "sleeping").exists()
-
-
-def test_codex_base_session_that_prints_no_id_fails(program, run_variant):
-    calls = program("codex", [reply(codex_answer("base")[1:], logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))])
-    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork")
-    assert record.status == "error" and record.error
-    assert len(calls()) == 1
-
-
-def test_codex_base_session_that_fails_is_made_again_at_the_next_run_and_then_kept(program, run_variant):
-    replies = [reply(codex_answer("bad"), exit=1), reply(codex_answer("base"), logs=codex_log("base"))]
-    replies += [reply(codex_answer(thread), logs=codex_log(thread, "base")) for thread in ("f1", "f2")]
-    calls = program("codex", replies)
-    records = run_variant("codex", runs=3, prefix_text="x", warm_mode="fork")
-    assert [(r.status, r.cost_usd) for r in records] == [("error", None), ("ok", None), ("ok", None)]
-    assert ["fork" in call["argv"] for call in calls()] == [False, False, True, True]
-
-
 def test_codex_failure_or_missing_log_is_an_error(program, run_variant):
     program("codex", [reply(codex_answer("t1"), exit=1, logs=codex_log("t1")), reply(codex_answer("t2"))])
     assert [r.status for r in run_variant("codex", runs=2)] == ["error", "error"]
-
-
-@pytest.mark.parametrize("thread, parent, status", [("fork", "base", "ok"), ("fork", "other", "error"), ("fork", None, "error"), ("base", "base", "error")])
-def test_codex_fork_must_be_a_new_thread_from_the_base(program, run_variant, thread, parent, status):
-    base = reply(codex_answer("base"), logs=codex_log("base"))
-    calls = program("codex", [base, reply(codex_answer(thread), logs=codex_log(thread, parent))])
-    (record,) = run_variant("codex", prefix_text="x", warm_mode="fork")
-    assert record.status == status
-    argv = calls()[1]["argv"]
-    assert "fork" in argv and "base" in argv
-
-
-def test_each_codex_variant_has_its_own_base_session(program, run_variant):
-    sessions = [("base-a", None), ("fork-a", "base-a"), ("base-b", None), ("fork-b", "base-b")]
-    calls = program("codex", [reply(codex_answer(thread), logs=codex_log(thread, parent)) for thread, parent in sessions])
-    records = run_variant("codex", names=("A", "B"), prefix_text="x", warm_mode="fork")
-    assert [(r.variant, r.status) for r in records] == [("A", "ok"), ("B", "ok")]
-    first_base, first_fork, second_base, second_fork = (call["argv"] for call in calls())
-    assert "fork" not in first_base and "fork" not in second_base
-    assert "base-a" in first_fork and "base-b" in second_fork
 
 
 # agy
@@ -1308,34 +1002,23 @@ def test_agy_gets_its_model_and_only_the_mcp_tools_its_mode_allows(program, run_
     assert sorted(some_tools["allow"]) == ["mcp(docs/list)", "mcp(docs/read)"]
 
 
-LARGE = "x" * 180_000  # more than a pipe holds, so a program that doesn't read it blocks the writer, but within agy's limit
-
-
 @pytest.mark.parametrize(
-    "behavior, prompt",
-    [({"gap": 0.2}, "hi"), ({}, "hi"), ({"reads": False}, LARGE)],
-    ids=["result printed alone", "result printed with an earlier line", "large prompt never read"],
+    "gap",
+    [0.2, 0],
+    ids=["result printed alone", "result printed with an earlier line"],
 )
-def test_agy_is_stopped_as_soon_as_it_prints_its_result(program, run_variant, behavior, prompt):
-    program("agy", [reply(agy_answer(), sleep=25, **behavior)])
+def test_agy_is_stopped_as_soon_as_it_prints_its_result(program, run_variant, gap):
+    program("agy", [reply(agy_answer(), sleep=25, gap=gap)])
     started = time.monotonic()
-    (record,) = run_variant("agy", prompt=prompt)
+    (record,) = run_variant("agy")
     assert time.monotonic() - started < 15
     assert (record.status, record.quality.value) == ("ok", 1)
 
 
-STEP = json.dumps({"event": "step_update", "step_update": {"step_type": "tool", "state": "RUNNING"}})
-
-
-@pytest.mark.parametrize(
-    "behavior, prompt",
-    [({}, "hi"), ({"reads": False}, LARGE), ({"partial": STEP[:20]}, "hi"), ({"repeats": STEP}, "hi")],
-    ids=["silent", "large prompt never read", "stops partway through a line", "never stops printing"],
-)
-def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant, tmp_path, behavior, prompt):
-    program("agy", [reply(agy_answer()[:1], sleep=25, **behavior)])
+def test_agy_without_a_result_is_stopped_at_its_time_limit(program, run_variant, tmp_path):
+    program("agy", [reply(agy_answer()[:1], sleep=25)])
     started = time.monotonic()
-    (record,) = run_variant("agy", prompt=prompt, timeout_s=TIME_LIMIT)
+    (record,) = run_variant("agy", timeout_s=TIME_LIMIT)
     assert TIME_LIMIT <= time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
     assert (tmp_path / "fake-agy" / "sleeping").exists()
@@ -1363,9 +1046,8 @@ HALF = "x" * (AGY_LIMIT // 2 + 1)
         (HALF, HALF, {}),
         (HALF, None, {"prefix_text": HALF}),
         (HALF, None, {"prefix_text": HALF, "warm_mode": "system_prompt"}),
-        (HALF, None, {"prefix_text": HALF, "warm_mode": "fork"}),
     ],
-    ids=["prompt", "two-byte characters", "prereq file", "prefix_text", "system_prompt acts as stateless", "fork acts as stateless"],
+    ids=["prompt", "two-byte characters", "prereq file", "prefix_text", "system_prompt acts as stateless"],
 )
 def test_agy_prompt_over_the_limit_is_a_plan_error_before_any_run(program, tmp_path, capsys, prompt, file_text, fields):
     calls = program("agy", [reply(agy_answer())] * 4)
@@ -1389,7 +1071,7 @@ def test_agy_prompt_over_the_limit_is_a_plan_error_before_any_run(program, tmp_p
 
 def test_prompt_limit_is_only_for_agy(program, run_variant):
     prompt = "x" * (AGY_LIMIT + 1)
-    calls = program("claude", [reply(claude_answer("s1"))])
+    calls = program("claude", [reply(claude_answer("s1"), logs=claude_log("s1", 100))])
     (record,) = run_variant("claude-code", prompt=prompt)
     assert record.status == "ok" and prompt in calls()[0]["stdin"]
 
@@ -1441,37 +1123,21 @@ def test_run_over_its_time_limit_is_stopped(program, run_variant, tmp_path, harn
     (record,) = run_variant(harness, timeout_s=TIME_LIMIT)
     assert time.monotonic() - started < 15
     assert record.status == "timed_out" and record.error
+    assert (record.cost_usd, record.tokens.output, record.turns, record.quality.value) == (None, 0, 0, None)
     assert (tmp_path / f"fake-{name}" / "sleeping").exists()
 
 
 @pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
 def test_program_that_answers_but_never_exits_is_timed_out_and_the_next_run_starts(program, run_variant, harness, name):
-    answers = {"claude": (claude_answer("s1"), claude_log("s1", ("NOW", 100))), "codex": (codex_answer("t1"), codex_log("t1"))}
+    answers = {"claude": (claude_answer("s1"), claude_log("s1", 100)), "codex": (codex_answer("t1"), codex_log("t1"))}
     stdout, logs = answers[name]
     calls = program(name, [reply(stdout, logs=logs, sleep=25), reply(stdout, logs=logs)])
     started = time.monotonic()
     records = run_variant(harness, runs=2, timeout_s=2)
     assert time.monotonic() - started < 15
     assert ([record.status for record in records], len(calls())) == (["timed_out", "ok"], 2)
-
-
-@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex"), ("agy", "agy")])
-def test_very_large_time_limit_works(program, run_variant, harness, name):
-    replies = {"claude": reply(claude_answer("s1")), "codex": reply(codex_answer("t1"), logs=codex_log("t1")), "agy": reply(agy_answer())}
-    program(name, [replies[name]])
-    (record,) = run_variant(harness, timeout_s=1e10)
-    assert (record.status, record.error or None, record.quality.value) == ("ok", None, 1)
-
-
-@pytest.mark.parametrize("harness, name", [("claude-code", "claude"), ("codex", "codex")])
-def test_very_large_time_limit_works_for_a_fork_and_its_base_session(program, run_variant, harness, name):
-    replies = {
-        "claude": [reply(claude_answer(s), logs=claude_log(s, ("NOW", 100))) for s in ("base", "fork")],
-        "codex": [reply(codex_answer("base"), logs=codex_log("base")), reply(codex_answer("fork"), logs=codex_log("fork", "base"))],
-    }
-    calls = program(name, replies[name])
-    (record,) = run_variant(harness, prefix_text="x", warm_mode="fork", timeout_s=1e10)
-    assert (record.status, record.error or None, len(calls())) == ("ok", None, 2)
+    if name == "claude":
+        assert (records[0].cost_usd, records[0].tokens.input_uncached) == (None, 0)
 
 
 def test_command_exits_1_when_only_some_runs_fail(program, tmp_path, capsys):

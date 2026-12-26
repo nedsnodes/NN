@@ -20,8 +20,8 @@ minting nn-review1 by hand and approving with no review), not against a determin
 Tokens__hld). It is stdlib only and imports nothing from the repo, so a PR can't change it until it is reinstalled.
 
 Each run:
-  1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and a repo in
-     MERGE_GATE_REPOS: nothing else reaches the tools (no --repo-dir, --config, --app or --no-checks-required).
+  1. Checks it runs as nn-merge-gate, and accepts only the subcommands above, a numeric PR and the repo
+     MERGE_GATE_REPO: nothing else reaches the tools (no --repo-dir, --config or --app).
   2. Takes a lock per subcommand and PR, so the same PR is never reviewed or merged twice at once.
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
@@ -33,8 +33,6 @@ Each run:
      codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
      sign-in, MERGE_GATE_AGY_SIGN_IN_FILE), github_account_token_store (which reads nn-agy's new token from the launcher's
      stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
-     A merge adds --no-checks-required only when the repo's origin/main, fetched for this run, has no file under
-     .github/workflows/: a repo with no CI can merge, and once its CI lands every merge needs green checks again.
   5. Removes the worktree.
 validate-agy-sign-in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
 
@@ -67,8 +65,7 @@ from typing import NoReturn
 MERGE_GATE_USER = "nn-merge-gate"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_COMMAND = f"sudo -n -u {MERGE_GATE_USER} {MERGE_GATE_LAUNCHER_PATH}"
-# The repos the gate reviews and merges, and the clone in the gate's home each is fetched into.
-MERGE_GATE_REPOS = {"nedsnodes/NN": "NN", "nedsnodes/nn-gdocs": "nn-gdocs"}
+MERGE_GATE_REPO = "nedsnodes/NN"
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
 MERGE_GATE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MERGE_GATE_TIMEOUT_S = {
@@ -145,13 +142,13 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     ):
         p = sub.add_parser(name, help=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
-        p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
+        p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
     p = sub.add_parser("review-replay", help="review one commit of a PR to measure the reviewer; posts and logs nothing", allow_abbrev=False)
     p.add_argument("number", type=int, help="PR number, open or merged")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
-    p.add_argument("--repo", default="nedsnodes/NN", choices=sorted(MERGE_GATE_REPOS), help="owner/repo (default nedsnodes/NN)")
+    p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
     p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     sub.add_parser("validate-agy-sign-in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
@@ -160,9 +157,8 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     return parser
 
 
-def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home: Path, checks_required: bool = True) -> list[str]:
-    """The tool command one run executes inside worktree (main's code at origin/main); checks_required False (a repo
-    with no CI) adds --no-checks-required to a merge."""
+def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home: Path) -> list[str]:
+    """The tool command one run executes inside worktree (main's code at origin/main)."""
     if args.number is not None and args.number <= 0:
         raise MergeGateError(f"PR number {args.number} is not a positive number")
     dry_run = ["--dry-run"] if getattr(args, "dry_run", False) else []
@@ -171,7 +167,6 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         replay = []
         if args.subcommand == "review-replay":
             replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else [])]
-        repo_dir = worktree if args.repo == "nedsnodes/NN" else home / MERGE_GATE_REPOS[args.repo]
         return [
             *python,
             "nn.design_to_main.code_review.pull_request_mini_agent_review",
@@ -179,7 +174,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             "--repo",
             args.repo,
             "--repo-dir",
-            str(repo_dir),
+            str(worktree),
             "--no-scratchpad-entry",
             *replay,
             *dry_run,
@@ -197,8 +192,7 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *dry_run,
         ]
     if args.subcommand == "merge":
-        no_checks = [] if checks_required else ["--no-checks-required"]
-        return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *no_checks, *dry_run]
+        return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
     if args.subcommand == "store-agy-token":
         return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
@@ -289,22 +283,6 @@ def add_merge_gate_worktree(runner: Runner, home: Path, env: dict[str, str]) -> 
     return worktree
 
 
-def find_merge_gate_repo_has_ci(runner: Runner, home: Path, repo: str, env: dict[str, str]) -> bool:
-    """Whether repo's origin/main has any file under .github/workflows/. The NN clone was just fetched for the
-    worktree; another repo's clone is fetched here, under the same lock."""
-    clone = home / MERGE_GATE_REPOS[repo]
-    with (home / ".merge_gate_fetch.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if repo != "nedsnodes/NN":
-            run_merge_gate_setup_step(
-                runner, ["git", "-C", str(clone), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], env, f"fetch {repo}'s main"
-            )
-        done = run_merge_gate_setup_step(
-            runner, ["git", "-C", str(clone), "ls-tree", "-r", "--name-only", "origin/main", "--", ".github/workflows"], env, f"list {repo}'s workflows"
-        )
-    return bool((done.stdout or "").strip())
-
-
 def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: dict[str, str]) -> str | None:
     try:
         run_merge_gate_setup_step(runner, ["git", "-C", str(home / "NN"), "worktree", "remove", "--force", str(worktree)], env, f"remove {worktree}")
@@ -314,7 +292,7 @@ def remove_merge_gate_worktree(runner: Runner, home: Path, worktree: Path, env: 
 
 
 def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, str]) -> int:
-    """Print whether agy says that Google accepts the gate's sign-in. agy exits 1 also when it can't tell, so its last line decides."""
+    """Print whether agy says that Google accepts the gate's sign-in. agy also fails when it can't tell, so its last line decides."""
     try:
         done = runner(
             [str(home / ".local" / "bin" / "agy"), "login", "--status"],
@@ -327,14 +305,11 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MergeGateError(f"couldn't ask agy about its sign-in: {type(exc).__name__}") from None
-    if done.returncode not in (0, 1):
-        raise MergeGateError(f"agy login --status ended with exit {done.returncode}")
     if done.returncode == 0:
         state, exit_code, reasons = "signed_in", 0, []  # agy's own line names the account's email address, which nobody needs here
     else:
-        said = (done.stderr or "").strip() or (done.stdout or "").strip() or "agy login --status exited 1 and printed nothing"
-        reasons, state, exit_code = [said.splitlines()[-1]], "no_answer", 2
-        if reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN):
+        reasons, state, exit_code = (done.stderr or done.stdout).strip().splitlines()[-1:], "no_answer", 2
+        if reasons and reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN):
             state, exit_code = "not_signed_in", 1
             reasons.append("this is the merge gate's own agy sign-in, so signing in as yourself doesn't help: tell nn-leader, since only the user can renew it")
     json.dump({"output_state": state, "tool": MERGE_GATE_TOOL_NAME, "reasons": reasons}, sys.stdout, indent=2)
@@ -389,8 +364,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             if args.subcommand == "validate-agy-sign-in":
                 return validate_merge_gate_agy_sign_in(runner, home, env)
             worktree = add_merge_gate_worktree(runner, home, env)
-            checks_required = args.subcommand != "merge" or find_merge_gate_repo_has_ci(runner, home, args.repo, env)
-            cmd = build_merge_gate_tool_command(args, worktree, home, checks_required)
+            cmd = build_merge_gate_tool_command(args, worktree, home)
             try:
                 done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:

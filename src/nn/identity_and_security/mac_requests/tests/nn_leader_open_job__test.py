@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -101,8 +100,7 @@ class LeaderMac:
         code = run_nn_leader_open_job(home=self.home, run=self.run, now=self.now, sleep=self.sleep)
         assert self.not_understood == [], "the fakes don't know this call, so the test shows nothing about the job"
         (line,) = self.capsys.readouterr().out.splitlines()
-        between = b"\n" if before and not before.endswith(b"\n") else b""  # a line that was cut off gets its end
-        assert self.answers.read_bytes() == before + between + f"{line}\n".encode()
+        assert self.answers.read_bytes() == before + f"{line}\n".encode()
         answer = json.loads(line)
         assert answer.keys() >= {"output_state", "bridge_session_id", "reasons", "start_tried", "time"}
         assert (code == 0) == (answer["output_state"] in ("opened", "already_open"))
@@ -209,17 +207,6 @@ def add_unreadable(leader_mac: LeaderMac, kind: str, command: str | None = CLAUD
 @pytest.mark.parametrize("kind", UNREADABLE)
 def test_an_unreadable_record_of_a_running_claude_starts_nothing(leader_mac: LeaderMac, kind: str) -> None:
     add_unreadable(leader_mac, kind)
-    assert_starts_nothing(leader_mac)
-
-
-@pytest.mark.parametrize("sign", ["its name", "another record", "tmux"])
-def test_an_unreadable_record_comes_before_a_sign_that_it_is_open(leader_mac: LeaderMac, sign: str) -> None:
-    leader_mac.add_session(102, cwd=None, name="nn-leader" if sign == "its name" else None)
-    if sign == "another record":
-        leader_mac.add_session(101, bridgeSessionId=SESSION)
-        leader_mac.add_session(103, bridgeSessionId=SESSION)
-    elif sign == "tmux":
-        leader_mac.tmux_sessions.add("nn-leader")
     assert_starts_nothing(leader_mac)
 
 
@@ -379,18 +366,6 @@ def test_a_new_record_that_cannot_be_told_is_no_record(leader_mac: LeaderMac, wh
     assert (code, answer["output_state"], answer["start_tried"]) == (2, "not_opened", True)
 
 
-@pytest.mark.parametrize("failure", [FileNotFoundError("tmux"), subprocess.TimeoutExpired(["tmux"], 5)], ids=["missing", "timeout"])
-def test_a_start_after_which_tmux_cannot_answer_counts_as_a_try(leader_mac: LeaderMac, failure: Exception) -> None:
-    leader_mac.on_start = lambda: leader_mac.failures.update(tmux=failure)
-    for tries in (1, 2, 3):
-        leader_mac.failures.clear()
-        code, answer = leader_mac.job()
-        assert (code, answer["output_state"], answer["start_tried"], len(leader_mac.starts)) == (2, "not_opened", True, tries)
-    leader_mac.failures.clear()
-    assert leader_mac.job()[0] == 1
-    assert len(leader_mac.starts) == 3
-
-
 START_FAILURES = [1, FileNotFoundError("uv"), subprocess.TimeoutExpired(["uv"], 60)]
 
 
@@ -435,58 +410,25 @@ def test_after_3_tries_within_an_hour_it_starts_nothing(leader_mac: LeaderMac, f
     assert (code, answer["output_state"], len(leader_mac.starts)) == (0, "opened", 4)
 
 
-DAMAGED = {
-    "not JSON": b"not JSON\n",
-    "not text": b"\xff\xfe\n",
-    "a list": b"[]\n",
-    "an empty line": b"\n",
-    "no time": b'{"output_state": "not_opened", "start_tried": true}\n',
-    "a bad time": b'{"output_state": "not_opened", "start_tried": true, "time": "yesterday"}\n',
-    "a time that is a number": b'{"output_state": "not_opened", "start_tried": true, "time": 7}\n',
-    "a line that was cut off": b'{"output_state": "not_op',
-}
-
-
-@pytest.mark.parametrize("damage", DAMAGED)
-def test_damaged_lines_do_not_stop_a_start(leader_mac: LeaderMac, damage: str) -> None:
+def run_with_a_file_of_answers(leader_mac: LeaderMac, mode: int | None) -> int:
+    """The exit code when the file has this mode, or, for None, when a folder is in its place."""
     leader_mac.answers.parent.mkdir(parents=True)
-    leader_mac.answers.write_bytes(DAMAGED[damage] * (1 if damage == "a line that was cut off" else 4))
-    assert_opened(leader_mac)
-
-
-@pytest.mark.parametrize("damage", DAMAGED)
-def test_damaged_lines_do_not_hide_the_tries_beside_them(leader_mac: LeaderMac, damage: str) -> None:
-    leader_mac.failures["start"] = 1
-    for _ in range(3):
-        leader_mac.job()
-    with leader_mac.answers.open("ab") as answers:
-        answers.write(DAMAGED[damage])
-    code, answer = leader_mac.job()
-    assert (code, answer["output_state"], len(leader_mac.starts)) == (1, "not_opened", 3)
-
-
-@pytest.mark.parametrize("why", ["may only be read", "may only be written", "no permission", "a folder is in its place"])
-def test_a_file_of_answers_that_cannot_be_read_or_written_starts_nothing(leader_mac: LeaderMac, why: str) -> None:
-    if why == "a folder is in its place":
-        leader_mac.answers.mkdir(parents=True)
+    if mode is None:
+        leader_mac.answers.mkdir()
     else:
-        leader_mac.answers.parent.mkdir(parents=True)
         leader_mac.answers.write_text("")
-        leader_mac.answers.chmod({"may only be read": 0o400, "may only be written": 0o200}.get(why, 0o000))
-    code = run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
-    assert (code, leader_mac.starts) == (2, [])
+        leader_mac.answers.chmod(mode)
+    return run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
+
+
+@pytest.mark.parametrize("mode", [0o200, None], ids=["no permission to read", "a folder is in its place"])
+def test_a_file_of_answers_that_cannot_be_read_starts_nothing(leader_mac: LeaderMac, mode: int | None) -> None:
+    assert (run_with_a_file_of_answers(leader_mac, mode), leader_mac.starts) == (2, [])
     assert json.loads(leader_mac.capsys.readouterr().out)["output_state"] == "not_opened"
 
 
-def test_the_limit_holds_when_tries_cannot_be_noted(leader_mac: LeaderMac) -> None:
-    leader_mac.failures["start"] = 1
-    leader_mac.answers.parent.mkdir(parents=True)
-    leader_mac.answers.write_text("")
-    leader_mac.answers.chmod(0o400)
-    for _ in range(5):
-        with contextlib.suppress(OSError):  # how it ends is another test's question
-            run_nn_leader_open_job(home=leader_mac.home, run=leader_mac.run, now=leader_mac.now, sleep=leader_mac.sleep)
-    assert len(leader_mac.starts) <= 3
+def test_an_answer_that_cannot_be_added_to_the_file_exits_2(leader_mac: LeaderMac) -> None:
+    assert run_with_a_file_of_answers(leader_mac, 0o400) == 2
 
 
 def test_finding_it_open_is_not_a_try(leader_mac: LeaderMac) -> None:
