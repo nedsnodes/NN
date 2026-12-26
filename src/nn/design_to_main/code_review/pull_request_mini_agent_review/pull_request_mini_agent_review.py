@@ -582,6 +582,8 @@ def print_pull_request_mini_agent_review_stderr(message: str) -> None:
 
 
 def raise_on_sigterm(*_: object) -> NoReturn:
+    """The command's SIGTERM handler. By default SIGTERM ends Python at once, which would leave the temporary folder and claude behind."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # uv passes on its own SIGTERM, so a second one can come during the cleanup
     raise RuntimeError("SIGTERM stopped the review")
 
 
@@ -628,8 +630,6 @@ def run_pull_request_mini_agent_review_cli(
     if args.replay_head and args.dry_run:
         parser.error("--replay-head posts nothing, so it takes no --dry-run")
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
-    # By default SIGTERM ends Python at once, which would leave the temporary folder and claude behind.
-    previous_handler = signal.signal(signal.SIGTERM, raise_on_sigterm)
     try:
         permissions = PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
         if args.replay_head:
@@ -657,8 +657,6 @@ def run_pull_request_mini_agent_review_cli(
             f"unexpected {type(exc).__name__}: {exc}. A review may already be posted; check before running this again: "
             f"gh pr view {args.number} --repo {args.repo} --comments"
         )
-    finally:
-        signal.signal(signal.SIGTERM, previous_handler)
     if result.output_state == "error":
         print_pull_request_mini_agent_review_stderr(f"error: {result.reasons[0] if result.reasons else 'unknown'}")
     for warning in result.warnings:
