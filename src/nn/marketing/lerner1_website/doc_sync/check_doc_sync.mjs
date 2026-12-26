@@ -54,7 +54,7 @@ assert(worker.workCards([...data.work, newGame]).includes('<span class="game-ind
 assert(!/\[\d+\]/.test(worker.biographyText(data)));
 
 // Run the script's own entry point on a stand-in for the Google Doc.
-const types = Object.fromEntries(['TEXT','PARAGRAPH','TABLE','LIST_ITEM','INLINE_IMAGE','RICH_LINK','DATE','PERSON'].map(name => [name, name]));
+const types = Object.fromEntries(['TEXT','PARAGRAPH','TABLE','LIST_ITEM','INLINE_IMAGE','INLINE_DRAWING','HORIZONTAL_RULE','PAGE_BREAK','RICH_LINK','DATE','PERSON'].map(name => [name, name]));
 const element = (type, more = {}) => ({getType: () => types[type], ...more});
 const textOf = run => element('TEXT', {asText: () => ({getText: () => run.content, getTextAttributeIndices: () => [0], getLinkUrl: () => run.textStyle?.link?.url || null})});
 const paragraphOf = ({paragraphStyle, elements}, extra = [], type = 'PARAGRAPH') => {
@@ -85,7 +85,7 @@ const published = ({after = [], inParagraph = [], inCell = []} = {}) => {
   return JSON.parse(JSON.stringify(runInContext('boundPublication()', context)));
 };
 const joined = publication => JSON.stringify(publication, (key, value) => Array.isArray(value) && value[0]?.text ? value.map(run => run.text + (run.url || '')).join('').trim() : value);
-assert.equal(joined(published({inParagraph: [element('INLINE_IMAGE')]})), joined(data));
+assert.equal(joined(published({inParagraph: ['INLINE_IMAGE', 'INLINE_DRAWING', 'HORIZONTAL_RULE', 'PAGE_BREAK'].map(name => element(name))})), joined(data));
 const bullet = paragraphOf({elements: [{textRun: {content: 'A bullet\n'}}]}, [], 'LIST_ITEM');
 assert.throws(() => published({after: [bullet]}), /nothing was published: LIST_ITEM near "A bullet"/);
 assert.throws(() => published({inCell: [bullet]}), /nothing was published: LIST_ITEM/);

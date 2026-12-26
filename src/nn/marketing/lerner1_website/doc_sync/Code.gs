@@ -103,7 +103,8 @@ function linkedRuns(paragraph) {
   for (let n = 0; n < paragraph.getNumChildren(); ++n) {
     const child = paragraph.getChild(n);
     const type = child.getType();
-    if (type === DocumentApp.ElementType.INLINE_IMAGE) continue;
+    const E = DocumentApp.ElementType;
+    if ([E.INLINE_IMAGE, E.INLINE_DRAWING, E.HORIZONTAL_RULE, E.PAGE_BREAK].includes(type)) continue;
     if (type !== DocumentApp.ElementType.TEXT) refuse(type, paragraph);
     const text = child.asText();
     const value = text.getText();
