@@ -338,6 +338,7 @@ def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_ru
     output = json.loads(capsys.readouterr().out)
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
     assert [str(path) in " ".join(output["reasons"]) for path in paths] == [i in missing for i in range(len(paths))]
+    assert "nn-leader" in " ".join(output["reasons"])  # whom the agent must tell
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
