@@ -6,13 +6,13 @@ import json
 import os
 import re
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.tests.agy_cli__common import record_agy_pass, validate_agy_reads_only_its_folder, validate_agy_version, why_agy_run_not_due
+from nn.agent_systems.tests.agy_cli__common import validate_agy_reads_only_its_folder, validate_agy_version
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
 
 NOW = datetime(2026, 12, 25, 12, tzinfo=UTC)
@@ -95,26 +95,6 @@ def test_agy_that_misbehaves_fails(tmp_path: Path, fault: str, said: str) -> Non
 def test_agy_that_gives_no_verdict_is_no_answer(tmp_path: Path, fault: str) -> None:
     with pytest.raises(OutsideDependencyNoAnswer):
         check(tmp_path, FakeAgy(fault))
-
-
-@pytest.mark.parametrize(
-    ("version", "age", "is_due"),
-    [
-        ("1.6.4", timedelta(0), False),
-        ("1.6.4", timedelta(days=7) - timedelta(seconds=1), False),
-        ("1.6.4", timedelta(days=7), True),
-        ("1.6.5", timedelta(hours=1), True),
-    ],
-)
-def test_paid_run_is_due_for_a_new_version_or_an_old_pass(tmp_path: Path, version: str, age: timedelta, is_due: bool) -> None:
-    last_pass_file = tmp_path / "state" / "last_pass.json"
-    record_agy_pass("1.6.4", last_pass_file, NOW - age)
-    reason = why_agy_run_not_due(version, last_pass_file, NOW)
-    assert reason is None if is_due else reason.startswith("not due: ")
-
-
-def test_paid_run_is_due_when_there_is_no_pass_yet(tmp_path: Path) -> None:
-    assert why_agy_run_not_due("1.6.4", tmp_path / "last_pass.json", NOW) is None
 
 
 def test_agy_version_must_be_a_number() -> None:

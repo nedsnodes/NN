@@ -116,6 +116,24 @@ def test_unusable_ledger_is_an_error(command, ledger):
     assert out["reasons"] and len(err.splitlines()) == 1
 
 
+@pytest.mark.parametrize("read_only", ["ledger", "folder"])
+def test_ledger_that_can_be_read_but_not_written_is_an_error(command, reserve, ledger, read_only):
+    if read_only == "ledger":
+        ledger.write_text(line())
+        ledger.chmod(0o400)
+    else:
+        ledger.parent.chmod(0o500)
+    try:
+        code, out, err = command("batch", "1")
+        with pytest.raises(OSError):
+            reserve("batch", "1")
+    finally:
+        ledger.parent.chmod(0o700)
+    assert (code, out["output_state"], out["warnings"]) == (2, "error", [])
+    assert out["reasons"] and len(err.splitlines()) == 1
+    assert (ledger.read_text() if ledger.exists() else None) == (line() if read_only == "ledger" else None)
+
+
 def test_function_raises_oserror_for_an_unusable_ledger(reserve, ledger):
     ledger.mkdir()
     with pytest.raises(OSError):
