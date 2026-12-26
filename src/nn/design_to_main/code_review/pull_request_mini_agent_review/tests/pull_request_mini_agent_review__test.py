@@ -575,17 +575,6 @@ def test_a_replay_uses_the_given_effort_or_claudes_own(tmp_path, capsys, effort)
     assert all(("--effort" not in call.argv) if effort is None else call.value("--effort") == effort for call in world.reviews)
 
 
-def test_a_replay_with_an_empty_home_still_refuses_the_real_homes_keys(world):
-    homes = []
-    world.during = lambda call: homes.append(list(Path(call.env["HOME"]).iterdir()))
-    _, result = world.run("--replay-head", world.head, "--empty-home")
-    assert homes == [[], []] and result["replay"]["empty_home"] is True
-    for call in world.reviews:
-        assert Path(call.env["HOME"]) != Path.home()
-        refused = call.value("--disallowedTools").split(",")
-        assert f"Read(/{Path.home()}/.config/**)" in refused and f"Grep(/{Path.home()}/.ssh/**)" in refused and "~" not in "".join(refused)
-
-
 def test_a_replay_of_a_commit_that_does_not_exist_is_an_error(world):
     assert world.run("--replay-head", OTHER_SHA)[0] == 2
     world.assert_nothing_ran_or_was_posted()

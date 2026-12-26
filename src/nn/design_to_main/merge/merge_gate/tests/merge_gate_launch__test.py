@@ -77,14 +77,12 @@ def test_review_runs_main_review_tool_in_fresh_worktree_without_scratchpad_entry
 
 def test_review_replay_passes_the_commit_and_effort_to_the_review_tool(tmp_path):
     runner = FakeRunner()
-    assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high", "--empty-home", "--capture-requests"], runner) == 0
+    assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high"], runner) == 0
     cmd, _ = find_tool_call(runner)
     assert cmd[cmd.index("--no-scratchpad-entry") :] == [
         "--no-scratchpad-entry",
         f"--replay-head={'a' * 40}",
         "--effort=high",
-        "--empty-home",
-        "--capture-requests",
     ]
 
 
@@ -166,17 +164,6 @@ def test_without_a_sign_in_review_says_it_uses_the_setup_token(tmp_path, capsys)
     assert "merge_gate_launch: claude login: setup-token" in capsys.readouterr().err
 
 
-def test_empty_home_replay_uses_the_setup_token_even_with_a_sign_in(tmp_path, capsys):
-    sign_the_gate_in(tmp_path)
-    runner = FakeRunner()
-    assert run(tmp_path, [*REPLAY_ARGV, "--empty-home"], runner, claude_login=False) == 2
-    assert runner.calls == []
-    assert "no claude login this run can use" in json.loads(capsys.readouterr().out)["reasons"][0]
-    assert run(tmp_path, [*REPLAY_ARGV, "--empty-home"], runner) == 0
-    assert find_tool_call(runner)[1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "oauth-token-of-the-gate"
-    assert "claude login: setup-token" in capsys.readouterr().err
-
-
 def break_sign_in_mode(sign_in: Path) -> None:
     sign_in.chmod(0o640)
 
@@ -227,8 +214,6 @@ def test_unexpected_error_prints_json_and_exits_2(tmp_path, capsys):
         ["review", "5", "--repo-dir", "/tmp"],
         ["review", "5", "--rep", "nedsnodes/NN"],
         ["review", "5", "--effort", "low"],
-        ["review", "5", "--empty-home"],
-        ["review", "5", "--capture-requests"],
         ["review-replay", "5"],
         ["review-replay", "5", "--head", "a", "--effort", "--bare"],
         ["validate-app-keys", "nn-tools"],
@@ -359,7 +344,7 @@ def test_a_review_by_another_ai_without_its_logins_names_each_missing_one_and_ru
 
 
 @pytest.mark.parametrize("content", ["", "\n", "  \n\n"])
-@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV, [*REPLAY_ARGV, "--empty-home"]])
+@pytest.mark.parametrize("argv", [["review", "5"], REPLAY_ARGV])
 def test_an_empty_setup_token_fails_before_anything_runs(tmp_path, capsys, argv, content):
     token = tmp_path / ".config" / "nn-merge-gate" / "claude-oauth-token"
     token.parent.mkdir(parents=True)
