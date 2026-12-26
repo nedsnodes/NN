@@ -33,6 +33,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
 
@@ -543,14 +544,17 @@ def gdocs_rename(
     expect_title: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Rename a doc in Drive (its title only; the body is untouched).
+    """Rename a doc in Drive, and change the words of links to it in other NN docs that are exactly the old title (half a minute).
 
-    expect_title (the exact current title) refuses the rename if the title differs. A doc already
-    titled `title` reports changed false. Refused for a trashed file or one Drive says you cannot
+    links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. Links that are only in
+    a pending suggestion aren't listed. output_state unfinished: docs_failed names docs whose links may still show the old
+    title; rename again with expect_title OLD to finish them.
+    expect_title (the exact current title) refuses the rename if the title differs, unless the doc is
+    titled `title` already. Refused for a trashed file or one Drive says you cannot
     rename. dry_run runs every check without renaming.
     """
     with _client() as client:
-        return client.rename_doc(doc_id_or_url, title=title, expect_title=expect_title, dry_run=dry_run)
+        return rename_doc_and_links(client, doc_id_or_url, title=title, expect_title=expect_title, dry_run=dry_run)
 
 
 @_tool

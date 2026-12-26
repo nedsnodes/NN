@@ -2946,6 +2946,7 @@ class GoogleDocsClient:
                     operation="drive.files.update(name)",
                     params={"supportsAllDrives": "true", "fields": "id,name"},
                     json={"name": title},
+                    if_unconfirmed=f"{READ_BEFORE_RETRY} Then run the same rename with the old title, {old!r}, as the expected title: that also finishes the links.",
                 )
         return result
 
