@@ -160,6 +160,14 @@ def test_cli_refuses_a_saved_read_without_the_addresses_of_links(tmp_path: Path,
     assert run("[tools__contract](https://docs.google.com/document/d/ID/edit)") == 0 and list(out_dir.iterdir())
 
 
+def test_cli_accepts_a_saved_read_with_a_shell_test(tmp_path: Path) -> None:
+    in_json, out_dir = tmp_path / "read.json", tmp_path / "out"
+    line = "if [[ -f $MY_FILE ]]; then\n"
+    in_json.write_text(json.dumps(_sample_read_doc() | {"text": line}), encoding="utf-8")
+    assert run_gdocs_bridge_read_cli(["--input-json", str(in_json), "--output-dir", str(out_dir)]) == 0
+    assert (out_dir / "nn-naming-rules.md").read_text(encoding="utf-8") == line
+
+
 def test_fetch_doc_maps_timeout_to_bridge_error(monkeypatch: pytest.MonkeyPatch) -> None:
     from nn.tools.gdocs_tools.gdocs_bridge.gdocs_bridge_read import fetch_doc_via_nn_gdocs_cli
 

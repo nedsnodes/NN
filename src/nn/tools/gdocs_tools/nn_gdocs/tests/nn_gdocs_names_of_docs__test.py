@@ -1104,13 +1104,46 @@ def test_brackets_that_cannot_be_a_short_link_need_no_list(google, folder, run_o
 
 
 @each_command
-def test_without_the_folder_variable_a_short_link_stays_as_typed(google, folder, write, name, monkeypatch) -> None:
+def test_without_the_folder_variable_a_short_link_stays_as_typed_with_a_warning(google, folder, write, name, monkeypatch) -> None:
     keep_titles(google, TITLES)
     monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
     doc = google.add(google.text("🎉 Start old end.\n"), title=OWN_TITLE)
     out = write(name, SHORT)
-    assert out.get("output_state") == "ok" and out["warnings"] == [] and google.lists_received == 0, out
+    assert out.get("output_state") == "ok" and "NN_GDOCS_DEFAULT_FOLDER" in with_warnings(out) and google.lists_received == 0, out
     assert doc.view() == re.sub(r"<([^<>]+)>", r"[[\1]]", COMMANDS[name][1])
+
+
+FOR_THE_WARNING = {"[[no__page]]": True, "[[NN nothing]]": True, "[[Meeting notes]]": False, "if [[ -f a_b ]]; then": False}
+each_for_the_warning = pytest.mark.parametrize(("words", "is_warned"), FOR_THE_WARNING.items(), ids=FOR_THE_WARNING)
+
+
+def check_the_folder_warning(google, doc, out: dict, words: str, is_warned: bool) -> None:
+    assert f"See {words}." in doc.view() and google.lists_received == 0
+    assert "NN_GDOCS_DEFAULT_FOLDER" in with_warnings(out) if is_warned else out["warnings"] == [], out
+
+
+@each_for_the_warning
+@pytest.mark.parametrize("way", ["append", "change_list"])
+def test_without_the_folder_variable_only_words_like_a_title_give_a_warning(google, folder, run_ok, apply, monkeypatch, way, words, is_warned) -> None:
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    new = f" See {words}."
+    out = run_ok("edit-append", "--text", new) if way == "append" else apply({"op": "append", "text": new})
+    check_the_folder_warning(google, doc, out, words, is_warned)
+
+
+@each_for_the_warning
+def test_without_the_folder_variable_an_entry_gives_the_same_warning(google, folder, post_entry, monkeypatch, words, is_warned) -> None:
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
+    check_the_folder_warning(google, doc, post_entry(f"See {words}."), words, is_warned)
+
+
+@each_for_the_warning
+def test_without_the_folder_variable_create_gives_the_same_warning(google, folder, create, monkeypatch, words, is_warned) -> None:
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
+    doc, out = create(f"See {words}.\n")
+    check_the_folder_warning(google, doc, out, words, is_warned)
 
 
 # Section 2: the short form in text to find.
