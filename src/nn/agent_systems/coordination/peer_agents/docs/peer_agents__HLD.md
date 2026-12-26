@@ -1,10 +1,10 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T04:40Z · #last\_full\_review: 2026-12-26T04:40Z
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T19:47Z · #last\_fast\_review: 2026-12-26T04:40Z · #last\_full\_review: 2026-12-26T04:40Z
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md)
 
 ---
 
-Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and the scratchpad) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)), which stay the right choice for one small job.
+Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and a shared message log) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)), which stay the right choice for one small job.
 
 ## 1. Why
 
@@ -51,4 +51,4 @@ The ranked lists live together in one place in the code, beside the mini-agent s
 
 Open question (#open-question): who starts a Codex peer session: the user by hand, or a watcher that launches codex when an entry is addressed to it? Open question (#open-question): one scratchpad for all peers, or one per pair? One shared scratchpad keeps everything in one place but grows faster; read it with nn-gdocs watch, which remembers what it has already reported, because an agent that reads only the tail can miss entries posted while it was down.
 
-NN's Claude agents message each other with Claude Code's own messaging ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md)). Its session names get mixed up when the user switches accounts (checked 2026-12-08). The scratchpad, with addressed entries, stays the channel to agy; codex and agy reach a Claude agent with send\_named\_agent\_message. Nothing wakes codex: to ask it something, run it from a shell (models\_\_AA (Drive only)).
+NN's Claude agents message each other with Claude Code's own messaging ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md)). Its session names get mixed up when the user switches accounts (checked 2026-12-08). The scratchpad is going out of use ([agent\_messaging\_\_HLD](../../agent_messaging/docs/agent_messaging__HLD.md), section 7). codex and agy reach a Claude agent with send\_named\_agent\_message. Nothing wakes codex: to ask it something, run it from a shell (models\_\_AA (Drive only)).

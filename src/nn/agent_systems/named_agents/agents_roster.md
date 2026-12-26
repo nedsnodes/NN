@@ -2,7 +2,7 @@
 
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [NN Directory Structure](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -69,3 +69,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `test_systems_tester` | Checks that the test\_systems subsystem does what test\_systems\_\_contract promises. Never reads its code or design. | yes |
 | `tools_tester` | Checks that the tools subsystem does what tools\_\_contract promises. Never reads its code or design. | yes |
 | `design_to_main_tester` | Checks that merging (design\_to\_main/merge) does what design\_to\_main\_\_contract promises. Never reads its code or design. | yes |
+| `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Never reads its code or design. Works for agent\_systems\_test\_manager. | yes |
+| `agent_systems_coder` | Writes all the code of agent\_systems except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for agent\_systems\_manager. | yes |
+| `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Never reads its code or design. Works for tools\_test\_manager. | yes |
+| `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |

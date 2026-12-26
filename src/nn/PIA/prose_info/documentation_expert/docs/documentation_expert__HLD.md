@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T16:01Z · #last\_full\_review: 2026-12-26T10:36Z
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T21:06Z · #last\_fast\_review: 2026-12-26T16:01Z · #last\_full\_review: 2026-12-26T10:36Z
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -14,7 +14,7 @@ It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expe
 
 | **Component** | **What it is** |
 | --- | --- |
-| Corpus | The files the expert reads: AGENTS.md, README.md and every exported doc on origin/main (the docs that docs\_export's manifest lists) |
+| Corpus | The files the expert reads: AGENTS.md, README.md, the merge skill and every exported doc on origin/main (the docs that docs\_export's manifest lists) |
 | Corpus snapshot | A copy of the corpus at one commit, in the expert's home folder on ned-box (\~/.local/state/nn-agents/documentation-expert/), so every citation can be checked against the exact text the expert read |
 | Warm session | A Claude Code session whose first turn holds the whole corpus. It is never asked a question itself; every question runs in a fork of it |
 | documentation\_expert\_ask | The NN tool an agent runs with one question. It forks the warm session, checks the answer, and prints one JSON result |
@@ -126,15 +126,11 @@ The model is Opus 5.6. Figures that don't name a model version were measured on 
 - A skill comes only if one line proves not to be enough.
 - The expert answers from the docs. It never decides a question the docs leave open; that is the owning agent's or the user's to decide.
 
-## 10. Other Subsystem Experts
+## 10. No Experts for Single Subsystems
 
-Other subsystems can have experts too. The first is code\_review\_system\_expert: ask it with documentation\_expert\_ask --expert code\_review. Each is the same machinery with three inputs:
+documentation-expert answers the questions on every subsystem. Build no expert for a single one (pia\_manager, 2026-12-26).
 
-1. A corpus, all on origin/main: single files, whole folders, and a manifest such as docs\_export's that lists more. A citation of a code file needs a quote, since code has no headings to check.
-2. A system prompt naming the subsystem and its boundaries.
-3. An answer schema, which can be the one above.
-
-The code is built so that adding an expert means adding those three items, a name and a manager, plus a timer for its refresh, with nothing copied: one package with a small config per expert, and the documentation expert as its first entry. All experts share the refresh, the passing on of questions and the 400,000-token line. The regular check (section 11) covers only documentation-expert. Two weeks after agents are told about code\_review\_system\_expert, prose\_info\_manager counts its questions and looks at its answers with code\_review\_system\_manager, and pia\_manager decides. The trial ends on 2027-01-07. The expert's refresh timer is then stopped, agents are told, and no more experts are built, if any of these is true (judgment, not measured): fewer than 10 real questions, or fewer than 3 different agents asked, leaving out test questions and those from prose\_info\_manager, pia\_manager, code\_review\_system\_manager and the expert's own tester; fewer than 9 in 10 answers were right, checking all of them, or 20 picked at random if there are more ("not in the docs" is right when that is true); or a wrong answer led an agent to merge, or to skip a review, against the rules. Questions that an expert can't settle go to its manager: code\_review\_system\_manager for code\_review\_system\_expert.
+Why: code\_review\_system\_expert, which had read the code and docs on reviewing and merging, was compared with documentation-expert on 18 logged questions (checked 2026-12-26, Opus 5.6; the grader didn't know which expert had answered). It had 17 right and 1 wrong; documentation-expert had 13 right, 2 wrong and 3 dangerous. But on the 8 questions that agents had really asked, it was 8 right against 7. The 3 dangerous answers repeated an old rule that was still in the docs, and correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
 
 ## 11. The Regular Check
 
