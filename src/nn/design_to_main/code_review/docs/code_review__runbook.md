@@ -1,4 +1,4 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T11:44Z · #last\_fast\_review: 2026-12-26T01:51Z · #last\_full\_review: 2026-12-25T22:55Z*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T12:10Z · #last\_fast\_review: 2026-12-26T11:47Z · #last\_full\_review: 2026-12-25T22:55Z*
 
 *Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../PIA/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
@@ -26,7 +26,7 @@
 
 - The commands in steps 2 and 4 write their own brief, so skip this step for them. If you ask for a review any other way, such as with a prompt of your own, write a brief that holds the points below, cold-read it (the cold-read skill) and send it.
 - Guardrails from [coordination\_\_AA](../../../agent_systems/coordination/coordination__AA.md): use the commands in models\_\_AA (Drive only), which run codex read-only and give agy the --settings that limit what it can do. Never give agy a prompt from a shell without those --settings. Put the diff and every other file the reviewer needs in the folder that the command names, since one refused file ends agy's run.
-- What to look for: likely bugs, security flaws, data-loss risks, missing tests of likely failures, and over-engineering, meaning code, state or tests that guard against failures unlikely in NN's real use. For over-engineering, say what to delete. For a new or changed tool, add the checklist in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md).
+- What to look for: bugs in ordinary use, even if the code hasn't run yet, security flaws, missing tests of normal behavior or of failures that have happened, and over-engineering, meaning code, state or tests that guard against failures that have never happened. For over-engineering, say what to delete. For a new or changed tool, add the checklist in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md).
 - Privacy, which the reviewer checks: the PR adds no personal emails, local home paths or secrets. Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link.
 - How to answer: rate each finding Blocking (must be fixed before merging), Important (should be fixed in this PR) or Minor (optional), and end with APPROVE, APPROVE WITH MINOR NOTES or REQUEST CHANGES. Any Blocking or Important finding means REQUEST CHANGES. APPROVE WITH MINOR NOTES is an approval, and the author may decline its notes.
 - Facts the reviewer can rely on because you checked them, such as the current date, the SDK versions in uv.lock and which checks pass. A wrong brief causes false findings.
@@ -43,9 +43,9 @@
 ### Step 5: Fix or decline each finding
 
 - Read all the findings before you edit. Put the fixes in one new commit on top of the one that was reviewed. Never amend or force-push, which hides what changed.
-- Apply the 2-condition guard rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6) to every finding, whoever raised it. Fix it only if its failure is likely and would cost more than the fix, and then make the smallest change that fixes it. Deleting code is often the best fix. Never add state, locking or retries for a hypothetical case.
-- If your PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as likely.
-- Decline the rest, each in one line of the PR description, such as 'unlikely: \<why\>' (`#not_worth_checking`). Don't file a follow-up issue for it. A declined finding doesn't block a merge unless the tie-break in step 6 goes against you, but you still need the approvals from steps 2 and 4.
+- Apply the 2-condition guard rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6) to every finding that asks for a guard, a check or a test against a failure, whoever raised it. Fix it only if that failure has happened and would cost more than the fix. Always fix a plain bug, meaning code that does the wrong thing in ordinary use, even if it hasn't run yet, unless the reviewer rated it Minor: then you may decline it. Make the smallest change that fixes it. Deleting code is often the best fix. Never add state, locking or retries for a hypothetical case.
+- If your PR fixes a failure that has happened, any path it leaves open to the same wrong result counts as having happened.
+- Decline the rest, each in one line of the PR description, such as 'never happened: \<why\>' (`#not_worth_checking`). Don't file a follow-up issue for it. A declined finding doesn't block a merge unless the tie-break in step 6 goes against you, but you still need the approvals from steps 2 and 4.
 - If a finding questions how an external API works, check the live docs or run a test before you change working code.
 - Never fix a finding with code that hides corrupt or missing inputs behind silent empty fallbacks.
 - Run step 1's checks again, then push.
