@@ -415,7 +415,8 @@ def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, c
     assert run(tmp_path, ARGV[subcommand], runner) == 2
     output = json.loads(capsys.readouterr().out)
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
-    assert subcommand != "merge" or any("check" in reason.lower() for reason in output["reasons"])
+    if subcommand not in ("validate-app-keys", "store-agy-token"):  # these have no PR
+        assert any(re.search(r"\bcheck\b.*\bPR\b", reason, re.IGNORECASE) for reason in output["reasons"]), output["reasons"]
     assert_checkout_deleted(runner)
 
 
