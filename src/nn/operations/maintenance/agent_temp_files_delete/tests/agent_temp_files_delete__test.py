@@ -438,7 +438,8 @@ def test_session_that_starts_while_another_folder_is_deleted_keeps_its_files(box
 # What is deleted with a folder, and what never is
 
 
-def test_folder_is_deleted_with_everything_in_it(box: NedBox) -> None:
+@pytest.mark.parametrize("top_is_read_only", [False, True])
+def test_folder_is_deleted_with_everything_in_it(box: NedBox, top_is_read_only: bool) -> None:
     folder = box.folder("one")
     (folder / "work/.hidden").write_text("x")
     (folder / "work/two\nlines").write_text("x")
@@ -449,7 +450,7 @@ def test_folder_is_deleted_with_everything_in_it(box: NedBox) -> None:
         (folder / name / "file").write_text("x")
         (folder / name / "file").chmod(0o400)
     _set_changed(folder, box.at(0))
-    for name in ("read-only/inner", "read-only", "."):
+    for name in ("read-only/inner", "read-only", *(["."] if top_is_read_only else [])):
         (folder / name).chmod(0o500)
     box.closed("one")
     box.snapshot(30)
@@ -467,8 +468,8 @@ def _make_outside(box: NedBox) -> dict[str, tuple[int, object]]:
     return _fingerprint(box.outside)
 
 
-@pytest.mark.parametrize("in_read_only", [False, True])
-def test_links_are_deleted_and_never_followed(box: NedBox, in_read_only: bool) -> None:
+@pytest.mark.parametrize("read_only", [[], ["work"], ["work", "."]], ids=["none", "work", "both"])
+def test_links_are_deleted_and_never_followed(box: NedBox, read_only: list[str]) -> None:
     before = _make_outside(box)
     folder = box.folder("one")
     targets = {
@@ -482,9 +483,8 @@ def test_links_are_deleted_and_never_followed(box: NedBox, in_read_only: bool) -
         (folder / "work" / name).symlink_to(target)
         (folder / name).symlink_to(target)
     _set_changed(folder, box.at(0))
-    if in_read_only:
-        (folder / "work").chmod(0o500)
-        folder.chmod(0o500)
+    for name in read_only:
+        (folder / name).chmod(0o500)
     box.closed("one")
     box.snapshot(30)
     # What the links point to has changed since the snapshot, but isn't in the folder.
