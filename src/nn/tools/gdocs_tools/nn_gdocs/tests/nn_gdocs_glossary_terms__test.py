@@ -796,10 +796,11 @@ def test_the_same_text_without_its_link_keeps_only_its_terms_green(google, terms
     assert shown(doc, breaks_count=False) == f"See tools__contract and {{tester}}{rest}\nEnd.\n"
 
 
-def test_a_linked_term_replaced_with_itself_becomes_green_without_its_link(google, terms, replace_without_link) -> None:
-    doc = google.add(google.text("See "), google.text("tester", link=OTHER), google.text(" now\n"))
-    replace_without_link("tester", "tester")
-    assert shown(doc) == "See {tester} now\n"
+@pytest.mark.parametrize("term", ["tester", "NN Glossary"], ids=["term", "term_that_is_also_a_name"])
+def test_a_linked_term_replaced_with_itself_becomes_green_without_its_link(google, terms, replace_without_link, term) -> None:
+    doc = google.add(google.text("See "), google.text(term, link=OTHER), google.text(" now\n"))
+    replace_without_link(term, term)
+    assert shown(doc) == f"See {{{term}}} now\n"
 
 
 def test_the_same_text_is_not_written_although_it_holds_a_term(google, terms, replace) -> None:
@@ -909,6 +910,13 @@ def test_text_that_replaces_a_green_term(around, terms, replace, find, new, expe
     assert look() == expected
 
 
+@pytest.mark.parametrize(("new", "expected"), [("a runner", "a runner"), ("runner, #new_word", "{runner, #new_word}")], ids=["words", "a_list"])
+def test_text_that_replaces_a_green_term_at_the_end_of_a_paragraph(around, terms, replace, new, expected) -> None:
+    _, look = around("tester", after="")
+    replace("tester", new)
+    assert look() == f"A {expected}"
+
+
 def test_text_put_into_the_middle_of_a_green_term_counts_as_code(around, terms, insert) -> None:
     _, look = around("test plan")
     insert("test", " of tools__contract tester")
@@ -938,7 +946,7 @@ def test_text_after_real_code_counts_as_code(around, terms, insert, code) -> Non
 def test_a_list_of_words_over_or_below_a_green_cell(google, terms, apply, header, way, new, expected) -> None:
     doc = google.add(google.text(header), google.table(["Key", "Term"], ["one", "WORD"]), google.text("End.\n"))
     start = next(i for i in range(len(doc.tokens)) if "".join(t.get("unit", "") for t in doc.tokens[i : i + 4]) == "WORD")
-    doc.tokens[start : start + 4] = green(google, "tester")
+    doc.tokens[start : start + 5] = green(google, "tester\n")  # its line break is green too, as in a row that was made below a green cell
     if way == "over_it":
         apply({"op": "table_cell_set", "row_key": "one", "column": "Term", "text": new})
     else:
