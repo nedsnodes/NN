@@ -543,6 +543,24 @@ def test_other_changes_leave_the_time_alone(google, run_command, argv) -> None:
         assert result.out["last_edit"]["action"].startswith("skipped_"), result
 
 
+@pytest.mark.parametrize("is_dry_run", [False, True], ids=["real_run", "dry_run"])
+@pytest.mark.parametrize("way", ["command", "mcp"])
+def test_an_entrys_result_says_what_happened_to_the_time(google, run_command, run_mcp_tool, way, is_dry_run) -> None:
+    def post() -> dict:
+        if way == "mcp":
+            return run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="NEW", dry_run=is_dry_run)
+        return run_command("entry-post", google.doc_id, "--to", "agy", "NEW", *(["--dry-run"] if is_dry_run else [])).out
+
+    start = datetime.now(UTC)
+    doc = google.add(google.text(STAMPED_HEADER), google.text(BODY))
+    last_edit = post()["last_edit"]
+    assert (last_edit["action"], last_edit["previous"], last_edit["stamped"]) == ("would_stamp" if is_dry_run else "stamp", OLD_TIME, not is_dry_run)
+    assert last_edit["date"] in _minutes(start) and (f"#last_edit: {last_edit['date']}\n" in doc.view()) != is_dry_run
+    google.add(google.text(EDIT_HEADER), google.text(BODY))
+    last_edit = post()["last_edit"]
+    assert last_edit["action"] == "missing" and last_edit["stamped"] is False
+
+
 def test_a_change_to_the_times_own_value_is_kept(google, run_command) -> None:
     doc = google.add(google.text(STAMPED_HEADER), google.text(BODY))
     result = run_command("edit-replace", google.doc_id, "--find", OLD_TIME, "--replace", "2021-01-01T00:00Z")
