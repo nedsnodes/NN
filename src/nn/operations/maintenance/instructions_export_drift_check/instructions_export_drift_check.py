@@ -93,7 +93,8 @@ NN_GDOCS_TIMEOUT_S = 120
 MASTERS_PAGE_TITLE = "agent_instructions__AA"
 MASTERS_SECTION_HEADING = "Every Instruction Has a Google Doc Master"  # the page's section that links every master
 AGENTS_MD_TITLE = "AGENTS"  # AGENTS.md's master, which docs_export exports
-DOC_LINK_RE = re.compile(r"\[([^\]]+)\]\(https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)")
+MASTERS_SECTION_RE = re.compile(rf"^## .*{MASTERS_SECTION_HEADING}\s*$(.*?)(?=^##? |\Z)", re.MULTILINE | re.DOTALL)
+DOC_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(https://docs\.google\.com/document/(?:u/\d+/)?d/([\w-]+)[^\s()]*\)")
 
 NED_BOX = "ned-box"
 MAC = "mac"
@@ -214,10 +215,10 @@ def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict
     if len(page_ids) != 1:
         raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
     text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0]], run))["text"]
-    _, heading, section = text.partition(MASTERS_SECTION_HEADING)
-    if not heading:
-        raise DriftCheckError(f"it has no section titled {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
-    linked = set(DOC_LINK_RE.findall(section))
+    section = MASTERS_SECTION_RE.search(text)
+    if not section:
+        raise DriftCheckError(f"it has no level-2 heading that ends in {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
+    linked = set(DOC_LINK_RE.findall(section[1]))
     return [
         {"kind": "master_not_linked", "title": file["name"], "doc_ids": [file["id"]]}
         for file in sorted(files, key=lambda f: f["name"])

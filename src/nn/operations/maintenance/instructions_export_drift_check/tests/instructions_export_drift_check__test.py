@@ -170,17 +170,20 @@ def test_missing_config_exits_2(tmp_path, capsys):
 
 
 def test_masters_the_section_does_not_link_by_their_title_are_findings(tmp_path, capsys):
-    linked, renamed, missing, elsewhere = _files("a", "b", "c", "d")
+    linked, renamed, missing, before, after, broken = _files("a", "b", "c", "d", "e", "f")
     others = [{"id": "g", "name": "AGENTS"}, {"id": "p", "name": "NN failed_calls_digest__prompt"}, {"id": "m", "name": "NN agy GEMINI.md__instructions"}]
     ignored = [{"id": "t", "name": "NN Test — NN trial__instructions"}, {"id": "n", "name": "NN Goals"}]
-    page = f"{_link(elsewhere)}\n{SECTION}{_link(linked)} {_link(renamed, 'NN old__instructions')}"
-    code, out = _run(_paths(tmp_path), _NnGdocs([linked, renamed, missing, elsewhere, *others, *ignored], {}, page_text=page), [], capsys)
+    page = (
+        f"See Every Instruction Has a Google Doc Master. {_link(before)}\n{SECTION}{_link(linked)} {_link(renamed, 'NN old__instructions')} "
+        f"{_link(broken).removesuffix(')')}\n### 5.1 More\n## 6. Next\n{_link(after)}"
+    )
+    code, out = _run(_paths(tmp_path), _NnGdocs([linked, renamed, missing, before, after, broken, *others, *ignored], {}, page_text=page), [], capsys)
     assert (code, out["output_state"]) == (1, "drift")
     assert {(f["kind"], f["title"], *f["doc_ids"]) for f in out["findings"]} == {
-        ("master_not_linked", file["name"], file["id"]) for file in (renamed, missing, elsewhere, *others)
+        ("master_not_linked", file["name"], file["id"]) for file in (renamed, missing, before, after, broken, *others)
     }
     assert any("'NN b__instructions' (id-b)" in reason and "agent_instructions_manager" in reason for reason in out["reasons"])
-    assert len({finding_key(finding) for finding in out["findings"]}) == 6
+    assert len({finding_key(finding) for finding in out["findings"]}) == 8
 
 
 def test_a_link_copied_from_a_browser_with_several_accounts_counts(tmp_path, capsys):
@@ -194,7 +197,10 @@ def test_a_duplicated_master_is_not_also_reported_as_unlinked(tmp_path, capsys):
     assert [f["kind"] for f in out["findings"]] == ["duplicate_title"]
 
 
-@pytest.mark.parametrize(("fake_options", "reason"), [({"fail_read": True}, "API error 503"), ({"page_text": "no such section"}, "no section titled")])
+@pytest.mark.parametrize(
+    ("fake_options", "reason"),
+    [({"fail_read": True}, "API error 503"), ({"page_text": "Every Instruction Has a Google Doc Master, in prose"}, "no level-2 heading")],
+)
 def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_path, capsys, fake_options, reason):
     paths = _paths(tmp_path)
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
