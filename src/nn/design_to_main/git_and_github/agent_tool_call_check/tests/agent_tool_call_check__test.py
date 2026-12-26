@@ -698,6 +698,8 @@ def test_harmless_commands_started_through_sudo_go_through(refusal, command):
         'rm -f "$S"/*',
         'rm -f "$S/"*',
         'rm -f "${S}"/*',
+        'rm -f "${S?}"/*',  # ? without a colon lets an empty variable through
+        "rm -r ${S?}/{a,b}",
         'rm "$S"/*.txt',
         "rm $S/?",
         "rm $S/[ab]*",
@@ -709,6 +711,7 @@ def test_harmless_commands_started_through_sudo_go_through(refusal, command):
         "cd /tmp && rm $S/*",
         "S=/tmp/x; rm $S/*",
         "S=/tmp/x; rm -r $S/{a,b}",
+        'S=/tmp/x; rm "${S?}"/*',
         "export S=/tmp/x && rm ${S}/*",
     ],
 )
@@ -742,8 +745,9 @@ def test_rm_without_a_wildcard_right_after_a_variable_goes_through(refusal, comm
     assert refusal(setting + command) is None
 
 
-def test_the_refusal_of_rm_with_a_wildcard_names_two_ways_that_go_through(refusal):
-    message = refusal("S=/tmp/x; rm -f $S/*")
+@pytest.mark.parametrize("variable", ["$S", '"${S?}"'])
+def test_the_refusal_of_rm_with_a_wildcard_names_two_ways_that_go_through(refusal, variable):
+    message = refusal(f"S=/tmp/x; rm -f {variable}/*")
     assert ':?}"/' in message and "full path" in message
     assert refusal('S=/tmp/x; rm -f "${S:?}"/*') is None
     assert refusal("rm -f /tmp/x/*") is None
