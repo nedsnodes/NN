@@ -362,7 +362,7 @@ def run_github_account_token_store_cli(
     args = parser.parse_args(argv)
     if args.check and args.also_on:
         parser.error("--check looks at this machine only, so leave out --also_on")
-    if args.also_on and args.account != "nn-claude":  # an approval by one of the others lets a protected file merge
+    if args.also_on and args.account != "nn-claude":  # every PR needs an approval by one of the others
         parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
     if args.token_file and (args.check or args.also_on):
         parser.error("--token_file goes only with --dry-run or alone")
