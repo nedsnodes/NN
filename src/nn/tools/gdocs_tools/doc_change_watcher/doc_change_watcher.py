@@ -130,20 +130,23 @@ class DocChangeWatcher:
         now: Callable[[], datetime],
         send_message: Callable[[str, str], None],
         report: Callable[[dict[str, Any]], None],
+        dry_run: bool = False,
     ) -> None:
+        """In a dry run, the checks write nothing, the state isn't saved and no message is sent."""
         self._nn_gdocs = nn_gdocs  # the command with its account
         self._state_path = state_path
         self._run_command = run_command
         self._now = now
         self._send_message = send_message
         self._report = report
+        self._dry_run = dry_run
         self._state = load_watcher_state(state_path)
         self._saved_text = ""
         self._last_run: datetime | None = None
 
     def save(self) -> None:
         text = json.dumps(asdict(self._state), indent=1, ensure_ascii=False) + "\n"
-        if text == self._saved_text:
+        if self._dry_run or text == self._saved_text:
             return
         try:
             write_file_atomically(self._state_path, text, 0o600)
@@ -162,7 +165,8 @@ class DocChangeWatcher:
         else:
             self._state.unreachable_since = ""
             self.save()
-            if docs := self._pick_ready_docs():
+            docs = self._pick_ready_docs()
+            if docs or self._dry_run:
                 self._run_checks(docs)
         self.save()
 
@@ -224,8 +228,10 @@ class DocChangeWatcher:
         for doc_id, due in sorted(self._state.due.items(), key=lambda item: parse_time(item[1].modified_time)):
             if not self._is_ready(due):
                 continue
-            if len(docs) >= room or writes[doc_id] + WRITES_PER_RUN > MAX_WRITES_PER_DOC:
+            if room == 0 or writes[doc_id] + WRITES_PER_RUN > MAX_WRITES_PER_DOC:
                 must_wait.append(doc_id)
+                continue
+            if len(docs) == room:  # no limit is reached: the next run takes it
                 continue
             try:
                 exit_code, probe = self._ask("probe-doc", doc_id)
@@ -250,8 +256,8 @@ class DocChangeWatcher:
 
     def _run_checks(self, docs: list[str]) -> None:
         self._last_run = self._now()
-        header = self._check_headers(docs)
-        results = [header]
+        header = self._check_headers(docs) if docs else CheckResult(HEADER_CHECK, 0)
+        results = [header] if docs else []
         failed, changed_meanwhile = set(header.failed), set()
         self._count_writes(header)
         for doc_id in docs:
@@ -269,6 +275,7 @@ class DocChangeWatcher:
         self._report(
             {
                 "at": format_time(self._now()),
+                **({"dry_run": True, "changed": any(r.written for r in results)} if self._dry_run else {}),
                 "docs": docs,
                 "results": [
                     {"check": r.check, "exit_code": r.exit_code, "written": r.written, "failed": sorted(r.failed), "reasons": r.reasons} for r in results
@@ -285,6 +292,8 @@ class DocChangeWatcher:
         command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
         for doc_id in docs:
             command += ["--doc", doc_id]
+        if self._dry_run:
+            command.append("--dry_run")
         try:
             result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
             output = _read_json(result)
@@ -301,8 +310,9 @@ class DocChangeWatcher:
         return CheckResult(HEADER_CHECK, result.returncode, written, failed, reasons=reasons)
 
     def _link_names(self, doc_id: str) -> CheckResult:
+        command = [*self._nn_gdocs, "link_doc_names", doc_id, "--unattended", *(["--dry-run"] if self._dry_run else [])]
         try:
-            result = self._run_command([*self._nn_gdocs, "link_doc_names", doc_id, "--unattended"], timeout_s=CHECK_TIMEOUT_S)
+            result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
             output = _read_json(result)
         except subprocess.TimeoutExpired:
             return CheckResult(LINK_CHECK, None, failed={doc_id}, reasons=[f"stopped after {CHECK_TIMEOUT_S:.0f} seconds"])
@@ -329,6 +339,8 @@ class DocChangeWatcher:
             )
 
     def _message(self, kind: str, text: str) -> None:
+        if self._dry_run:
+            return
         now = self._now()
         last = self._state.messaged.get(kind)
         if last and now - parse_time(last) < TIME_BETWEEN_MESSAGES:

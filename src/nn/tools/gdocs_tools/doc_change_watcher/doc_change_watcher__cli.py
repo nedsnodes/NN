@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -68,6 +68,11 @@ def build_doc_change_watcher_parser() -> argparse.ArgumentParser:
     parser.add_argument("--interval_s", type=float, default=10.0, help="Seconds between two looks at Drive's changes (default: %(default)s).")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Do one round and print what the checks would write, without writing, saving the state or sending a message. Works beside a running watcher.",
+    )
     return parser
 
 
@@ -83,13 +88,15 @@ def run_doc_change_watcher_cli(
     if not 1 <= args.interval_s <= 3600:
         parser.error("--interval_s must be from 1 to 3600")
     try:
-        with hold_watcher_lock(args.state):
+        with nullcontext() if args.dry_run else hold_watcher_lock(args.state):
             nn_gdocs = [resolve_nn_gdocs_bin(args.nn_gdocs_bin), "--account", args.account]
-            watcher = DocChangeWatcher(nn_gdocs, args.state, run_command=run_command, now=now, send_message=send_message, report=print_json)
+            watcher = DocChangeWatcher(
+                nn_gdocs, args.state, run_command=run_command, now=now, send_message=send_message, report=print_json, dry_run=args.dry_run
+            )
             try:
                 while True:
                     watcher.run_round()
-                    if args.once:
+                    if args.once or args.dry_run:
                         break
                     sleep(args.interval_s)
             except KeyboardInterrupt:  # Ctrl-C, or systemd's SIGTERM: a check that was running is stopped, and its docs are still due

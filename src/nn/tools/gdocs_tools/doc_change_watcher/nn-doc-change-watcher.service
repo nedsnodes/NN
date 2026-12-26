@@ -18,6 +18,8 @@ Restart=on-failure
 RestartSec=30
 # Exit 2: it can't use its state file, or met an error it doesn't know. It must stay stopped until someone has looked.
 RestartPreventExitStatus=2
+# Only uv gets the signal, and passes it on, so the watcher sees it once. What is left after 30 seconds is killed, checks included.
+KillMode=mixed
 TimeoutStopSec=30
 MemoryMax=1G
 Nice=10
