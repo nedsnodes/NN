@@ -197,8 +197,10 @@ def plan_doc_changes(
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
-    def find_names_at(start: int, end: int) -> NameFinder:
-        return names.at(text_around(body, start, end)) if names else find_no_names
+    def find_names_at(start: int, end: int, *, takes_link_off: bool = False) -> NameFinder:
+        if not names:
+            return find_no_names
+        return (names.without_links_at if takes_link_off else names.at)(text_around(body, start, end))
 
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -327,7 +329,7 @@ def plan_doc_changes(
                         at_paragraph_start=at_start,
                         at_paragraph_end=place.at_text_end,
                         place=place,
-                        find_names=find_no_names if takes_link_off or text == find else find_names_at(*span),
+                        find_names=find_names_at(*span, takes_link_off=takes_link_off or text == find),
                     )["requests"]
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it

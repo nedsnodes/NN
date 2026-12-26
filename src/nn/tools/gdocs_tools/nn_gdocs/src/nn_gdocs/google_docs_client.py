@@ -2547,6 +2547,7 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
             )
+        takes_link_off = replace == find or (not preserve_link and replace == short_links_as_words(find))
         payload = build_replace_requests(
             target,
             new_text,
@@ -2557,9 +2558,9 @@ class GoogleDocsClient:
             at_paragraph_end=place.at_text_end,
             place=place,
             # The same text without its link is how a link is taken off, so it must not bring one back.
-            find_names=find_no_names
-            if replace == find or (not preserve_link and replace == short_links_as_words(find))
-            else names.at(text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)),
+            find_names=(names.without_links_at if takes_link_off else names.at)(
+                text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
+            ),
         )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
