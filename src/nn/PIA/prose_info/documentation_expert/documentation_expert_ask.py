@@ -390,7 +390,7 @@ def _log_ask(paths: DocumentationExpertPaths, output: dict, asker: str | None, n
                 "unverified_citations": sum(1 for citation in output.get("citations", []) if not citation.get("verified")),
             },
         )
-    except (OSError, ValueError) as error:  # ValueError: text that UTF-8 can't hold
+    except OSError as error:
         output["warnings"].append(f"could not write {paths.asks_log}: {error}")
 
 
