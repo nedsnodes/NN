@@ -26,6 +26,8 @@ The other agent has none of your context and may not have loaded AGENTS.md. Spel
 
 Call SendMessage with to set to the agent's name, such as tools_manager. ListAgents shows who is running. If two sessions share the name, add the ref ListAgents shows, as in tools_manager [a1b2c3]. A named agent that isn't listed is parked (its session has ended until it is needed): send to it all the same. The send starts it, which usually takes 10 to 30 seconds, and then delivers the message.
 
+To find whom to message about something: a doc names its Owner in its header, and so does the Google Doc master of a skill or prompt. Any other file belongs to the Owner of the nearest __AA page in its folder or above. If that is only NN__AA at the top of the repo, as for experiments/ and the hooks, ask the agent named in the branch of the last pull request that changed the file. If you still can't tell, ask nn-leader.
+
 - Send only to agents who must act: each message starts a turn in the agent that gets it.
 - Put the point in the first line. People see only that line until they expand the message.
 - When you need an answer, say so and by when. Nothing wakes you at that time, so to follow up then, start a background Bash that sleeps until it. If no answer comes, ask once more, then tell nn-leader. A successful send means the message reached the session, not that the agent read it.
@@ -37,4 +39,4 @@ Call SendMessage with to set to the agent's name, such as tools_manager. ListAge
 
 ## Wait for an answer
 
-Run no scratchpad watcher unless your instructions tell you to (nn-leader's do). A message wakes you when you are idle, starts you when you are parked, and shows at your next step when you are busy. Go on with other work, or end your turn. If you have no other work and are waiting only for a message, write in your handoff doc or session note what you are waiting for, and park (nn-leader never parks: it ends its turn). While a background Bash you need is running, end your turn but don't park: parking ends the session that it would wake.
+Run no scratchpad watcher unless your instructions tell you to (nn-leader's do). A message wakes you when you are idle, starts you when you are parked, and shows at your next step when you are busy. Go on with other work, or end your turn. If you have no other work and are waiting only for a message, park (nn-leader never parks: it ends its turn). Your instructions give the park command. When it tells you to write your session note, the last message of your session, say there what you are waiting for. While a background Bash you need is running, end your turn but don't park: parking ends the session that it would wake.
