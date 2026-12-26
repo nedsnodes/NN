@@ -39,7 +39,6 @@ LARGE_MB = 500
 LARGE_MIN_AGE = timedelta(days=3)
 COPIES_MIN_AGE = timedelta(days=1)
 MAX_EXTRA_COPIES = 5
-MAX_STOPS = 40  # a run
 SWAP_MAX_PERCENT = 50
 STOP_WAIT_S = 20
 
@@ -257,7 +256,7 @@ def find_leftovers(table: ProcessTable, now: datetime) -> Findings:
                 findings.reports += [("kept_child", child) for child in left_alone if table.program(child) != APP_SESSION and child.pid not in table.own_line]
                 continue
             taken.update(due.pid for due in (process, *below))
-            findings.due += [("app_session_idle", due) for due in (*reversed(below), process)]  # parents last, so that MAX_STOPS leaves no orphans
+            findings.due += [("app_session_idle", due) for due in (*reversed(below), process)]  # parents last
         elif unused is None:
             findings.reports.append(("unmatched_session", process))
     for process in own:
@@ -357,10 +356,7 @@ def build_message(reports: list[dict[str, Any]]) -> str:
 def read_reported(path: Path) -> set[tuple[str, str]]:
     if not path.exists():
         return set()
-    try:
-        return {(kind, program) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
-    except (ValueError, TypeError) as error:
-        raise ValueError(f"{path} can't be read ({error}); delete it, and every report counts as new") from error
+    return {(kind, program) for kind, program in json.loads(path.read_text(encoding="utf-8"))}
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
@@ -384,7 +380,7 @@ def run_leftover_processes_stop(
     table = ProcessTable(processes.list(), processes.own_uid, processes.own_pid, paths)
     findings = find_leftovers(table, now)
     reasons: list[str] = []
-    stopped, deferred = findings.due[:MAX_STOPS], findings.due[MAX_STOPS:]
+    stopped = findings.due
     if apply:
         stopped, ignored = stop_processes(stopped, processes, signaler, sleep, reasons)
         findings.reports += [("ignored_stop", process) for process in ignored]
@@ -414,7 +410,6 @@ def run_leftover_processes_stop(
         "dry_run": not apply,
         "changed": changed,
         "stopped": [describe_due(rule, process, table) for rule, process in stopped],
-        "deferred": [describe_due(rule, process, table) for rule, process in deferred],
         "reports": reports,
     }
     if reasons:
