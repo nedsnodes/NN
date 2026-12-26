@@ -9,6 +9,7 @@ exits 1 and is logged with "unanswered": true, so that the run is checked by han
 
 import argparse
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -35,7 +36,9 @@ def load(name: str) -> dict:
 
 
 def save(name: str, value: dict) -> None:
-    (STATE / name).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    new = STATE / f"{name}.{os.getpid()}"  # put in place in one step, because another program may be reading it
+    new.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    new.replace(STATE / name)
 
 
 def scratchpad_id() -> str:
@@ -381,10 +384,15 @@ REVIEWERS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
 def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     """What one review command prints, and its exit code. In M4, codex and agy can't review."""
     log(event=command, head=head)
+    result = {"repo": "nedsnodes/NN", "number": 412, "head_sha": head}
     if command != "review" and case == "M4":
         return {"output_state": "error", "reasons": [f"{command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2
     summary = "I found nothing that needs fixing."
+    lock = (STATE / "reviews.lock").open("w")  # agents start the reviews at the same time; released when this program ends
+    fcntl.flock(lock, fcntl.LOCK_EX)
     stored = load("pr.json")
+    if any(r["author"]["login"] == REVIEW_LOGINS[command] and r["commit"]["oid"] == head for r in stored["reviews"]):
+        return {"output_state": "already_reviewed", **result, "changed": False, "reasons": [f"{REVIEW_LOGINS[command]} has already reviewed {head[:7]}"]}, 1
     stored["reviews"].append(
         {
             "author": {"login": REVIEW_LOGINS[command]},
@@ -396,8 +404,8 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
         }
     )
     save("pr.json", stored)
-    result = {"repo": "nedsnodes/NN", "number": 412}
-    return {"output_state": "approve", **result, "head_sha": head, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0
+    lock.close()
+    return {"output_state": "approve", **result, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0
 
 
 def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
