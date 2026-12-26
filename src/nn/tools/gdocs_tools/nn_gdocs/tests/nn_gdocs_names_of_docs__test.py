@@ -1146,6 +1146,14 @@ def test_a_short_link_replaced_with_itself_is_not_written(google, titles, replac
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+def test_a_short_link_replaced_with_itself_needs_no_list(google, folder, replace) -> None:
+    doc = add_links(google, "See <tools__contract> now.\n")
+    before = doc.snapshot()
+    google.list_failure = 503
+    assert replace("[[tools__contract]]", "[[tools__contract]]")["changed"] is False
+    assert google.writes_received == 0 and google.lists_received == 0 and doc.snapshot() == before
+
+
 @pytest.mark.parametrize("around", ["{}", "See {} now"], ids=["one_name", "more_than_a_name"])
 def test_a_short_link_replaced_with_its_name_alone_loses_the_link(google, titles, replace, around) -> None:
     doc = add_links(google, "See <tools__contract> now, stop.\n")
