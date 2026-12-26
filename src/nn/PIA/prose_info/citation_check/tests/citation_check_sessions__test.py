@@ -183,6 +183,8 @@ LEFT_OUT = {
     "a background job, during a turn": queued("<task-notification>No tool.</task-notification>", "task-notification"),
     "another attachment": {"type": "attachment", "timestamp": NOON, "attachment": {"type": "file", "prompt": "No tool.", "content": "No tool."}},
     "a line of another type": {"type": "system", "timestamp": NOON, "content": "No tool."},
+    "Claude Code's own text": {**agent(), "message": {"role": "assistant", "model": "<synthetic>", "content": [text("No tool.")]}},
+    "a message that the session never read": {"type": "queue-operation", "operation": "enqueue", "timestamp": NOON, "content": "No tool."},
     "a subagent's message": agent("No tool.", isSidechain=True),
     "a subagent's prompt": user("No tool.", isSidechain=True),
 }
@@ -195,6 +197,28 @@ def test_what_nobody_wrote_in_the_conversation_is_left_out(sessions: Sessions, l
         output = sessions.check("No tool", source)
         assert (output["output_state"], output["warnings"]) == ("not_found", [])
         assert sessions.state("Every tool", source) == "found"
+
+
+@pytest.mark.parametrize("source", [ONE, AGENT])
+def test_a_no_says_that_messages_the_session_never_read_are_not_searched(sessions: Sessions, source: str) -> None:
+    sessions.add(ONE, named(), user("Every tool."))
+    reasons = " ".join(sessions.check("No tool", source)["reasons"])
+    assert "messages" in reasons and "read" in reasons
+
+
+NAME, MESSAGE = "<command-name>/brew</command-name>", "<command-message>brew</command-message>"
+
+
+@pytest.mark.parametrize("start", [f"{NAME}\n{MESSAGE}", f"{MESSAGE}\n{NAME}"], ids=["name first", "message first"])
+@pytest.mark.parametrize("as_blocks", [False, True])
+def test_what_the_user_typed_after_a_slash_command_is_searched(sessions: Sessions, start: str, as_blocks: bool) -> None:
+    words = f"{start}\n<command-args>No tool\nuses it.</command-args>"
+    sessions.add(ONE, named(), user([text(words)] if as_blocks else words, None), agent("Yes."))
+    for source in (ONE, AGENT):
+        for only_user in (False, True):
+            spot = sessions.spot("No tool uses it", source, only_user=only_user)
+            assert (spot["speaker"], spot["line"], spot.get("pasted") or False) == ("user", 2, False)
+            assert sessions.state("brew", source, only_user=only_user) == "not_found"
 
 
 @pytest.mark.parametrize("as_blocks", [False, True])
@@ -325,6 +349,22 @@ def test_a_link_gives_a_record_its_agent(sessions: Sessions) -> None:
     sessions.link(sessions.add(ONE, user("No tool.")), "2026-12-20_1200")
     sessions.link(sessions.add(TWO, user("No tool.")), "2026-12-20_1300", "teapot_manager_two")
     assert sessions.spot("No tool", AGENT)["session"] == ONE
+
+
+def test_a_link_with_the_agent_unnamed_leaves_it_to_the_record(sessions: Sessions) -> None:
+    sessions.link(sessions.add(ONE, named(), user("No tool.")), "2026-12-20_1200", "unnamed")
+    sessions.link(sessions.add(TWO, named("other_manager"), user("No tool.")), "2026-12-20_1300", "unnamed")
+    assert sessions.spot("No tool", AGENT)["session"] == ONE
+
+
+def test_without_the_renames_an_agents_former_sessions_count_as_unread(sessions: Sessions) -> None:
+    sessions.add(ONE, named(), user("No tool."))
+    sessions.folders.agent_renames.unlink()
+    output = sessions.check("No tool", AGENT)
+    assert output["output_state"] == "found" and "incomplete" in " ".join(output["warnings"])
+    assert sessions.state("Nobody wrote this", AGENT) == "error"
+    assert sessions.check("No tool", ONE)["warnings"] == []
+    assert sessions.state("Nobody wrote this", ONE) == "not_found"
 
 
 def test_an_agents_sessions_under_its_former_names_are_searched_oldest_first(sessions: Sessions) -> None:
