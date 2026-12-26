@@ -13,8 +13,8 @@ Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merg
 
 All of these hold. "Tool" marks what the merge tool checks itself; check the rest yourself, because the tool won't stop you.
 - Tool: nn-review1, the review tool's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
-- Tool: if the PR changes a protected file (below), nn-agy or nn-codex has approved the head too. The PR waits for that approval, however long it takes. If neither has reviewed it 2 hours after you asked, ask nn-leader what to do.
-- If it changes no protected file, an agent of another model family than the author's has approved the head, if one is running. codex is running while its command runs. agy counts as running if, within 30 minutes of the author's request, it posted its review or an entry on the scratchpad saying it has started one. If agy did neither, the author notes "no other family answered within 30 minutes" on the PR and merges on nn-review1's approval alone, without having to ask codex too. This doesn't hold for a tie-break (code_review__runbook step 6), which always waits for its answer. If agy said it has started but posts no review in the next 30 minutes, ask it what is holding it up, and tell nn-leader. If there is still no review 2 hours after your request, ask nn-leader what to do.
+- Tool: if the PR changes a protected file (below), nn-agy or nn-codex has approved the head too. The PR never merges without it. If you can't get a review from either command below, ask nn-leader what to do.
+- If it changes no protected file, an agent of another model family than the author's has approved the head. Only if both commands below fail may the author note "no other family could review" on the PR and merge on nn-review1's approval alone. If agy or codex wrote the PR and the other one's command fails, ask nn-leader instead. This doesn't hold for a tie-break (code_review__runbook step 6), which always needs its answer.
 - Every review finding is fixed, or declined in one line of the PR description, such as "never happened: <why>" or "costs less than the fix: <why>".
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break in code_review__runbook step 6 went against you. Tool: no reviewer's latest review requests changes.
 - Tool: CI is green on the head.
@@ -31,15 +31,16 @@ sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER
 
 It posts APPROVE or REQUEST_CHANGES on the PR and prints its findings as JSON. If its output_state is too_large, split the PR. Exit 2 means there was no review: do what its reasons say.
 
-2. Once nn-review1 approves, one agent of a second model family: agy or codex, or the other one if one of them wrote the PR. For codex, which posts as nn-codex:
+2. Once nn-review1 approves, get a review from a second model family: run agy or codex, whichever you like, but not the one that wrote the PR. For codex, which posts as nn-codex, or agy, which posts as nn-agy:
 
 ```
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER
 ```
 
-It posts APPROVE, or its findings as a COMMENT. A COMMENT doesn't block the merge by itself, but it isn't an approval, and its findings are fixed or declined like any others. If the command exits 2, there was no review: run it once more, and if it fails again, ask agy instead (or nn-leader, if agy wrote the PR).
+Either one posts APPROVE, or its findings as a COMMENT. A COMMENT doesn't block the merge by itself, but it isn't an approval, and its findings are fixed or declined like any others. If the command exits 2, there was no review: run it once more, and if it fails again, run the other one instead (or ask nn-leader, if the other one wrote the PR).
 
-For agy, post a scratchpad entry as the call-agent skill (.agents/skills/call-agent/SKILL.md) says, under "Ask agy for a pull request review". agy then runs its own tool, pull_request_agy_review, on the Mac. On a protected file, agy's approval counts only when that tool posted it. The merge tool reads only agy's latest review, so agy must not also approve by hand.
+Never approve by hand as nn-agy or nn-codex. On a protected file, only the command's approval counts, and a later one by hand hides it from the merge tool.
 
 No person posts an approval on GitHub, not even the user. The user's yes to a change to AGENTS.md isn't a GitHub approval either.
 
