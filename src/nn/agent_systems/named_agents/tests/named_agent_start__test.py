@@ -660,7 +660,8 @@ def test_the_token_is_on_no_command_line_or_in_tmuxs_environment_and_the_handoff
 # --- a new session, or the crashed one again
 
 
-def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
+def test_a_crashed_session_is_resumed_on_the_branch_and_commit_it_was_on(box, start):
+    box.git("switch", "-q", "-c", "trial/task")
     crash(box)
     box.move_main()
     head = box.git("rev-parse", "HEAD")
@@ -669,6 +670,7 @@ def test_a_crashed_session_is_resumed_on_the_commit_it_was_on(box, start):
     assert box.git("rev-parse", "HEAD") == head
     record = json.loads(box.record.read_text())
     assert record["session_id"] == OLD_ID and record["resumed_at"] > 1_700_000_000
+    assert box.git("branch", "--show-current") == "trial/task"
 
 
 @pytest.mark.parametrize(
