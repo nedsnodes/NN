@@ -34,6 +34,8 @@ MARKER_PREFIXES: tuple[tuple[str, str], ...] = (
     ("[-SUGGESTED_LINK:", "style_remove"),
 )
 
+# How a read without --link-addresses shows a link to an NN doc: [[TITLE]].
+_SHORT_LINK_RE = re.compile(r"\[\[(?:NN |[^\[\]\n]*_)[^\[\]\n]*\]\]")
 _INLINE_LINK_RE = re.compile(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)$")
 _SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _SUBPROCESS_TIMEOUT_S = 60.0
@@ -384,7 +386,7 @@ def run_gdocs_bridge_read_cli(argv: list[str] | None = None) -> int:
     )
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--doc", help="Google Doc ID or URL to fetch via nn-gdocs CLI.")
-    src.add_argument("--input-json", type=Path, help="Path to a saved `nn-gdocs read` JSON file.")
+    src.add_argument("--input-json", type=Path, help="Path to a saved `nn-gdocs read --link-addresses` JSON file.")
     parser.add_argument("--output-dir", type=Path, required=True, help="Git-ignored/scratch directory for working files.")
     parser.add_argument("--slug", help="Optional filename stem override (default: slugified doc title).")
     parser.add_argument("--account", help="Agent account name for nn-gdocs CLI (e.g. agy, claude, codex).")
@@ -395,6 +397,12 @@ def run_gdocs_bridge_read_cli(argv: list[str] | None = None) -> int:
     try:
         if args.input_json is not None:
             payload = json.loads(args.input_json.read_text(encoding="utf-8"))
+            short_link = _SHORT_LINK_RE.search(str(payload.get("text") or "")) if isinstance(payload, dict) else None
+            if short_link:  # its brackets aren't in the doc, so an edit could land on the wrong words
+                raise GdocsBridgeError(
+                    f"{args.input_json} shows links without their addresses, such as {short_link[0]}. Save it again with nn-gdocs read DOC --link-addresses, "
+                    "or, if the doc's own text has those brackets, pass --doc DOC instead of --input-json."
+                )
         else:
             payload = fetch_doc_via_nn_gdocs_cli(
                 args.doc,

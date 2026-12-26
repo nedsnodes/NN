@@ -226,7 +226,7 @@ class DocNameLinker:
         found: list[InlineLinkSpan] = []
         shift = len(around.before)
         whole = around.before + text + around.after
-        plain = [*code, *((url.start() - shift, url.end() - shift) for url in _BARE_URL_RE.finditer(whole))]
+        plain = [*code, *((m.start() - shift, m.end() - shift) for regex in (_BARE_URL_RE, SHORT_LINK_RE) for m in regex.finditer(whole))]
         for match in pattern.finditer(whole, shift):
             start, end = match.start() - shift, match.end() - shift
             utf16_start = utf16_len(text[:start])
@@ -244,7 +244,7 @@ class DocNameLinker:
         pattern = self._name_pattern(markdown=True) if self._may_link(markdown, code) else None
         if pattern is None:
             return markdown
-        taken = [*code, *(m.span() for regex in (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE) for m in regex.finditer(markdown))]
+        taken = [*code, *(m.span() for regex in (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE) for m in regex.finditer(markdown))]
 
         def as_link(match: re.Match[str]) -> str:
             typed = match[0]
