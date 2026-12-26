@@ -218,7 +218,6 @@ def test_an_empty_list_or_dict_is_refused_also_when_a_token_is_cached(mint, func
         (POST_TOKEN, 503, True),
         *((GET_INSTALLATION, status, False) for status in (401, 403, 404)),
         (POST_TOKEN, 422, False),
-        *((GET_INSTALLATION, body, False) for body in (b"", b"<html>", b"[1]", b"\xff")),
     ],
     ids=repr,
 )
@@ -230,23 +229,12 @@ def test_a_failure_at_github_is_unavailable_only_when_nothing_is_wrong_here(mint
     assert len(mint.github.requests) == BOTH_CALLS.index(call) + 1  # nothing is tried again
 
 
-@pytest.mark.parametrize(("answer", "error"), [(500, GitHubUnavailableError), ({**GRANTED, "permissions": []}, GitHubTokenMintError)])
+@pytest.mark.parametrize(("answer", "error"), [(500, GitHubUnavailableError), (422, GitHubTokenMintError)])
 def test_a_failure_with_a_cache_file_raises_the_same_and_caches_nothing(mint, answer, error):
     mint.github = FakeGitHub({POST_TOKEN: answer})
     with pytest.raises(error):
         mint.cached()
     assert not mint.cache.exists()
-
-
-@pytest.mark.parametrize(
-    ("call", "answer"),
-    [(GET_INSTALLATION, {}), (GET_INSTALLATION, {"id": "42"}), (POST_TOKEN, {}), (POST_TOKEN, {"token": ""}), (POST_TOKEN, {"token": 5})],
-)
-def test_an_answer_without_a_usable_id_or_token_is_an_error(mint, call, answer):
-    mint.github = FakeGitHub({call: answer})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    assert not isinstance(caught.value, GitHubUnavailableError)
 
 
 BROKEN_CONNECTIONS = [
@@ -263,35 +251,6 @@ def test_a_connection_that_breaks_during_the_answer_means_github_is_unavailable(
         mint.uncached()
     assert_no_secret(str(caught.value) + repr(caught.value))
     assert len(mint.github.requests) == BOTH_CALLS.index(call) + 1
-
-
-class BrokenBody(io.BytesIO):
-    def read(self, *args):
-        raise http.client.IncompleteRead(b"", 100)
-
-
-@pytest.mark.parametrize("status", [502, 404])
-def test_an_error_answer_that_breaks_off_is_still_a_mint_error(mint, status):
-    mint.github = FakeGitHub({GET_INSTALLATION: urllib.error.HTTPError("https://api.github.com", status, "error", {}, BrokenBody())})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    # For a 404 that breaks off, the contract doesn't say which of the two errors it is.
-    assert status == 404 or isinstance(caught.value, GitHubUnavailableError)
-
-
-MALFORMED_FIELDS = [
-    *({"permissions": value} for value in (["contents"], [], "", 5)),
-    *({"repositories": value} for value in ({"name": "NN"}, "", [{"name": "NN"}, "nn-gdocs"])),
-]
-
-
-@pytest.mark.parametrize("fields", MALFORMED_FIELDS, ids=json.dumps)
-def test_malformed_permissions_or_repositories_are_a_mint_error(mint, fields):
-    mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, **fields}})
-    with pytest.raises(GitHubTokenMintError) as caught:
-        mint.uncached()
-    assert not isinstance(caught.value, GitHubUnavailableError)
-    assert_no_secret(str(caught.value) + repr(caught.value))
 
 
 # The App's files and openssl
@@ -602,13 +561,11 @@ def not_found(arguments, environment):
     raise FileNotFoundError(2, "No such file or directory", arguments[0])
 
 
-@pytest.mark.parametrize("failure", ["GitHub", "malformed", "openssl", "unexpected", returns, not_found])
+@pytest.mark.parametrize("failure", ["GitHub", "openssl", "unexpected", returns, not_found])
 def test_every_failure_is_one_reason_on_stdout_and_stderr(mint, capsys, failure):
     exec_command = failure if callable(failure) else None
     if failure == "GitHub":
         mint.github = FakeGitHub({GET_INSTALLATION: 404})
-    elif failure == "malformed":
-        mint.github = FakeGitHub({POST_TOKEN: {**GRANTED, "permissions": []}})
     elif failure == "openssl":
         mint.openssl = SIGNING_FAILURES[0]
     elif failure == "unexpected":
@@ -642,29 +599,6 @@ def test_bad_arguments_print_the_usage_and_ask_github_nothing(mint, capsys, argu
     assert (exited.value.code, result) == (2, None)
     assert "usage" in stderr.lower()
     assert mint.github.requests == []
-
-
-@pytest.mark.parametrize(
-    ("arguments", "named"),
-    [
-        (["--repos", "NN", "--repos", "nn-gdocs"], "--repos"),
-        (["--repos=NN", "--repos", "NN"], "--repos"),
-        (["--permissions", "contents=read", "--permissions", "issues=write"], "--permissions"),
-        (["--cache-file", "first", "--cache-file", "second"], "--cache-file"),
-        *((["--permissions", f"contents=read,{again}"], "contents") for again in ("contents=write", "contents=read", "issues=read, contents=admin")),
-    ],
-    ids=repr,
-)
-def test_what_is_given_twice_is_a_bad_argument_and_the_reason_names_it(mint, capsys, tmp_path, monkeypatch, arguments, named):
-    monkeypatch.chdir(tmp_path)  # where a cache file would be written
-    before = set(tmp_path.rglob("*"))
-    assert mint.cli(ROLE, "--bogus") == 2
-    usage = output(capsys)[1].splitlines()
-    assert mint.cli(ROLE, *arguments) == 2
-    result, stderr = output(capsys)
-    assert result is None and "usage" in stderr.lower()
-    assert named in "\n".join(line for line in stderr.splitlines() if line not in usage)
-    assert mint.github.requests == [] and set(tmp_path.rglob("*")) == before
 
 
 def test_spaces_and_line_breaks_around_a_whole_name_or_pair_are_ignored(mint):

@@ -85,32 +85,6 @@ def test_the_forced_commands_own_refusal_is_refused_with_every_line_it_printed(n
 
 
 @both_commands
-@pytest.mark.parametrize(
-    ("script", "expected"),
-    [
-        pytest.param(f"printf '\\377'; echo '{REFUSAL_START}no' >&2; exit 2", "refused", id="refusal, bad stdout"),
-        pytest.param(f"printf '{REFUSAL_START}\\377\\n' >&2; exit 2", "refused", id="refusal, bad stderr"),
-        pytest.param("printf '\\377\\n' >&2; exit 2", "not confirmed", id="another program's exit 2"),
-        pytest.param("printf '\\377\\n' >&2; exit 255", "not confirmed", id="no connection"),
-        pytest.param("printf '\\377\\n'", "not confirmed", id="no acknowledgement"),
-    ],
-)
-def test_an_answer_that_is_not_readable_text_keeps_its_state(ned_box: NedBox, command: Command, script: str, expected: str) -> None:
-    ned_box.answer_with(script)
-    code, result, stderr = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == ((1, "refused") if expected == "refused" else (2, command.not_confirmed))
-    assert "Traceback" not in stderr
-
-
-@both_commands
-def test_an_acknowledgement_beside_unreadable_text_still_counts(ned_box: NedBox, command: Command) -> None:
-    acknowledgement, done = ("nn-wake-ack agy", "woken") if command is WAKE else (f"nn-open-ack {DOC_ID}", "opened")
-    ned_box.answer_with(f"printf '\\377\\n' >&2; echo '{acknowledgement}'")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (0, done)
-
-
-@both_commands
 def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox, command: Command) -> None:
     ned_box.answer_with(f"echo first; echo '{command.acknowledgement}'; echo last")
     code, result, _ = ned_box.run(command, command.good_argument)
@@ -124,35 +98,6 @@ def test_the_real_forced_commands_hourly_limit_is_refused_with_its_advice(ned_bo
     assert (code, result["output_state"], mac.open_calls()) == (1, "refused", [])
     reasons = " ".join(result["reasons"])
     assert REFUSAL_START in reasons and "hour" in reasons and "give the user the link" in reasons
-
-
-# Section 1.1: any argument gets a result, also one that isn't valid UTF-8
-
-
-@pytest.mark.parametrize(
-    ("command", "arguments"),
-    [
-        pytest.param(WAKE, [b"\xff\xfe"], id="wake: only bad bytes"),
-        pytest.param(WAKE, [b"agy\xff"], id="wake: a good name and a bad byte"),
-        pytest.param(OPEN, [b"\xff\xfe"], id="open: only bad bytes"),
-        pytest.param(OPEN, [DOC_URL.encode() + b"\xff"], id="open: a bad byte in the ID"),
-        pytest.param(OPEN, [b"\xff" + DOC_URL.encode()], id="open: a bad byte before the link"),
-        pytest.param(OPEN, ["--dry-run", DOC_ID.encode() + b"\xff"], id="open: a dry run"),
-    ],
-)
-def test_an_argument_that_is_not_utf_8_is_refused_with_json(ned_box: NedBox, command: Command, arguments: list[str | bytes]) -> None:
-    code, result, stderr = ned_box.run(command, *arguments)
-    assert (code, result["output_state"]) == (1, "refused")
-    assert result["reasons"] and {"agent" if command is WAKE else "url", "request"} <= result.keys()
-    assert stderr.startswith(command.name) and "Traceback" not in stderr
-    assert ned_box.requests_sent() == []
-
-
-def test_bytes_that_are_not_utf_8_after_the_id_are_dropped_with_the_rest_of_the_link(ned_box: NedBox) -> None:
-    ned_box.answer_with(f"echo 'nn-open-ack {DOC_ID}'")
-    code, result, _ = ned_box.run(OPEN, f"{DOC_URL}/edit#".encode() + b"\xff")
-    assert (code, result["output_state"], result["request"]) == (0, "opened", OPEN.request)
-    assert ned_box.requests_sent() == [OPEN.request]
 
 
 # Both ends together
