@@ -55,11 +55,11 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, one PR at a time. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
+Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, one PR at a time, with the tests that the PR can affect. GitHub runs all tests on main after the merge. If that run fails, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
-- The reason says that pull_request_combined_test__commands.json has no command that starts with uv run pytest: fix that list in the PR and get the new head reviewed.
+- The reason says that pull_request_combined_test__commands.json has no command that runs the tests: fix that list in the PR and get the new head reviewed.
 - uv sync failed, and not because of a failed download: merge origin/main into the branch, fix the dependencies there, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If it fails that way a second time, tell design_to_main_manager.
 - `changed` in the JSON is null: the PR may have merged. Find out with `gh pr view NUMBER --json state` before you run the merge again. If it says MERGED, go on to "After merging". If it still says OPEN after a minute, the PR didn't merge, so run the merge again.
