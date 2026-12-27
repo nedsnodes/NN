@@ -706,10 +706,15 @@ def _reads_as(typed: str, read: str) -> bool:
     return read.strip() in (typed.strip(), short_links_as_words(typed).strip())
 
 
+def _which_read_as(typed: str, texts: list[str]) -> list[int]:
+    """The numbers of the texts that read as typed; only if there are none, of those that [[WORDS]] in it means as WORDS."""
+    as_typed = [n for n, text in enumerate(texts) if text.strip() == typed.strip()]
+    return as_typed or [n for n, text in enumerate(texts) if _reads_as(typed, text)]
+
+
 def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
     """Each table row whose first cell, with the words of its smart chips, reads key: its table's element and its number there; 0 is a table's first row.
 
-    A key such as [[WORDS]] is looked for as typed first, and as WORDS only if no row has that.
     with_all_pending also reads the text that a pending suggestion inserts or deletes.
     """
 
@@ -718,14 +723,8 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
             chips_as_text(cell.get("content") or []), skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
         )[0]
 
-    rows = [
-        (el, r, text(row["tableCells"][0]).strip())
-        for el in body
-        for r, row in enumerate((el.get("table") or {}).get("tableRows") or [])
-        if row.get("tableCells")
-    ]
-    as_typed = [(el, r) for el, r, first_cell in rows if first_cell == key.strip()]
-    return as_typed or [(el, r) for el, r, first_cell in rows if first_cell == short_links_as_words(key).strip()]
+    rows = [(el, r, row) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if row.get("tableCells")]
+    return [rows[n][:2] for n in _which_read_as(key, [text(row["tableCells"][0]) for *_, row in rows])]
 
 
 def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
@@ -837,7 +836,7 @@ def _plan_table_cell_set(
     rows, r = hits[0]
     headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
     cells = rows[r]["tableCells"]
-    cols = [k for k, h in enumerate(headers) if _reads_as(column.lower(), h.lower())]
+    cols = _which_read_as(column.lower(), [h.lower() for h in headers])
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
