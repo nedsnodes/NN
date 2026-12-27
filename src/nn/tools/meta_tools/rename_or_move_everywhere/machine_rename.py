@@ -44,7 +44,7 @@ GITHUB_APPS = "~/.config/nedsnodes/github-apps/"  # changed when the user has re
 UNITS = "~/.config/systemd/user/"
 LINK_MARK = " (link)"  # how plan_machine shows a link's target
 AGENT_RENAMES = ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt"
-RESUME_DAEMON = "nn-named-agent-resume-daemon.service"
+WAKE_DAEMON = "nn-named-agent-wake-daemon.service"
 SESSION_SUFFIXES = ("", "-park", "-quiet-park")
 
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
@@ -182,9 +182,9 @@ class Machine:
         return done.stdout.strip() if done else ""
 
     def refresh_services(self) -> None:
-        """Let systemd read its units again, and the resume daemon nn-agents.json, which it reads only when it starts."""
+        """Let systemd read its units again, and the wake daemon nn-agents.json, which it reads only when it starts."""
         self.services("daemon-reload")
-        self.services("restart", RESUME_DAEMON)
+        self.services("restart", WAKE_DAEMON)
 
 
 def _text_of(path: Path) -> str | None:
@@ -365,7 +365,7 @@ def _transient_units(machine: Machine, job: Job, matcher: NameMatcher) -> list[s
 def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     """Make every change on this machine: nn-agents.json first, so that a message to an old name starts nobody in the middle.
 
-    The resume daemon restarts last: until then it doesn't know the new names, so it can't start an agent whose files aren't ready.
+    The wake daemon restarts last: until then it doesn't know the new names, so it can't start an agent whose files aren't ready.
     """
     matcher = NameMatcher(job.renames)
     agents = [rename for rename in job.renames if rename.kind == AGENT]
