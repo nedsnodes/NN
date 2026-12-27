@@ -29,10 +29,12 @@ MAX_DAYS = 36_500
 OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
 # A variable or a field that holds a credential, by its name: a password has no shape of its own, so redact can't know it. What a command works
 # out, such as "$(cat FILE)", is no secret.
-_CREDENTIAL_NAME = r"""([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)["']?(?:=|:[ ]?))(?!"?\$)"""
+_CREDENTIAL_WORD = "[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)"
+_NOT_WORKED_OUT = r'(?!"?\$)'
 _SHELL_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+"""  # quoted and unquoted parts can stand side by side
-CREDENTIAL = re.compile(rf"\b{_CREDENTIAL_NAME}{_SHELL_VALUE}", re.DOTALL)
-CREDENTIAL_LINE = re.compile(rf"^{_CREDENTIAL_NAME}.+$", re.MULTILINE)  # env prints a value with spaces without quotes
+CREDENTIAL_IN_JSON = re.compile(rf'("{_CREDENTIAL_WORD}"\s*:\s*)"(?:[^"\\]|\\.)*"')
+CREDENTIAL_LINE = re.compile(rf"^((?:[\w-]+\.)*{_CREDENTIAL_WORD}(?:=|: )){_NOT_WORKED_OUT}.+$", re.MULTILINE)  # from env, or a field of a call
+CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?)){_NOT_WORKED_OUT}{_SHELL_VALUE}""", re.DOTALL)
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 
@@ -63,9 +65,10 @@ def build_pattern(text: str, is_regex: bool) -> re.Pattern[str]:
     return re.compile(text if is_regex else r"\s+".join(map(re.escape, text.split())), re.IGNORECASE)
 
 
-def hide_credentials(text: str, *, is_call: bool) -> str:
-    """In a call, a command can follow the value on the same line. This hides the usual forms; whoever searches can read the transcripts anyway."""
-    if not is_call:
+def hide_credentials(text: str, *, is_shell_command: bool) -> str:
+    """This hides the usual forms; whoever searches can read the transcripts anyway."""
+    text = CREDENTIAL_IN_JSON.sub(r"\1[REDACTED]", text)
+    if not is_shell_command:  # in one, another command can follow the value on the same line
         text = CREDENTIAL_LINE.sub(r"\1[REDACTED]", text)
     return CREDENTIAL.sub(r"\1[REDACTED]", text)
 
@@ -88,7 +91,7 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
             if event.kind not in kinds or (event.call_id and event.call_id in own_calls) or not pattern.search(event.text):
                 continue
             # Only now, because hiding secrets in every text is slow. What is found only in a secret isn't a hit.
-            text = hide_credentials(redact(event.text), is_call=event.kind == EventKind.CALL)
+            text = hide_credentials(redact(event.text), is_shell_command=event.tool == "Bash")
             if match := pattern.search(text):
                 shown = show_match(text, match)
                 hits.append(Hit(when, path, line, number, agent, event.kind, event.speaker or event.tool, shown, str(record.get("uuid") or "")))
