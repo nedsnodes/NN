@@ -1,6 +1,6 @@
 Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:36Z · #last\_fast\_review: 2026-12-27T04:45Z · #last\_full\_review: pending
 
-Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
+Related: [prose\_code\_data\_\_HLD](../../pinfo/docs_system/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)
 
 ---
 
@@ -10,7 +10,7 @@ Every pull request (PR) is reviewed before it reaches main, to catch bugs, secur
 
 Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
-The code\_review subsystem doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or do the cold reads of docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). In most docs exported to Git, it looks only for private data and for text that would mislead an agent (Best practices, below).
+The code\_review subsystem doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or do the cold reads of docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)). In most docs exported to Git, it looks only for private data and for text that would mislead an agent (Best practices, below).
 
 ## Design
 
