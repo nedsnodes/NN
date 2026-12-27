@@ -1,1 +1,1 @@
-After each compaction a hook prints your current instructions, or says that they are unchanged. If you see neither after a compaction, read {instructions} before you go on.
+After each compaction (your conversation then starts with a summary), a hook prints your current instructions, or says that they are unchanged. If neither follows the newest summary, the instructions above may be out of date: your first step, even before a simple answer, is to read {instructions}, which replaces them.
