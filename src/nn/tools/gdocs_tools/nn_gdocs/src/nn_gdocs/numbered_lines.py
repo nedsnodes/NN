@@ -83,7 +83,7 @@ class _Slot:
     index: int | None = None
     starts: bool = True  # the line is what that paragraph then starts with
     is_whole: bool = True  # no old text of that paragraph is left beside the line
-    old_words: str = ""  # that the line takes the place of
+    has_typed_number: bool = False  # the old words that the line takes the place of start with a number of their own, which the text to find has too
 
 
 @dataclass(frozen=True)
@@ -192,9 +192,16 @@ def settle_insertion(
 
 
 def settle_replacement(
-    raw: dict[str, Any], target: TextRange, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_items: Collection[int] = ()
+    raw: dict[str, Any],
+    target: TextRange,
+    find: str,
+    text: str,
+    *,
+    tab_id: str | None = None,
+    tab_id_only: bool = False,
+    without_items: Collection[int] = (),
 ) -> SettledText:
-    """Settle the numbered lines of text that takes the place of target. ``without_items``: see ``settle_insertion``."""
+    """Settle the numbered lines of text that takes the place of target, matched by ``find``. ``without_items``: see ``settle_insertion``."""
     text = _with_plain_line_breaks(text)
     if not _has_numbered_line(text):
         return SettledText(text)
@@ -203,19 +210,24 @@ def settle_replacement(
     if any(place.in_table or place.in_code_block for place in (first, last)):
         return SettledText(text)
     count, old = text.count("\n") + 1, len(words)
+    found = find.split("\n")
+
+    def has_typed_number(n: int) -> bool:
+        # An item's words can start with a number too. Then find has two, if it starts with the one that read shows.
+        return bool(NUMBERED_LINE_RE.match(words[n].text)) and _count_numbers(found[n]) <= _count_numbers(words[n].text)
 
     def slot(n: int) -> _Slot:
         return _Slot(
             words[n].start_index,
             starts=n > 0 or first.at_start,
             is_whole=(n > 0 or first.at_start) and (n < old - 1 or last.at_text_end),
-            old_words=words[n].text,
+            has_typed_number=has_typed_number(n),
         )
 
     if old == count:
         slots = [slot(n) for n in range(old)]
     elif count == 1:
-        slots = [_Slot(words[-1].start_index, starts=first.at_start, is_whole=first.at_start and last.at_text_end, old_words=words[-1].text)]
+        slots = [_Slot(words[-1].start_index, starts=first.at_start, is_whole=first.at_start and last.at_text_end, has_typed_number=has_typed_number(old - 1))]
     else:
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
@@ -252,6 +264,11 @@ def _with_plain_line_breaks(text: str) -> str:
 
 def _has_numbered_line(text: str) -> bool:
     return any(map(_ITEM_LINE_RE.match, text.split("\n")))
+
+
+def _count_numbers(line: str) -> int:
+    """How many numbers such as ``2. `` the line starts with."""
+    return len(re.findall(r"\d+\. ", re.match(r"(?:\d+\. )*", line)[0]))
 
 
 def _runs(numbers: Iterable[int]) -> list[tuple[int, int]]:
@@ -359,7 +376,7 @@ class _Settler:
 
     def _item_whose_words_go(self, slot: _Slot) -> ListItem | None:
         """The item that the line starts, if read shows its number: then only the item's words change."""
-        if slot.index is None or not slot.starts or NUMBERED_LINE_RE.match(slot.old_words):
+        if slot.index is None or not slot.starts or slot.has_typed_number:
             return None
         place = self._place_at(slot.index)
         item = self.items.get(place.paragraph_start)
@@ -370,7 +387,7 @@ class _Settler:
         if slot.index is None:
             return False
         place = self._place_at(slot.index)
-        return place.in_heading or not slot.is_whole or bool(NUMBERED_LINE_RE.match(slot.old_words))
+        return place.in_heading or not slot.is_whole or slot.has_typed_number
 
     def _item_beside(self, lines: Sequence[str], slots: Sequence[_Slot], n: int, index: int, *, is_above: bool) -> ListItem | None:
         """The item right above or below some new lines: that of new line n, or the paragraph beyond the one at index if there is no such line."""
