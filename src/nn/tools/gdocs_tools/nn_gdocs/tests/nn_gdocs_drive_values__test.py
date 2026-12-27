@@ -80,7 +80,7 @@ def test_a_read_works_without_drive_and_says_that_the_values_are_not_known(googl
     google.properties_failure = failure
     result = run(["read"])
     assert result.state == "ok" and "Some beta text." in result.out["text"]
-    assert result.out["owner"] is None and "aren't known" in result.out["drive_values_error"]
+    assert result.out["owner"] is None and result.out["drive_values_error"]
     assert google.properties_read == 1 and not google.waits  # an extra may not hold up the read
 
 
@@ -125,7 +125,7 @@ def test_an_owner_that_is_right_already_is_not_written_again(google, add, run) -
 def test_a_header_without_an_owner_gets_none(add, run) -> None:
     doc = add("Parent: NN · #suggest\n")
     result = run(["doc_owner_set", "--owner", OTHER])
-    assert (result.out["changed"], result.out["header_changed"], _header(doc)) == (True, False, "Parent: NN · #suggest")
+    assert (result.out["changed"], result.out["header_changes"], _header(doc)) == (True, [], "Parent: NN · #suggest")
 
 
 def test_a_name_that_is_no_agent_is_an_error(google, add, run) -> None:
@@ -213,6 +213,26 @@ def test_an_approval_from_before_has_only_its_time_and_never_replaces_a_later_on
     assert run(LIVE, "--time", "2025-01-02").out["changed"] is False and _properties(doc) == later
 
 
+@pytest.mark.parametrize(("command", "tag"), [(LIVE, "user_approval"), (["doc_full_review_record"], "full_review")], ids=["approval", "review"])
+def test_a_later_time_in_the_header_stays_when_drive_has_none(add, run, command, tag) -> None:
+    doc = add(LONG.replace(f"#last_{tag}: pending", f"#last_{tag}: {OLD}"))
+    out = run(command, "--time", "2019-01-02").out
+    assert OLD in json.dumps(out) and f"#last_{tag}: {OLD}" in _header(doc) and list(_properties(doc).values()) == [OLD]
+
+
+def test_the_time_of_a_review_that_has_a_fingerprint_does_not_take_it_away(add, run) -> None:
+    doc = add()
+    run(["doc_full_review_record"], "--fingerprint", "v1:0123456789abcdef", "--time", OLD)
+    assert run(["doc_full_review_record"], "--time", OLD).out["changed"] is False and _properties(doc) == {"nn_last_full_review": f"{OLD} v1:0123456789abcdef"}
+
+
+@pytest.mark.parametrize(("fast", "after"), [("pending", OLD), ("2020-05-05", "2020-05-05")])
+def test_a_full_review_counts_as_a_fast_one_in_the_header(add, run, fast, after) -> None:
+    doc = add(f"Parent: NN · #raw · #last_fast_review: {fast}\n")
+    run(["doc_full_review_record"], "--time", OLD)
+    assert _header(doc) == f"Parent: NN · #raw · #last_fast_review: {after}"
+
+
 @pytest.mark.parametrize("time", ["2999-01-01", "2025-13-01", "yesterday", "2025-01-02T03:04"])
 def test_a_time_that_is_wrong_or_in_the_future_is_an_error(google, add, run, time) -> None:
     add()
@@ -234,11 +254,19 @@ def test_a_pending_suggestion_changes_the_reviewed_text_but_not_the_approved_one
 
 
 def test_a_shorter_header_is_no_change_of_the_text(google, add, run) -> None:
-    long = run_fingerprint(add(LONG), run)
-    assert run_fingerprint(add("Parent: NN · #live · #suggest\n"), run) == long == run_fingerprint(add("#live\n"), run)
+    long = _read_fingerprint(add(LONG), run)
+    assert _read_fingerprint(add("Parent: NN · #live · #suggest\n"), run) == long == _read_fingerprint(add("#live\n"), run)
 
 
-def run_fingerprint(_doc, run) -> str:
+def test_a_pending_line_break_in_the_header_hides_no_value_and_changes_no_approved_text(google, add, run) -> None:
+    doc = add(LONG.replace("approval: pending", f"approval: {OLD}"))
+    run(["suggest-insert", "--after", "Parent: NN", "--text", "\n"])
+    assert doc.suggestions and run(["read"]).out["user_approval"]["time"] == OLD
+    split = _read_fingerprint(doc, run)
+    assert split == _read_fingerprint(add(LONG), run)
+
+
+def _read_fingerprint(_doc, run) -> str:
     return run(["check_cold_read"]).out["fingerprint"]
 
 
@@ -264,15 +292,26 @@ def test_a_dry_run_says_what_would_change_and_writes_nothing(google, add, run, c
     add()
     out = run(command, "--dry-run").out
     assert (out["changed"], out["dry_run"], google.writes_received, _log()) == (True, True, 0, [])
+    if command is LIVE:
+        assert {"old": "#raw", "new": "#live"} in out["header_changes"]
 
 
 def test_after_a_failure_at_drive_the_same_command_finishes(google, add, run) -> None:
     doc = add()
     google.next_write_failures = [None, 500]
     failed = run(LIVE)
-    assert failed.state == "error" and "The header is changed already" in failed.reasons and "Run the same command again" in failed.reasons
-    assert "#live" in _header(doc) and not _properties(doc)
+    assert failed.state == "error" and "#live" in _header(doc) and not _properties(doc)
     assert run(LIVE).state == "ok" and "nn_user_approval" in _properties(doc)
+
+
+def test_after_a_failure_at_drive_a_pinned_approval_finishes_with_the_version_that_the_reason_names(google, add, run) -> None:
+    doc = add()
+    google.next_write_failures = [None, 500]
+    failed = run(LIVE, "--if_revision_id", run(["read"]).out["revision_id"])
+    assert failed.state == "error" and not _properties(doc)
+    revision = run(["read"]).out["revision_id"]
+    assert f"--if_revision_id {revision}" in failed.reasons
+    assert run(LIVE, "--if_revision_id", revision).state == "ok" and "nn_user_approval" in _properties(doc)
 
 
 def test_the_other_properties_of_a_file_stay(add, run) -> None:

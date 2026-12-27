@@ -1206,7 +1206,7 @@ def build_parser() -> argparse.ArgumentParser:
     # doc_owner_set
     how_values_end = (
         f"Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the header can't be "
-        "changed directly), conflict (exit 1: the doc changed), not_found (exit 1) or error (exit 2). After an error, run the same command again: it finishes what is missing."
+        "changed directly), conflict (exit 1: the doc changed), not_found (exit 1) or error (exit 2). After an error, the same command again finishes what is missing; if you gave --if_revision_id, the reason names the ID to give then. header_changes lists the changes of the header, also in a dry run."
     )
     old_field = "is changed too if the header still has that field"
     do = sub.add_parser(

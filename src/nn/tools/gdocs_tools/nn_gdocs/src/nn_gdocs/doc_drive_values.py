@@ -18,8 +18,8 @@ from typing import Any
 from nn_gdocs.cold_read_check import cold_read_text, first_tab_header_text
 from nn_gdocs.doc_header_edit import doc_owner
 
+FAST_REVIEW = "fast_review"  # only in headers
 OWNER, OWNER_IS_CHOSEN, FULL_REVIEW, USER_APPROVAL = "nn_owner", "nn_owner_is_chosen", "nn_last_full_review", "nn_user_approval"
-MAX_PROPERTY_BYTES = 124  # Drive's limit for a property's name and value together
 
 TIME_PATTERN = r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?"
 FINGERPRINT_PATTERN = r"v1:[0-9a-f]{16}"
@@ -27,7 +27,7 @@ _EVENT_RE = re.compile(rf"(?P<time>{TIME_PATTERN})(?: (?P<fingerprint>\S+))?")
 # The dated tag that holds each value in a header that hasn't been shortened yet.
 HEADER_TAG_RES = {
     name: re.compile(rf"(?<![\w-])#last[-_]{words}:[ \t]*(?P<value>{TIME_PATTERN}|pending)(?![\w:-])")
-    for name, words in ((FULL_REVIEW, "full[-_]review"), (USER_APPROVAL, "user[-_]approval"))
+    for name, words in ((FAST_REVIEW, "fast[-_]review"), (FULL_REVIEW, "full[-_]review"), (USER_APPROVAL, "user[-_]approval"))
 }
 
 
@@ -103,6 +103,12 @@ def header_date(raw: dict[str, Any], name: str) -> str | None:
     return found["value"] if found else None
 
 
+def date_on_record(raw: dict[str, Any], drive: DatedValue | None, name: str) -> DatedValue | None:
+    """The review or approval that is known: Drive's, or else the header's, which has only its time."""
+    time = header_date(raw, name)
+    return drive or (DatedValue(time) if time and time != "pending" else None)
+
+
 def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str | None = None) -> dict[str, Any]:
     """What a read says: each value from Drive, or from the header if Drive has none. Without an answer from Drive, all are None, with the error."""
     if drive is None:
@@ -110,8 +116,8 @@ def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str 
 
     def shown(value: DatedValue | None, name: str) -> dict[str, Any] | None:
         if value is None:
-            time = header_date(raw, name)
-            return None if time in (None, "pending") else {"time": time, "text_changed": None, "from": "header"}
+            in_header = date_on_record(raw, None, name)
+            return in_header and {"time": in_header.time, "text_changed": None, "from": "header"}
         is_known = value.fingerprint is not None and re.fullmatch(FINGERPRINT_PATTERN, value.fingerprint)
         text_changed = text_fingerprint(raw, suggestions_accepted=name == FULL_REVIEW) != value.fingerprint if is_known else None
         return {"time": value.time, "text_changed": text_changed, "from": "drive"}

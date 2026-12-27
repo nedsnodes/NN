@@ -18,18 +18,19 @@ from pathlib import Path
 from typing import Any
 
 from nn_gdocs.doc_drive_values import (
+    FAST_REVIEW,
     FINGERPRINT_PATTERN,
     FULL_REVIEW,
     HEADER_TAG_RES,
-    MAX_PROPERTY_BYTES,
     TIME_PATTERN,
     USER_APPROVAL,
     DatedValue,
     DriveValues,
+    date_on_record,
     header_date,
     text_fingerprint,
 )
-from nn_gdocs.doc_header_edit import OWNER_RE, HeaderEdit, HeaderEntryError, check_header_edits, doc_owner, plan_header_value, plan_status_tag
+from nn_gdocs.doc_header_edit import OWNER_RE, HeaderEdit, HeaderEntryError, check_header_edits, doc_owner, first_tab_text, plan_header_value, plan_status_tag
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_url, extract_doc_id
 from nn_gdocs.nn_agents_config import find_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError
@@ -57,11 +58,17 @@ def _checked_time(time: str) -> str:
 
 
 def _later(old: DatedValue | None, new: DatedValue) -> DatedValue:
-    return old if old and old.time > new.time else new
+    """The later one. Of two with the same time, the new one, unless only the old one has a fingerprint."""
+    is_old_kept = old and (old.time > new.time or (old.time == new.time and not new.fingerprint))
+    return old if old and is_old_kept else new
 
 
 def _plan_date(raw: dict[str, Any], name: str, time: str) -> list[HeaderEdit]:
     return [] if header_date(raw, name) in (None, time) else [plan_header_value(raw, HEADER_TAG_RES[name], time)]
+
+
+def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValues) -> dict[str, Any]:
+    return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_json(), "reasons": [reason], "warnings": []}
 
 
 def _change(
@@ -73,23 +80,27 @@ def _change(
         raw = client.get_raw_doc(doc_id, include_comments=False)
         old, revision = client.get_drive_values(doc_id), raw.get("revisionId")
 
-        def result(state: str, values: DriveValues, revision_id: str | None, *reasons: str, header: bool = False, drive: bool = False) -> dict[str, Any]:
-            found = {"output_state": state, "changed": header or drive, "header_changed": header, "dry_run": dry_run, "document_id": doc_id}
-            return {**found, "url": doc_url(doc_id), "revision_id": revision_id, **values.as_json(), "reasons": list(reasons), "warnings": []}
-
+        found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision}
         if if_revision_id and revision != if_revision_id:
-            return result("conflict", old, revision, "the doc has changed since the read that --if_revision_id names")
+            return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         try:
             new, edits = plan(raw, old)
             check_header_edits(raw, edits)
         except HeaderEntryError as exc:
-            return result("refused", old, revision, str(exc))
+            return _unchanged("refused", str(exc), found, old)
         properties = {name: value for name, value in new.as_properties().items() if value != old.as_properties()[name]}
-        for name, value in properties.items():
-            if len(f"{name}{value or ''}".encode()) > MAX_PROPERTY_BYTES:
-                raise ValueError(f"{name} would be longer than the {MAX_PROPERTY_BYTES} bytes that Drive keeps; nothing was written")
-        if dry_run or not (edits or properties):
-            return result("ok", new, revision, header=bool(edits), drive=bool(properties))
+        header_changes = [{"old": first_tab_text(raw, start, end), "new": new_text} for start, end, new_text in edits]
+        done = {
+            "output_state": "ok",
+            "changed": bool(edits or properties),
+            **found,
+            "header_changes": header_changes,
+            **new.as_json(),
+            "reasons": [],
+            "warnings": [],
+        }
+        if dry_run or not done["changed"]:
+            return done
         if edits:
             payload = {"requests": build_header_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
             try:
@@ -97,15 +108,16 @@ def _change(
             except RevisionConflictError:
                 if tries_left:
                     continue
-                return result("conflict", old, None, "the doc kept changing under the write")
+                return _unchanged("conflict", "the doc kept changing under the write", {**found, "revision_id": None}, old)
         _log({"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}, client.account)
         if properties:
             try:
                 client.set_drive_properties(doc_id, properties)
             except RuntimeError as exc:
                 header_is = "The header is changed already. " if edits else ""
-                raise RuntimeError(f"Drive may not have the new value: {exc} {header_is}Run the same command again to finish.") from exc
-        return result("ok", new, revision, header=bool(edits), drive=bool(properties))
+                pinned = f", but with --if_revision_id {revision}, which the change of the header made" if edits and if_revision_id else ""
+                raise RuntimeError(f"Drive may not have the new value: {exc} {header_is}To finish, run the same command again{pinned}.") from exc
+        return {**done, "revision_id": revision}
     raise AssertionError("the last try returns")
 
 
@@ -143,8 +155,9 @@ def record_full_review(client: GoogleDocsClient, doc: str, *, fingerprint: str |
     review = DatedValue(_checked_time(time) if time else _now(), fingerprint)
 
     def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
-        kept = _later(old.last_full_review, review)
-        return replace(old, last_full_review=kept), _plan_date(raw, FULL_REVIEW, kept.time)
+        kept = _later(date_on_record(raw, old.last_full_review, FULL_REVIEW), review)
+        fast = _later(date_on_record(raw, None, FAST_REVIEW), kept)  # a full review includes a fast one
+        return replace(old, last_full_review=kept), _plan_date(raw, FULL_REVIEW, kept.time) + _plan_date(raw, FAST_REVIEW, fast.time)
 
     return _change(client, doc, plan, command="doc_full_review_record", why={}, dry_run=dry_run)
 
@@ -173,9 +186,7 @@ def record_approval(
         if tag is None:
             return replace(old, user_approval=None), edits + _plan_date(raw, USER_APPROVAL, "pending")
         now = DatedValue(given) if given else DatedValue(_now(), text_fingerprint(raw, suggestions_accepted=False))
-        kept = _later(old.user_approval, now)
-        if given and old.user_approval and old.user_approval.time == given:
-            kept = old.user_approval  # it may have the fingerprint too
+        kept = _later(date_on_record(raw, old.user_approval, USER_APPROVAL), now)
         return replace(old, user_approval=kept), edits + _plan_date(raw, USER_APPROVAL, kept.time)
 
     why = {"tag": tag or "", "approved_by_user": approved_by_user.strip(), "said_in": said_in.strip()}

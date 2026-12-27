@@ -17,8 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.doc_header_edit import header_lines
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _extract_header_elements, _first_horizontal_rule_index, _flatten_tabs
+from nn_gdocs.doc_header_edit import header_lines, is_below_paragraphs_only
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _extract_header_elements, _first_horizontal_rule_index, _flatten_tabs, find_header_lines
 from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
@@ -40,10 +40,10 @@ def _split_header(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
 
     The header runs down to the horizontal rule that closes it, so it may hold metadata lines that agents can't edit
     directly on a #suggest doc, such as "Builds:". Without such a rule near the top, or with a heading or a table above it,
-    the header ends at the last line header_lines finds.
+    the header ends at the last line find_header_lines finds, also when a pending suggestion splits one.
     """
-    lines = header_lines(body, may_be_untagged=True)
-    if not lines:
+    lines = [el for _, elements in find_header_lines(body) for el in elements]
+    if not lines or not is_below_paragraphs_only(body, lines[0]):
         return [], body
     end = next(i for i, el in enumerate(body) if el is lines[-1]) + 1
     if _extract_header_elements(body):

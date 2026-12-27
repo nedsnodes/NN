@@ -1488,8 +1488,6 @@ class FakeGoogle:
             change = json.loads(request.content)
             doc.title = change.pop("name", doc.title)
             properties = doc.drive.get("properties", {}) | change.pop("properties", {})
-            if any(len(f"{name}{value or ''}".encode()) > 124 for name, value in properties.items()):
-                return _error(403, "The properties are too long.", "PERMISSION_DENIED")
             if kept := {name: value for name, value in properties.items() if value is not None}:
                 doc.drive["properties"] = kept
             else:

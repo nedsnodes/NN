@@ -67,8 +67,13 @@ def header_lines(body: list[dict[str, Any]], *, may_be_untagged: bool = False) -
             lines += elements
     if not lines:
         return []
-    above = body[: next(i for i, el in enumerate(body) if el is lines[0])]
-    return lines if all("sectionBreak" in el or _is_plain_paragraph(el) for el in above) else []
+    return lines if is_below_paragraphs_only(body, lines[0]) else []
+
+
+def is_below_paragraphs_only(body: list[dict[str, Any]], element: dict[str, Any]) -> bool:
+    """Whether no table or horizontal line stands above this element of body."""
+    above = body[: next(i for i, el in enumerate(body) if el is element)]
+    return all("sectionBreak" in el or _is_plain_paragraph(el) for el in above)
 
 
 def _is_plain_paragraph(element: dict[str, Any]) -> bool:
@@ -207,6 +212,14 @@ class HeaderEntryError(ValueError):
 def _first_tab_body(raw: dict[str, Any]) -> list[dict[str, Any]]:
     body: list[dict[str, Any]] = select_tab(raw)[0].get("body", {}).get("content", [])
     return body
+
+
+def first_tab_text(raw: dict[str, Any], start: int, end: int) -> str:
+    """The first tab's text between two of Google's positions, as it reads with every pending suggestion rejected."""
+    text, starts, _ends = _accepted_chars(
+        {"paragraph": {"elements": [pe for el in _first_tab_body(raw) for pe in (el.get("paragraph") or {}).get("elements", [])]}}
+    )
+    return "".join(char for char, at in zip(text, starts, strict=True) if start <= at < end)
 
 
 def _split_names(names: str) -> list[str]:
