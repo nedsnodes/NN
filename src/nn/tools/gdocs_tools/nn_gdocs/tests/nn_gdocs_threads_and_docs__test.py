@@ -1099,6 +1099,9 @@ def test_a_doc_that_is_not_there_is_not_found_everywhere(google, run_command, ru
         assert (result.state, result.exit_code) == ("not_found", 1), (argv, result)
         assert "account" in result.reasons, result  # Google doesn't tell a missing doc from one that the account can't open
     assert run_mcp_tool("gdocs_read", doc_id_or_url=missing).get("output_state") == "not_found"
+    google.list_failure = 404
+    result = run_command("list-folder", missing)
+    assert result.state == "not_found" and "didn't find the folder" in result.reasons, result
 
 
 def test_no_sign_in_is_an_error_and_wrong_usage_prints_nothing_to_stdout(google, run_command, capsys, monkeypatch, tmp_path) -> None:

@@ -270,7 +270,14 @@ def test_an_empty_reason_is_an_error(stops) -> None:
 
 
 def test_a_doc_that_is_not_there_is_not_found(stops) -> None:
-    stops("not_found", "IdMissing_0123456789-abcdefghijklmnopqrstuv", "auth whoami", "gdocs_whoami", doc="IdMissing_0123456789-abcdefghijklmnopqrstuv")
+    stops(
+        "not_found",
+        "IdMissing_0123456789-abcdefghijklmnopqrstuv",
+        "a title is not an ID",
+        "--account .* auth whoami",
+        "gdocs_whoami",
+        doc="IdMissing_0123456789-abcdefghijklmnopqrstuv",
+    )
 
 
 # The rules that are checked first.

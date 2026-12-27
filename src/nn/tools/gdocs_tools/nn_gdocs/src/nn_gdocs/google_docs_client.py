@@ -256,13 +256,17 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
     return "".join(parts)
 
 
-def _not_found_message(operation: str, resp: httpx.Response, url: str) -> str:
-    """The message for HTTP 404, with the address that was asked for. A batchUpdate can also hold the ID of a missing thread, which its address lacks."""
+def _not_found_message(operation: str, resp: httpx.Response, url: str, account: str) -> str:
+    """The message for HTTP 404. The missing ID is in the address, except for a thread in a batchUpdate and for a folder that is listed or created in."""
     path = urlparse(url).path
-    thread = "A comment or suggestion that the command names isn't there, or " if path.endswith(":batchUpdate") else ""
+    missing = f"Google found nothing at {path}"
+    if path.endswith(":batchUpdate"):
+        missing = f"A comment or suggestion that the command names isn't there, or {missing}"
+    elif path.endswith("/files"):
+        missing = "Google didn't find the folder (the one you gave, or else the configured NN folder)"
     return (
-        f"{_safe_api_error_message(operation, resp)} {thread}Google found nothing at {path}, or the signed-in account has no access to it. "
-        "Check each ID you gave (a title is not an ID), then the account (the command auth whoami, or the MCP tool gdocs_whoami, shows it)."
+        f"{_safe_api_error_message(operation, resp)} {missing}, or the signed-in account has no access to it. Check each ID you gave "
+        f"(a title is not an ID), then the account: nn-gdocs --account {account} auth whoami, or the MCP tool gdocs_whoami, shows it."
     )
 
 
@@ -1871,7 +1875,7 @@ class GoogleDocsClient:
                 raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
             raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
         if resp.status_code == 404:
-            raise ApiNotFoundError(_not_found_message(operation, resp, url))
+            raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if _is_revision_mismatch_response(resp):
             raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")
         if _is_precondition_refusal(resp):
@@ -1888,7 +1892,7 @@ class GoogleDocsClient:
     def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
         resp = self._send(method, url, operation=operation, **kwargs)
         if resp.status_code == 404:
-            raise ApiNotFoundError(_not_found_message(operation, resp, url))
+            raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.text
