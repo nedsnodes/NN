@@ -932,6 +932,7 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+        ("#dynamic\n", "Page", False, "exempt", 0),
         ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
         ("Owner: x · #self-readable\n", "Page", False, "exempt", 0),
         (HEADER, "Page__cold_read", False, "exempt", 0),
@@ -939,7 +940,7 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
     ids=[
-        *("current", "never", "candidate", "placeholder", "dynamic", "self_readable", "self-readable"),
+        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags", "self_readable", "self-readable"),
         *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
     ],
 )
@@ -1016,6 +1017,17 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, " ".join(words) + "\n")
     assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+@pytest.mark.parametrize("header", ["Parent: some_page", "#live · #suggest", "Parent: some_page · #live · #suggest"])
+def test_a_shorter_header_needs_no_new_cold_read(folder, run_command, cold_read_line, header) -> None:
+    pages = " ".join(f"page{i}" for i in range(40))
+    doc = folder.add(folder.text(f"{header}\nRead to use: {pages}\n{OLD_TEXT}\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, OLD_TEXT)
+    assert run_command("check_cold_read", folder.doc_id).state == "current" and not cold_read_line()
+    doc.someone_inserts("Some words", MORE)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
 
 
 @pytest.mark.parametrize("line", ["Read to use:", "Read to change:"])

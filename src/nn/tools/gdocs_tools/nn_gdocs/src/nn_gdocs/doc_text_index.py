@@ -1241,6 +1241,44 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
 _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
 _FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
+# The tags (NN_glossary) that a header line without a field may consist of. A line with any other word is ordinary text.
+_DOC_TAGS = (
+    "#raw",
+    "#raw_notes",
+    "#placeholder",
+    "#aspirational",
+    "#live",
+    "#archived",
+    "#edit",
+    "#suggest",
+    "#stable",
+    "#unstable",
+    "#one_shot",
+    "#dynamic",
+    "#zero_context",
+    "#minimal_context",
+    "#normal_context",
+    "#self_readable",
+    "#writers_own_notes",
+)
+_DATED_TAG = r"#last[-_][a-z_]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"
+_TAG_IN_LINE = rf"(?:(?:{'|'.join(_DOC_TAGS).replace('_', '[-_]')})(?![\w-])|{_DATED_TAG}(?![\w:-]))"
+_TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]*$")
+
+
+def is_tag_line(text: str) -> bool:
+    """Whether every word of a line is one of a doc's tags, as in "#live · #suggest": the header of a doc without a parent."""
+    return _TAG_LINE_RE.match(text) is not None
+
+
+def is_field_line(text: str) -> bool:
+    """Whether a line belongs to the header when it stands directly below a header line."""
+    return _FIELD_LINE_RE.match(text) is not None or is_tag_line(text)
+
+
+def is_tagged_start_line(text: str) -> bool:
+    """Whether a line can start a header by itself: only tags, or a "Parent:", "Index:" or "Owner:" line with a #tag."""
+    return is_tag_line(text) or (_HEADER_LINE_START_RE.match(text) is not None and _HEADER_TAG_RE.search(text) is not None)
 
 
 def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1324,12 +1362,12 @@ def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
     # The header is the block above a horizontal rule near the top (without one, the first tagged header paragraph), and the
-    # header lines: a "Parent:", "Index:" or "Owner:" line among the first few paragraphs, with the field lines directly below
-    # it, if any of them carries a #tag.
+    # header lines: a "Parent:", "Index:" or "Owner:" line, or one of only tags, among the first few paragraphs, with the field
+    # and tag lines directly below it.
     # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
     block, *_ = _build_char_index_map_with_links(header_block_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
-    return f"{block}\n{_header_lines_text(body)}\n{_first_tagged_start_line(body)}"
+    return f"{block}\n{_header_lines_text(body)}\n{_tagged_start_lines(body)}"
 
 
 def _header_lines_text(body: list[dict[str, Any]]) -> str:
@@ -1337,52 +1375,63 @@ def _header_lines_text(body: list[dict[str, Any]]) -> str:
     return "\n".join(text for text, _ in find_header_lines(body))
 
 
-def _first_tagged_start_line(body: list[dict[str, Any]]) -> str:
-    """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, or "" when there is none among the first few lines.
+def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
+    """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, and the lines of only tags above it, all among the first few lines.
 
-    It counts for the tag even below a field that ``find_header_lines`` doesn't know, such as "Builds:". A rule or a table below
-    an earlier such line ends the search.
+    They count for the tag even below a line that ``find_header_lines`` doesn't know, such as "Builds:" or a title. A rule or a
+    table below an earlier "Parent:", "Index:" or "Owner:" line ends the search.
     """
+    found: list[str] = []
     started = False
     non_empty = 0
     for text, _ in _accepted_lines(body):
         if text is None:
             if started:
-                return ""
+                break
             continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
-            return ""
+            break
+        if is_tagged_start_line(text):
+            found.append(text)
         if _HEADER_LINE_START_RE.match(text):
             started = True
-            if _HEADER_TAG_RE.search(text):
-                return text
-    return ""
+            if found and found[-1] == text:
+                break
+    return "\n".join(found)
 
 
 def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
     """Return the header lines, each as its accepted text and the paragraphs that hold it, or [] when there are none.
 
-    They start with a "Parent:", "Index:" or "Owner:" line, go on through the field lines directly below it, and hold a #tag on
-    any of them. Only the first few lines with accepted text are searched for the start, so pending insertions above it
-    can't hide it. A horizontal rule or any other text ends them.
+    They start with a "Parent:", "Index:" or "Owner:" line, or with a line of only tags, and go on through the field and tag
+    lines directly below it. When several groups of lines fit, the first with both a "Parent:", "Index:" or "Owner:" line and a
+    #tag is the header, else the first group: a line of only tags further down may be the tag of a part of the doc.
+    Only the first few lines with accepted text are searched for the start, so pending insertions above it can't hide it.
+    Any other text ends the header, and so does a horizontal rule, below which only a doc without a "Parent:", "Index:" or
+    "Owner:" line above it can have its header.
     """
+    first: list[tuple[str, list[dict[str, Any]]]] = []
     lines: list[tuple[str, list[dict[str, Any]]]] = []
     non_empty = 0
 
-    def is_tagged() -> bool:
-        return any(_HEADER_TAG_RE.search(text) for text, _ in lines)
+    def has_field() -> bool:
+        return any(_HEADER_LINE_START_RE.match(text) for text, _ in lines)
+
+    def is_whole() -> bool:
+        return has_field() and any(_HEADER_TAG_RE.search(text) for text, _ in lines)
 
     for text, elements in _accepted_lines(body):
         if text is not None:
             non_empty += 1
-            if lines and _FIELD_LINE_RE.match(text):
+            if lines and is_field_line(text):
                 lines.append((text, elements))
                 continue
-        if is_tagged() or (lines and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
+        if is_whole() or (has_field() and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
             break
-        lines = [(text, elements)] if text is not None and _HEADER_LINE_START_RE.match(text) else []
-    return lines if is_tagged() else []
+        first = first or lines
+        lines = [(text, elements)] if text is not None and (_HEADER_LINE_START_RE.match(text) or is_tag_line(text)) else []
+    return lines if is_whole() else first or lines
 
 
 def _accepted_lines(body: list[dict[str, Any]]) -> Iterator[tuple[str | None, list[dict[str, Any]]]]:
@@ -1575,11 +1624,11 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
 
     ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
-    Markdown's emphasis marks before a field's name, as in "**Owner:** ...", don't count.
+    Markdown's emphasis marks around a line or before a field's name, as in "**Owner:** ...", don't count.
     """
 
     def is_field(line: str) -> bool:
-        return _FIELD_LINE_RE.match(line.strip().lstrip("*_")) is not None
+        return is_field_line(line.strip().strip("*_"))
 
     start = -1 if in_header else None
     if start is None:
@@ -1593,9 +1642,11 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     return range(max(start, 0), end)
 
 
-def starts_with_header_lines(text: str) -> bool:
-    """Whether a tab that holds only ``text`` has header lines, by the same rule as a doc's own (``find_header_lines``)."""
-    return bool(find_header_lines([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]))
+def loses_header_lines(body: list[dict[str, Any]], text: str) -> bool:
+    """Whether a tab with ``body`` would lose its header lines, or all #tags in them, if it held only ``text``."""
+    old = _header_lines_text(body)
+    new = _header_lines_text([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()])
+    return bool(old) and (not new or (_HEADER_TAG_RE.search(old) is not None and _HEADER_TAG_RE.search(new) is None))
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

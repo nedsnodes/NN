@@ -334,6 +334,14 @@ def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
     assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
 
 
+@pytest.mark.parametrize("header", ["Parent: x", "#live · #suggest"])
+def test_a_term_in_a_short_header_stays_plain(google, terms, run_ok, header) -> None:
+    doc = google.add(google.text(f"{header}\nRead to use: one\nText\n"))
+    for after in ("one", "Text"):
+        run_ok("edit-insert", "--after", after, "--text", " tester", "--mode", "edit")
+    assert shown(doc) == f"{header}\nRead to use: one tester\nText {{tester}}\n"
+
+
 def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becomes_a_link(google, terms, insert, replace) -> None:
     doc = google.add(google.text("Parent: x · #raw\nRead to use: one\nRead to change: two\nText\n"))
     insert("one", " tester, tools__contract")

@@ -100,6 +100,27 @@ HEADERS = {
     "a_pending_line_break_in_the_first_lines_tag": ([("text", "Owner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #raw\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),
     "many_pending_lines_above_the_tag": ([("inserted", "New line.\n" * 12), ("text", SUGGEST_HEADER)], True),
+    "only_tags": ([("text", "#live · #suggest\n")], True),
+    "only_the_tag": ([("text", "#suggest\n")], True),
+    "only_tags_with_a_horizontal_line_below": ([("text", "#live · #suggest\n"), ("line", "")], True),
+    "only_tags_without_a_dot_between": ([("text", "#suggest #aspirational\n")], True),
+    "only_tags_one_with_a_time": ([("text", f"#live · #suggest · #last_edit: {OLD_TIME}\n")], True),
+    "only_tags_below_a_title": ([("text", "Title\n\n#live · #suggest\n")], True),
+    "only_tags_above_what_to_read": ([("text", "#live · #suggest\nRead to use: a\n")], True),
+    "only_tags_below_what_to_read": ([("text", "Read to use: a\n#live · #suggest\n")], True),
+    "only_tags_below_a_header_line": ([("text", "Parent: x\n#live · #suggest\n")], True),
+    "only_tags_below_a_header_line_and_a_title": ([("text", "Parent: x\nTitle\n#suggest\n")], True),
+    "only_tags_on_the_sixth_line": ([("text", "One\nTwo\nThree\nFour\nFive\n#live · #suggest\n")], False),
+    "only_tags_below_a_tagged_header_and_a_title": ([("text", "Parent: x · #raw\nTitle\n#suggest\n")], False),
+    "only_tags_below_a_header_line_and_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "#suggest\n")], False),
+    "other_tags_above_a_header_line_with_the_tag": ([("text", "#raw\nWords.\nParent: x · #suggest\n")], True),
+    "a_line_that_starts_with_the_tag": ([("text", "#suggest docs are different.\n")], False),
+    "a_line_that_ends_with_the_tag": ([("text", "Some docs say #live · #suggest\n")], False),
+    "a_line_with_an_unknown_tag": ([("text", "#suggest · #nonsuch\n")], False),
+    "a_line_with_a_longer_tag": ([("text", "#live · #suggested\n")], False),
+    "only_tags_that_are_a_pending_insertion": ([("inserted", "#live · #suggest\n")], False),
+    "only_tags_with_a_pending_word": ([("text", "#live · #suggest"), ("inserted", " maybe"), ("text", "\n")], True),
+    "only_tags_without_suggest": ([("text", "#live\n")], False),
     "edit_tag": ([("text", EDIT_HEADER)], False),
     "no_header": ([("text", "Just text.\n")], False),
     "only_in_the_text": ([("text", EDIT_HEADER + "\nDocs with #suggest are different.\n")], False),
@@ -390,6 +411,37 @@ def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, r
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
     _assert_only_suggested(doc, text)
+
+
+@pytest.mark.parametrize(
+    ("header", "find", "new", "mode"),
+    [
+        ("#live · #suggest\nRead to use: one\n", "one", "NEW", "EDIT"),
+        ("#live · #suggest\n", "#live", "#raw", "EDIT"),
+        ("#live · #suggest\n", "#live", "Words", "SUGGEST"),
+        ("#live · #suggest\n", "#suggest", "#edit", "SUGGEST"),
+        ("#live · #suggest\n", " · #suggest", "", "SUGGEST"),
+        ("Owner: this is a sentence of mine\n#live · #suggest\n", "a sentence", "NEW", "SUGGEST"),
+        ("Parent: x\nTitle\n#suggest\n", "Parent: x", "Parent: NEW", "SUGGEST"),
+    ],
+    ids=[
+        "what_to_read",
+        "another_tag",
+        "a_word_that_is_no_tag",
+        "suggest_to_edit",
+        "without_suggest",
+        "a_sentence_above_the_tags",
+        "a_header_line_above_a_title",
+    ],
+)
+def test_in_a_header_of_only_tags_agents_edit_all_but_the_suggest_tag(google, run_command, header, find, new, mode) -> None:
+    doc = google.add(google.text(header), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", mode), result
+    if mode == "SUGGEST":
+        _assert_only_suggested(doc, header + BODY)
+    else:
+        assert doc.view(accepted=False) == (header + BODY).replace(find, new) and not doc.suggestions
 
 
 def test_edit_link_is_direct_only_for_the_link_in_the_header(google, run_command) -> None:
