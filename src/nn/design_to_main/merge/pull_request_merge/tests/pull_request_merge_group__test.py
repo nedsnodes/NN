@@ -372,7 +372,7 @@ def wait_for_lock(monkeypatch, state):
         def sleep(_seconds):
             if calls:
                 calls.pop()()
-            time.sleep(0.01)
+            time.sleep(0.12)  # long enough to show in wait_s
 
         monkeypatch.setattr(node, "PULL_REQUEST_MERGE_WAIT_LIMIT_S", limit_s)
         monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
