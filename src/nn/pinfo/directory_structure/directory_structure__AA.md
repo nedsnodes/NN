@@ -1,6 +1,6 @@
 Parent: [pinfo\_\_AA](../pinfo__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T20:06Z · #last\_fast\_review: 2026-12-27T05:21Z · #last\_full\_review: 2026-12-27T05:24Z · #last\_user\_approval: 2026-12-25T20:00Z
+Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T20:20Z · #last\_fast\_review: 2026-12-27T05:21Z · #last\_full\_review: 2026-12-27T05:24Z · #last\_user\_approval: 2026-12-25T20:00Z
 
 Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md) · [path\_rules\_\_HLD](./docs/path_rules__HLD.md)
 
@@ -19,7 +19,7 @@ Ask what the file is part of, not who uses it. If we deleted a subsystem and the
 - Part of several top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/.
 - Part of no subsystem, such as pyproject.toml: at the top of the repo, or of the `NN` folder in Drive. misc\_manager says whether it belongs there.
 
-In that directory, code, data and four kinds of prose (prompts, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they run a real outside program. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. Python code that is part of several subsystems has the \_\_common subtype.
+In that directory, code, data and four kinds of prose (prompts, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. Python code that is part of several subsystems has the \_\_common subtype.
 
 ## Who owns a file?
 

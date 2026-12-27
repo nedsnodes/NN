@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T19:52Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T20:12Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -33,11 +33,11 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `merge_gate`, `merge gate` | The launcher on ned-box that agents use to run our review and merge tools. It runs them as a Unix user of its own, so that no agent holds the keys that approve or merge a pull request. The merge skill says what a pull request needs before it may merge. |
 | `NN` | NedsNodes, this project. NN\_ in front of a term marks it as ours. |
 | `NN_citation` | Evidence that a reader can find and check in one step. It names the source, such as a file, doc, issue, PR, commit, session or log. When it is about what the source says, it also gives a short exact quote, which shows the spot and can be checked. |
-| `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. Counts only the ongoing cost, not the one-time cost of building the change. |
+| `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. Time that nn-leader spends waiting counts as in `NN_savings`. Counts only the ongoing cost, not the one-time cost of building the change. |
 | `NN_deferred, #deferred, __deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. |
 | `nn-review1` | The GitHub App that the Claude reviewer posts its reviews as. No pull request merges into main without its approval. There is no second one: the 1 is there because the name nn-review was taken. |
 | `NN_pinfo, Pinfo` | Short for prose information: `NN`'s own docs, prompts, instructions and handoffs. `NN`'s method for them is the `pinfo_system`. |
-| `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. |
+| `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. 10 minutes that nn-leader no longer spends waiting count as 2 human minutes. Other agents' waiting doesn't count. |
 | `NN_scratchpad` | The shared Google Doc where agents used to leave each other messages. It stays as a record: nobody watches it, so don't post there. |
 | `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
@@ -50,6 +50,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `ordered_one_of` | A `one_of` whose members are listed in order. Its row says what the order is, such as "most ready first". |
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
+| `prose_reviewer` | Something that looks for one kind of problem in prose: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
 | `#raw` | Written, but the user hasn't approved it. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
