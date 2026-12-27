@@ -18,7 +18,8 @@ still runs every test, on each pull request and on main after each merge. The me
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
 way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
-of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too.
+of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too. A test that lists a
+folder isn't seen when a new file that nothing names appears there; GitHub's run of every test, which a merge waits for, still shows it.
 nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
@@ -31,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import json
 import os
 import re
 import subprocess
@@ -42,6 +42,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
@@ -256,10 +257,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
 
 
 def build_affected_tests_run_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=AFFECTED_TESTS_TOOL_NAME,
         prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
         usage="%(prog)s [-h] [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]",
-        allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
             "With --then-others, exit 0 only if all the other tests passed too. "
@@ -288,13 +289,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
         output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run, then_others=options.then_others)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
-    code_to_exit = AFFECTED_TESTS_EXIT_CODES.get(output["output_state"], 2)
-    if code_to_exit:
-        reason = "a test failed" if output["output_state"] == "failed" else " ".join(output["reasons"][0].split())
-        print(f"{AFFECTED_TESTS_TOOL_NAME}: {reason}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return code_to_exit
+    return print_tool_output(AFFECTED_TESTS_TOOL_NAME, output, AFFECTED_TESTS_EXIT_CODES)
 
 
 if __name__ == "__main__":
