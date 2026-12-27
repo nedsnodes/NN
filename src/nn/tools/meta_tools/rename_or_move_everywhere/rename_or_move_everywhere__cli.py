@@ -97,9 +97,7 @@ def _parser() -> argparse.ArgumentParser:
         "--docs",
         help="apply_titles and apply_text: the IDs of the docs and Drive folders that may be changed, with commas between them, or all, which leaves out the doc of AGENTS.md",
     )
-    parser.add_argument(
-        "--account", default=os.environ.get("NN_GDOCS_ACCOUNT", "claude"), help="the account nn-gdocs uses (default: NN_GDOCS_ACCOUNT, or else claude)"
-    )
+    parser.add_argument("--account", default=os.environ.get("NN_GDOCS_ACCOUNT"), help="the account nn-gdocs uses (default: NN_GDOCS_ACCOUNT)")
     parser.add_argument("--folder", help="apply_titles: the ID of the NN folder")
     parser.add_argument(
         "--suggest_docs",
@@ -162,9 +160,13 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
 
 
 def _docs_only_if_named(home: Path) -> frozenset[str]:
-    """The ID of the doc that is exported to AGENTS.md."""
-    config = json.loads((home / machine_rename.EXPORT_CONFIG.removeprefix("~/")).read_text(encoding="utf-8"))
-    ids = frozenset(document_id for document_id, path in config["doc_export_map"].items() if path == AGENTS_MD)
+    """The ID of the doc that is exported to AGENTS.md. A trial home may name another one, but nn-gdocs still reaches the real docs."""
+    ids: frozenset[str] = frozenset()
+    for folder in dict.fromkeys((home, Path.home())):
+        path = folder / machine_rename.EXPORT_CONFIG.removeprefix("~/")
+        if folder == home or path.exists():
+            config = json.loads(path.read_text(encoding="utf-8"))
+            ids |= {document_id for document_id, exported in config["doc_export_map"].items() if exported == AGENTS_MD}
     if not ids:
         raise ValueError(f"{machine_rename.EXPORT_CONFIG} maps no doc to {AGENTS_MD}, so the doc that --docs all must leave out isn't known")
     return ids

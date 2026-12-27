@@ -12,7 +12,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from functools import partial
 from typing import Any
@@ -47,7 +47,7 @@ class DocsScope:
 
 @dataclass
 class Docs:
-    account: str
+    account: str | None  # None: nn-gdocs then says that it needs one
     journal: Journal
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 
@@ -134,6 +134,7 @@ class Edit:
     alike: int = 0
     is_link: bool = False
     new_title_of: str | None = None  # the ID of the doc whose title the new text is; nn-gdocs then makes a link of it, which undo takes off
+    holds_title: bool = False  # or it holds a doc's title, which nn-gdocs links too
     is_unsure: bool = False  # nn-gdocs couldn't check its last write, so it may stand or not
 
     @property
@@ -164,7 +165,7 @@ def _by_paragraph(hits: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 
 def _can_change(hit: dict[str, Any]) -> bool:
-    return hit["occurrence"] is not None and not hit["overlaps_pending_suggestion"]
+    return hit["occurrence"] is not None and not hit["beside_suggestion"]
 
 
 def _span(hit: dict[str, Any]) -> tuple[int, int]:
@@ -220,7 +221,17 @@ def edits_of(
     for group in _by_paragraph(hits):
         paragraph = group[0]["paragraph"]
         made = [
-            (change, Edit(hit["text"], change.new, hit["occurrence"], is_link=bool(hit["link"]), new_title_of=ids.get(change.new)))
+            (
+                change,
+                Edit(
+                    hit["text"],
+                    change.new,
+                    hit["occurrence"],
+                    is_link=bool(hit["link"]),
+                    new_title_of=ids.get(change.new),
+                    holds_title=any(title in change.new for title in ids),
+                ),
+            )
             for hit in group
             if (change := planned[paragraph].get(_span(hit))) and not _why_left(hit, change.new, ids) and (hit["text"], hit["occurrence"]) not in refused
         ]
@@ -257,7 +268,7 @@ def _note_places(paragraphs: Sequence[tuple[str, Sequence[tuple[Change, Edit | N
 def _why_left(hit: dict[str, Any], new: str, ids: Mapping[str, str]) -> str | None:
     """Why this place can't get its new text now, or None."""
     if not _can_change(hit):
-        return "a pending suggestion touches it" if hit["overlaps_pending_suggestion"] else "it holds a picture or the like"
+        return "a pending suggestion touches it" if hit["beside_suggestion"] else "it holds a picture or the like"
     if hit["holds_link"] and not hit["link"]:
         return "only a part of it is a link, or its link leads to a place in the same doc, and an edit or its undo would lose the link; change it by hand"
     if hit["link"] and new in ids and not _leads_to_doc(hit["link"], ids[new]):
@@ -280,20 +291,24 @@ def _texts_to_find(job: Job, matcher: NameMatcher) -> list[str]:
 def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
     matcher = NameMatcher(job.renames)
     report: dict[str, Any] = {"edits": {}, "kept": {}, "changed": False, "left": [], "seen": []}
-    jobs: list[tuple[dict[str, Any], dict[str, list[Edit]]]] = []
+    jobs: list[tuple[dict[str, Any], Job, dict[str, list[Edit]]]] = []
     # The names file knows the docs by their titles from before the rename.
     old_titles = {step["doc"]: step["before"] for step in docs.journal.steps.values() if step["kind"] == TITLE and step["state"] != "undone"}
     found = docs.find(_texts_to_find(job, matcher), "edit" if scope.edits_suggest_docs else "auto")
     ids = {doc["title"]: doc["document_id"] for doc in found}
-    titles = [old_titles.get(doc["document_id"], doc["title"]) for doc in found]
+    titles = {title for doc in found for title in (doc["title"], old_titles.get(doc["document_id"]) or doc["title"])}
     for decision in job.decisions:
         if "\n" in decision.find and any(fnmatch(title, decision.path) for title in titles):
             why = "spans paragraphs, which apply_text can't do; give it one for each paragraph, or the path of its file"
             raise DecisionsClashError(f"the decision on {decision.find!r} {why}")
     for doc in found:
         report["seen"].append(doc["document_id"])
-        doc["title"] = old_titles.get(doc["document_id"], doc["title"])
-        if why := why_kept(f"doc:{doc['title']}", job):
+        title_now = doc["title"]
+        doc["title"] = old_titles.get(doc["document_id"], title_now)
+        # What was added to the names file since the title changed knows the doc by its new title.
+        decisions = tuple(replace(decision, path="*") if fnmatch(title_now, decision.path) else decision for decision in job.decisions)
+        job_here = replace(job, decisions=decisions)
+        if why := why_kept(f"doc:{doc['title']}", job) or why_kept(f"doc:{title_now}", job):
             report["kept"][doc["title"]] = f"{why} ({len(doc['hits'])} places)"
             continue
         if not scope.allows(doc["document_id"]):
@@ -302,13 +317,13 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
             continue
         left = []
         for link in doc["link_hits"]:
-            changes, open_hits = changes_in(doc["title"], link["address"], matcher, job.decisions, is_code=True)
+            changes, open_hits = changes_in(doc["title"], link["address"], matcher, decisions, is_code=True)
             if changes:
                 left.append(f"{doc['title']}: the link {link['words']!r} leads to {link['address']}; change it with nn-gdocs edit-link")
             left += [f"{doc['title']}: {hit.longer_name!r} needs a decision, in the link address {link['address']}" for hit in open_hits]
         by_tab = {}
         for tab_id in dict.fromkeys(hit["tab_id"] for hit in doc["hits"]):
-            by_tab[tab_id], more = edits_of(doc, tab_id, matcher, job, scope.what, ids)
+            by_tab[tab_id], more = edits_of(doc, tab_id, matcher, job_here, scope.what, ids)
             left += more
         count = sum(map(len, by_tab.values()))
         if not scope.edits_suggest_docs and "SUGGEST" in (doc["write_mode"], *(hit["write_mode"] for hit in doc["hits"])):
@@ -318,23 +333,23 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
             continue
         report["left"] += left
         if count:
-            jobs.append((doc, {tab_id: edits for tab_id, edits in by_tab.items() if edits}))
+            jobs.append((doc, job_here, {tab_id: edits for tab_id, edits in by_tab.items() if edits}))
     if dry_run:
         report["planned"] = [
             {"title": doc["title"], "document_id": doc["document_id"], "tab_id": tab_id, "edits": [edit.fields() for edit in edits]}
-            for doc, by_tab in jobs
+            for doc, _, by_tab in jobs
             for tab_id, edits in by_tab.items()
         ]
 
-    def edit_doc(work: tuple[dict[str, Any], dict[str, list[Edit]]]) -> tuple[str, int, bool | None, list[str]]:
-        doc, by_tab = work
+    def edit_doc(work: tuple[dict[str, Any], Job, dict[str, list[Edit]]]) -> tuple[str, int, bool | None, list[str]]:
+        doc, job_here, by_tab = work
         changed: bool | None = False
         count = 0
         problems = []
         for tab_id, edits in by_tab.items():  # one after the other, because each write is tied to the doc's revision
 
             def made(refused: set[tuple[str, int]], tab_id: str = tab_id) -> list[Edit]:
-                return edits_of(doc, tab_id, matcher, job, scope.what, ids, refused=refused)[0]
+                return edits_of(doc, tab_id, matcher, job_here, scope.what, ids, refused=refused)[0]
 
             number, has_changed, more = _edit_tab(docs, doc, tab_id, edits, made, dry_run=dry_run)
             count += number
@@ -406,10 +421,11 @@ def undo_doc_steps(docs: Docs, steps: Sequence[dict[str, Any]]) -> tuple[bool | 
         for step in waiting:
             batch.setdefault((step["doc"], step["tab_id"]), step)
         waiting = [step for step in waiting if not any(step is taken for taken in batch.values())]
-        news = [edit["new"] for step in batch.values() for edit in step["edits"]]
-        found = {doc["document_id"]: doc for doc in docs.find(news, "edit")} if news else {}
+        texts = [edit[key] for step in batch.values() for edit in step["edits"] for key in ("new", "old")]  # an old text can be a doc's title
+        found = {doc["document_id"]: doc for doc in docs.find(texts, "edit")} if texts else {}
+        ids = {doc["title"]: document_id for document_id, doc in found.items()}
         for step in batch.values():
-            has_changed, must_wait, more = _undo_doc_step(docs, step, found.get(step["doc"]))
+            has_changed, must_wait, more = _undo_doc_step(docs, step, found.get(step["doc"]), ids)
             changed = _either(changed, has_changed)
             left += more
             if must_wait:
@@ -419,11 +435,11 @@ def undo_doc_steps(docs: Docs, steps: Sequence[dict[str, Any]]) -> tuple[bool | 
     return changed, left
 
 
-def _undo_doc_step(docs: Docs, step: dict[str, Any], doc: dict[str, Any] | None) -> tuple[bool | None, bool, list[str]]:
-    """Return whether the doc changed, whether a later undo can take more of this step back, and problems. doc is None if it holds none of the new texts any more."""
+def _undo_doc_step(docs: Docs, step: dict[str, Any], doc: dict[str, Any] | None, ids: Mapping[str, str]) -> tuple[bool | None, bool, list[str]]:
+    """Return whether the doc changed, whether a later undo can take more of this step back, and problems. doc is None if it holds none of these texts any more."""
     number, title = step["step"], step["title"]
     changed: bool | None = False
-    changes, sent, waiting, gone, left = _edits_back(step, doc["hits"] if doc else ())
+    changes, sent, waiting, gone, left = _edits_back(step, doc["hits"] if doc else (), ids)
     if doc and changes:
         docs.journal.done(number, undoing=True)  # if the answer doesn't come, the next undo may find these places put back
         result = _apply_changes(docs, doc, step["tab_id"], changes)
@@ -464,7 +480,7 @@ def _edits_not_taken_back(
 
 
 def _edits_back(
-    step: dict[str, Any], hits: Iterable[dict[str, Any]]
+    step: dict[str, Any], hits: Iterable[dict[str, Any]], ids: Mapping[str, str]
 ) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     """The changes that put the old words back, the edits they are for with their places, those that must wait, those whose place is gone, and problems."""
     may_be_gone = step["state"] == "started" or step.get("undoing")  # the edit was never made, or is taken back already
@@ -476,7 +492,7 @@ def _edits_back(
     for edit in step["edits"]:
         places = standing[edit["new"], edit["before"], edit["after"]]
         if len(places) == edit["alike"]:
-            (blocked if _is_blocked(edit, places[edit["nth"]]) else ready).append((edit, places[edit["nth"]]))
+            (blocked if _is_blocked(edit, places[edit["nth"]], ids) else ready).append((edit, places[edit["nth"]]))
         elif places or not (may_be_gone or edit["is_unsure"]):
             gone.append(edit)
             problems.append(
@@ -490,7 +506,7 @@ def _edits_back(
         waiting += near
         ready = [item for item in ready if item not in near]
     problems += [
-        f"{step['title']}: {edit['new']!r} can't be put back while a pending suggestion, a picture or a link on a part of it is there, in {hit['paragraph'][:120]!r}"
+        f"{step['title']}: {edit['new']!r} can't be put back while a pending suggestion or a picture is there, or a link that would be lost or lead elsewhere, in {hit['paragraph'][:120]!r}"
         for edit, hit in blocked
     ]
     changes = [
@@ -506,8 +522,12 @@ def _edits_back(
     return changes, ready, [edit for edit, _ in waiting], gone, problems
 
 
-def _is_blocked(edit: dict[str, Any], hit: dict[str, Any]) -> bool:
-    return not _can_change(hit) or (edit["is_link"] and hit["holds_link"] and not hit["link"])
+def _is_blocked(edit: dict[str, Any], hit: dict[str, Any], ids: Mapping[str, str]) -> bool:
+    if not _can_change(hit):
+        return True
+    if hit["holds_link"] and not hit["link"]:  # a part of it is a link, or it leads to a place in this doc
+        return edit["is_link"] or not edit["holds_title"]
+    return _keeps_link(edit, hit) and bool(hit["link"]) and edit["old"] in ids and not _leads_to_doc(hit["link"], ids[edit["old"]])
 
 
 def _keeps_link(edit: dict[str, Any], hit: dict[str, Any]) -> bool:

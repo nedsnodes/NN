@@ -29,6 +29,7 @@ from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.rename_docs import _spans_with_suggestion
 
 if TYPE_CHECKING:
     from nn_gdocs.doc_change_list_apply import ChangeMode
@@ -121,14 +122,21 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     if_accepted = _View(body, bullets, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
     if_rejected = _View(body, bullets, skip_insertions=True, skip_deletions=False)
     seen_by_a_change = without_suggestions if write_mode == "EDIT" else if_accepted
+    restyled = [(start, end) for start, end, _ in _spans_with_suggestion(body, "suggestedTextStyleChanges")]
     return (
-        _hits(seen_by_a_change, if_accepted, if_rejected, wanted, _suggestion_spans(doc_tab), {"tab_id": tab_id, "write_mode": write_mode}),
+        _hits(seen_by_a_change, if_accepted, if_rejected, wanted, _suggestion_spans(doc_tab), restyled, {"tab_id": tab_id, "write_mode": write_mode}),
         _link_hits(without_suggestions, (if_accepted, if_rejected), _suggested_links(body), wanted, tab_id),
     )
 
 
 def _hits(
-    seen_by_a_change: _View, if_accepted: _View, if_rejected: _View, wanted: Sequence[str], pending: Sequence[tuple[int, int]], about_tab: dict[str, Any]
+    seen_by_a_change: _View,
+    if_accepted: _View,
+    if_rejected: _View,
+    wanted: Sequence[str],
+    pending: Sequence[tuple[int, int]],
+    restyled: Sequence[tuple[int, int]],
+    about_tab: dict[str, Any],
 ) -> list[dict[str, Any]]:
     accepted, rejected = if_accepted.matches(wanted), if_rejected.matches(wanted)
     hits: dict[tuple[int, int, str], dict[str, Any]] = {}
@@ -140,6 +148,7 @@ def _hits(
             paragraph_end = view.text.find("\n", start)
             links = view.link_of_char[start:end]
             addresses = {(link or {}).get("url") for link in links}
+            overlaps = not (key in accepted and key in rejected) or any(_overlaps(key[:2], p) for p in pending)
             hits[key] = {
                 "text": key[2],
                 **about_tab,
@@ -148,7 +157,8 @@ def _hits(
                 "link": addresses.pop() if len(addresses) == 1 else None,
                 "holds_link": any(links),
                 "occurrence": view.occurrence(start, end) if view is seen_by_a_change else None,
-                "overlaps_pending_suggestion": not (key in accepted and key in rejected) or any(_overlaps(key[:2], p) for p in pending),
+                "overlaps_pending_suggestion": overlaps,
+                "beside_suggestion": overlaps or any(key[0] <= last and first <= key[1] for first, last in [*pending, *restyled]),
             }
     return [hit for _, hit in sorted(hits.items())]
 

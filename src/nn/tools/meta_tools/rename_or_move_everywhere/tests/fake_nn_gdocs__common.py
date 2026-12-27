@@ -176,6 +176,7 @@ class FakeNnGdocs:
                 "write_mode": mode,
                 "occurrence": same.index((start, end)) + 1 if (start, end) in same else None,
                 "overlaps_pending_suggestion": tab.pending(start, end),
+                "beside_suggestion": tab.pending(start, end),
             }
             hits.append((start, end, hit))
         return hits

@@ -569,6 +569,17 @@ def test_a_link_that_is_only_suggested_on_words_of_the_doc_has_no_occurrence(goo
     assert [(link["words"], link["address"], link["occurrence"]) for link in found["link_hits"]] == [("this", url, None)], found
 
 
+def test_a_hit_with_a_suggested_link_or_beside_a_suggestion_waits_for_it(google, find) -> None:
+    doc = google.add(google.text(HEADER + "The beta, then beta"), google.text("_manager", deleted_by="suggest.b"), google.text(" and beta.\n"))
+    for token in doc.tokens[slice(*doc.find("beta"))]:
+        token["style_changes"] = {"suggest.a": {"link": {"url": "https://example.com/"}}}
+    for suggestion in ("suggest.a", "suggest.b"):
+        doc.add_thread("suggestion", suggestion, USER)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    (found,) = find("beta")["docs"]
+    assert [hit["beside_suggestion"] for hit in found["hits"]] == [True, True, False], found
+
+
 def test_a_link_of_which_some_words_are_pending_deletion_is_one_link(google, find, add_doc) -> None:
     url = "https://example.com/beta"
     parts = [google.text("old 🎉 ", link=url, deleted_by="suggest.a"), google.text("page 🎈", link=url)]

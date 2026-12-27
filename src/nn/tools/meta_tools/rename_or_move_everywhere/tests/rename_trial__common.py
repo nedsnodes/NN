@@ -269,6 +269,7 @@ class RenameTrial:
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "NN_GDOCS_ACCOUNT": "claude",
             **self.variables,
         }
         command = [sys.executable, "-m", TOOL, *arguments]
