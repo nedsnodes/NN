@@ -54,6 +54,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_standing_text_hook.py 2>/dev/null || true",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "Stop": [
@@ -74,6 +84,17 @@
             "type": "command",
             "command": "~/NN/.venv/bin/python \"$CLAUDE_PROJECT_DIR/src/nn/agent_systems/named_agents/named_agent_context_handoff_hook.py\" 2>/dev/null || true",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python ~/NN/src/nn/agent_systems/named_agents/named_agent_standing_text_hook.py 2>/dev/null || true",
+            "timeout": 120
           }
         ]
       }
