@@ -1,7 +1,7 @@
 {
   "kind": "user-decision-check",
   "model": "claude-sonnet-5-6",
-  "files": ["src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__role__prompt.md"],
+  "files": ["src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md"],
   "tools": ["Read", "Grep", "Glob"],
   "timeout_s": 1500
 }

@@ -45,7 +45,7 @@ EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "busy": 1}
 REPO = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).with_name("user_decision_check__mini_agent_setup.json")
 INSTRUCTIONS_PROMPT_FILE = Path(__file__).with_name("user_decision_check__prompt.md")
-MESSAGE_PROMPT_FILE = Path(__file__).with_name("user_decision_check__message__prompt.md")
+MESSAGE_PROMPT_FILE = Path(__file__).with_name("user_decision_check_message__prompt.md")
 LEADER = "nn-leader"  # its session runs on the Mac, and a program can't message it
 LEADER_RECIPIENT = "pinfo_manager"
 # The user may still change their mind, or the agent may still write the decision down.

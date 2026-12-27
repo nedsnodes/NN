@@ -47,11 +47,11 @@ GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
-DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
-DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
-DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
-DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
-DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert__check__prompt.md")
+DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert_system__prompt.md")
+DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert_warm__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh_deleted__prompt.md")
+DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert_check__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,

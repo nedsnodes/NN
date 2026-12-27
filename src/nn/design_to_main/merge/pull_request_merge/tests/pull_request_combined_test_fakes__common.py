@@ -9,7 +9,7 @@ import pytest
 
 REPO = "nedsnodes/NN"
 PYTEST = "uv run pytest"
-COMMANDS_IN_REPO = "src/nn/design_to_main/merge/pull_request_merge/pull_request_combined_test__commands.json"
+COMMANDS_IN_REPO = "src/nn/design_to_main/merge/pull_request_merge/pull_request_combined_test_commands.json"
 
 
 def git(folder, *args):

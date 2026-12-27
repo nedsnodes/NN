@@ -127,7 +127,7 @@ def run_with_list(origin, machine, text):
 def assert_blames_the_list(result):
     reasons = " ".join(result.reasons)
     assert result.output_state == "not_run", reasons
-    assert "pull_request_combined_test__commands.json" in reasons and re.search(r"\bfix\b", reasons, re.IGNORECASE)
+    assert "pull_request_combined_test_commands.json" in reasons and re.search(r"\bfix\b", reasons, re.IGNORECASE)
 
 
 @needs_timeout
