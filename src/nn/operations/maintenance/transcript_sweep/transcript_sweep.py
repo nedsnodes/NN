@@ -542,7 +542,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
         elif match := _find_cli_usage_error(text, str(shown_input)):
-            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 180]))
+            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 181]))
 
 
 def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, include_failed_calls: bool = False) -> dict[str, Any]:
