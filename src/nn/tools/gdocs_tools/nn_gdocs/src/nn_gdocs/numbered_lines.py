@@ -305,7 +305,7 @@ class _Settler:
     """Settles the numbered lines of one new text."""
 
     def __init__(self, raw: dict[str, Any] | None, tab_id: str | None, tab_id_only: bool, without_items: Collection[int] = ()) -> None:
-        self.raw, self.tab_id, self.tab_id_only = raw, tab_id, tab_id_only
+        self.raw, self.tab_id, self.tab_id_only, self.without_items = raw, tab_id, tab_id_only, without_items
         self.items: dict[int, ListItem] = {}  # by the start of the paragraph
         self.paragraphs: list[tuple[int, int]] = []  # the start and the end of each block in the body that is one
         self.pending: set[int] = set()  # the starts of those whose line break is pending
@@ -406,8 +406,11 @@ class _Settler:
         return item if item and item.level == 0 and not place.in_heading else None
 
     def _starts_a_plain_paragraph(self, slot: _Slot) -> bool:
-        """Whether the line starts a paragraph that isn't a heading. Elsewhere a number is ordinary text."""
-        return slot.starts and (slot.index is None or not self._place_at(slot.index).in_heading)
+        """Whether the line starts a paragraph that isn't a heading or gets another kind. Elsewhere a number is ordinary text."""
+        if slot.index is None:
+            return slot.starts
+        place = self._place_at(slot.index)
+        return slot.starts and not place.in_heading and place.paragraph_start not in self.without_items
 
     def _stays_typed(self, slot: _Slot) -> bool:
         """Whether a numbered line is ordinary text there, so that nobody has to be told."""
