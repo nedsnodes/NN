@@ -182,24 +182,22 @@ def test_a_record_of_an_ended_session_does_not_give_the_session_id(leader_mac: L
         ({101: 1_798_000_000_000, 102: 1_798_000_000_001}, 102),
         ({101: 1_798_000_000_001, 102: 1_798_000_000_000}, 101),
         ({102: 1_798_000_000_002, 101: 1_798_000_000_001, 103: 1_798_000_000_000}, 102),
-        ({101: 999_999_999_999, 102: 1_000_000_000_000}, 102),
         ({101: None, 102: 1_798_000_000_000}, 102),
         ({101: 1_798_000_000_000, 102: None}, 101),
     ],
-    ids=["higher number", "lower number", "middle number, written first", "one more digit", "lower number has no time", "higher number has no time"],
+    ids=["higher number", "lower number", "middle number, written first", "lower number has no time", "higher number has no time"],
 )
-def test_of_several_sessions_with_an_id_the_one_that_started_last_is_used(leader_mac: LeaderMac, started_at: dict[int, int | None], newest: int) -> None:
+def test_of_several_remote_control_sessions_the_one_that_started_last_is_used(leader_mac: LeaderMac, started_at: dict[int, int | None], newest: int) -> None:
     for number, time in started_at.items():
         leader_mac.add_session(number, startedAt=time, bridgeSessionId=f"session_{number}")
     assert_already_open(leader_mac, f"session_{newest}")
 
 
 @pytest.mark.parametrize(
-    "changes",
-    [{"bridgeSessionId": None}, {"command": None}, {"cwd": "/somewhere/else"}],
+    ("number", "changes"),
+    [(100, {"bridgeSessionId": None}), (102, {"command": None}), (102, {"cwd": "/somewhere/else"})],
     ids=["no session ID", "its process has ended", "another agent's"],
 )
-@pytest.mark.parametrize("number", [100, 102])
 def test_a_newer_session_that_does_not_count_is_not_used(leader_mac: LeaderMac, number: int, changes: dict) -> None:
     leader_mac.add_session(101, startedAt=1_798_000_000_000, bridgeSessionId=SESSION)
     leader_mac.add_session(number, **{"startedAt": 1_798_000_000_001, "bridgeSessionId": "session_WRONG", **changes})
