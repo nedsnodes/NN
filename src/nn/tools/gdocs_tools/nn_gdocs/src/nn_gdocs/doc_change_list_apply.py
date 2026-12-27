@@ -576,7 +576,7 @@ def plan_doc_changes(
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
                         loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
-                    if reqs and new.last.below and "\n" in new_text and "\n" not in target.text:
+                    if reqs and new.last.below and "\n" in new_text:
                         loc.heading_end, loc.build_below_heading = new.last, partial(new.build_requests, write_mode)
                     if reqs and "\n" in target.text and new.last.at_start:
                         loc.build_at = partial(new.build_requests, write_mode)
@@ -665,7 +665,9 @@ def plan_doc_changes(
             place = paragraph_at(raw, new_lines.end, tab_id=tab_id, tab_id_only=tab_id_only)
             if above:  # the next item now starts the list
                 place = replace(place, starts_list=place.bulleted)
-            new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
+            place = place_of_kind(place, below.becomes) if below else place
+            new_lines.requests = new_lines.build_at(place)
+            new_lines.heading_end = new_lines.heading_end and place
 
     for new_lines in (o for o in plan.located if o.heading_end and o.build_below_heading) if not is_edit else ():
         # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on,
