@@ -9,9 +9,11 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_VARIABLE
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S = 20
 # Agents started by named_agent_start run in Claude Code, whose Google Docs account is claude.
@@ -24,13 +26,10 @@ class NamedAgentStartContextError(Exception):
     """One look-up failed; the message says which, and the prompt tells the agent to do it itself."""
 
 
-def run_named_agent_start_context_command(
-    command: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
-) -> str:
-    arguments = command[3:] if command[1:2] == ["--account"] else command[1:]
-    label = " ".join([Path(command[0]).name, *arguments[:2]])
+def run_named_agent_start_context_command(command: list[str], run: Runner, environment: Mapping[str, str]) -> str:
+    label = " ".join(command[:3])
     try:
-        completed = run(command, capture_output=True, text=True, timeout=timeout, env=dict(environment))
+        completed = run(command, capture_output=True, text=True, timeout=NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S, env=dict(environment))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise NamedAgentStartContextError(f"{label} failed to run: {error}") from error
     if completed.returncode != 0:
@@ -41,14 +40,9 @@ def run_named_agent_start_context_command(
 def run_named_agent_start_context_nn_gdocs(
     nn_gdocs: Path, arguments: list[str], run: Runner, environment: Mapping[str, str], timeout: float = NAMED_AGENT_START_CONTEXT_COMMAND_TIMEOUT_S
 ) -> dict:
-    stdout = run_named_agent_start_context_command([str(nn_gdocs), "--account", NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, *arguments], run, environment, timeout)
-    try:
-        output = json.loads(stdout)
-    except json.JSONDecodeError as error:
-        raise NamedAgentStartContextError(f"nn-gdocs {arguments[0]} printed no JSON") from error
-    if not isinstance(output, dict):
-        raise NamedAgentStartContextError(f"nn-gdocs {arguments[0]} printed a JSON {type(output).__name__}, not an object")
-    return output
+    """run_nn_gdocs with the environment and the account of the agent's session; raises NnGdocsError."""
+    run_in_environment = partial(run, env=dict(environment))
+    return run_nn_gdocs(arguments, account=NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, nn_gdocs=nn_gdocs, timeout_s=timeout, run=run_in_environment)
 
 
 def describe_named_agent_start_identities(
@@ -87,7 +81,7 @@ def describe_named_agent_start_identities(
         account_status = accounts.get(NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT, {}).get("status", "missing")
         mark = "ok" if account_status == "ok" else f"{account_status}: stop and tell nn-leader"
         lines.append(f"- nn-gdocs --account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT} auth status: {mark}")
-    except NamedAgentStartContextError as error:
+    except NnGdocsError as error:
         lines.append(f"- nn-gdocs --account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT} auth status: not checked ({error}); run it yourself")
     return lines
 

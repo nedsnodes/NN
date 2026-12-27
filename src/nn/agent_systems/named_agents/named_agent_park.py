@@ -86,6 +86,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
 )
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
@@ -514,9 +515,9 @@ def check_named_agent_park_name(argument: str) -> str:
 
 
 def build_named_agent_park_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=NAMED_AGENT_PARK_TOOL_NAME,
         prog=NAMED_AGENT_PARK_COMMAND,
-        allow_abbrev=False,
         description="Exit 0 if parking or handing off started (with --dry-run: if it would), 1 if a check found it not ready to park, 2 if it could not tell. Parks a named agent, or hands it off with --hand-off.",
     )
     parser.add_argument("name", metavar="NAME", type=build_argparse_type(check_named_agent_park_name))
@@ -532,7 +533,7 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
 
 
 def build_named_agent_park_helper_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=f"{NAMED_AGENT_PARK_COMMAND} {NAMED_AGENT_PARK_HELPER_FLAG}", allow_abbrev=False)
+    parser = ToolArgumentParser(tool_name=NAMED_AGENT_PARK_TOOL_NAME, prog=f"{NAMED_AGENT_PARK_COMMAND} {NAMED_AGENT_PARK_HELPER_FLAG}")
     parser.add_argument("name")
     parser.add_argument("account")
     parser.add_argument("--config", type=absolute_path)
@@ -594,7 +595,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
         if reasons:
             output.update(output_state="not_ready_to_park", reasons=reasons)
-            return print_named_agent_park_output(output, f"not_ready_to_park: {reasons[0]}")
+            return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         command = build_named_agent_park_helper_command(
             args.name,
             args.account,
@@ -615,7 +616,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 )
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
-            return print_named_agent_park_output(output)
+            return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         note = find_running_session_note(args.name, paths)
         next_step = build_named_agent_park_next_step(args.name, note, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         started = run_named_agent_park_command(command, run)
@@ -626,17 +627,17 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         if note:
             with contextlib.suppress(OSError):  # the agent then finds out itself when it writes the file
                 note.parent.mkdir(parents=True, exist_ok=True)
-        return print_named_agent_park_output(output)
+        return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)])
-        return print_named_agent_park_output(output, f"error: {error}")
+        return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update(
             output_state="error",
             changed=None,
             reasons=[f"unexpected {type(error).__name__}: {error}; check tmux ls for {args.name}-park and {args.name}-quiet-park before retrying"],
         )
-        return print_named_agent_park_output(output, f"error: unexpected {type(error).__name__}: {error}")
+        return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
 
 
 def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | None:
@@ -666,14 +667,6 @@ def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: 
         helper=f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}",
         later_turn=later_turn if quiet_wait_s else "",
     )
-
-
-def print_named_agent_park_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{NAMED_AGENT_PARK_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return NAMED_AGENT_PARK_EXIT_CODES.get(output["output_state"], 2)
 
 
 if __name__ == "__main__":
