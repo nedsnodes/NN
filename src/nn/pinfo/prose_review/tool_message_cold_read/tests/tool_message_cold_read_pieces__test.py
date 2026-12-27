@@ -11,6 +11,8 @@ import pytest
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     CALL_COST,
+    COMPARE,
+    LIST,
     READ,
     TOOLS_PAGE,
     in_batches,
@@ -120,29 +122,32 @@ def test_the_second_call_gets_the_message_and_when_it_is_sent_but_no_code_and_no
     assert "RIGHT-STEP" not in brief and "UNUSED_NAME" not in brief and "def report" not in brief
 
 
-def test_each_call_gets_the_context_files_of_main_as_it_is_on_origin(world, monkeypatch):
+def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_own_empty_directory(world, monkeypatch):
     """The calls go through the real mini-agent job, with a fake claude program."""
     names = ["AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md"]
     world.commit({name: f"NEW-ON-MAIN {name}\n" for name in names})
     for name in names:
         (world.repo / name).write_text("ONLY-IN-THE-CLONE\n")
     world.add(a=1)
-    fake, contexts = world.job_runner, []
+    fake, calls = world.job_runner, []
 
     def job_runner(setup, pack, brief, *, cwd, pack_dir):
         record = fake(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
 
         def claude(cmd, **kwargs):
-            contexts.append(Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8"))
+            context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
+            calls.append((setup.kind, context, cmd[cmd.index("--tools") + 1], kwargs["cwd"], list(Path(kwargs["cwd"]).iterdir())))
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": record["result"], "total_cost_usd": CALL_COST}), "")
 
         return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir, runner=claude)
 
     monkeypatch.setattr(world, "job_runner", job_runner)
     ran = world.run()
-    assert ran.code == 0 and ran["pieces_read"] == 1 and len(contexts) == 3
-    for context in contexts:
+    assert ran.code == 0 and ran["pieces_read"] == 1 and [kind for kind, *_ in calls] == [LIST, READ, COMPARE]
+    for _, context, tools, _, in_directory in calls:
         assert all(f"NEW-ON-MAIN {name}" in context for name in names) and "ONLY-IN-THE-CLONE" not in context
+        assert tools == "" and in_directory == []
+    assert len({directory for *_, directory, _ in calls}) == 3
 
 
 # In what order, and in which batches
@@ -197,13 +202,14 @@ def test_which_pieces_share_a_batch(world, programs, batches):
         ({"src/nn/area/part/part__AA.md": "Owner: part_manager · Status: #live\n"}, "part_manager"),
         ({"src/nn/area/area__AA.md": "Parent: NN\\_\\_AA · Owner: area\\_manager, with part\\_manager for its part · Status: #live\n"}, "area_manager"),
         ({"src/nn/area/part/part__AA.md": "# Part\n\nOwner: part\\_manager\n", "src/nn/area/area__AA.md": "Owner: area\\_manager\n"}, "part_manager"),
+        ({"src/nn/area/part/a_first__AA.md": "Owner: x\\_manager\n", "src/nn/area/part/part__AA.md": "Owner: part\\_manager\n"}, "part_manager"),
         ({"NN__AA.md": "Owner: top\\_manager\n", "src/src__AA.md": "Owner: top\\_manager\n"}, "prose_review_system_manager"),
         (
             {"src/nn/area/other/other__AA.md": "Owner: other\\_manager\n", "src/nn/area/part/part__HLD.md": "Owner: x\\_manager\n"},
             "prose_review_system_manager",
         ),
     ],
-    ids=["in its folder", "in a folder above", "in both", "above the package", "none"],
+    ids=["in its folder", "in a folder above", "in both", "two in its folder", "above the package", "none"],
 )
 def test_the_owner_is_on_the_nearest_page(world, pages, owner):
     world.commit({"src/nn/area/part/a.py": source(texts("a", 1))} | {name: f"{text}\n---\n\nText.\n" for name, text in pages.items()})
