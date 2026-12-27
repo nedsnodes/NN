@@ -39,12 +39,12 @@ def _call(time, text="boom", number=0, failed=True):
     return [_called(time, "Bash", {"command": "true"}, f"{number}c"), _result(time, text, f"{number}c", failed)]
 
 
-def _write(home: Path, records, agent="a"):
+def _write(home: Path, records, agent="a", separators=(",", ":")):
     folder = home / ".claude" / "projects" / f"-{str(home).strip('/').replace('/', '-')}-NN-worktrees-{agent}"
     folder.mkdir(parents=True, exist_ok=True)
     (home / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True, exist_ok=True)
     path = folder / "s.jsonl"
-    path.write_text("".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records))
+    path.write_text("".join(json.dumps(record, separators=separators) + "\n" for record in records))
     os.utime(path, (NOW.timestamp(), NOW.timestamp()))
 
 
@@ -99,6 +99,22 @@ def test_a_record_copied_into_a_second_transcript_counts_once(tmp_path, capsys):
     _write(tmp_path, records)
     _write(tmp_path, records, agent="b")
     assert [_hits(tmp_path, capsys, kinds=[kind]) for kind in ("FAIL", "SAY", "USER", "RUN")] == [2, 1, 1, 1]
+
+
+def test_records_without_a_uuid_each_count(tmp_path, capsys):
+    records = [*_call(RECENT, number=1), *_call(RECENT, number=2), _record(RECENT, "user", "boom", 3), _record(RECENT, "user", "boom", 4)]
+    for record in records:
+        del record["uuid"]
+    _write(tmp_path, records)
+    assert [_hits(tmp_path, capsys, kinds=[kind]) for kind in ("FAIL", "USER")] == [2, 2]
+
+
+@pytest.mark.parametrize("separators", [(", ", ": "), (" , ", " : ")])
+def test_spaces_in_a_transcripts_json_make_no_difference(tmp_path, capsys, separators):
+    records = [*_call(RECENT, number=1), *_call(RECENT, number=2, failed=False), _said(RECENT, "boom", 3), _record(RECENT, "user", "boom", 4)]
+    _write(tmp_path, [*records, _called(RECENT, "Bash", {"command": "boom"}, 5)], separators=separators)
+    for kind in ("FAIL", "OUT", "RUN", "SAY", "USER"):
+        assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind
 
 
 def test_a_text_is_seen_on_one_line_with_tokens_hidden(tmp_path, capsys):
