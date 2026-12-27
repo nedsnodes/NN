@@ -232,7 +232,7 @@ def build_named_agent_claude_command(name: str, system_prompt_addition: Path, fi
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *(["--effort=high"] if is_coder(name) else []),
-        *(session.claude_arguments() if session else []),
+        *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
         first_prompt,
     ]
 
