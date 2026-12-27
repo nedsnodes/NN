@@ -1,8 +1,9 @@
 """Test a pull request combined with the latest commit of its base branch, just before pull_request_merge merges it.
 
 PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
-would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's CI commands on them
-(pull_request_combined_test_run). uv sync and the tests both run code from the PR, so neither runs as the user that
+would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's test commands on them
+(pull_request_combined_test_run). For NN those run only the tests that the PR can affect: GitHub runs every test on main
+after each merge, which holds nobody up. uv sync and the tests both run code from the PR, so neither runs as the user that
 holds the merge gate's keys. Only a "passed" result lets a PR merge.
 """
 
@@ -21,17 +22,18 @@ from pathlib import Path
 COMBINED_TEST_USER = "nn-merge-test"
 COMBINED_TEST_RUN_PATH = Path(__file__).with_name("pull_request_combined_test_run.py")
 COMBINED_TEST_GIT_TIMEOUT_S = 60
+COMBINED_TEST_GIT_IDENTITY = ("-c", "user.name=nn-merge-gate", "-c", "user.email=nn-merge-gate@localhost")  # Git makes no commit without one.
 # How long nn-merge-test's process may take, beyond the tests' own limit, to unpack the files and delete them. After the
 # shorter time, timeout ends it as that user, since the merge gate can't kill another user's process.
 COMBINED_TEST_STOP_GRACE_S = 8
 COMBINED_TEST_REPORT_GRACE_S = 15
 # Each repo's commands, as [folder, command] pairs: sync downloads the packages and runs first, so a failed download means
-# that the tests didn't run; commands are the rest of its CI, run at the same time. A test keeps NN's the same as ci.yml's.
+# that the tests didn't run; commands are the rest, run at the same time. A test compares NN's with ci.yml's.
 # NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
 COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test__commands.json")
 COMBINED_TEST_NN_REPO = "nedsnodes/NN"
 # Some command at the top of the repo must be this, or a PR could pass with no tests run.
-COMBINED_TEST_REQUIRED_COMMAND = re.compile(r"uv run (--\S+ )*pytest( |$)")
+COMBINED_TEST_REQUIRED_COMMAND = re.compile(r"uv run (--\S+ )*(pytest|python -m nn\.test_systems\.affected_tests_run)( |$)")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -107,9 +109,16 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
             commands = read_commands(repo, runner, ["git", *at], tree_sha)
             if not any(folder == "" and COMBINED_TEST_REQUIRED_COMMAND.match(command) for folder, command in commands["commands"]):
                 raise CombinedTestNotRunError(
-                    f"{COMBINED_TEST_COMMANDS_PATH.name} has no command that starts with uv run pytest at the top of the repo; fix it in the PR"
+                    f"{COMBINED_TEST_COMMANDS_PATH.name} has no command at the top of the repo that starts with uv run pytest or "
+                    "uv run python -m nn.test_systems.affected_tests_run; fix it in the PR"
                 )
-            files = run_git([*at, "archive", "--format=tar", tree_sha], "pack the combined files")
+            # A repository of two commits, the base and the squash merge, so that the commands can ask Git what the PR changes.
+            commit = [*at, *COMBINED_TEST_GIT_IDENTITY, "commit-tree", tree_sha, "-p", result.base_sha, "-m", f"PR {number}"]
+            commit_sha = run_git(commit, "commit the combined files").decode().strip()
+            run_git([*at, "update-ref", "refs/heads/combined-test", commit_sha], "commit the combined files")
+            small_clone = ["clone", "--quiet", "--depth", "2", "--branch", "combined-test", f"file://{folder}/clone", f"{folder}/tree"]
+            run_git(small_clone, "make a repository of the combined files")
+            files = run_step(runner, ["tar", "-C", f"{folder}/tree", "-cf", "-", "."], "pack the combined files", COMBINED_TEST_GIT_TIMEOUT_S)
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
         spec = json.dumps({"limit_s": left_s, "sync": commands["sync"], "commands": commands["commands"]})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
