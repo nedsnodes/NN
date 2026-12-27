@@ -19,9 +19,9 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_start_context import (
     NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT,
-    NamedAgentStartContextError,
     run_named_agent_start_context_nn_gdocs,
 )
+from nn.common.nn_gdocs_run__common import NnGdocsError
 
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
 # Marks a trial's instructions doc as throwaway.
@@ -106,7 +106,7 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
         if len(ids) != 1:
             raise InstructionsExportError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
         return export_instructions(ids[0], target, run_nn_gdocs)
-    except (NamedAgentStartContextError, OSError, ValueError, AttributeError, KeyError, TypeError) as error:
+    except (NnGdocsError, OSError, ValueError, AttributeError, KeyError, TypeError) as error:
         raise InstructionsExportError(f"{type(error).__name__}: {error} (docs account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT})") from error
 
 

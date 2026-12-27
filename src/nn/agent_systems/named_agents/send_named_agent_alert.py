@@ -6,7 +6,8 @@ Usage:
 
 It messages the managers in ALERT_RECIPIENTS in turn (send_named_agent_message, which starts a parked one) and stops at
 the first whose session has the message. It skips --about, the agent in trouble, and any manager that --config doesn't
-list, so a test config's alerts never reach a real manager.
+list, so a test config's alerts never reach a real manager. Only a running wake daemon can start a parked manager, so an
+alert about the daemon's own exit reaches only a manager that is already running.
 
 --detach LOG does all that in a background process that logs to LOG. Programs send alerts that way, through
 start_named_agent_alert, because a send can take minutes: the wake daemon must stay free to start the manager that its
