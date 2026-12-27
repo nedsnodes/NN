@@ -1123,7 +1123,8 @@ def _apply_in_one_mode(
                     behind = loc.end + utf16_len(loc.new_text)
                     ranges = [r["range"] for request in loc.requests for kind, r in request.items() if kind in PARAGRAPH_REQUESTS]
                     styles_behind = loc.restyles_last_paragraph or any(r["startIndex"] >= behind for r in ranges)
-                    reach = last + 1 if loc.new_text.endswith("\n") and styles_behind else last
+                    behind_char = found + len(loc.new_text)  # what is deleted between the two paragraphs isn't in char_ends
+                    reach = char_ends[behind_char] if loc.new_text.endswith("\n") and styles_behind and behind_char < len(char_ends) else last
                     new_ids |= {sid for start, end, ids in restyled if start < reach and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:
