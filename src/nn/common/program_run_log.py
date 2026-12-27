@@ -109,7 +109,7 @@ def log_this_run() -> None:
                 exit_code = "null"
             else:
                 code = codes[-1]
-                exit_code = "0" if code is None else str(int(code)) if isinstance(code, int) else "1"
+                exit_code = "0" if code is None else str(code % 256) if isinstance(code, int) else "1"  # % 256 as the shell sees it
             cpu = os.times()
             try:
                 write_line(
