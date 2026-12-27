@@ -552,7 +552,8 @@ def plan_doc_changes(
                     plan.results.append(_refuse(i, op, "invalid", f"find text {find!r}: {CHIP_IN_FIND}"))
                     continue
                 if not hits:
-                    plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} is not in the doc as it reads now"))
+                    hint = ". Give only the words of a link, without its brackets and address" if "](http" in find else ""
+                    plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} is not in the doc as it reads now{hint}"))
                     continue
                 if occurrence is None and len(hits) > 1:
                     matches = [text_snippet(full_text, p, n) for p, n in hits[:3]]

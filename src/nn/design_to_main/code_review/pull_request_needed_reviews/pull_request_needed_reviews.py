@@ -15,12 +15,16 @@ agy-review), which posts it. A review that it waits for is run once more if it f
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
 request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
 
+If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
+new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
+it asks again after them.
+
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
 Output is one JSON object on stdout: reviews (each reviewer's verdict on the head), findings (of the reviews it ran, each
 with its reviewer), couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
 approvals it needs, and no request for changes is open), planned (exit 0, --dry-run), request_changes, incomplete (a
-review is missing or still running), not_open or too_large (exit 1), or error (exit 2).
+review is missing or still running, or the PR conflicts), not_open or too_large (exit 1), or error (exit 2).
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -66,15 +71,15 @@ AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "cod
 AGY_NOT_AWAITED_NOTE = " agy is still reviewing this commit. Don't wait for it: if it requests changes, you get a message that says what to do."
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 VERDICTS = ("approve", "request_changes")
+MERGEABLE_READS = 5  # GitHub often works out whether a PR conflicts only after the first question
+MERGEABLE_READ_WAIT_S = 3
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "not_open": 1, "too_large": 1, "error": 2}
 
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, or agy breaks a tie. So agy's review may still run, and post, after this command"
     " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
 )
-EXIT_CODE_HELP = (
-    " Exit 0 if the head has the approvals it needs and no request for changes is open (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
-)
+EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
 
 CLAUDE_FAILED_STEP = (
     "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
@@ -292,6 +297,29 @@ def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[
     return pr, [review for page in pages for review in page]
 
 
+def read_mergeable(gh: GhRunner, repo: str, number: int, pr: dict, sleep: Callable[[float], None]) -> bool | None:
+    """False if the PR conflicts with its base, and None if GitHub still hasn't worked it out after MERGEABLE_READS readings, pr being the first."""
+    mergeable = pr.get("mergeable")
+    for _ in range(MERGEABLE_READS - 1):
+        if mergeable is not None:
+            break
+        sleep(MERGEABLE_READ_WAIT_S)
+        mergeable = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"])).get("mergeable")
+    return mergeable
+
+
+def build_conflict_step(base: str) -> str:
+    return (
+        f"1. In the PR's worktree, run: git fetch origin && git merge origin/{base}\n"
+        "2. Resolve the conflict, and fix or decline any finding that is still open.\n"
+        "3. Commit, push, and run this command again."
+    )
+
+
+def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[dict]:
+    return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()]
+
+
 def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
@@ -299,7 +327,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if result.output_state == "approve":
         return (
             f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
-            "If you fix one instead, push, then run this command again."
+            "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
         return "Split the PR."
@@ -350,6 +378,7 @@ def run_needed_reviews(
     run: Runner = subprocess.run,
     start: Starter = subprocess.Popen,
     not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Fill in result as it goes, so that a failure after the reviews still shows what they posted."""
     repo, number = result.repo, result.number
@@ -360,7 +389,14 @@ def run_needed_reviews(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
+    mergeable = read_mergeable(gh, repo, number, pr, sleep)
     state, known = build_review_state(pr, reviews), len(reviews)
+    if mergeable is False:
+        result.output_state = "incomplete"
+        result.reviews = list_reviews(state, {})
+        result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
+        result.next_step = build_conflict_step(base)
+        return
     needed = find_missing_reviewers(state)
     if result.dry_run:
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
@@ -401,9 +437,7 @@ def run_needed_reviews(
         return
     state = build_review_state(pr, reviews)
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
-    result.reviews = [
-        {"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()
-    ]
+    result.reviews = list_reviews(state, summaries)
     unread = state.find_unread_request(known)
     if unread:
         result.reasons.append(f"agy requested changes on the earlier commit {unread.head_sha[:7]} too late for codex to read your answer: {unread.url}")
@@ -418,7 +452,13 @@ def run_needed_reviews(
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    result.next_step = build_next_step(result, state, unread) + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
+    if result.output_state == "approve" and pr.get("mergeable") is False:
+        result.output_state = "incomplete"
+        result.reasons.append(f"PR {number} is approved, but conflicts with {base}, so it can't merge")
+        result.next_step = build_conflict_step(base)
+    else:
+        result.next_step = build_next_step(result, state, unread)
+    result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 
 def build_pull_request_needed_reviews_gh() -> GhRunner:
@@ -433,6 +473,7 @@ def run_pull_request_needed_reviews_cli(
     run: Runner = subprocess.run,
     start: Starter = subprocess.Popen,
     not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     parser = ToolArgumentParser(
         tool_name=PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME,
@@ -445,7 +486,7 @@ def run_pull_request_needed_reviews_cli(
     args = parser.parse_args(argv)
     result = NeededReviewsResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
-        run_needed_reviews(result, build_gh(), run, start, not_awaited_log)
+        run_needed_reviews(result, build_gh(), run, start, not_awaited_log, sleep)
     except (SecondFamilyReviewError, PullRequestReviewError) as exc:
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

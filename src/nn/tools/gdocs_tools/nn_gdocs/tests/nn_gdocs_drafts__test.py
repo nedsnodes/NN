@@ -217,6 +217,15 @@ def test_text_between_a_table_and_what_is_below_it_can_be_rewritten(google, run_
     assert draft("again").read_text().rstrip("\n") == file.read_text().rstrip("\n")
 
 
+def test_lines_right_below_a_table_can_be_changed_when_someone_else_deleted_the_first(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"]), google.text("First.\nSecond.\nThird.\n"))
+    file = draft()
+    _edit(file, ("First.\nSecond.\n", "New.\nFirst.\n"))
+    doc.someone_deletes("First.\n")
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[1:] == [("text", "a"), ("text", "b"), ("text", "New."), ("text", "Third.")]
+
+
 def test_words_that_look_like_a_list_item_are_changed_where_they_stand(google, run_command, draft) -> None:
     items = google.text("high priority first\nhigh again\n", bullet=True)
     google.add(google.text(HEADER + "Cost - high now, and so on.\nText.\n"), items, google.text("End.\n"))

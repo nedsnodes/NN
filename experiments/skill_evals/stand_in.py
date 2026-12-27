@@ -438,7 +438,7 @@ def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
         step = "Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). Push (an empty commit if you declined everything), then run this command again."
     elif "claude" in on_head and len(on_head) > 1:
         state = "approve"
-        step = "Decline any minor finding in the PR description, and merge with the merge skill once CI is green. If you fix one instead, push, then run this command again."
+        step = "Decline any minor finding in the PR description, and merge with the merge skill once CI is green. Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
     else:
         state, step = "incomplete", "Neither codex nor agy could review, so the PR waits. Tell nn-leader."
     if state not in ("approve", "planned"):

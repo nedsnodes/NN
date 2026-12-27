@@ -609,10 +609,11 @@ class _ChangeFinder:
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
             self._verdict = {"code_font_verdict": verdicts[n]} if n in verdicts else {}
+            is_kept = n < len(self.lines) and n not in gone  # added lines can take the place of one that goes, which isn't in gone then
             if added := originals[at : at + len(to.added.get(n, []))]:
                 self._add_lines(n, added, fenced[at : at + len(added)], gone)
                 at += len(added)
-            if n < len(self.lines) and n not in gone:
+            if is_kept:
                 if fenced[at] and self.fences[n] is None and self.lines[n].mark:
                     self.found.refuse(
                         self.lines[n].text, "In the doc this is a real heading or list item, so it can't be code. Leave it out of the code fence."
