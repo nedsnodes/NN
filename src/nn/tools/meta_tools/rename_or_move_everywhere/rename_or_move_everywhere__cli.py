@@ -87,7 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--journal",
         type=Path,
-        help="all actions that change something, except apply_repo: the file that records each step, for undo. It holds old and new texts",
+        help="all actions that change something, except apply_repo: the file that records each step, for undo. Each names file and each home folder needs a journal of its own. It holds old and new texts",
     )
     parser.add_argument(
         "--home",
@@ -190,13 +190,15 @@ def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     except machine_rename.RenameRefusedError as refusal:
         return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
     left = []
+    has_stopped = False
     for step in steps:
         if problem := machine_rename.undo_machine_step(machine, step, job):
             left.append(problem)
             if step["kind"] in (machine_rename.WORKTREE, machine_rename.MOVE):
                 left.append(machine_rename.WAITS_FOR_MOVE)
+                has_stopped = True
                 break
-    if machine_rename.renamed_agents(machine, steps):
+    if not has_stopped and machine_rename.renamed_agents(machine, steps):
         machine.warnings += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
