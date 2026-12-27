@@ -780,7 +780,8 @@ def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwri
     out = overwrite(text, "rev-1", **options)
     assert out.get("output_state") == "refused" and doc.snapshot() == before and google.writes_received == 0, out
     reasons = "\n".join(out["reasons"])
-    assert all(words in reasons for words in ("horizontal line", "doc_change_list_apply", "header lines")), out
+    assert "horizontal line" in reasons and "doc_change_list_apply" in reasons, out
+    assert re.search(r"\bstart\w*\b[^.]*\bheader lines\b", reasons), out  # the other way to go on: a new text that starts with them
 
 
 @pytest.mark.parametrize(
