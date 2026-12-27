@@ -985,7 +985,8 @@ def test_usage_error(mac: Mac, argv: list[str]) -> None:
 def test_help(mac: Mac) -> None:
     with pytest.raises(SystemExit) as stopped:
         mac.run("--help")
-    assert stopped.value.code == 0
+    printed = mac.capsys.readouterr().out
+    assert stopped.value.code == 0 and printed.startswith("usage") and "--apply" in printed
     assert mac.commands == []
 
 

@@ -557,7 +557,8 @@ def test_a_process_that_ends_just_before_its_signal_is_no_error(box: FakeProcess
 
     monkeypatch.setattr(box, "signal", signal)
     code, output = box.run("--apply")
-    assert (code, output["output_state"], box.signaled) == (0, "done", [orphan])
+    assert (code, output["output_state"], output["reports"], box.signaled) == (0, "done", [], [orphan])
+    assert ending not in box.table
 
 
 def test_a_process_may_take_a_while_to_stop(box: FakeProcesses) -> None:
@@ -728,6 +729,8 @@ def test_usage(box: FakeProcesses, arguments: list[str], code: int) -> None:
     with pytest.raises(SystemExit) as stopped:
         box.run(*arguments)
     assert (stopped.value.code, box.signaled) == (code, [])
+    printed = box.capsys.readouterr()
     if code:
-        printed = box.capsys.readouterr()
         assert printed.out == "" and printed.err
+    else:
+        assert printed.out.startswith("usage") and "--apply" in printed.out

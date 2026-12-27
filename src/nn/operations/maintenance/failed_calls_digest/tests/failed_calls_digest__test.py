@@ -617,7 +617,7 @@ def test_the_models_text_is_cut(tmp_path, capsys):
         _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, **texts}]}))
         for field, limit in limits.items():
             letter, text = texts[field][0], result["repeats"][0][field]
-            assert len(text) <= limit and text.startswith(letter * (limit if extra == 0 else limit - 5)), field
+            assert len(text) == limit and text.startswith(letter * (limit if extra == 0 else limit - 5)), field  # it may end in dots
             assert letter * (limit - 5) in runner.calls[0][-1] and letter * (limit + 1) not in runner.calls[0][-1], field
 
 
@@ -627,8 +627,11 @@ def test_a_long_list_of_signatures_is_cut_in_the_message_only(tmp_path, capsys):
     _, result = _digest(paths, capsys, runner=runner)
     (repeat,) = result["repeats"]
     assert len(repeat["signatures"]) == 12
-    listed = [signature for signature in repeat["signatures"] if signature in runner.calls[0][-1]]
-    assert listed and len(" ".join(listed)) <= 200
+    (line,) = [line for line in runner.calls[0][-1].splitlines() if repeat["signatures"][0] in line]
+    listed = line[line.index(repeat["signatures"][0]) :]
+    assert 190 <= len(listed) <= 205  # 200, and the end of the line's own text
+    logged = json.loads(paths.runs_log.read_text())["repeats"][0]["signatures"]
+    assert logged == repeat["signatures"]
 
 
 def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
