@@ -1022,49 +1022,44 @@ def test_the_record_of_an_agent_that_is_no_coder_is_deleted_even_with_room_and_a
     assert close_session() == 0 and record_after(ready) is None
 
 
-NN, NN_GDOCS = "nedsnodes/NN", "nedsnodes/nn-gdocs"
+def open_pull_request(box):
+    box.open_pull_requests = f"https://github.com/nedsnodes/NN/pull/7 A TITLE {box.name}/task\n"
 
 
-def open_pull_request(box, repository=NN):
-    box.open_pull_requests = {repository: f"https://github.com/{repository}/pull/7 A TITLE {box.name}/task\n"}
-
-
-def is_pull_request_list(command, repository=None):
-    return command[:3] == ["gh", "pr", "list"] and repository in (None, command[4])
+def is_pull_request_list(command):
+    return command[:3] == ["gh", "pr", "list"]
 
 
 @A_CODER
 @pytest.mark.parametrize(
-    ("repository", "entries"),
-    [(NN, [FULL]), (NN_GDOCS, [said(900_000)]), (NN, None), (NN_GDOCS, [USER])],
+    "entries",
+    [[FULL], [said(900_000)], None, [USER]],
     ids=["300,000 tokens", "900,000 tokens", "no transcript", "no assistant entry"],
 )
-def test_the_record_of_a_coder_in_the_middle_of_a_job_stays_however_full_its_context_is(ready, close_session, repository, entries):
+def test_the_record_of_a_coder_in_the_middle_of_a_job_stays_however_full_its_context_is(ready, close_session, entries):
     ready.record.write_text(json.dumps({"session_id": "00000000-0000-4000-8000-000000000000", "resumed_at": 10_000}))  # not the session that ran last
     if entries is None:
         ready.transcript.unlink()
     else:
         write_entries(ready, *entries)
-    open_pull_request(ready, repository)
+    open_pull_request(ready)
     busy(ready, 0, 5)
     assert (close_session(), ready.alerts) == (0, []) and ready.name not in ready.tmux
     assert record_after(ready) == PARKED_RECORD
 
 
 GH_FAILS = {
-    "gh exits with an error": (None, {}),
-    "gh hangs": (None, {"error": subprocess.TimeoutExpired("gh", 1)}),
-    "no gh": (None, {"error": FileNotFoundError("gh")}),
-    "only for NN": (NN, {}),
-    "only for nn-gdocs": (NN_GDOCS, {}),
+    "gh exits with an error": {},
+    "gh hangs": {"error": subprocess.TimeoutExpired("gh", 1)},
+    "no gh": {"error": FileNotFoundError("gh")},
 }
 
 
 @A_CODER
-@pytest.mark.parametrize(("repository", "failure"), GH_FAILS.values(), ids=GH_FAILS)
-def test_a_coder_whose_pull_requests_cannot_be_checked_counts_as_in_the_middle_of_a_job(ready, close_session, repository, failure):
+@pytest.mark.parametrize("failure", GH_FAILS.values(), ids=GH_FAILS)
+def test_a_coder_whose_pull_requests_cannot_be_checked_counts_as_in_the_middle_of_a_job(ready, close_session, failure):
     write_entries(ready, said(900_000))
-    ready.answers.append(fail(lambda command: is_pull_request_list(command, repository), **failure))
+    ready.answers.append(fail(is_pull_request_list, **failure))
     busy(ready, 0, 5)
     lines = []
     assert (close_session(log=lines.append), ready.alerts) == (0, []) and ready.name not in ready.tmux
@@ -1082,6 +1077,6 @@ def test_the_pull_requests_count_as_they_are_at_the_end_of_the_session(ready, cl
         ready.at(35, lambda: open_pull_request(ready))
     else:
         open_pull_request(ready)
-        ready.at(35, ready.open_pull_requests.clear)
+        ready.at(35, lambda: setattr(ready, "open_pull_requests", ""))
     assert (close_session(quiet_wait_s=60), ready.alerts) == (0, []) and ready.name not in ready.tmux
     assert record_after(ready) == (PARKED_RECORD if opened else None)
