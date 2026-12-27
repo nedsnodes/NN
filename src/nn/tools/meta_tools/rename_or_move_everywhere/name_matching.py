@@ -138,7 +138,7 @@ def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> b
         return True
     if len(_words(plain)) > 1 or re.search(r"[a-z][A-Z]", plain):
         return False
-    letter_before = before[-1:].isalpha() and not (plain[0].isupper() and before[-1].islower())
+    letter_before = before[-1:].isalpha() and not (plain[0].isupper() and (before[-1].islower() or plain[1:2].islower()))
     is_acronym_before_word = plain.isupper() and len(plain) > 1 and re.match(r"[A-Z][a-z]", after)  # ABCList
     letter_after = after[:1].isalpha() and not (after[0].isupper() and plain[-1].islower()) and not is_acronym_before_word
     return letter_before or letter_after or (not is_exact and (before[-1:].isdigit() or after[:1].isdigit()))
