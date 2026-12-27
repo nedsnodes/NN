@@ -93,24 +93,24 @@ def test_a_file_that_cannot_be_read_is_an_error(tool, name, content, options):
 
 
 def test_findings_are_in_the_order_of_the_text_and_none_is_lost(tool):
-    """The last of three readers finishes first. The second one's place holds a heading in its middle, and it gives five findings, the last one first."""
+    """The last of three readers finishes first, which it can only do if they run at the same time. The second one's place holds a heading in its middle, and it gives five findings, the last one first."""
     paragraphs = [paragraph(number, 180 if number in (1, 7, 9, 14) else 8) for number in range(17)]
     paragraphs[4], paragraphs[8] = "# Zebra one", "## Zebra **two**"
     in_order = {1: ["p01w5 p01w6"], 7: ["p07w1 p07w2", "p07w9", "p07w20", "p09w3", "p09w50 p09w51"], 14: ["p14w7"]}
-    last_is_done = threading.Event()
+    last_is_done, in_time = threading.Event(), []
 
     def answer(brief, start):
         [mine] = [number for number in in_order if paragraphs[number] in brief]
         if mine == 14:
             last_is_done.set()
         else:
-            last_is_done.wait(5)
+            in_time.append(last_is_done.wait(5))
         return answered(*(finding(anchor, f"About {anchor}.") for anchor in reversed(in_order[mine])))
 
     tool.answer = answer
     ran = tool.run_changes(paragraphs, [1, 7, 9, 14])
     anchors = [anchor for group in in_order.values() for anchor in group]
-    assert ran.code == 1 and ran.counts == (4, 3, 3)
+    assert ran.code == 1 and ran.counts == (4, 3, 3) and in_time == [True, True]
     assert [(found["anchor"], found["problem"]) for found in ran["findings"]] == [(anchor, f"About {anchor}.") for anchor in anchors]
     assert [found["section"] for found in ran["findings"]][:4] == [None, *["Zebra one"] * 3]
     assert all(found["anchor_found"] is True for found in ran["findings"])
@@ -144,6 +144,13 @@ def test_an_anchor_may_differ_in_spaces_and_at_its_ends(tool, anchor):
     tool.answer = lambda brief, start: answered(finding(anchor))
     [found] = tool.run_changes(TWO, [1])["findings"]
     assert found["anchor_found"] is True
+
+
+def test_an_anchor_is_looked_for_with_its_last_dot_first(tool):
+    tool.answer = lambda brief, start: answered(finding("a step in a state machine."))
+    text = ["# Zebra one", "It is a step in a state machine that runs.", "## Zebra two", "This is a step in a state machine."]
+    [found] = tool.run_changes(text, [1, 3])["findings"]
+    assert found["anchor_found"] is True and found["section"] == "Zebra two"
 
 
 def test_an_anchor_may_hold_the_mark_of_a_changed_paragraph(tool):
