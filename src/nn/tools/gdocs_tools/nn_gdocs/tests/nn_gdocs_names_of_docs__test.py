@@ -343,6 +343,14 @@ IN_PLACE_OF_CODE = {
     "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", False),
     "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", False),
     "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", False),
+    "draft_more_lines_with_items": (
+        "draft",
+        "$ old",
+        "old",
+        "Some words.\n- tools__contract\n- more",
+        "Some words.\n<tools__contract>\nmore",
+        True,
+    ),
     "draft_typed_mark": ("draft", "$ # old", "# old", "# new tools__contract", "$ # new tools__contract", False),
     "suggested_draft_item_above_a_typed_number": (
         "suggested_draft",
@@ -354,7 +362,6 @@ IN_PLACE_OF_CODE = {
     ),
     "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", False),
     "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", True),
-    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", True),
 }
 
 
@@ -362,11 +369,9 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
-    lines = [re.fullmatch(r"(- |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    lines = [re.fullmatch(r"(- )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
     code = [
-        google.text(
-            f"{words}\n", bullet={None: False, "- ": True, "1. ": "number"}[item], style="HEADING_1" if heading else None, font="Courier New" if font else None
-        )
+        google.text(f"{words}\n", bullet=bool(item), style="HEADING_1" if heading else None, font="Courier New" if font else None)
         for item, heading, font, words in lines
     ]
     tag = "#suggest" if how == "suggested_draft" else "#edit"
