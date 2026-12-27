@@ -28,7 +28,7 @@ status or last reply no longer fits (it doesn't look for later edits of other po
 
 The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
 ``--tell_decisions`` tells the owners, and the agents that a doc's header names under "Notified of user edits", what the user decided on agents'
-suggestions and what they wrote (user_edits_tell.py), and removes that header entry when no agent waits any more (notified_agents_remove.py).
+suggestions and what they wrote (user_edits.py), and removes that header entry when no agent waits any more (notified_agents_entry.py).
 
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
@@ -51,16 +51,19 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, find_nn_gdocs, run_nn_gdocs
-from nn.PIA.prose_info.comment_thread_sweep.notified_agents_remove import (
+from nn.PIA.prose_info.comment_thread_sweep.notified_agents_entry import (
     ASKS_RE,
     SweepError,
     has_open_item_by_agent,
+    read_idle_since,
     remove_finished_entries,
     update_idle_since,
+    write_idle_since,
 )
 from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import build_question_on_gone_text, find_unanswered_threads, tell_owners_of_unanswered_threads
-from nn.PIA.prose_info.comment_thread_sweep.user_edits_tell import find_user_edits, read_told, tell_user_edits
+from nn.PIA.prose_info.comment_thread_sweep.user_edits import find_user_edits, read_told, tell_user_edits
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
 DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
@@ -71,6 +74,7 @@ DEFAULT_MAX_CLOSE = 20
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
+_EXIT_CODES = {"swept": 0, "not_found": 1}
 # nn-gdocs refuses to resolve the user's threads; the user approved this sweep doing it (2026-12-08), through this module alone.
 _RESOLVE_COMMAND = "comment_thread_sweep_resolve"
 AUDIT_REPLY_PREFIX = "Auto-resolved by comment-thread-sweep"  # the resolve module refuses any other
@@ -658,7 +662,8 @@ def sweep_comment_threads(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.PIA.prose_info.comment_thread_sweep",
         description=(
             "Resolve finished comment threads in the NN Drive folder: the user's that have a Done or Suggested reply, accepted "
@@ -796,10 +801,11 @@ def run_comment_thread_sweep_cli(
                 result["decided_suggestions"], agents_config, args.decisions_state, run_time, run_message, decisions_told, dry_run=dry_run
             )
             result["decisions_told"] = decisions_told
-            idle_since = {}
-            if not args.doc_ids:
-                unread = [error["doc_id"] for error in result["errors"]]
-                idle_since = update_idle_since(args.notified_state, result["docs_with_entry"], unread, run_time, dry_run=dry_run)
+            old_idle_since, idle_since = {}, {}
+            if not args.doc_ids:  # an error about a thread has a comment_id, and its doc was read
+                unread = [error["doc_id"] for error in result["errors"] if "comment_id" not in error]
+                old_idle_since = read_idle_since(args.notified_state)
+                idle_since = update_idle_since(old_idle_since, result["docs_with_entry"], unread, run_time)
             problems += remove_finished_entries(
                 result["docs_with_entry"],
                 idle_since,
@@ -811,6 +817,8 @@ def run_comment_thread_sweep_cli(
                 dry_run=dry_run,
             )
             result["entries_removed"] = entries_removed
+            if idle_since != old_idle_since and not dry_run:
+                write_idle_since(args.notified_state, idle_since)
         if args.tell_owners:
             result["told"], more_problems = tell_owners_of_unanswered_threads(
                 result["unanswered"] + result["questions_on_gone_text"], agents_config, args.unanswered_state, run_time, run_message, dry_run=dry_run
@@ -822,34 +830,21 @@ def run_comment_thread_sweep_cli(
             result["counts"]["errors"] = len(result["errors"])
             result["output_state"] = "error"
     except SweepNotFoundError as exc:
-        print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
-        print(
-            json.dumps(
-                {"output_state": "not_found", "dry_run": dry_run, "changed": False, "reasons": [str(exc)]},
-                indent=2,
-            )
-        )
-        return 1
+        return print_tool_output(_TOOL_NAME, {"output_state": "not_found", "dry_run": dry_run, "changed": False, "reasons": [str(exc)]}, _EXIT_CODES)
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
-        one_line = " ".join(str(exc).split()) or type(exc).__name__
-        print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)
-        error_payload: dict[str, Any] = {
+        output = {
             "output_state": "error",
             "dry_run": dry_run,
             "changed": bool(closed_so_far or decisions_told or entries_removed),
-            "reasons": [one_line],
+            "reasons": [" ".join(str(exc).split()) or type(exc).__name__],
             "closed": closed_so_far,
             "decisions_told": decisions_told,
             "entries_removed": entries_removed,
         }
-        print(json.dumps(error_payload, indent=2, ensure_ascii=False))
-        return 2
-    if result["output_state"] == "error":
-        for err in result["errors"]:
-            print(f"{_TOOL_NAME}: {err.get('error', 'unknown error')}", file=sys.stderr)
-    json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return 2 if result["output_state"] == "error" else 0
+        return print_tool_output(_TOOL_NAME, output, _EXIT_CODES)
+    for error in result["errors"]:
+        print(f"{_TOOL_NAME}: {error['error']}", file=sys.stderr)
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

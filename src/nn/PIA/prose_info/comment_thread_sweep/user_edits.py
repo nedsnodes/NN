@@ -19,7 +19,9 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from itertools import takewhile
 from pathlib import Path
+from textwrap import indent
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
@@ -65,7 +67,10 @@ def find_user_edits(
     for thread in doc.get("threads_awaiting_agent") or []:
         post = find_users_last_post(thread, doc, human_user_ids)
         if post and (post.get("content") or "").strip() and now - datetime.fromisoformat(post["createTime"]) < REPORT_WITHIN:
-            new_comments.append({**{key: thread[key] for key in ("kind", "id", "on")}, "last_message": post["content"], "time": post["createTime"]})
+            posts = find_unanswered_posts(thread, doc, human_user_ids)
+            new_comments.append(
+                {**{key: thread[key] for key in ("kind", "id", "on")}, "last_message": post["content"], "messages": posts, "time": post["createTime"]}
+            )
     if not decisions and not new_comments:
         return None
     for items in (decisions, new_comments):
@@ -79,6 +84,15 @@ def find_user_edits(
         "new_comments": new_comments,
         "notified_agents": doc.get("notified_agents") or [],
     }
+
+
+def find_unanswered_posts(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> list[str]:
+    """The words of the user's posts at the end of the thread, after anyone else's last one: the user may write twice before anyone is told."""
+    key, id_key = ("comments", "commentId") if thread["kind"] == "comment" else ("suggestion_threads", "suggestionId")
+    found = next(entry for entry in doc[key] if entry.get(id_key) == thread["id"])
+    posts = [post for post in (found.get("headPost") or {}, *(found.get("replies") or [])) if post.get("deleted") is not True]
+    last_ones = takewhile(lambda post: get_user(post) in human_user_ids, reversed(posts))
+    return [post["content"] for post in reversed(list(last_ones)) if (post.get("content") or "").strip()]
 
 
 def get_user(post: dict[str, Any]) -> str:
@@ -110,7 +124,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
     if doc["new_comments"]:
         lines = [
             f"- {comment['kind']} {comment['id']}, written {comment['time']}\n  On: {comment['on'] or '(no text)'}\n"
-            f"  The user's words: {' '.join(comment['last_message'].split())}"
+            f"  The user's words:\n{indent(chr(10).join(comment['messages']), '    ')}"
             for comment in doc["new_comments"]
         ]
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
@@ -121,8 +135,10 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
     why = "you own the doc, or because it has no live owner" if is_for_owner else 'the doc\'s header names you under "Notified of user edits"'
     sent_too = f"It also goes to {', '.join(others)}." if others else "It goes to nobody else."
     parts.append(f"You get this once, because {why}. {sent_too}")
-    if recipient == LEADER_CONTACT:
-        parts.append(f"If the owner is {LEADER}, or the header names it there, please pass it on.")
+    if doc["decisions"] and not doc["notified_agents"]:  # the header doesn't say who else waits
+        parts.append("If another agent made one of these suggestions or waits for it, please tell that agent.")
+    if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(name) for name in (doc["owner"], *doc["notified_agents"])):
+        parts.append(f"It is also meant for {LEADER}, which a program can't message: please pass it on.")
     return "\n\n".join(parts)
 
 
@@ -239,5 +255,5 @@ def write_told(state_path: Path, state: ToldState, now: datetime) -> None:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("user_edits_tell: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep --apply --tell_decisions\n")
+    sys.stderr.write("user_edits: Run the package instead: uv run python -m nn.PIA.prose_info.comment_thread_sweep --apply --tell_decisions\n")
     sys.exit(2)
