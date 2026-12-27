@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from nn.common.transcript_read__common import default_roots
-from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, read_tree, source, texts, tool_path
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, READ, read_tree, source, texts, tool_path
 
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
@@ -74,6 +74,9 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "nn-gdocs read DOC": 1,
         "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC": 1,
         "uv run python src/nn/tools/a.py go": 1,
+        "uv run python -m nn.tools.a go | head -20": 1,
+        "python -m nn.tools.a go <<'EOF'\npytest runs first\ncat the file\nEOF": 1,
+        "nn-gdocs comment DOC --text 'see git log -p, or cat a.md'": 1,
         "echo hello": 0,
         "python -m json.tool a.json": 0,
         "uv run python -m nn.tools.a --help": 0,
@@ -257,6 +260,25 @@ def test_old_programs_go_by_their_most_often_seen_piece_and_then_by_path(fresh, 
     for expected in ("def", "abc", "g"):
         assert fresh.run().code == 0
         assert [programs for programs, _ in fresh.programs_and_sizes()] == [[tool_path(program)] for program in expected]
+
+
+# What the reader gets of a real case
+
+
+def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearby_text(world, transcripts):
+    from_command, from_hook, never_seen = pieces = texts("a", 3)
+    transcripts.write(*transcripts.result(f"OLD-BEFORE {from_command} OLD-AFTER", "nn-gdocs read OLD-DOC"), days_ago=3)
+    transcripts.write(*transcripts.result(f"NEW-BEFORE {from_command} NEW-AFTER", "nn-gdocs read NEW-DOC"), days_ago=1)
+    told = {"toolUseID": "call", "type": "hook_additional_context", "content": [f"HEARD-BEFORE {from_hook} HEARD-AFTER"]}
+    transcripts.write({"type": "attachment", "attachment": told})
+    world.add(a=3)
+    world.run()
+    [brief] = [call.brief for call in world.calls if call.kind == READ]
+    starts = [brief.index(f'm{number}: "{piece}"') for number, piece in enumerate(pieces, 1)]
+    command_case, hook_case, no_case = (brief[start:end] for start, end in itertools.zip_longest(starts, starts[1:]))
+    assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case and "OLD-" not in brief
+    assert "hook" in hook_case.lower() and f"HEARD-BEFORE {from_hook} HEARD-AFTER" in hook_case and "nn-gdocs" not in hook_case
+    assert no_case.count(never_seen) == 2  # the message, and when it is shown
 
 
 # Nothing secret gets out

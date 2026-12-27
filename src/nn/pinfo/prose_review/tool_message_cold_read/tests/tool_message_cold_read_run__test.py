@@ -229,16 +229,20 @@ def test_each_owner_gets_one_notice_with_all_that_it_needs(world):
 
 
 def test_the_record_decision_command_in_the_notice_works(world):
+    """It is run as it stands, with only its placeholders filled in."""
     world.add(a=2)
     world.verdicts = dict.fromkeys(texts("a", 2), "misled")
-    ids = {finding["id"] for finding in world.run()["findings"]}
+    world.run()
     [(_, notice)] = world.notices
-    [line] = [line for line in notice.splitlines() if COMMAND in line]
-    words = shlex.split(line[line.index(COMMAND) + len(COMMAND) :].replace("`", " "))
-    given = [word for word in words if word in ids]
-    assert given, line
-    assert world.command("record_decision", *given, "--decision", "accepted").code == 0
-    assert world.command("decisions_report")["accepted"] == len(given)
+    [command] = [line for line in notice.splitlines() if COMMAND in line]
+    start, _, options = command.partition(COMMAND)
+    assert start == "uv run --project ~/NN python -m "
+    words = shlex.split(options)
+    for option, value in {"--decision": "accepted", "--reason": "It is clearer now"}.items():
+        words[words.index(option) + 1] = value
+    assert world.command("record_decision", *words).code == 0
+    report = world.command("decisions_report")
+    assert (report["accepted"], report["undecided"]) == (2, 0)
 
 
 # A failed call or a failed send
