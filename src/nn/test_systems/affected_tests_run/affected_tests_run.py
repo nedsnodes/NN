@@ -17,8 +17,8 @@ All tests run when a changed file sets up every test (is_setup_of_all_tests), or
 still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
-way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so this
-doesn't hold for a file that an unchanged file of another kind names, such as a page in a mini-agent's setup file: then all tests run.
+way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
+of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too.
 nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
@@ -143,23 +143,20 @@ def select_affected_tests(
     need to reach, to its text.
     """
     changed = set(changed)
-    added_or_deleted = {path for path in changed if path.startswith("src/nn/")} - (set(files) & set(files_before))
+    added_or_deleted = changed - (set(files) & set(files_before))
+    names = {PurePosixPath(path).name for path in added_or_deleted} - SHARED_FILE_NAMES
+    naming = {path for path, text in other_texts.items() if any(name in text for name in names)}
     links = read_links(sources, {*files, *changed})  # a deleted file can still be named
     reached = {test: find_reached(test, links) for test in sources if is_test(test)}
     everything = []
     for path in sorted(changed):
         if is_setup_of_all_tests(path):
             everything.append(f"{path} sets up every test")
-        elif is_test(path) or any(path in files_reached for files_reached in reached.values()):
+        elif is_test(path) or is_untested_by_design(path) or (path in added_or_deleted and path.startswith("src/nn/")):
             continue
-        elif path in added_or_deleted:
-            name = PurePosixPath(path).name
-            named_in = sorted(other for other, text in other_texts.items() if other not in changed and name not in SHARED_FILE_NAMES and name in text)
-            if named_in:
-                everything.append(f"{path} was added or deleted, and {named_in[0]} names it, so it isn't known which tests it affects")
-        elif not is_untested_by_design(path):
+        elif not any(path in files_reached for files_reached in reached.values()):
             everything.append(f"no test imports or names {path}, so it isn't known which tests it affects")
-    return sorted(test for test, files_reached in reached.items() if everything or files_reached & changed), everything
+    return sorted(test for test, files_reached in reached.items() if everything or files_reached & (changed | naming)), everything
 
 
 def git(root: Path, run: Runner, *arguments: str) -> list[str]:
