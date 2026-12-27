@@ -1979,10 +1979,17 @@ def test_the_time_of_a_run_is_the_time_it_starts(sweep: Sweep, slow_run: str, wa
     assert (output["checked"], output["waiting"]) == counts
 
 
-@pytest.mark.parametrize("name", ["Related:", "Read to use:", "Read to change:"])
-def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep, name: str) -> None:
+def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": page()})
-    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f"\n\n{name} {link_to('b__HLD')}"))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f"\n\nRead to use: {link_to('b__HLD')}"))
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+@pytest.mark.parametrize("links", [READ_TO_USE, READ_TO_CHANGE])
+def test_without_a_line_a_new_docs_parent_below_a_line_of_links_is_found(sweep: Sweep, links: str) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    parent, fields = page().split("\n")[0].split(" · ", 1)
+    new_docs(sweep, {"b__HLD": f"{fields}\n\n{links}\n\n{parent}\n\nText.\n"})
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
