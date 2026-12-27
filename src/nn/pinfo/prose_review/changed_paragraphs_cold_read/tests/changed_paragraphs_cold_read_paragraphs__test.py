@@ -182,8 +182,13 @@ def test_the_header_is_never_read(tool, header):
 
 @pytest.mark.parametrize(
     "start",
-    ["Here is what the walrus did today.\n\n---\n\n", "Owner: walrus_manager\n\n---\n\n", "Related: walrus_glossary\n\n"],
-    ids=["above a rule", "an entry alone", "only related pages"],
+    [
+        "Here is what the walrus did today.\n\n---\n\n",
+        "This walrus page is #edit\n\n---\n\n",
+        "Owner: walrus_manager\n\n---\n\n",
+        "Related: walrus_glossary\n\n",
+    ],
+    ids=["above a rule", "a tag alone", "an entry alone", "only related pages"],
 )
 def test_a_start_that_is_no_header_is_read(tool, start):
     ran = tool.run(start + join(BODY))
