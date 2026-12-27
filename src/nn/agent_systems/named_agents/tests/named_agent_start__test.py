@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -1235,8 +1236,17 @@ def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialo
     assert_holds_the_last_session(box, text)
 
 
+def assert_says_that_there_is_no_dialog(text, healthy, transcript):
+    """healthy is the prompt of a start that made the file. Only what it lacks can be about the failure."""
+    told = [line for line in text.splitlines() if line not in healthy.splitlines()]
+    assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|cannot|missing|failed)\b|n't\b", line) for line in told), told
+    assert str(transcript) in "\n".join(told)
+
+
 @pytest.mark.parametrize(("kind", "has_note"), [("missing", True), ("a folder", False)], ids=["missing, with a note", "a folder, without a note"])
 def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind, has_note):
+    _, healthy = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(box, OLD_ID)))
+    box.tmux.clear()
     crash(box)
     path = box.folder / f"{NEW_ID}.jsonl"
     if has_note:
@@ -1246,7 +1256,7 @@ def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(
     output, text = start_and_read_prompt("--previous_transcript", str(path))
     assert output["resumed"] is False and output["session_id"] != OLD_ID and box.tmux == {NAME}
     assert text.startswith("Start up as trial.") and str(path) in text and (NOTE in text) is has_note
-    assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|cannot|missing|failed)\b|n't\b", line) for line in text.splitlines()), text
+    assert_says_that_there_is_no_dialog(text, healthy, path)
 
 
 def test_a_dry_run_with_previous_transcript_changes_nothing_and_reports_a_new_session(box, start):
@@ -1496,6 +1506,10 @@ PULL = "https://github.com/nedsnodes/NN/pull/7 PULL IN NN trial/task"
 GDOCS_PULL = "https://github.com/nedsnodes/nn-gdocs/pull/8 PULL IN GDOCS trial/other"
 
 
+def without_times(text):
+    return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T", "TIME", text)
+
+
 def says(content, **fields):
     return {"type": "assistant", "message": {"role": "assistant", "content": content}, **fields}
 
@@ -1649,29 +1663,32 @@ FAILS = pytest.mark.parametrize("fails", [False, True], ids=["all can be read", 
 
 @pytest.mark.parametrize("agent_name", ["nn-leader"])
 @FAILS
-def test_nn_leader_is_told_to_read_its_handoff_doc_and_never_to_empty_it_or_park(stocked, prompt, fails):
-    """The machine's fake nn-gdocs refuses to read a handoff doc, so the start itself doesn't read it."""
-    transcript = write_noted_transcript(stocked, OLD_ID, note="THE NOTE")
+def test_nn_leader_gets_the_same_prompt_as_any_agent(stocked, prompt, fails):
+    stocked.instruct(WITH_BOTH_PARTS)
+    session = SessionPlan(NEW_ID, previous_transcript=write_noted_transcript(stocked, OLD_ID))
     if fails:
         build_fails(stocked, is_gdocs)
-    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=transcript))  # as after a hand-off
-    assert text.startswith("Start up as nn-leader.") and "launch command" in text.splitlines()[-1]
-    sentences = re.split(r"(?<=[.;:])\s+", text)
-    assert any(re.search(r"\bread\b.*\bnn-leader__handoff\b", sentence, re.IGNORECASE) for sentence in sentences)
-    never = r"\b(never|don't|do not)\b[^.]*"
-    empties = [sentence for sentence in sentences if re.search(r"(?<!or )\bempt(y|ied)\b", sentence) and "scratch folder" not in sentence]
-    assert empties and all(re.search(never + r"\bempty\b", sentence, re.IGNORECASE) for sentence in empties)
-    parks = [sentence for sentence in sentences if re.search(r"\bpark", sentence, re.IGNORECASE) and "--hand-off" not in sentence]
-    assert parks and all(re.search(never + r"\bpark\b", sentence, re.IGNORECASE) for sentence in parks)
-    if not fails:  # nothing else differs from any agent's prompt
-        assert all(part in text for part in ("THE NOTE", "_previous_dialog.md", "untracked_file", PULL, "OWN FREE TITLE"))
+    of_leader = prompt(session=session)
+    other = "some-agent"
+    shutil.copytree(stocked.worktree, stocked.worktree.with_name(other), symlinks=True)
+    shutil.copy(stocked.instructions, stocked.instructions.with_name(f"{other}__instructions.md"))
+    stocked.write_note(OLD_ID, NOTE, name=other)
+    stocked.docs[TASKS_ID] = stocked.docs[TASKS_ID].replace("| nn-leader |", f"| {other} |")
+    stocked.name = other
+    of_other = prompt(session=session)
+    assert of_leader.startswith("Start up as nn-leader.") and of_other.startswith(f"Start up as {other}.")
+    without_names = [re.sub(f"nn-leader|{other}", "NAME", without_times(text)) for text in (of_leader, of_other)]
+    assert without_names[0] == without_names[1]
+    assert fails or all(part in of_leader for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE"))
 
 
+@pytest.mark.parametrize("agent_name", ["nn-leader"])
 @FAILS
-def test_no_other_agent_is_sent_to_nn_leaders_handoff_doc(box, prompt, fails):
+def test_a_prompt_that_tells_the_agent_to_park_says_that_nn_leader_never_does(box, prompt, fails):
     if fails:
         build_fails(box, is_gdocs)
-    assert "nn-leader__handoff" not in prompt()
+    parts = [line for line in prompt().splitlines() if re.search(r"\bpark\b", line)]  # a part of the prompt is one line
+    assert all(re.search(r"\bnn-leader never parks\b[^.]*\bends its turn\b", part) for part in parts), parts
 
 
 def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
@@ -1693,9 +1710,14 @@ def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_rea
         assert lines and [line.replace(name, "own-never") for line in lines] == never
 
 
+def assert_says_that_there_is_no_earlier_session(text):
+    assert re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE), text
+
+
 def test_a_first_session_is_told_that_no_earlier_one_is_recorded(stocked, start_and_read_prompt):
     _, text = start_and_read_prompt()
-    assert text.startswith("Start up as trial.") and re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE)
+    assert text.startswith("Start up as trial.")
+    assert_says_that_there_is_no_earlier_session(text)
     assert PULL in text and "OWN FREE TITLE" in text and "launch command" in text.splitlines()[-1]
 
 
@@ -1703,8 +1725,8 @@ def test_after_an_end_line_without_an_id_no_earlier_session_is_recorded(parked, 
     file = parked.start_paths.state_folder / f"{NAME}_sessions.jsonl"
     file.write_text(file.read_text() + json.dumps({"event": "end", "at": "2026-12-08T16:00:00-08:00", "session_id": None, "reason": "parked"}) + "\n")
     _, text = start_and_read_prompt()
-    assert re.search(r"\bnone is recorded\b|\bno (earlier|previous) session\b", text, re.IGNORECASE) and NOTE not in text
-    assert PULL in text and parked.session_list()[-1]["previous_session_id"] is None
+    assert_says_that_there_is_no_earlier_session(text)
+    assert NOTE not in text and PULL in text and parked.session_list()[-1]["previous_session_id"] is None
 
 
 NOT_A_NOTE = {
@@ -1765,7 +1787,81 @@ def test_the_previous_dialog_keeps_every_text_of_the_agent_in_order(box, start_a
     assert places == sorted(places)
 
 
-@pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
+def types(text):
+    return {"type": "user", "message": {"role": "user", "content": text}, "origin": {"kind": "human"}}
+
+
+def is_never_read(text):
+    """A message that Claude Code queued and never passed on to the session."""
+    return {"type": "queue-operation", "operation": "enqueue", "content": text}
+
+
+def message(number):
+    """1,000 characters, and a part of them is easy to tell from the whole."""
+    return f"<{number:03}" + "x" * 992 + f"{number:03}>"
+
+
+LONG_DIALOG = [(types, writes, hears)[number % 3](message(number)) for number in range(300)]
+
+
+@pytest.fixture
+def read_dialog(box, start_and_read_prompt):
+    """Starts the agent after a session with these records. Returns NAME_previous_dialog.md without the transcript's path, whose numbers depend on the test run."""
+
+    def start_after(*records):
+        transcript = box.write_transcript(OLD_ID, text="".join(json.dumps(record) + "\n" for record in records))
+        box.tmux.clear()
+        start_and_read_prompt("--previous_transcript", str(transcript))
+        return (box.start_paths.state_folder / f"{NAME}_previous_dialog.md").read_text().replace(str(transcript), "")
+
+    return start_after
+
+
+def assert_says_how_much_is_left_out(dialog, kept, gone):
+    """The number may count the line above each message too."""
+    for text in kept:
+        assert dialog.count(text) == 1
+        dialog = dialog.replace(text, "")
+    numbers = [int(number.replace(",", "")) for number in re.findall(r"\d[\d,]*", dialog)]
+    least = sum(len(text) for text in gone)
+    assert any(least <= number <= least + 100 * len(gone) for number in numbers), (least, dialog[:2_000])
+
+
+def test_a_long_dialog_loses_its_oldest_messages_and_the_file_says_how_much(read_dialog):
+    dialog = read_dialog(*LONG_DIALOG)
+    messages = [message(number) for number in range(300)]
+    first = next(number for number in range(300) if messages[number] in dialog)
+    places = [dialog.find(text) for text in messages[first:]]
+    assert first > 0 and -1 not in places and places == sorted(places)
+    assert len(dialog) <= 202_000 and (300 - first) * 1_000 >= 190_000
+    assert not any(f"<{number:03}x" in dialog or f"x{number:03}>" in dialog for number in range(first))
+    assert_says_how_much_is_left_out(dialog, messages[first:], messages[:first])
+
+
+def test_a_dialog_is_measured_in_characters_and_a_whole_one_is_not_said_to_be_shorter(read_dialog):
+    """150 messages of 1,000 letters, which are 300,000 bytes. A single one would be whole at any limit, because it is the newest."""
+    short, long = read_dialog(*[types("SHORT")] * 150), read_dialog(*[types("é" * 1_000)] * 150)
+    assert short.count("SHORT") == 150 and long.replace("é" * 1_000, "SHORT") == short
+
+
+def test_the_newest_message_is_whole_however_long_it_is(read_dialog):
+    short, long = "a short message " * 100, "é" * 250_000
+    dialog = read_dialog(types(short.strip()), writes(long))
+    assert long in dialog and "a short message" not in dialog
+    assert_says_how_much_is_left_out(dialog, [long], [short.strip()])
+
+
+def test_messages_that_the_old_session_never_read_are_whole_and_so_is_the_newest_that_it_read(read_dialog):
+    from_user, from_agent = "é" * 150_000, "ø" * 150_000
+    dialog = read_dialog(*LONG_DIALOG, is_never_read(from_user), is_never_read(hears(from_agent)["message"]["content"].split("\n", 1)[1]))
+    assert from_user in dialog and from_agent in dialog and message(299) in dialog
+    assert message(0) not in dialog
+
+
+BUILDING_FAILS = pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
+
+
+@BUILDING_FAILS
 def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_sent_to_its_last_transcript(parked, start_and_read_prompt, match):
     _, healthy = start_and_read_prompt()
     parked.tmux.clear()
@@ -1870,9 +1966,18 @@ def make_pull_requests_long(box):
     box.open_pull_requests = {NN: "".join(f"{PULL}{number} {'ø' * 100}\n" for number in range(200))}
 
 
-def make_rows_long(box):
-    rows = (f"| row-{number} | T | trial | $agent_task_proposed | event |  |  | {'å' * 100} |\n" for number in range(200))
+def write_rows(box, steps, title="T"):
+    """One open row for each next step, blocked by event or by user in turn."""
+    rows = (
+        f"| row-{number:03} | {title} | {box.name} | $agent_task_proposed | {('event', 'user')[number % 2]} |  |  | {step} |\n"
+        for number, step in enumerate(steps)
+    )
     box.docs[TASKS_ID] = TASKS_HEADER + "".join(rows)
+
+
+def make_rows_long(box):
+    """The rows don't fit even without their next steps."""
+    write_rows(box, ["S"] * 200, title="å" * 100)
 
 
 LONG = {
@@ -1899,6 +2004,43 @@ def test_each_part_is_cut_at_10000_bytes_and_the_prompt_says_so(parked, start_an
     for part in parts:
         letter = LONG[part][0]
         assert 5_000 < text.count(letter) * len(letter.encode()) <= 10_000, part
+
+
+def read_rows(text):
+    """For each row of write_rows in the prompt: its line, how much of its next step of å is there, and what comes after that."""
+    lines = [line for line in text.splitlines() if re.search(r"\brow-\d{3}\b", line)]
+    assert len("\n".join(lines).encode()) <= 10_000 and "\ufffd" not in text
+    steps = [re.search(r"(å*)([^å]*)$", line) for line in lines]
+    return lines, [len(step[1]) for step in steps], [step[2] for step in steps]
+
+
+def test_of_rows_that_are_too_long_only_the_longest_next_step_is_cut_with_a_mark(box, prompt):
+    write_rows(box, ["å" * 50, "å" * 1_500, "å" * 6_000])  # two bytes each
+    _, kept, ends = read_rows(prompt())
+    assert kept[:2] == [50, 1_500] and 1_500 <= kept[2] < 6_000
+    write_rows(box, ["å"] * 3)
+    whole = read_rows(prompt())[2]
+    assert ends[:2] == whole[:2] and ends[2] != whole[2]
+
+
+def test_every_row_is_there_when_the_rows_fit_only_with_cut_next_steps(box, prompt):
+    write_rows(box, ["å" * 500] * 60, title="A WHOLE TITLE")
+    lines, kept, ends = read_rows(prompt())
+    write_rows(box, ["å"] * 60, title="A WHOLE TITLE")
+    whole = read_rows(prompt())[2]
+    assert len(lines) == 60
+    for number, line in enumerate(lines):
+        assert f"row-{number:03}" in line and "A WHOLE TITLE" in line and re.search(r"\b(event|user)\b", line)[0] == ("event", "user")[number % 2]
+        assert kept[number] < 500 and ends[number] != whole[number]
+
+
+def test_no_next_step_is_cut_while_the_rows_fit(box, prompt):
+    write_rows(box, ["å"] * 5)
+    short = prompt()
+    write_rows(box, ["å" * 4_000, *["å" * 50] * 4])
+    text = prompt()
+    assert read_rows(text)[1:] == ([4_000, 50, 50, 50, 50], read_rows(short)[2])
+    assert len(re.findall(r"\bcut\b", text, re.IGNORECASE)) == len(re.findall(r"\bcut\b", short, re.IGNORECASE))
 
 
 def test_a_note_of_10000_bytes_is_whole(parked, start_and_read_prompt):
@@ -2112,3 +2254,273 @@ def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_th
     _, text = start_and_read_prompt()
     assert text.startswith(f"Start up as {agent_name}.") and all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
     assert_holds_the_last_session(stocked, text)
+
+
+# --- --first_prompt_only, for a session that is already open
+
+
+FIRST_PROMPT_ONLY = "--first_prompt_only"
+A, B, C, D = (f"{letter * 8}-2222-4333-8444-555555555555" for letter in "abcd")
+OLD_TEXTS = pytest.mark.parametrize("has_old_texts", [False, True], ids=["no older texts", "older texts"])
+
+
+@pytest.fixture
+def opened(stocked, monkeypatch):
+    """stocked, in a process that is no Claude Code session and has only gh's saved sign-in, whatever runs the tests. One earlier session, with a note."""
+    for variable in ("CLAUDE_CODE_SESSION_ID", "NN_GITHUB_APP", *GITHUB_TOKEN_VARIABLES):
+        monkeypatch.delenv(variable, raising=False)
+    stocked.saved_sign_in = ACCOUNT
+    stocked.transcript = write_project_transcript(stocked, OLD_ID)
+    stocked.first_prompt = stocked.start_paths.state_folder / f"{stocked.name}_first_prompt.md"
+    stocked.dialog = stocked.start_paths.state_folder / f"{stocked.name}_previous_dialog.md"
+    return stocked
+
+
+def write_project_transcript(box, session_id, *, written_at=10_000, entrypoints=(None, "cli"), folder=None):
+    """A session with a note in the worktree's project folder: one line for each entrypoint, or without one."""
+    records = [
+        {**types(f'THE WORDS OF {session_id}, "entrypoint": "sdk-cli"'), "entrypoint": entrypoint} if entrypoint else {"type": "mode", "mode": "normal"}
+        for entrypoint in entrypoints
+    ]
+    transcript = (folder or box.project_folder()) / f"{session_id}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+    os.utime(transcript, (written_at, written_at))
+    box.write_note(session_id, f"THE NOTE OF {session_id}")
+    return transcript
+
+
+def write_old_texts(box):
+    box.first_prompt.write_text("AN OLDER TEXT")
+    box.dialog.write_text("AN OLDER TEXT")
+
+
+def everything_else(box):
+    """Every folder, and every file with its content, but for the two files that the option writes."""
+    folders = {str(path) for path in box.folder.rglob("*") if path.is_dir()}
+    written = {str(box.first_prompt), str(box.dialog)}
+    return folders, {path: content for path, content in box.files_and_contents().items() if path not in written}
+
+
+def assert_wrote_the_text_about(box, output, session_id):
+    text, dialog = box.first_prompt.read_text(), box.dialog.read_text()
+    assert re.findall(r"THE NOTE OF (\S+)", text) == [session_id]
+    assert set(re.findall(r"THE WORDS OF ([\w-]+)", dialog)) == {session_id}
+    assert Path(output["previous_transcript"]).stem == session_id
+
+
+@OLD_TEXTS
+def test_first_prompt_only_writes_two_files_and_changes_nothing_that_a_start_changes(opened, start, has_old_texts):
+    opened.claude_json.write_text("{}")
+    (opened.worktree / "untracked_file").unlink()  # so that a start would move the worktree
+    opened.move_main()
+    if has_old_texts:
+        write_old_texts(opened)
+    before = everything_else(opened)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"], output["changed"]) == (0, "first_prompt_written", True)
+    assert (output["first_prompt_file"], output["previous_transcript"]) == (str(opened.first_prompt), str(opened.transcript))
+    assert everything_else(opened) == before and opened.started() == [] and opened.tmux == set()
+    assert_wrote_the_text_about(opened, output, OLD_ID)
+    assert "AN OLDER TEXT" not in opened.first_prompt.read_text() + opened.dialog.read_text()
+    changeable = lambda: [opened.git("rev-parse", "HEAD"), author(opened), opened.instructions.read_text(), opened.claude_json.read_text()]
+    unchanged = changeable()
+    assert start()[0] == 0 and not any(now == then for now, then in zip(changeable(), unchanged))  # a start does change each of them
+
+
+@pytest.mark.parametrize("saved_sign_in", [ACCOUNT, "someone-else", None])
+def test_first_prompt_only_looks_up_pull_requests_with_the_sign_in_of_a_started_session(opened, start, monkeypatch, saved_sign_in):
+    for variable, token in GIVEN_TOKENS.items():
+        monkeypatch.setenv(variable, token)
+    opened.logins = {GIVEN_TOKENS["GH_TOKEN"]: "someone-else"}
+    opened.saved_sign_in = saved_sign_in
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    environments = [given for command, given in zip(opened.commands, opened.environments) if is_pr_list(command)]
+    assert code == 0 and environments
+    for given in environments:
+        tokens = {variable: given[variable] for variable in GITHUB_TOKEN_VARIABLES & set(given)}
+        assert tokens == ({} if saved_sign_in == ACCOUNT else {"GH_TOKEN": TOKEN})
+    text = opened.first_prompt.read_text()
+    assert PULL in text and "github_pat" not in text + opened.dialog.read_text() + json.dumps([output, opened.commands])
+
+
+@pytest.mark.parametrize(
+    ("token_is_of", "saved_sign_in", "is_told"),
+    [(ACCOUNT, "someone-else", False), ("someone-else", ACCOUNT, True), (None, "someone-else", True)],
+    ids=["a token of the account", "a token of another account", "a saved sign-in of another account"],
+)
+def test_first_prompt_only_says_when_the_process_is_signed_in_as_another_account(opened, start, monkeypatch, token_is_of, saved_sign_in, is_told):
+    start(FIRST_PROMPT_ONLY)
+    healthy = opened.first_prompt.read_text()
+    opened.saved_sign_in, token = saved_sign_in, "github_pat_of_the_process" if token_is_of else None
+    if token:
+        opened.logins = {token: token_is_of}
+        monkeypatch.setenv("GH_TOKEN", token)
+    before = len(opened.commands)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    new = zip(opened.commands[before:], opened.environments[before:])
+    assert code == 0 and {given.get("GH_TOKEN") for command, given in new if command[:3] == ["gh", "api", "user"]} == {token}
+    text = opened.first_prompt.read_text()
+    told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines())
+    advice = ("someone-else", ACCOUNT, "gh", "git push", "token")
+    assert all(re.search(rf"\b{word}\b", told) for word in advice) if is_told else not re.search(r"\bgit push\b|\btoken\b", told), told
+    assert "github_pat" not in text + opened.dialog.read_text() + json.dumps([output, opened.commands])
+
+
+def test_first_prompt_only_writes_what_a_real_start_tells_claude(opened, start, start_and_read_prompt):
+    opened.instruct(WITH_BOTH_PARTS)
+    options = ["--previous_transcript", str(opened.transcript)]
+    start(*options)  # after this, a start has nothing left to change
+    opened.tmux.clear()
+    _, text = start_and_read_prompt(*options)
+    opened.tmux.clear()
+    assert start(FIRST_PROMPT_ONLY, *options)[0] == 0
+    assert all(part in text for part in (AT_THE_START, f"THE NOTE OF {OLD_ID}", "untracked_file", PULL, "OWN FREE TITLE"))
+    assert without_times(opened.first_prompt.read_text()).rstrip("\n") == without_times(text).rstrip("\n")
+
+
+NEEDED = {
+    "no worktree": lambda box: shutil.rmtree(box.worktree),
+    "no instructions": lambda box: box.instructions.unlink(),
+    "blank instructions": lambda box: box.instructions.write_text(" \n"),
+    "no token": lambda box: box.token.unlink(),
+    "blank token": lambda box: box.token.write_text(" \n"),
+    "no tmux": lambda box: box.answers.append(answer(lambda command: command[0] == "tmux", error=FileNotFoundError("tmux"))),
+}
+
+
+@pytest.mark.parametrize("breaking", NEEDED.values(), ids=NEEDED)
+def test_first_prompt_only_writes_nothing_without_what_it_needs(opened, start, breaking):
+    breaking(opened)
+    code, output, err = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"] and len(err.splitlines()) == 1
+    assert not opened.first_prompt.exists() and not opened.dialog.exists()
+
+
+def test_first_prompt_only_does_not_look_at_the_rest(opened, start):
+    opened.answers.append(answer(lambda command: command[:3] == ["gh", "api", "user"]))  # GitHub refuses the token
+    opened.git("config", "user.name", "someone-else")
+    opened.claude_json.write_text("{damaged")
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"]) == (0, "first_prompt_written")
+    assert_wrote_the_text_about(opened, output, OLD_ID)
+    assert not any(is_export(command) for command in opened.commands)
+
+
+def test_first_prompt_only_writes_nothing_while_the_agent_runs_in_tmux(opened, start):
+    opened.tmux.add(NAME)
+    code, output, err = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"], output["changed"]) == (1, "already_running", False) and output["reasons"] and len(err.splitlines()) == 1
+    assert not opened.first_prompt.exists() and not opened.dialog.exists()
+
+
+def test_first_prompt_only_ignores_tmux_sessions_whose_names_only_begin_with_the_name(opened, start):
+    opened.tmux |= {f"{NAME}-quiet-park", f"{NAME}2"}
+    assert start(FIRST_PROMPT_ONLY)[0] == 0 and opened.first_prompt.exists()
+
+
+@pytest.mark.parametrize(("has_old_texts", "is_running"), [(False, False), (True, True)], ids=["no older texts, not running", "older texts, running"])
+def test_a_dry_run_of_first_prompt_only_reports_what_a_real_run_would_do_and_writes_nothing(opened, start, has_old_texts, is_running):
+    if has_old_texts:
+        write_old_texts(opened)
+    if is_running:
+        opened.tmux.add(NAME)
+    before = everything_else(opened), opened.files_and_contents()
+    code, output, _ = start(FIRST_PROMPT_ONLY, "--dry-run")
+    assert (everything_else(opened), opened.files_and_contents()) == before and output["changed"] is not is_running
+    assert is_running or all(file.name in json.dumps(output["planned_actions"]) for file in (opened.first_prompt, opened.dialog))
+    real_code, real_output, _ = start(FIRST_PROMPT_ONLY)
+    same = lambda fields: {key: value for key, value in fields.items() if key not in ("dry_run", "planned_actions")}
+    assert code == real_code and same(output) == same(real_output)
+
+
+# Of the sessions A, B and C, B was written last, then C. The session list names A.
+PREVIOUS = {
+    "written last": (lambda box, patch: None, B),
+    "the running session was written last": (lambda box, patch: patch.setenv("CLAUDE_CODE_SESSION_ID", B), C),
+    "claude -p was written last": (lambda box, patch: write_project_transcript(box, B, written_at=30_000, entrypoints=["sdk-cli"]), C),
+    "claude -p, not in its first line": (lambda box, patch: write_project_transcript(box, B, written_at=30_000, entrypoints=[None, "sdk-cli"]), C),
+    "the desktop app, and claude -p later": (lambda box, patch: write_project_transcript(box, B, written_at=30_000, entrypoints=["claude-desktop", "sdk-cli"]), B),
+    "another worktree's was written last": (lambda box, patch: write_project_transcript(box, D, written_at=40_000, folder=box.project_folder(f"{NAME}_2")), B),
+    "a subagent's was written last": (lambda box, patch: write_project_transcript(box, D, written_at=40_000, folder=box.project_folder() / B / "subagents"), B),
+}  # fmt: skip
+
+
+def write_three_sessions(box):
+    for session_id, written_at in ((A, 9_000), (B, 30_000), (C, 20_000)):
+        write_project_transcript(box, session_id, written_at=written_at)
+    line = {"event": "start", "at": "2026-12-08T16:00:00-08:00", "session_id": A, "resumed": False, "previous_session_id": None}
+    (box.start_paths.state_folder / f"{box.name}_sessions.jsonl").write_text(json.dumps(line) + "\n")
+
+
+@pytest.mark.parametrize(("change", "previous"), PREVIOUS.values(), ids=PREVIOUS)
+def test_first_prompt_only_takes_the_session_that_was_written_last_as_the_previous_one(opened, start, monkeypatch, change, previous):
+    write_three_sessions(opened)
+    change(opened, monkeypatch)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    assert code == 0 and output["previous_transcript"] == str(opened.project_folder() / f"{previous}.jsonl")
+    assert_wrote_the_text_about(opened, output, previous)
+
+
+def test_first_prompt_only_with_a_previous_transcript_takes_that_one(opened, start):
+    write_three_sessions(opened)
+    code, output, _ = start(FIRST_PROMPT_ONLY, "--previous_transcript", str(opened.transcript))
+    assert code == 0 and output["previous_transcript"] == str(opened.transcript)
+    assert_wrote_the_text_about(opened, output, OLD_ID)
+
+
+@pytest.mark.parametrize("has_folder", [False, True], ids=["no project folder", "only the running session and claude -p"])
+def test_first_prompt_only_says_when_there_is_no_previous_session(opened, start, monkeypatch, has_folder):
+    shutil.rmtree(opened.project_folder())
+    if has_folder:
+        write_project_transcript(opened, A)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", A)
+        write_project_transcript(opened, B, entrypoints=["sdk-cli"])
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"], output["previous_transcript"]) == (0, "first_prompt_written", None)
+    text = opened.first_prompt.read_text()
+    assert_says_that_there_is_no_earlier_session(text)
+    assert "THE NOTE OF" not in text and PULL in text
+
+
+@A_CODER
+def test_first_prompt_only_is_about_a_new_session_even_after_a_coders_park(opened, start):
+    record = json.dumps({"session_id": OLD_ID, "resumed_at": None, "parked": True})
+    opened.record.write_text(record)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    assert code == 0 and opened.first_prompt.read_text().startswith(f"Start up as {CODER}.") and opened.record.read_text() == record
+    assert_wrote_the_text_about(opened, output, OLD_ID)
+
+
+def test_first_prompt_only_fails_when_its_text_cannot_be_written(opened, start):
+    opened.first_prompt.mkdir()
+    before = everything_else(opened)
+    code, output, err = start(FIRST_PROMPT_ONLY)
+    assert (code, output["output_state"]) == (2, "error") and output["reasons"] and len(err.splitlines()) == 1
+    assert everything_else(opened) == before  # nor is a temporary file left behind
+
+
+@pytest.mark.parametrize("case", ["the dialog can't be written", "no such transcript"])
+def test_first_prompt_only_says_when_there_is_no_dialog(opened, start, case):
+    start(FIRST_PROMPT_ONLY)
+    healthy, options, transcript = opened.first_prompt.read_text(), [], opened.transcript
+    opened.dialog.unlink()
+    if case == "no such transcript":
+        transcript = opened.folder / f"{NEW_ID}.jsonl"
+        options = ["--previous_transcript", str(transcript)]
+    else:
+        opened.dialog.mkdir()
+    before = everything_else(opened)
+    code, output, _ = start(FIRST_PROMPT_ONLY, *options)
+    assert (code, output["output_state"]) == (0, "first_prompt_written") and everything_else(opened) == before
+    assert_says_that_there_is_no_dialog(opened.first_prompt.read_text(), healthy, transcript)
+
+
+@BUILDING_FAILS
+def test_first_prompt_only_writes_the_shorter_prompt_after_an_unexpected_failure(opened, start, match):
+    build_fails(opened, match)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    text = opened.first_prompt.read_text()
+    assert (code, output["output_state"]) == (0, "first_prompt_written")
+    assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1] and re.search(r"\bpreloaded\b", text)
+    assert str(opened.transcript) in text and str(opened.note_file(OLD_ID)) in text

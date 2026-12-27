@@ -51,8 +51,13 @@ def run_named_agent_start_context_nn_gdocs(
     return output
 
 
-def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> list[str]:
-    """One line per identity check, each saying whether it matched."""
+def describe_named_agent_start_identities(
+    account: str, nn_gdocs: Path, run: Runner, environment: Mapping[str, str], token_file: Path | None = None
+) -> list[str]:
+    """One line per identity check, each saying whether it matched.
+
+    token_file: account's, for a session that is already open, whose own sign-in may be the user's; the line then says how to use it.
+    """
     lines = []
     role = environment.get(NAMED_AGENT_GITHUB_APP_VARIABLE)
     if role:  # an App token can't read GET /user (403), so check that gh mints one and what it reaches
@@ -65,8 +70,14 @@ def describe_named_agent_start_identities(account: str, nn_gdocs: Path, run: Run
             lines.append(f"- {check}: not checked ({error}); run it yourself, and tell nn-leader if gh can't act as {role}")
     else:
         try:
+            advice = "stop and tell nn-leader"
+            if token_file:
+                advice = (
+                    "without a token, gh and git push in this session act as that account. "
+                    f'Give each such command the token of {account}: GH_TOKEN="$(cat {token_file})"'
+                )
             login = json.loads(run_named_agent_start_context_command(["gh", "api", "user"], run, environment)).get("login")
-            mark = "matches" if login == account else f"DOES NOT match the expected {account}: stop and tell nn-leader"
+            mark = "matches" if login == account else f"DOES NOT match the expected {account}: {advice}"
             lines.append(f"- gh api user --jq .login: {login} ({mark})")
         except (NamedAgentStartContextError, json.JSONDecodeError, AttributeError) as error:
             lines.append(f"- gh api user --jq .login: not checked ({error}); run it yourself")
