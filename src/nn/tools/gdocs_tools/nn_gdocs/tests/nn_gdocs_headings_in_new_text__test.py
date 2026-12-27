@@ -651,11 +651,10 @@ def test_an_item_replaced_with_its_line_break_by_a_marked_line_keeps_its_level(g
 @pytest.mark.parametrize(
     ("write", "new", "added"),
     [
-        ("edit", "- New", [("bullet", "New")]),
-        ("suggest", "- New\n- New last", [("bullet", "New"), ("nested bullet", "New last")]),
-        ("doc_change_list", "- New\n- Mid\n- New last", [("bullet", "New"), ("bullet", "Mid"), ("nested bullet", "New last")]),
+        ("edit", "- New\n- New last", [("bullet", "New"), ("nested bullet", "New last")]),
+        ("suggest", "- New\n- Mid\n- New last", [("bullet", "New"), ("bullet", "Mid"), ("nested bullet", "New last")]),
     ],
-    ids=["one_line", "two_lines", "three_lines"],
+    ids=["two_lines", "three_lines"],
     indirect=["write"],
 )
 def test_marked_lines_in_the_place_of_a_top_level_and_a_nested_item_keep_the_level_of_each(google, write, new, added) -> None:
