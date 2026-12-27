@@ -4,14 +4,13 @@ Each hourly run sweeps the last 190 minutes, so the next two runs still see a fl
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
-judges it (NN Maintenance__hld §3). It also messages the author of any open NN PR whose latest head has gone 30+ minutes
+judges it (maintenance__AA, section 3). It also messages the author of any open NN PR whose latest head has gone 30+ minutes
 after its last commit without a review from another account. Anything whose message failed stays unseen, so the next run
 retries.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import subprocess
@@ -24,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
 
 _TOOL_NAME = "transcript_sweep_timer_run"
@@ -89,7 +89,7 @@ def write_atomically(path: Path, text: str) -> None:
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
     lines = [
-        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (NN Maintenance__hld §3):"
+        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance__AA, section 3):"
     ]
     for flag in new_flags[:MAX_FLAGS_POSTED]:
         lines.append(f"- {flag['kind']}: {flag['agent']} at {flag['time']}, {flag['what']}: {flag['excerpt'][:160]}")
@@ -252,13 +252,14 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
     return result
 
 
-_EXIT_CODES = {"nothing_to_judge": 0, "posted": 1, "error": 2}
+_EXIT_CODES = {"nothing_to_judge": 0, "posted": 1}
 
 
 def run_transcript_sweep_timer_cli(
     argv: list[str] | None = None, paths: TimerPaths | None = None, now: datetime | None = None, run: Runner = subprocess.run
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.transcript_sweep_timer_run",
         description=(
             f"Sweep the last {WINDOW_MINUTES} minutes of NN transcripts, log the run, and post any new flags for denials or for actions that need the user's approval to "
@@ -266,20 +267,14 @@ def run_transcript_sweep_timer_cli(
             "Exit 0 if nothing new was posted, 1 if anything was posted, "
             "2 if it could not sweep or post."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--dry-run", action="store_true", help="sweep and report, but write no files and post nothing")
     args = parser.parse_args(argv)
     try:
         result = run_transcript_sweep_timer(paths or TimerPaths(), now or datetime.now(UTC), run, args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {'; '.join(result['reasons'])}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return _EXIT_CODES[result["output_state"]]
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

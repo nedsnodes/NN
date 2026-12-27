@@ -159,8 +159,8 @@ def run_named_agent_park_command(command: list[str], run: Runner, *, timeout: fl
         raise NamedAgentParkError(f"{command[0]} failed to run: {error}") from error
 
 
-def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
-    """The commits, one per line, on this worktree's HEAD or a NAME/* branch that are in no branch or pull request on origin.
+def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> dict[str, list[str]]:
+    """The commits on this worktree's HEAD or a NAME/* branch that are in no branch or pull request on origin, by local branch ("" for none).
 
     A merge squashes a pull request and deletes its branch, so after a git fetch --prune no remote-tracking branch has
     its commits. GitHub keeps every pull request's head as refs/pull/N/head, so those are fetched before refusing.
@@ -173,16 +173,21 @@ def find_unpushed_commits(name: str, worktree: Path, run: Runner) -> str:
         return completed.stdout.strip()
 
     # Worktrees share one repository's branches, so look only at this worktree's HEAD (even detached) and NAME/* branches.
-    log = ["log", "HEAD", f"--glob=refs/heads/{name}/*", "--not", "--remotes", "--oneline"]
-    unpushed = git(*log)
-    if not unpushed:
-        return ""
+    own_branches = f"--glob=refs/heads/{name}/*"
+    if not git("log", "HEAD", own_branches, "--not", "--remotes", "--oneline"):
+        return {}
     pull_request_heads = [line.split()[0] for line in git("ls-remote", "origin", "refs/pull/*/head").splitlines()]
-    if not pull_request_heads:
-        return unpushed
-    # A head may hold this agent's commits and still be missing here, if another clone pushed it.
-    git("fetch", "--quiet", "--no-write-fetch-head", "origin", *pull_request_heads, timeout=NAMED_AGENT_PARK_FETCH_TIMEOUT_S)
-    return git(*log, *pull_request_heads)
+    if pull_request_heads:
+        # A head may hold this agent's commits and still be missing here, if another clone pushed it.
+        git("fetch", "--quiet", "--no-write-fetch-head", "origin", *pull_request_heads, timeout=NAMED_AGENT_PARK_FETCH_TIMEOUT_S)
+    by_branch: dict[str, list[str]] = {}
+    for line in git("log", own_branches, "--format=%S%x09%h %s", "--not", "--remotes", *pull_request_heads).splitlines():
+        ref, commit = line.split("\t", 1)
+        by_branch.setdefault(ref.removeprefix("refs/heads/"), []).append(commit)
+    only_on_head = git("log", "HEAD", "--format=%h %s", "--not", own_branches, "--remotes", *pull_request_heads).splitlines()
+    if only_on_head:
+        by_branch.setdefault(git("branch", "--show-current"), []).extend(only_on_head)
+    return by_branch
 
 
 def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: NamedAgentParkPaths, run: Runner) -> list[str]:
@@ -205,16 +210,20 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
 
 
 def find_unsaved_work(name: str, worktree: Path, run: Runner) -> list[str]:
-    """A reason for uncommitted changes, and one for commits that aren't on origin."""
+    """A reason for uncommitted changes, and one for each branch, or for none, with commits that aren't on origin."""
     reasons: list[str] = []
     status = run_named_agent_park_command(["git", "-C", str(worktree), "status", "--porcelain"], run)
     if status.returncode != 0:
         raise NamedAgentParkError(f"git status failed in {worktree}: {status.stderr.strip()}")
     if status.stdout.strip():
         reasons.append(f"{worktree} has uncommitted changes; commit and push them to a {name}/TASK branch:\n{status.stdout.strip()[:500]}")
-    unpushed = find_unpushed_commits(name, worktree, run)
-    if unpushed:
-        reasons.append(f"commits not on origin, in a branch or a pull request; push them (git push -u origin BRANCH):\n{unpushed[:500]}")
+    for branch, commits in find_unpushed_commits(name, worktree, run).items():
+        if branch.startswith(f"{name}/"):
+            next_step = f"push it: git push -u origin {branch}"
+        else:
+            next_step = f"make a branch of yours for them and push it: git switch -c {name}/TASK, then git push -u origin HEAD"
+        where = f"commits not on origin, in a branch or a pull request; they are on {branch or 'no branch'}, so {next_step}"
+        reasons.append(f"{where}\n{'\n'.join(commits)[:500]}")
     return reasons
 
 

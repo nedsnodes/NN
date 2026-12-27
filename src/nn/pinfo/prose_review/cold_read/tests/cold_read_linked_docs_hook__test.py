@@ -106,7 +106,7 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     "name",
     [
         "tools_manager",
-        "pia_manager",
+        "pinfo_manager",
         "prose_review_tester",
         "documentation_expert",
         "tools_coder",

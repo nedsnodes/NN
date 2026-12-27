@@ -29,7 +29,7 @@ from nn.pinfo.docs_system.docs_export.docs_export import make_subprocess_runner,
 DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 DEFAULT_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "doc_header_sweep" / "header_records.json"
 DEFAULT_NEW_DOCS_STATE_PATH = DEFAULT_STATE_PATH.with_name("new_doc_records.json")
-PROBLEMS_RECIPIENT = "prose_info_manager"
+PROBLEMS_RECIPIENT = "docs_manager"
 DEFAULT_CREATED_DOCS_PATH = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 
 

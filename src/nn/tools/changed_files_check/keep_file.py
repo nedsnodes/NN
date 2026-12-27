@@ -30,11 +30,11 @@ def refuse(path: str, reason: str) -> dict:
 def find_moved_file(path: str, files: WorktreeFiles, branch: str, home: Path) -> str | None:
     """Where the hook put the file that was at path, if it is still there.
 
-    If something is at path again, only a move on this branch, or from before it was made, counts. An older one is settled once main has the file.
+    If something is at path again, only a move on this branch, or one on no branch, counts. One on no branch is settled once main has the file.
     """
     moves = [line for line in read_lines(home) if line.get("to") and (line["worktree"], line["path"]) == (files.worktree.name, path)]
     if files.exists(path):
-        moves = [line for line in moves if line["branch"] == branch or (not line["branch"] and files.read_on_main(line["to"]) is None)]
+        moves = [line for line in moves if (line["branch"] == branch if line["branch"] else files.read_on_main(line["to"]) is None)]
     places = [f"{WRONG_PLACE_FOLDER}/{path}", *(line["to"] for line in reversed(moves))]
     return next((place for place in places if files.is_inside(place) and (files.worktree / place).is_file()), None)
 

@@ -1,4 +1,4 @@
-"""Tests of documentation_expert_check against sections 8 and 11 of prose_info__contract.
+"""Tests of documentation_expert_check against sections 8 and 11 of docs_system__contract.
 
 git runs for real on a test repo. claude, nn-gdocs and the program that sends messages are fakes, so nothing reaches a model, Google or an agent.
 """
@@ -33,7 +33,7 @@ FILES = {
 }
 DOC_IDS = {"pages/rules.md": "DOC_RULES", "pages/guide.md": "DOC_GUIDE"}  # the others have no Google Doc
 HEADER = "Parent: [NN](https://example.com/nn) · Owner: {owner} · Status: #raw\n\n---\n\n"
-AGENTS = ["prose_info_manager", "tools_manager", "code_manager"]
+AGENTS = ["docs_manager", "tools_manager", "code_manager"]
 CLOCK = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 QUOTE, OTHER_QUOTE = "No tool uses a code above 2", "A tool may use code 3 for a warning."
 LINKED = "Read the [exit codes](https://example.com/codes) first"  # as the file has it
@@ -981,10 +981,10 @@ def test_a_finding_becomes_one_comment_on_its_quote(world: World) -> None:
     [
         (HEADER.format(owner="code_manager"), "code_manager"),
         (HEADER.format(owner="[code_manager](https://example.com/agents)"), "code_manager"),
-        (HEADER.format(owner="somebody"), "prose_info_manager"),
-        ("A page without an owner.\n\n---\n\n", "prose_info_manager"),
-        ("", "prose_info_manager"),
-        ("A page without an owner.\n\n---\n\nOwner: code_manager\n\n", "prose_info_manager"),
+        (HEADER.format(owner="somebody"), "docs_manager"),
+        ("A page without an owner.\n\n---\n\n", "docs_manager"),
+        ("", "docs_manager"),
+        ("A page without an owner.\n\n---\n\nOwner: code_manager\n\n", "docs_manager"),
     ],
 )
 def test_the_owner_is_the_named_agent_in_the_docs_header(world: World, header: str, owner: str) -> None:
@@ -1041,11 +1041,11 @@ def test_broken_findings_go_to_each_owner_in_one_message(world: World) -> None:
 
 
 @pytest.mark.parametrize("broken", [True, False])
-def test_a_finding_in_a_file_without_a_google_doc_goes_to_prose_info_manager(world: World, broken: bool) -> None:
+def test_a_finding_in_a_file_without_a_google_doc_goes_to_docs_manager(world: World, broken: bool) -> None:
     world.answer = [finding("Start every task here.", "AGENTS.md", broken_now=broken)]
     code, output = world.check("--apply")
     ((to, text),) = world.messages
-    assert (code, statuses(output), output["findings"][0]["owner"], to, world.posted) == (0, ["messaged"], "prose_info_manager", "prose_info_manager", [])
+    assert (code, statuses(output), output["findings"][0]["owner"], to, world.posted) == (0, ["messaged"], "docs_manager", "docs_manager", [])
     assert "They give different codes." in text
 
 

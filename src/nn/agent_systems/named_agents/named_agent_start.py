@@ -264,7 +264,9 @@ def check_named_agent_is_not_running(name: str, run: Callable[..., subprocess.Co
     except FileNotFoundError as error:
         raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
-        raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+        raise NamedAgentAlreadyRunningError(
+            f"{name} is already running, so nothing was started. To reach it, use SendMessage. (A person can attach: tmux attach -t {name}.)"
+        )
 
 
 def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str, session: SessionPlan) -> list[str]:

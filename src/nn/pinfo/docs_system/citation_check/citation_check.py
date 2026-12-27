@@ -7,7 +7,7 @@ SOURCE is a file path, a link to a Google Doc or to a pull request, issue, commi
 or the name of a named agent, for all its sessions. Plain code: it asks no AI model and changes nothing.
 
 Output is one JSON object on stdout: output_state "found" (exit 0), "not_found" (exit 1) or "error" (exit 2: it couldn't tell).
-The promises are in prose_info__contract, section 12. Design: citation_check__HLD.
+The promises are in docs_system__contract, section 12. Design: citation_check__HLD.
 """
 
 from __future__ import annotations

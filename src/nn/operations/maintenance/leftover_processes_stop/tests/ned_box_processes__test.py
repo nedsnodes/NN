@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import signal
@@ -19,6 +18,7 @@ import pytest
 
 from nn.operations.maintenance.leftover_processes_stop.leftover_processes_stop import LeftoverPaths, run_leftover_processes_stop_cli
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 TICKS = os.sysconf("SC_CLK_TCK")
 UPTIME = 1_000_000  # seconds
@@ -83,7 +83,7 @@ def test_the_limits_in_mb_count_a_kb_of_proc_as_1024_bytes(
         now=lambda: datetime(2026, 12, 20, tzinfo=UTC),
         sleep=lambda seconds: None,
     )
-    output = json.loads(capsys.readouterr().out)
+    output = read_command_output("leftover_processes_stop", code, *capsys.readouterr())
     large = [pid for report in output["reports"] if report["kind"] == "large_old" for pid in report["pids"]]
     assert (code, [row["pid"] for row in output["stopped"]], large) == (0, [42] * over, [43] * over)
 

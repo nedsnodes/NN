@@ -1,6 +1,6 @@
 Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:34Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming__AA.md)
+Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 
 ---
 
@@ -42,7 +42,7 @@ Code, tests, prose and docs should be as easy as possible to reuse, change, test
 
 NN looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of the `PIA`. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in the `PIA` what code or its data already says.
 
-[directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
+[directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
 
 ## 7. Let agents act, and put right what breaks a rule
 
@@ -59,7 +59,7 @@ AI agents tend to overlook `NUR`, because their training favors preventing a mis
 - If it can't, because it leaves NN or deletes something for good, section 2 of this page says when to block it.
 - If it takes judgment to see that a rule was broken, let a `mini_agent` on a fast, cheap model do the noticing. Where that isn't reliable enough, leave it to a reviewer, or change the rule so that code can see it.
 
-rule\_enforcement\_\_best\_practices (Drive only) explains both methods in full, and what to do when an undo fails.
+[rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md) explains both methods in full, and what to do when an undo fails.
 
 ## 8. Work together in Google Docs
 

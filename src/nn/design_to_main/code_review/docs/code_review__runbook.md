@@ -1,6 +1,6 @@
 *Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:36Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: 2026-12-25T22:55Z*
 
-*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../PIA/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
+*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../pinfo/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../pinfo/docs_system/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 
@@ -65,7 +65,7 @@
 
 - Merge with the merge skill once CI is green and the latest commit is approved by nn-review1 and by codex or agy, and once every request for changes is settled. Don't ask the user, except for a change to AGENTS.md (the merge skill says when).
 - If CI fails for a reason outside the PR, such as a failed download or a flaky test, close and reopen the PR, with no new commit and while no review is running. That starts CI again, and the approvals stay (agents can't use gh run rerun). If the cause is on main, wait until it is fixed there. If the PR caused the failure, fix it in a new commit. If the PR conflicts with main, merge main into it. After any new commit, go back to step 6. Don't push while needed-reviews is running: its reviews are then wasted. If only agy is still reviewing after it has answered, don't wait for agy, unless next\_step says to. Gather every finding first, then push once.
-- After about 3 substantive review rounds on one module, stop patching and have it rewritten from scratch (`three_round_rewrite` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)), then test and review it again.
+- After about 3 substantive review rounds on one module, stop patching and have it rewritten from scratch (`three_round_rewrite` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), then test and review it again.
 
 ## Gotchas
 

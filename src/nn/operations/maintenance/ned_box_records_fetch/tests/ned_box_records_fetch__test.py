@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import os
 import shutil
@@ -15,6 +14,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.ned_box_records_fetch.ned_box_records_fetch import run_ned_box_records_fetch_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 SESSIONS = ".codex/sessions"
 AGENTS = ".local/state/nn-agents"
@@ -113,13 +113,10 @@ class Records:
     def run(self, *argv: str) -> tuple[int, dict[str, Any]]:
         self.runs = 0
         code = run_ned_box_records_fetch_cli(list(argv), home=self.home, run=self._run, now=lambda: self.clock, platform=lambda: self.platform)
-        captured = self.capsys.readouterr()
-        output = json.loads(captured.out)
-        assert "Traceback" not in captured.err
+        output = read_command_output("ned_box_records_fetch", code, *self.capsys.readouterr())
         assert not list(self.home.rglob("unfinished"))
         if code == 2:
             assert output["output_state"] == "error" and output["reasons"]
-            assert captured.err and all(line.startswith("ned_box_records_fetch") for line in captured.err.splitlines())
         return code, output
 
     def fetch(self) -> dict[str, Any]:

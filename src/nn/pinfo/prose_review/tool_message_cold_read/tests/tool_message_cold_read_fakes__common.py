@@ -31,7 +31,7 @@ TOOLS_PAGE = "src/nn/tools/tools__AA.md"
 FIRST_FILES = {
     "AGENTS.md": "# Working in NN\n",
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": "Owner: glossaries\\_manager · Status: #live\n\n---\n\n| Term | Meaning |\n| --- | --- |\n",
-    "src/nn/pinfo/naming__AA.md": "Owner: pia\\_manager · Status: #live\n\n---\n\n# Names\n",
+    "src/nn/pinfo/naming__AA.md": "Owner: pinfo\\_manager · Status: #live\n\n---\n\n# Names\n",
     TOOLS_PAGE: "Parent: NN\\_\\_AA · Owner: tools\\_manager · Status: #live\n\n---\n\n# Tools\n",
 }
 Answer = dict
