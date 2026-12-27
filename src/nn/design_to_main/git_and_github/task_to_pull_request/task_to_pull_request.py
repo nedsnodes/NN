@@ -13,7 +13,7 @@ first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
 
-Without a session name from Claude Code, the worktree's folder must be named exactly for the agent.
+Without NN_AGENT_NAME, which named_agent_start sets, the worktree's folder must be named exactly for the agent.
 
 Merging is separate: the merge skill.
 """
@@ -31,7 +31,7 @@ from pathlib import Path
 
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
-AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"  # Claude Code sets it from a flag named_agent_start passes
+AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
 
