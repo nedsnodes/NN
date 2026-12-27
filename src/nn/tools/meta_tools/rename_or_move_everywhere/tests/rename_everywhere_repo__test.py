@@ -76,14 +76,38 @@ def test_a_new_name_that_is_another_spelling_of_the_old_one_is_no_old_name(trial
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
-def test_a_spelling_that_would_stay_the_same_needs_no_decision(trial: RenameTrial) -> None:
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [("notes.txt", "red__car RED_CAR_FILE\n", "red_car RED_CAR_FILE\n"), ("page.md", "red\\_\\_car RED\\_CAR\\_FILE\n", "red\\_car RED\\_CAR\\_FILE\n")],
+    ids=["plain", "escaped"],
+)
+def test_a_spelling_that_would_stay_the_same_needs_no_decision(trial: RenameTrial, name: str, text: str, expected: str) -> None:
     trial.write_names([{"old": "red__car", "new": "red_car", "kind": "name"}])
-    trial.commit({"notes.txt": "red__car RED_CAR_FILE\n", MANIFEST: '{"files": {}}'})
+    trial.commit({name: text, MANIFEST: '{"files": {}}'})
     assert _plan(trial, "plan", exit_code=0)[1]["undecided"] == []
     result = trial.run("apply_repo")
     assert (result["output_state"], result["left"]) == ("applied", [])
-    assert _files(trial)["notes.txt"] == "red_car RED_CAR_FILE\n"
+    assert _files(trial)[name] == expected
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "kind", "text"),
+    [
+        ("red car", "red_car", "word", "a red-car"),
+        ("red car", "red_car", "word", "Red Car"),
+        ("NN-car", "NN_car", "name", "nn-car"),
+        ("red__car", "red_car", "name", "RED__CAR"),
+    ],
+    ids=["hyphen_for_a_space", "space_and_capitals", "hyphen_and_small_letters", "double_underscore_and_capitals"],
+)
+def test_a_spelling_with_a_joint_that_the_rename_takes_out_needs_a_decision(trial: RenameTrial, old: str, new: str, kind: str, text: str) -> None:
+    trial.write_names([{"old": old, "new": new, "kind": kind}])
+    trial.commit({"notes.txt": f"{text}\n", MANIFEST: '{"files": {}}'})
+    result, plan = _plan(trial, "plan", exit_code=1)
+    assert result["output_state"] == "needs_decisions"
+    assert [place["path"] for place in plan["undecided"]] == ["notes.txt"]
+    assert _plan(trial, "check", exit_code=1)[0]["output_state"] == "names_left"
 
 
 def test_the_exact_old_name_in_a_longer_one_needs_a_decision_when_only_joints_change(trial: RenameTrial) -> None:
