@@ -410,7 +410,7 @@ def test_of_two_pages_the_one_named_after_the_folder_counts_and_the_other_is_acc
 
 
 def test_of_two_pages_the_one_whose_name_starts_with_the_folders_counts(sweep: Sweep) -> None:
-    main = "pinfo__AA"
+    main = "pinfo_prose_information__AA"
     add_pinfo(sweep.drive)
     del sweep.drive.texts["pinfo__AA"], sweep.drive.folders["pinfo__AA"]
     sweep.drive.add(main, page("pia_manager", parent="NN__AA"), "pinfo")

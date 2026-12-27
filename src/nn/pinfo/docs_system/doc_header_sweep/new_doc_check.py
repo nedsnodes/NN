@@ -1,4 +1,4 @@
-"""Tell agents about their new Google Docs that aren't properly in Pinfo, and pia_manager about those still not fixed a day later. It changes no doc.
+"""Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
 
 A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
 Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
@@ -135,7 +135,7 @@ def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[s
 
 
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
-    """What keeps the doc from being in Pinfo, and the parent page it should have; or None."""
+    """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
     markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
     header = parse_doc_header(markdown)
     right_folder = find_folder_of_git_path(header, extract_header_text(markdown))
@@ -170,10 +170,10 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
 def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told: dict[str, str]) -> str:
     """told: by doc ID, the author who was told a day ago."""
     if recipient == LAST_RECIPIENT:
-        opening = "These new Google Docs aren't properly in Pinfo. Please get each one fixed; each is reported to you only once."
+        opening = "These new Google Docs aren't properly in the PIA. Please get each one fixed; each is reported to you only once."
     else:
         opening = (
-            "You created these Google Docs, and they aren't properly in Pinfo. Please fix each one, or ask its Owner to. "
+            "You created these Google Docs, and they aren't properly in the PIA. Please fix each one, or ask its Owner to. "
             f"If a problem is still there a day from now, {LAST_RECIPIENT} is told."
         )
     lines = [
