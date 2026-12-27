@@ -20,7 +20,6 @@ Merging is separate: the merge skill.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -28,6 +27,8 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
@@ -201,8 +202,9 @@ class Task:
 def run_task_to_pull_request_cli(
     argv: list[str] | None = None, cwd: Path | None = None, home: Path | None = None, environ=os.environ, run: Runner = subprocess.run
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
         prog=TOOL_NAME,
+        tool_name=TOOL_NAME,
         description="Start a task's branch, or push it and open its pull request. Exit 0 if done, 1 if something is in the way, 2 if it could not tell.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -225,11 +227,7 @@ def run_task_to_pull_request_cli(
         result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)
         result = {"output_state": "error", "reasons": [str(error) or repr(error)]}
-    result = {**result, "dry_run": args.dry_run}
-    print(json.dumps(result))
-    if result.get("reasons"):
-        sys.stderr.write(f"{TOOL_NAME}: {result['output_state']}: {' '.join(result['reasons'][0].split())}\n")
-    return {"started": 0, "opened": 0, "blocked": 1}.get(result["output_state"], 2)
+    return print_tool_output(TOOL_NAME, {**result, "dry_run": args.dry_run}, {"started": 0, "opened": 0, "blocked": 1})
 
 
 if __name__ == "__main__":
