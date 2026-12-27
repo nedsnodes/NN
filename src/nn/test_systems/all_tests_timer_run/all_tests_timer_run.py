@@ -35,6 +35,7 @@ ALL_TESTS_WAIT_S = 3 * 3600
 ALL_TESTS_WAIT_FACTOR = 20  # the tests take at most a twentieth of the time, however long they get
 ALL_TESTS_LIMIT_S = 2 * 3600
 SHOWN_TESTS_MAX = 10
+ALL_TEST_FOLDERS = {"": ["src"], NN_GDOCS_PROJECT: ["src", "tests"]}  # by the folder of the uv project that runs them; "" is NN's own
 
 MERGE_REPORT = """Tests on main fail since the merge of {branch}: {title}
 {tests}
@@ -89,32 +90,28 @@ def fetch_main(checkout: Path, run: Runner) -> str:
 
 
 def split_by_project(tests: Iterable[str]) -> dict[str, list[str]]:
-    """The test files of these tests, by the folder of the uv project that runs them; "" is NN's own."""
+    """What pytest must run to see these tests again, by project: their files, or all tests of a project where a whole folder failed.
+
+    A folder fails when its conftest.py can't be loaded. Given that folder or a file in it, pytest doesn't even start.
+    """
     files: dict[str, set[str]] = {"": set(), NN_GDOCS_PROJECT: set()}
     for test in tests:
         file = test.partition("::")[0]
         project = NN_GDOCS_PROJECT if file.startswith(f"{NN_GDOCS_PROJECT}/") else ""
         files[project].add(file.removeprefix(f"{project}/"))
-    return {project: sorted(names) for project, names in files.items()}
+    return {project: sorted(names) if all(name.endswith(".py") for name in names) else ALL_TEST_FOLDERS[project] for project, names in files.items()}
 
 
 def find_failing_tests(checkout: Path, sha: str, run: Runner, only: Iterable[str] | None = None) -> set[str]:
-    """The tests that fail at this commit: of all, or of the files of only. Files that don't exist there have no failing test.
-
-    A folder whose conftest.py can't be loaded counts as one failing test. Only a run of all tests names it: given the folder, pytest doesn't start.
-    """
+    """The tests that fail at this commit: of all, or of the files of only. Files that don't exist there have no failing test."""
     git(checkout, run, "checkout", "--quiet", "--force", "--detach", sha)
-    everything: dict[str, list[str]] = {"": ["src"], NN_GDOCS_PROJECT: []}
-    chosen = everything if only is None else split_by_project(only)
+    chosen = ALL_TEST_FOLDERS if only is None else split_by_project(only)
     failing = set()
     for project, files in chosen.items():
         folder = checkout / project
-        if any(not file.endswith(".py") for file in files):
-            files = everything[project]
-        elif only is not None:
-            files = [file for file in files if (folder / file).is_file()]
-            if not files:
-                continue
+        files = [file for file in files if (folder / file).exists()]
+        if not files:
+            continue
         processes = [] if project else ["-n", str(AFFECTED_TESTS_MAX_PROCESSES)]  # nn_gdocs sets its own number
         with tempfile.TemporaryDirectory(prefix="nn-all-tests-", dir=find_test_memory_folder(), ignore_cleanup_errors=True) as temporary:
             cache = Path(temporary) / "cache"
@@ -165,7 +162,8 @@ def list_commands(tests: Iterable[str]) -> str:
     lines = []
     for project, files in split_by_project(tests).items():
         if files:
-            command = f"uv run pytest --tb=no -q -rN --disable-warnings --continue-on-collection-errors {' '.join(files)}"
+            processes = f"-n {AFFECTED_TESTS_MAX_PROCESSES} " if files == ALL_TEST_FOLDERS[""] else ""
+            command = f"uv run pytest {processes}--tb=no -q -rN --disable-warnings --continue-on-collection-errors {' '.join(files)}"
             lines.append(f"(cd {project} && {command})" if project else command)
     return "\n".join(lines)
 
