@@ -25,6 +25,8 @@ IN_SENTENCE = "in_sentence"
 
 _JOINT = r"(?:\\?_|-)?"  # exported Markdown writes red\_car
 _WORDS_JOINT = r"(?:\\?_|[ \xa0-])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
+_HYPHENED_BEFORE = re.compile(r"(?:\w[\w-]*)?\Z", re.ASCII)
+_HYPHENED_AFTER = re.compile(r"(?:[\w-]*\w)?", re.ASCII)
 _ID_MIN_CHARS = 24  # letters of both kinds and digits in one piece, such as the ID of a Google Doc
 _ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
 _GOES_ON = re.compile(r"[A-Za-z0-9]|\\?_(?!\\?_)")  # two underscores start a subtype
@@ -102,6 +104,8 @@ class NameMatcher:
             before = before or _hyphen_part(text[max(0, start - 2) : start])
             after = after or _hyphen_part(text[end : end + 2])
         longer = f"{before}{plain}{after}"
+        if "-" in (before[-1:], after[:1]):  # joined by a hyphen, of which only the nearest letter was taken
+            longer = _HYPHENED_BEFORE.search(text[max(0, start - 200) : start])[0] + plain + _HYPHENED_AFTER.match(text[end:])[0]
         inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
         # A first run has been here: the new name holds the old one, or only its joints or capitals changed, as from red-car to red_car.
