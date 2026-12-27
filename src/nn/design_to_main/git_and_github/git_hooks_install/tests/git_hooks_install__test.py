@@ -14,7 +14,7 @@ from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 
 ME, OTHER = "tools_manager", "pia_manager"
-SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+SESSION_NAME = "NN_AGENT_NAME"
 MODULE = "nn.design_to_main.git_and_github.git_hooks_install"
 FOLDER = Path(__file__).parents[1]
 CHECK = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
@@ -26,7 +26,7 @@ FOREIGN = "#!/bin/sh\nexit 0\n"
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch, tmp_path):
     """No Git settings, session name or home folder of the machine that runs the tests."""
-    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE")) and key != "GIT_CONFIG_SYSTEM"]:
+    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE", "NN_")) and key != "GIT_CONFIG_SYSTEM"]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
@@ -326,12 +326,13 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
 # What a refused commit says to do
 
 
-def run_step(machine: Machine, done: subprocess.CompletedProcess, pattern: str, cwd: Path, **words: str) -> None:
+def run_step(machine: Machine, done: subprocess.CompletedProcess, pattern: str, cwd: Path, agent: str | None = ME, **words: str) -> None:
     """Run the one command of a refusal that matches pattern, with its words to fill in replaced."""
     [command] = re.findall(pattern, done.stderr)
     for word, value in words.items():
         command = command.replace(word, value)
-    subprocess.run(["bash", "-c", f"set -o pipefail; {command}"], cwd=cwd, env={**os.environ, SESSION_NAME: ME}, check=True, capture_output=True)
+    environment = {**os.environ} | ({SESSION_NAME: agent} if agent else {})
+    subprocess.run(["bash", "-c", f"set -o pipefail; {command}"], cwd=cwd, env=environment, check=True, capture_output=True)
 
 
 def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_worktree(machine):
@@ -388,9 +389,10 @@ def test_ordinary_pushes_go_through(machine):
 
 
 def test_deleting_any_branch_and_moving_tags_go_through(machine):
-    machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
-    machine.push("--delete", f"{OTHER}/x")
-    assert not machine.remote(f"{OTHER}/x")
+    for agent in (ME, None):
+        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=OTHER)
+        machine.push("--delete", f"{OTHER}/x", agent=agent)
+        assert not machine.remote(f"{OTHER}/x")
     machine.commit(machine.worktree)
     machine.git(machine.worktree, "tag", "t")
     machine.push("t")
@@ -402,14 +404,51 @@ def test_deleting_any_branch_and_moving_tags_go_through(machine):
     machine.push("--delete", "t")
 
 
-def test_only_a_session_with_no_name_may_push_to_another_agents_branch(machine):
+def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machine):
     for text in ("made", "updated"):
         machine.commit(machine.worktree, text)
         before = machine.remote(f"{OTHER}/x")
-        assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False), "pre-push")
-        assert refused(machine.push(f"HEAD:refs/heads/{ME}_2/x", check=False), "pre-push")
+        for branch, agent in ((f"{OTHER}/x", ME), (f"{ME}_2/x", ME), (f"{ME}/x", OTHER)):
+            assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
         assert machine.remote(f"{OTHER}/x") == before
-        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
+        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=OTHER)
+
+
+@pytest.mark.parametrize(
+    ("folder", "own", "others"),
+    [
+        (ME, [f"{ME}/x", "tools-manager/x"], [f"{OTHER}/x", f"{ME}_docs/x"]),
+        (f"{ME}-docs", [f"{ME}/x", f"{ME}-docs/x"], [f"{OTHER}/x"]),
+        (f"{ME}_2b", [f"{ME}/x"], []),
+        (f"{ME}-2", [f"{ME}-2/x"], [f"{ME}/x"]),
+        (f"{ME}s", [], [f"{ME}/x"]),
+    ],
+)
+def test_without_a_session_name_the_worktrees_folder_tells_whose_branch_it_is(machine, folder, own, others):
+    worktree = machine.worktree if folder == ME else machine.add_worktree(f"NN-worktrees/{folder}", f"{folder}/task")
+    for text in ("made", "updated"):
+        machine.commit(worktree, text)
+        for branch in own:
+            machine.push(f"HEAD:refs/heads/{branch}", agent=None, cwd=worktree)
+            assert machine.remote(branch) == machine.head(worktree)
+        for branch in others:
+            before = machine.remote(branch)
+            for agent in (None, ""):
+                assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False, cwd=worktree), "pre-push")
+            assert machine.remote(branch) == before
+            machine.push(f"HEAD:refs/heads/{branch}", agent=branch.split("/")[0], cwd=worktree)
+
+
+@pytest.mark.parametrize("place", ["scratch", "NN"])
+def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line_that_says_so(machine, place):
+    checkout = machine.nn if place == "NN" else machine.add_worktree(place, "fix")
+    machine.commit(machine.worktree)
+    assert refused(machine.push(f"{ME}/task:refs/heads/{OTHER}/x", cwd=checkout, check=False), "pre-push")
+    for start in ("HEAD", f"{ME}/task"):  # makes the branch, then updates it
+        done = machine.push("-q", f"{start}:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
+        [line] = done.stderr.splitlines()
+        assert "check" in line and "branch" in line
+        assert machine.remote(f"{OTHER}/x") == machine.git(checkout, "rev-parse", start).stdout.strip()
 
 
 def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(machine):
@@ -418,6 +457,15 @@ def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(
     assert OTHER in done.stderr
     run_step(machine, done, r"git push origin \S+", machine.worktree, TASK="mine")
     assert machine.remote(f"{ME}/mine") == machine.head(machine.worktree) and not machine.remote(f"{OTHER}/x")
+
+
+def test_without_a_session_name_the_refusal_of_a_push_also_names_the_worktrees_folder(machine):
+    worktree = machine.add_worktree(f"NN-worktrees/{ME}-docs", f"{ME}/docs")
+    machine.commit(worktree)
+    done = machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False, cwd=worktree)
+    assert OTHER in done.stderr and f"{ME}-docs" in done.stderr and ":refs/heads/AGENT/TASK" in done.stderr
+    run_step(machine, done, r"git push origin \S+", worktree, agent=None, AGENT=ME, TASK="mine")
+    assert machine.remote(f"{ME}/mine") == machine.head(worktree) and not machine.remote(f"{OTHER}/x")
 
 
 def test_one_refused_branch_stops_the_whole_push(machine):
