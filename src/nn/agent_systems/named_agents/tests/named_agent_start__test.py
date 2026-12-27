@@ -1448,24 +1448,34 @@ def test_a_new_session_is_told_who_it_is_and_where_its_work_stands(parked, start
     assert not any(other in text for other in ("OWN DONE", "OTHER TITLE", "UNCLAIMED TITLE", "A TOOL RESULT"))
 
 
+FAILS = pytest.mark.parametrize("fails", [False, True], ids=["all can be read", "an unexpected failure"])
+
+
 @pytest.mark.parametrize("agent_name", ["nn-leader"])
-@pytest.mark.parametrize("fails", [False, True], ids=["all can be read", "an unexpected failure"])
+@FAILS
 def test_nn_leader_is_told_to_read_its_handoff_doc_and_never_to_empty_it_or_park(stocked, prompt, fails):
     """The machine's fake nn-gdocs refuses to read a handoff doc, so the start itself doesn't read it."""
-    transcript = write_noted_transcript(stocked, OLD_ID)
+    transcript = write_noted_transcript(stocked, OLD_ID, note="THE NOTE")
     if fails:
         build_fails(stocked, is_gdocs)
-    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=transcript))
+    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=transcript))  # as after a hand-off
     assert text.startswith("Start up as nn-leader.") and "launch command" in text.splitlines()[-1]
     sentences = re.split(r"(?<=[.;:])\s+", text)
     assert any(re.search(r"\bread\b.*\bnn-leader__handoff\b", sentence, re.IGNORECASE) for sentence in sentences)
-    forbids = r"\b(never|don't|do not)\b[^.]*"
+    never = r"\b(never|don't|do not)\b[^.]*"
     empties = [sentence for sentence in sentences if re.search(r"\bempt(y|ied)\b", sentence) and "scratch folder" not in sentence]
-    assert empties and all(re.search(forbids + r"\bempty\b", sentence, re.IGNORECASE) for sentence in empties)
-    assert any(re.search(forbids + r"\bpark\b", sentence, re.IGNORECASE) for sentence in sentences)
+    assert empties and all(re.search(never + r"\bempty\b", sentence, re.IGNORECASE) for sentence in empties)
+    parks = [sentence for sentence in sentences if re.search(r"\bpark", sentence, re.IGNORECASE) and "--hand-off" not in sentence]
+    assert parks and all(re.search(never + r"\bpark\b", sentence, re.IGNORECASE) for sentence in parks)
     if not fails:  # nothing else differs from any agent's prompt
-        assert_holds_the_last_session(stocked, text)
-        assert all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
+        assert all(part in text for part in ("THE NOTE", "_previous_dialog.md", "untracked_file", PULL, "OWN FREE TITLE"))
+
+
+@FAILS
+def test_no_other_agent_is_sent_to_nn_leaders_handoff_doc(box, prompt, fails):
+    if fails:
+        build_fails(box, is_gdocs)
+    assert "nn-leader__handoff" not in prompt()
 
 
 def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
