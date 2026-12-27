@@ -341,11 +341,13 @@ def test_entries_link_no_names(google, titles, run_ok) -> None:
 
 @pytest.fixture(params=["command", "mcp"])
 def create(request, google, run_command, run_mcp_tool, tmp_path):
-    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
+    """Make a doc, from Markdown or empty, as the command or as the MCP tool, and give the doc and the result."""
 
-    def run(markdown: str, title: str = "Fresh page"):
+    def run(markdown: str | None = None, title: str = "Fresh page"):
         if request.param == "mcp":
-            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
+            out = run_mcp_tool("gdocs_create", title=title, **({} if markdown is None else {"markdown": markdown}))
+        elif markdown is None:
+            out = run_command("create", "--title", title).out
         else:
             page = tmp_path / "page.md"
             page.write_text(markdown)
@@ -389,6 +391,43 @@ def test_create_links_names_in_a_heading_that_starts_with_a_code_blocks_closing_
 def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> None:
     doc, out = create(f"See {TWIN} and {CONTROL}.\n")
     assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n") and TWIN in "\n".join(out["warnings"]), out
+
+
+# Section 7: the writing guide for a new doc's subtype.
+
+GUIDE_ID = "IdGuide_0123456789-abcdefghijklmnopqrstuvwxy"
+GUIDE = "HLD_writing__runbook"
+
+
+@pytest.mark.parametrize(("title", "markdown"), [("some_page__HLD", None), ("some__other__HLD", "Text.\n")], ids=["empty_doc", "two_double_underscores"])
+def test_create_gives_the_writing_guide_for_the_titles_subtype(google, titles, create, title, markdown) -> None:
+    others = {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": "other_writing__runbook", "IdBoth_0123456789-abcdefghijklmnopqrstuvwxyz": f"other__{GUIDE}"}
+    keep_titles(google, {**TITLES, **others, GUIDE_ID: GUIDE})
+    _, out = create(markdown, title=title)
+    assert GUIDE_ID in out["writing_guide"] and not any(other in out["writing_guide"] for other in others), out
+
+
+@pytest.mark.parametrize(
+    ("title", "guide"),
+    [
+        ("some_page__AA", GUIDE),
+        ("some_HLD", GUIDE),
+        ("some__HLD_notes", GUIDE),
+        ("some_page__HLD", "hld_writing__runbook"),
+        ("some_page__HLD", f"NN_{GUIDE}"),
+    ],
+    ids=["another_subtype", "no_subtype", "not_at_the_end", "guide_in_other_letter_case", "guide_with_words_in_front"],
+)
+def test_create_names_no_writing_guide_that_does_not_fit(google, titles, create, title, guide) -> None:
+    keep_titles(google, {**TITLES, GUIDE_ID: guide})
+    doc, out = create(title=title)
+    assert doc.title == title and "writing_guide" not in out, out
+
+
+def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(google, folder, create) -> None:
+    google.list_failure = 503
+    doc, out = create(title="some_page__HLD")
+    assert doc.title == "some_page__HLD" and "writing_guide" not in out, out
 
 
 # Section 4: the link of the replaced text, and a replacement with the same text.
