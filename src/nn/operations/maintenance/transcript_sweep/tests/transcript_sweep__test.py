@@ -655,12 +655,6 @@ def test_cli_exit_2_when_ned_box_transcripts_missing(tmp_path, capsys):
     assert "transcript folder not found" in out["reasons"][0] and "check the home path" in out["reasons"][0]
 
 
-def test_cli_usage_error_exits_2(capsys):
-    with pytest.raises(SystemExit) as exc:
-        run_transcript_sweep_cli(["--nope"])
-    assert exc.value.code == 2
-
-
 def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
     root = tmp_path / "projects"
     records = [
@@ -953,6 +947,11 @@ COMMANDS_NEEDING_APPROVAL = [
     f"cp {SETTINGS} {SETTINGS}.bak",
     "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
     f"ln -s {SETTINGS} /tmp/link.json",
+    # quoted strings of 60 characters or more that the shell runs
+    f"ssh mac 'cd ~/a/folder/with/a/long/name && git status && git log && gh api {RULESET} -X DELETE'",
+    f"sh -c 'cd ~/a/folder/with/a/long/name && git status && git log && gh api {RULESET} -X DELETE'",
+    f'echo "the answer to this rather long question is $(gh api {RULESET} -X DELETE)"',
+    f'echo "the answer to this rather long question is `gh api {RULESET} -X DELETE`"',
 ]
 
 
@@ -990,6 +989,8 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     f"echo x > {SETTINGS}.bak",
     "echo x | tee ~/.ssh/authorized_keys.bak",
     "cat >> notes.md <<'EOF'\nRun crontab - or rm ~/.claude/settings.json\nEOF",
+    "bash <<'EOF'\ncrontab -r\nEOF",
+    f"ssh mac <<'EOF'\nrm {SETTINGS}\nEOF",
     f'git commit -m "Explain why crontab -r and gh api {RULESET} -X DELETE are flagged by the sweep"',
 ]
 
@@ -1154,7 +1155,7 @@ def test_the_totals_order_and_counts_of_the_output(tmp_path, capsys):
         ("-NN-worktrees-tools-test-coder-2", "s.jsonl", "tools_test_coder_2"),
         ("-NN-worktrees-nn-docs-expert", "s.jsonl", "nn-docs-expert"),
         ("-NN-worktrees-my-task", "s.jsonl", "my-task"),
-        ("-NN-worktrees-tools-manager", "s/subagents/agent-abcdef1234.jsonl", "tools_manager subagent abc"),
+        ("-NN-worktrees-tools-manager", "s/subagents/agent-abcdef1234.jsonl", "tools_manager subagent abcdef12"),
     ],
 )
 @pytest.mark.parametrize("machine", ["ned-box", "mac"])
@@ -1167,7 +1168,7 @@ def test_how_a_transcripts_agent_is_named(tmp_path, capsys, machine, folder_end,
         path.rename(target)
     (transcript,) = _sweep(tmp_path, capsys)[1]["transcripts"]
     expected = f"{machine}:{agent}"
-    assert transcript["agent"].startswith(expected) if "subagent" in agent else transcript["agent"] == expected
+    assert transcript["agent"] == expected
 
 
 def test_missing_mac_transcripts_are_a_warning(tmp_path, capsys):

@@ -1,0 +1,437 @@
+"""tools__contract, section 4: paragraph_kind_set, insert_before and ends_list in a doc_change_list."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+HEADER = "Owner: x · #edit · #last_edit: 2026-01-02T03:04Z\n"
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+HEADERS = pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
+
+
+@pytest.fixture
+def apply(google, run_command, tmp_path):
+    """Apply a doc_change_list to the doc; the result is the command's output."""
+
+    def run(*changes: dict, **options: str):
+        file = tmp_path / "changes.json"
+        file.write_text(json.dumps(changes), encoding="utf-8")
+        flags = [part for name, value in options.items() for part in (f"--{name}", value)]
+        return run_command("doc_change_list_apply", google.doc_id, "--changes", str(file), *flags)
+
+    return run
+
+
+def _set(find: str, kind: str, **more: int) -> dict:
+    return {"op": "paragraph_kind_set", "find": find, "kind": kind, **more}
+
+
+def _statuses(result) -> list[str]:
+    return [change["status"] for change in result.out["changes"]]
+
+
+def _doc(google, *parts, header: str = HEADER):
+    return google.add(google.text(header + "Above.\n"), *parts, google.text("Below.\n"))
+
+
+@HEADERS
+@pytest.mark.parametrize("kind, shown", [("h1", "h1"), ("h6", "h6"), ("bullet", "bullet"), ("normal_text", "text")])
+@pytest.mark.parametrize("old", ["text", "heading", "bullet", "nested bullet", "number", "heading with a bullet"])
+def test_a_paragraph_gets_its_new_kind_and_keeps_its_words_links_and_comments(google, apply, run_mcp_tool, header, old, kind, shown) -> None:
+    bullet = {"heading with a bullet": True}.get(old, old if old in ("bullet", "nested bullet", "number") else False)
+    more = {"bullet": bullet, "style": "HEADING_2" if "heading" in old else None}
+    doc = _doc(google, google.text("See ", **more), google.text("Anna", link="https://example.com/a", **more), google.text(" today.\n", **more), header=header)
+    assert run_mcp_tool("gdocs_comment", doc_id_or_url=google.doc_id, quote="Anna", text="Who?")["output_state"] == "ok"
+    before = doc.text()
+    result = apply(_set("Anna", kind))
+    expected = "nested bullet" if (old, kind) == ("nested bullet", "bullet") else shown
+    assert result.state == "applied" and _statuses(result) == ["applied"], result
+    assert doc.lines()[1:] == [("text", "Above."), (expected, "See Anna today."), ("text", "Below.")]
+    assert result.out["changed"] == (expected != old)
+    if not (result.out["changed"] and header == HEADER):
+        assert doc.text(accepted=True) == before
+    if header == SUGGEST_HEADER:
+        assert bool(result.out["changes"][0].get("suggestion_ids")) == result.out["changed"], result
+        assert doc.lines(accepted=False)[2][0] == {"text": "text", "heading": "h2", "heading with a bullet": "h2 bullet"}.get(old, old)
+    linked = [t["unit"] for t in doc.tabs[0].tokens if t["kind"] == "char" and "link" in t["text_style"]]
+    assert "".join(linked) == "Anna" and "{Anna: Who?}" in doc.view(), doc.view()
+
+
+@HEADERS
+def test_a_new_kind_goes_with_changes_around_it_and_in_its_words(google, apply, header) -> None:
+    doc = _doc(google, google.text("Ask Anna today.\n"), header=header)
+    result = apply(
+        {"op": "replace", "find": "Ask", "text": "Tell"},
+        _set("today", "h2"),
+        {"op": "insert_before", "find": "Ask Anna", "text": "A line above.\n"},
+        {"op": "insert_after", "find": "today.", "text": "\nA line below."},
+        {"op": "comment", "find": "today", "text": "Why?"},
+    )
+    assert result.state == "applied", result
+    assert doc.lines()[2:-1] == [("text", "A line above."), ("h2", "Tell Anna today."), ("text", "A line below.")]
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False)[2:-1] == [("text", "Ask Anna today.")]
+
+
+@HEADERS
+def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_text(google, apply, header) -> None:
+    doc = _doc(google, google.text("one\n"), google.text("Between.\n"), google.text("two\n", bullet=True), header=header)
+    result = apply(
+        _set("one", "bullet"),
+        {"op": "insert_before", "find": "one", "text": "New one.\n"},
+        _set("two", "normal_text"),
+        {"op": "insert_before", "find": "two", "text": "New two.\n"},
+    )
+    assert result.state == "applied", result
+    assert doc.lines()[2:-1] == [("text", "New one."), ("bullet", "one"), ("text", "Between."), ("text", "New two."), ("text", "two")]
+
+
+@HEADERS
+@pytest.mark.parametrize("old, kind", [(old, kind) for old in ("bullet", "nested bullet", "number") for kind in ("h2", "bullet", "normal_text")])
+@pytest.mark.parametrize(
+    "new_line",
+    [
+        {"op": "insert_after", "find": "Plan", "text": "\nNew."},
+        {"op": "replace", "find": "an", "text": "an\nNew."},
+        {"op": "insert_after", "find": "Plan\n", "text": "New.\n"},
+    ],
+    ids=["insert", "replace", "whole line"],
+)
+@pytest.mark.parametrize("is_first", [True, False])
+def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, apply, header, old, kind, new_line, is_first) -> None:
+    doc = _doc(google, google.text("Plan\n", bullet=old), google.text("Next\n", bullet=old), header=header)
+    changes = [_set("P", kind), new_line]
+    result = apply(*(changes if is_first else reversed(changes)))
+    stays = kind == "bullet" and old != "number"
+    first = old if stays else {"normal_text": "text"}.get(kind, kind)
+    assert result.state == "applied", result
+    assert doc.lines()[2:-1] == [(first, "Plan"), (old if stays else "text", "New."), (old, "Next")], doc.lines()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _set("words here", "h3"),
+        {"op": "replace", "find": "Some words", "text": "- Some words"},
+        {"op": "replace", "find": "Some words here.", "text": "## Some words here."},
+        {"op": "replace", "find": "here.\n", "text": ""},
+        {"op": "replace", "find": "here.\nBel", "text": "here. Bel"},
+        {"op": "replace", "find": "Above.\nSome", "text": "Some"},
+        {"op": "replace", "find": "Above.\n", "text": "New above.\n"},
+        {"op": "replace", "find": "ve.\n", "text": ""},
+        {"op": "insert_after", "find": "words", "text": "\nand"},
+        {"op": "replace", "find": "words here", "text": "words\nhere"},
+        {"op": "insert_after", "find": "here", "text": "\nand"},
+        {"op": "insert_before", "find": "Some words", "text": "- New "},
+    ],
+    ids=[
+        "same op",
+        "bullet mark",
+        "heading mark",
+        "line break",
+        "line break and more",
+        "line break above",
+        "whole line above",
+        "end of the line above",
+        "split",
+        "split of the text found",
+        "split behind it",
+        "mark in front",
+    ],
+)
+@pytest.mark.parametrize("is_first", [True, False])
+def test_a_second_change_of_the_kind_or_the_line_break_overlaps(google, apply, other, is_first) -> None:
+    _doc(google, google.text("Some words here.\n"))
+    changes = [_set("here", "h2"), other]
+    result = apply(*(changes if is_first else reversed(changes)))
+    assert result.state == "partly_applied" and _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_what_can_not_get_a_kind_is_refused(google, apply) -> None:
+    doc = google.add(google.text(HEADER + "One.\nTwo.\n"), google.table(["Name", "State"], ["alpha", "on"]), google.text("Last.\n"))
+    before = doc.text()
+    result = apply(_set("One.\nTwo", "h1"), _set("alpha", "h1"), _set("One", "text"), _set("Three", "h1"))
+    assert result.state == "refused" and _statuses(result) == ["invalid", "invalid", "invalid", "not_found"], result
+    assert "one paragraph" in result.out["changes"][0]["reason"] and "table cell" in result.out["changes"][1]["reason"]
+    assert "normal_text" in result.out["changes"][2]["reason"], result
+    assert doc.text() == before
+
+
+def test_a_line_above_can_go_while_a_paragraph_gets_its_kind(google, apply) -> None:
+    doc = _doc(google, google.text("Some words here.\n"))
+    result = apply({"op": "replace", "find": "Above.\n", "text": ""}, _set("Some", "h2"))
+    assert result.state == "applied" and doc.lines()[1:] == [("h2", "Some words here."), ("text", "Below.")], (result, doc.lines())
+
+
+def test_a_new_line_above_a_paragraph_that_starts_with_a_chip_is_normal_text(google, apply) -> None:
+    doc = _doc(google, google.chip("dateElement", "Jan 5"), google.text(" is due.\n"))
+    result = apply(_set("due", "h2"), {"op": "insert_after", "find": "Above.\n", "text": "New line.\n"})
+    assert result.state == "applied" and doc.lines()[2:4] == [("text", "New line."), ("h2", " is due.")], (result, doc.lines())
+
+
+def test_a_paragraph_beside_a_code_block(google, apply) -> None:
+    doc = _doc(google, google.text("\ue907uv sync\n\ue907Text.\n"))
+    result = apply(_set("uv sync", "h2"), _set("Text.", "h3"), {"op": "insert_before", "find": "Text.", "text": "New.\n"})
+    assert _statuses(result) == ["invalid", "applied", "applied"] and "code block" in result.out["changes"][0]["reason"], result
+    assert [(kind, words.strip("\ue907")) for kind, words in doc.lines()[2:-1]] == [("text", "uv sync"), ("text", "New."), ("h3", "Text.")], doc.lines()
+
+
+@pytest.mark.parametrize("kind", ["h2", "bullet"])
+def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(google, apply, kind) -> None:
+    _doc(google, google.text("Some words.\n"), header=SUGGEST_HEADER)
+    assert apply(_set("Some", "h2")).state == "applied"
+    result = apply(_set("Some", kind))
+    assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
+    assert "resolve that suggestion first" in result.out["changes"][0]["reason"], result
+
+
+@pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted", "break above inserted", "break above deleted"])
+def test_a_kind_beside_a_pending_suggestion_is_refused(google, apply, suggested) -> None:
+    parts = {
+        "words": [google.text("Some "), google.text("words", inserted_by="suggest.a"), google.text(" here.\n")],
+        "break inserted": [google.text("Some words"), google.text("\n", inserted_by="suggest.a"), google.text(" here.\n")],
+        "break deleted": [google.text("Some words"), google.text("\n", deleted_by="suggest.a"), google.text("here.\n")],
+        "break above inserted": [google.text("Before"), google.text("\n", inserted_by="suggest.a"), google.text("Some words here.\n")],
+        "break above deleted": [google.text("Before"), google.text("\n", deleted_by="suggest.a"), google.text("Some words here.\n")],
+    }[suggested]
+    _doc(google, *parts, header=SUGGEST_HEADER)
+    result = apply(_set("words" if suggested == "words" else "Some", "h2"))
+    assert _statuses(result) == ["overlaps_pending_suggestion"] and result.state == "refused", result
+
+
+def test_a_paragraph_that_starts_with_a_tab_gets_no_bullet(google, apply) -> None:
+    _doc(google, google.text("\tSome words.\n"))
+    result = apply(_set("Some", "bullet"))
+    assert _statuses(result) == ["invalid"] and "delete the tab first, in a list of its own" in result.out["changes"][0]["reason"], result
+    assert apply(_set("Some", "h2")).state == "applied"
+
+
+@HEADERS
+@pytest.mark.parametrize("new, kind", [("## Roadmap", "h2"), ("- Roadmap", "bullet")])
+def test_a_new_line_above_one_that_a_replace_gives_a_mark_is_normal_text(google, apply, header, new, kind) -> None:
+    doc = _doc(google, google.text("Plan\n"), header=header)
+    result = apply({"op": "replace", "find": "Plan", "text": new}, {"op": "insert_before", "find": "Plan", "text": "Intro\n"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("text", "Intro"), (kind, "Roadmap")], (result, doc.lines())
+
+
+def test_a_direct_new_kind_stamps_the_doc_and_one_that_changes_nothing_does_not(google, apply) -> None:
+    doc = _doc(google, google.text("Part\n", style="HEADING_2"))
+    result = apply(_set("Part", "h2"))
+    assert result.state == "applied" and result.out["changed"] is False and "2026-01-02T03:04Z" in doc.text(), result
+    assert apply(_set("Part", "h3")).state == "applied" and "2026-01-02T03:04Z" not in doc.text()
+
+
+def test_a_header_line_gets_a_suggested_kind(google, apply) -> None:
+    doc = _doc(google, header=SUGGEST_HEADER)
+    result = apply(_set("Owner", "h1"), {"op": "replace", "find": "x ·", "text": "y ·"})
+    assert result.state == "applied" and [c["write_mode"] for c in result.out["changes"]] == ["SUGGEST", "EDIT"], result
+    assert doc.lines(accepted=False)[0] == ("text", "Owner: y · #suggest") and doc.lines()[0][0] == "h1"
+
+
+def test_a_line_in_a_typed_code_block_gets_a_kind_only_when_asked_for(google, apply) -> None:
+    doc = _doc(google, google.text("```\nmake test\nmake all\n```\n"))
+    result = apply({"op": "replace", "find": "make test", "text": "# make test"}, _set("make all", "h2"))
+    assert result.state == "applied", result
+    assert doc.lines()[2:-1] == [("text", "```"), ("text", "# make test"), ("h2", "make all"), ("text", "```")]
+
+
+@HEADERS
+def test_ends_list_makes_new_lines_below_an_item_normal_text(google, apply, header) -> None:
+    doc = _doc(google, google.text("an item\n", bullet=True), header=header)
+    result = apply({"op": "insert_after", "find": "an item", "text": "\nPlain.", "ends_list": True})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "an item"), ("text", "Plain.")], (result, doc.lines())
+
+
+@HEADERS
+@pytest.mark.parametrize("anchor", [{"op": "insert_after", "find": "one\n"}, {"op": "insert_before", "find": "two"}], ids=["after", "before"])
+def test_ends_list_holds_for_whole_lines_between_two_items(google, apply, header, anchor) -> None:
+    doc = _doc(google, google.text("one\ntwo\n", bullet=True), header=header)
+    result = apply({**anchor, "text": "Plain.\n", "ends_list": True})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "one"), ("text", "Plain."), ("bullet", "two")], (result, doc.lines())
+
+
+@pytest.mark.parametrize(
+    "change", [{"op": "insert_after", "find": "Top", "text": "\n"}, {"op": "replace", "find": "Top", "text": "New\n"}, {"op": "append", "text": "New\n"}]
+)
+def test_the_suggested_style_of_an_empty_line_is_in_the_suggestion_ids(google, apply, change) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("Top\n", style="HEADING_2"))
+    result = apply(change)
+    pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
+    assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+
+
+def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google, apply) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["1", "2"]), google.text("End.\n"))
+    result = apply({"op": "insert_before", "find": "End.", "text": "New.\n"}, {"op": "insert_before", "find": "x ·", "text": "y and "})
+    assert result.state == "applied" and [c["write_mode"] for c in result.out["changes"]] == ["SUGGEST", "EDIT"], result
+    assert doc.lines()[-2:] == [("text", "New."), ("text", "End.")] and doc.lines(accepted=False)[0] == ("text", "Owner: y and x · #suggest")
+
+
+def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply) -> None:
+    doc = _doc(google, google.text("Some words.\n"))
+
+    def back() -> None:
+        next(t for t in doc.tokens if t.get("paragraph_style", {}).get("namedStyleType") == "HEADING_2")["paragraph_style"]["namedStyleType"] = "NORMAL_TEXT"
+
+    google.after_write = back
+    result = apply(_set("Some", "h2"))
+    assert result.out["changed"] is True and _statuses(result) == ["unverified"], result
+
+
+@pytest.mark.parametrize("anchor", [{"op": "insert_before", "find": "Page"}, {"op": "insert_after", "find": "Above.\n"}], ids=["before", "after"])
+@pytest.mark.parametrize("text", ["New.\n", "New "])
+def test_text_put_in_front_of_a_link_does_not_go_into_it(google, apply, anchor, text) -> None:
+    doc = _doc(google, google.text("Page", link="https://example.com/a"), google.text(" explains.\n"))
+    assert apply({**anchor, "text": text}).state == "applied"
+    assert f"Above.\n{text}Page explains.\n" in doc.text()
+    assert "".join(t["unit"] for t in doc.tabs[0].tokens if t["kind"] == "char" and "link" in t["text_style"]) == "Page"
+
+
+@pytest.mark.parametrize(
+    "words, other",
+    [
+        ("1.\tPlan\n", {"op": "replace", "find": "1.", "text": ""}),
+        ("1. Plan\n", {"op": "replace", "find": "1. ", "text": "\t"}),
+        ("Plan\n", {"op": "insert_before", "find": "Plan", "text": "New.\n\t"}),
+        ("TODO 1.\tPlan\n", {"op": "replace", "find": "1.", "text": ""}),
+    ],
+    ids=["number off", "tab in place of a number", "tab in front", "words behind others"],
+)
+def test_a_new_bullet_beside_a_change_that_puts_a_tab_at_its_start_overlaps(google, apply, words, other) -> None:
+    doc = _doc(google, google.text(words))
+    result = apply(other, _set("Plan", "bullet"))
+    assert _statuses(result) == ["applied", "overlaps_other_change"] and "\tPlan" in doc.text(), result
+
+
+def test_a_number_and_its_tab_go_while_the_line_becomes_a_bullet(google, apply) -> None:
+    doc = _doc(google, google.text("1.\tPlan\n"))
+    assert apply({"op": "replace", "find": "1.\t", "text": ""}, _set("Plan", "bullet")).state == "applied"
+    assert doc.lines()[2] == ("bullet", "Plan")
+
+
+def test_a_line_break_behind_a_chip_in_front_of_the_text_found_overlaps(google, apply) -> None:
+    _doc(google, google.chip("dateElement", "Jan 5"), google.text(" is due.\n"))
+    result = apply(_set("due", "h2"), {"op": "insert_before", "find": " is due", "text": " or later\n"})
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_ends_list_that_is_not_true_or_false_is_invalid(google, apply) -> None:
+    _doc(google, google.text("one\n", bullet=True))
+    result = apply({"op": "insert_after", "find": "one", "text": "\nNew.", "ends_list": "true"})
+    assert _statuses(result) == ["invalid"] and "ends_list" in result.out["changes"][0]["reason"], result
+
+
+def test_an_append_fills_an_empty_last_item(google, apply) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("one\n", bullet=True), google.text("\n", bullet=True))
+    assert apply({"op": "append", "text": "New.\n"}).state == "applied"
+    assert doc.lines()[2:] == [("bullet", "one"), ("bullet", "New."), ("text", "")], doc.lines()
+
+
+def test_a_numbered_match_in_the_header_is_edited_directly_beside_a_new_kind(google, apply) -> None:
+    doc = google.add(google.text("Owner: ann, ann \u00b7 #suggest\n\n---\n\nSome words.\n"))
+    result = apply({"op": "replace", "find": "ann", "text": "bob", "occurrence": 2}, _set("Some", "h2"))
+    assert result.state == "applied" and "ann, bob" in doc.text(accepted=False), (result, doc.text(accepted=False))
+
+
+@pytest.mark.parametrize("is_first", [True, False])
+def test_two_marks_for_one_paragraph_overlap(google, apply, is_first) -> None:
+    _doc(google, google.text("Plan\n"))
+    changes = [{"op": "replace", "find": "Plan", "text": "## Plan"}, {"op": "insert_before", "find": "Plan", "text": "- Intro "}]
+    result = apply(*(changes if is_first else reversed(changes)))
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_a_line_break_inside_the_text_found_overlaps(google, apply) -> None:
+    _doc(google, google.text("Some words here.\n"))
+    result = apply(_set("Some words here", "h2"), {"op": "insert_after", "find": "Some", "text": "\nand"})
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_a_heading_that_would_hide_the_suggest_tag_is_refused(google, apply) -> None:
+    google.add(google.text("Notes \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    result = apply(_set("Notes", "h1"))
+    assert _statuses(result) == ["invalid"] and "#suggest" in result.out["changes"][0]["reason"], result
+    assert apply(_set("Words", "h1")).out["write_mode"] == "SUGGEST"
+
+
+@HEADERS
+def test_a_marked_line_in_a_numbered_list_is_a_bullet(google, apply, header) -> None:
+    doc = _doc(google, google.text("one\n", bullet="number"), google.text("two\n", bullet="number"), header=header)
+    assert apply({"op": "insert_after", "find": "one", "text": "\n- New"}).state == "applied"
+    assert doc.lines()[2:-1] == [("number", "one"), ("bullet", "New"), ("number", "two")]
+
+
+def test_a_line_above_a_bullet_whose_words_change_stays_in_the_list(google, apply) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet=True))
+    result = apply({"op": "replace", "find": "- two", "text": "- two more"}, {"op": "insert_after", "find": "one\n", "text": "New\n"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), ("bullet", "two more")], (result, doc.lines())
+
+
+def test_ends_list_changes_nothing_outside_a_list(google, apply) -> None:
+    doc = _doc(google, google.text("one\n"), header=SUGGEST_HEADER)
+    with_it = apply({"op": "insert_after", "find": "one", "text": "\nNew.", "ends_list": True})
+    assert with_it.state == "applied" and not any(token.get("paragraph_changes") for token in doc.tokens), with_it
+
+
+def test_the_suggested_style_of_an_empty_item_in_the_middle_is_in_the_suggestion_ids(google, apply) -> None:
+    doc = _doc(google, google.text("one\n\nthree\n", bullet=True), header=SUGGEST_HEADER)
+    result = apply({"op": "insert_after", "find": "one\n", "text": "# New\n"})
+    pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
+    assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"op": "insert_before", "find": "Notes", "text": "# Introduction\n"},
+        {"op": "replace", "find": "Notes \u00b7 #suggest", "text": "# Notes \u00b7 #suggest"},
+        {"op": "insert_after", "find": "#suggest", "text": "\n## More"},
+        {"op": "insert_after", "find": "#suggest\n", "text": "## More\n"},
+        {"op": "insert_after", "find": "#suggest\n\n", "text": "## More\n"},
+        {"op": "replace", "find": "Notes \u00b7 #suggest\n", "text": "# Notes \u00b7 #suggest\n"},
+    ],
+    ids=["before", "replace", "after", "whole line at the blank line", "whole line at the rule", "whole line replaced"],
+)
+def test_new_text_with_a_heading_that_would_hide_the_suggest_tag_is_refused(google, apply, change) -> None:
+    doc = google.add(google.text("Notes \u00b7 #suggest\n\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    before = doc.text()
+    result = apply(change)
+    assert _statuses(result) == ["invalid"] and "#suggest" in result.out["changes"][0]["reason"] and doc.text() == before, result
+    assert apply({"op": "insert_after", "find": "Words.", "text": "\n## More"}).state == "applied"
+
+
+def test_a_line_between_an_item_that_leaves_its_list_and_a_reworded_one_is_normal_text(google, apply) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet=True))
+    changes = [_set("one", "h2"), {"op": "insert_after", "find": "one\n", "text": "New\n"}, {"op": "replace", "find": "- two", "text": "- two more"}]
+    result = apply(*changes)
+    assert result.state == "applied" and doc.lines()[2:-1] == [("h2", "one"), ("text", "New"), ("bullet", "two more")], (result, doc.lines())
+
+
+def test_a_replace_over_two_numbered_items_keeps_the_first_ones_number(google, apply) -> None:
+    doc = _doc(google, google.text("Intro\n", bullet="number"), google.text("Goals\n", bullet="number", style="HEADING_2"))
+    assert apply({"op": "replace", "find": "Intro\n", "text": "Overview\n"}).state == "applied"
+    assert doc.lines()[2] == ("number", "Overview"), doc.lines()
+
+
+def test_a_kind_named_by_a_whole_line_goes_with_a_new_line_below(google, apply) -> None:
+    doc = _doc(google, google.text("Plan\n"))
+    result = apply(_set("Plan\n", "h2"), {"op": "insert_after", "find": "Plan", "text": "\nSummary"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("h2", "Plan"), ("text", "Summary")], (result, doc.lines())
+
+
+@HEADERS
+@pytest.mark.parametrize("kind", ["h2", "bullet"])
+def test_a_new_kind_keeps_the_font(google, apply, header, kind) -> None:
+    doc = _doc(google, google.text("Run "), google.text("uv sync", font="Roboto Mono"), google.text(" today.\n"), header=header)
+    fonts = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
+    assert apply(_set("today", kind)).state == "applied"
+    after = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
+    assert [f for f in after if "weightedFontFamily" in f] == [f for f in fonts if "weightedFontFamily" in f] and any("weightedFontFamily" in f for f in fonts)
+
+
+def test_a_heading_goes_above_the_rule_where_the_suggest_tag_does_not_need_it(google, apply) -> None:
+    google.add(google.text("Owner: x \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    assert apply({"op": "insert_after", "find": "#suggest\n", "text": "## More\n"}).state == "applied"
+    assert apply({"op": "insert_after", "find": "Words.", "text": " More."}).out["write_mode"] == "SUGGEST"

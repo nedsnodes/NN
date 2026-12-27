@@ -13,8 +13,9 @@ NN's Python files:
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
-(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so the merge
-gate still runs every test. nn_gdocs is a uv project of its own, so a change there runs its own tests.
+(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
+still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones.
+nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
 
@@ -36,6 +37,8 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+
+from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
 AFFECTED_TESTS_EXIT_CODES = {"passed": 0, "nothing_to_run": 0, "planned": 0, "failed": 1}
@@ -61,7 +64,7 @@ def is_test(path: str) -> bool:
 
 
 def is_setup_of_all_tests(path: str) -> bool:
-    return path in ("pyproject.toml", "uv.lock", ".python-version", "src/nn/conftest.py") or path.startswith(".github/")
+    return path in ("pyproject.toml", "uv.lock", ".python-version", "src/conftest.py", "src/nn/conftest.py") or path.startswith(".github/")
 
 
 def is_untested_by_design(path: str) -> bool:
@@ -157,7 +160,7 @@ def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
     """passed or failed. The tests' output goes to stderr, because stdout holds only this tool's result."""
     # Runs that share pytest's usual folder in /tmp can delete each other's files.
     try:
-        with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", ignore_cleanup_errors=True) as temporary:
+        with tempfile.TemporaryDirectory(prefix="nn-affected-tests-", dir=find_test_memory_folder(), ignore_cleanup_errors=True) as temporary:
             environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
             code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=AFFECTED_TESTS_LIMIT_S).returncode
     except (OSError, subprocess.TimeoutExpired) as error:
