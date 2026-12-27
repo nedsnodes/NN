@@ -1011,15 +1011,28 @@ def test_stdout_always_has_every_field(capsys, state, dry_run):
         assert len(err.splitlines()) == 1 and state in err and output["reasons"][0] in err
 
 
+class ChangingGh(FakeGh):
+    """Once PR 7 has been read, it has these changes."""
+
+    def __init__(self, change):
+        super().__init__(pr(), APPROVALS, [check()])
+        self.change = change
+
+    def __call__(self, args, env):
+        answer = super().__call__(args, env)
+        if f"repos/{REPO}/pulls/7" in args:
+            self.responses[f"repos/{REPO}/pulls/7"] = pr() | self.change
+        return answer
+
+
 @pytest.mark.parametrize("change", [{"head": pr()["head"] | {"sha": "9" * 40}}, {"base": pr()["base"] | {"ref": "release"}}])
 def test_a_head_or_base_that_changes_while_the_pr_is_read_is_an_error(change):
-    class ChangingGh(FakeGh):
-        def __call__(self, args, env):
-            answer = super().__call__(args, env)
-            if f"repos/{REPO}/pulls/7" in args:
-                self.responses[f"repos/{REPO}/pulls/7"] = pr() | change
-            return answer
-
-    gh = ChangingGh(pr(), APPROVALS, [check()])
+    gh = ChangingGh(change)
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
     assert result.output_state == "error" and result.changed is False and result.reasons and not is_merge_called(gh)
+
+
+def test_a_new_commit_on_the_same_base_while_the_pr_is_read_does_not_matter():
+    """GitHub updates a PR's base commit in its own time after a merge."""
+    gh = ChangingGh({"base": pr()["base"] | {"sha": "e" * 40}})
+    assert merge_pull_request(REPO, 7, "merge-token", gh=gh).output_state == "merged" and is_merge_called(gh)

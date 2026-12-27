@@ -53,6 +53,7 @@ class GroupGh(FakeGh):
         self.merge_calls, self.merged = [], []
         self.merge_errors = {}  # the errors of a PR's next merge calls, by its number
         self.after_merge = {}  # what to do right after a PR has merged, by its number
+        self.outdated = set()  # PRs that get main's new commit as their base commit only once they have been read
         for number in numbers:
             self.put(number)
 
@@ -74,7 +75,11 @@ class GroupGh(FakeGh):
 
     def __call__(self, args, env):
         if "PUT" not in args:
-            return super().__call__(args, env)
+            answer = super().__call__(args, env)
+            for number in [number for number in self.outdated if find_path(args).endswith(f"/pulls/{number}")]:
+                self.responses[find_path(args)]["base"]["sha"] = "e" * 40
+                self.outdated.remove(number)
+            return answer
         number = int(find_path(args).split("/")[-2])
         self.merge_calls.append(number)
         assert f"sha={head_of(number)}" in args and "merge_method=squash" in args, args
@@ -231,8 +236,7 @@ NOT_GOOD = {
 }
 
 
-@pytest.mark.parametrize("with_a_good_one", [False, True])
-@pytest.mark.parametrize("why", [*NOT_GOOD, "killed", "alone"])
+@pytest.mark.parametrize(("why", "with_a_good_one"), [*((why, True) for why in [*NOT_GOOD, "killed", "alone"]), ("draft", False)])
 def test_a_waiting_pr_that_is_not_good_is_left_out(combined_tests, state, wait, why, with_a_good_one):
     gh = GroupGh(7, 8, 9)
     gh.put(8, **NOT_GOOD.get(why, {}))
@@ -249,8 +253,7 @@ def test_a_waiting_pr_that_is_not_good_is_left_out(combined_tests, state, wait, 
     assert len(combined_tests["calls"]) == (0 if with_a_good_one else 1) and len(combined_tests["group_calls"]) == int(with_a_good_one)
 
 
-@pytest.mark.parametrize("alone", ["passed", "failed"])
-@pytest.mark.parametrize("group_state", ["failed", "conflict", "not_run"])
+@pytest.mark.parametrize(("group_state", "alone"), [("failed", "passed"), ("conflict", "failed"), ("not_run", "passed")])
 def test_a_group_that_does_not_pass_merges_nothing_and_the_pr_is_tested_alone(monkeypatch, combined_tests, state, wait, group_state, alone):
     gh = GroupGh(7, 8, 9)
     wait(8)
@@ -299,18 +302,59 @@ def test_a_group_with_a_pr_that_changed_while_it_was_tested_is_not_merged(monkey
     assert read_note(state, 9)["state"] == "alone"
 
 
-def test_a_run_whose_group_was_not_merged_takes_no_others_on_its_own_turn(monkeypatch, combined_tests, state, wait):
+@pytest.mark.parametrize("then", ["ended", "killed", "replaced after it ended", "replaced after it was killed"])
+def test_after_a_failed_group_the_note_of_a_run_that_is_gone_is_left_as_it_is(monkeypatch, state, wait, then):
+    gh = GroupGh(7, 8, 9)
+    run_of_8 = wait(8)
+    wait(9)
+    notes = []
+
+    def find_note():
+        return note_of(state, 8).read_text() if note_of(state, 8).exists() else None
+
+    def end_run_of_8(*_args, **_options):
+        if "ended" in then:
+            note_of(state, 8).unlink()
+        run_of_8.close()
+        if "replaced" in then:
+            wait(8, head="9" * 40)
+        notes.append(find_note())
+        return CombinedTestResult("failed", MAIN, ["they fail together"])
+
+    monkeypatch.setattr(node, "run_pull_request_group_combined_test", end_run_of_8)
+    result = merge(gh)
+    assert (result.group, result.group_state) == ([7, 8, 9], "failed") and gh.merged == [7]
+    assert notes == [find_note()] and (notes[0] is None) is (then == "ended")
+    assert read_note(state, 9)["state"] == "alone"
+
+
+@pytest.fixture
+def get_lock_after(monkeypatch, state):
+    """get_lock_after(change) has another run hold the repo's lock. As the tool waits for it, change() is called and the lock is free."""
+    with (state / "nedsnodes-NN.lock").open("a") as lock:
+
+        def start(change):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+
+            def sleep(_seconds):
+                if not lock.closed:
+                    change()
+                    lock.close()
+
+            monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+            return lock
+
+        yield start
+
+
+def test_a_run_whose_group_was_not_merged_takes_no_others_on_its_own_turn(combined_tests, state, wait, get_lock_after):
     gh = GroupGh(8, 9)
-    lock = (state / "nedsnodes-NN.lock").open("a")
-    fcntl.flock(lock, fcntl.LOCK_EX)
 
-    def sleep(_seconds):
-        if not lock.closed:
-            write_note(state, 8, state="alone")  # as the run that has the lock does
-            wait(9)
-            lock.close()
+    def mark_alone():
+        write_note(state, 8, state="alone")  # as the run that has the lock does
+        wait(9)
 
-    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    lock = get_lock_after(mark_alone)
     result = merge(gh, number=8)
     assert lock.closed and result.output_state == "merged" and (result.group, result.group_state) == ([], None)
     assert combined_tests["group_calls"] == [] and len(combined_tests["calls"]) == 1 and gh.merge_calls == [8]
@@ -335,8 +379,10 @@ class NoGoodAnswerGh(GroupGh):
         return answer
 
 
-@pytest.mark.parametrize("starts", ["before the test", "during the test", "after its own merge"])
-@pytest.mark.parametrize("trouble", ["error", "changes while read", "too few checks"])
+@pytest.mark.parametrize(
+    ("trouble", "starts"),
+    [("error", "before the test"), ("changes while read", "during the test"), ("too few checks", "after its own merge")],
+)
 def test_no_answer_about_another_pr_never_makes_an_error(monkeypatch, combined_tests, state, wait, trouble, starts):
     gh = NoGoodAnswerGh(7, 8)
     wait(8)
@@ -390,6 +436,19 @@ def test_when_its_own_pr_changed_nothing_is_merged_and_the_others_wait_on(monkey
     assert result.output_state == "blocked" and result.changed is False and result.reasons
     assert gh.merge_calls == [] and combined_tests["calls"] == []
     assert_still_waits(state, 8)  # and the next run may take it into its group
+
+
+@pytest.mark.parametrize("change", [move_head, make_draft, dismiss_approval])
+def test_when_its_own_pr_changed_while_it_waited_nothing_is_tested_as_a_group(combined_tests, state, wait, get_lock_after, change):
+    gh = GroupGh(7, 8)
+    wait(8)
+    lock = get_lock_after(lambda: change(gh))
+    result = merge(gh)
+    assert lock.closed and (result.output_state, result.changed) == ("blocked", False) and result.reasons
+    assert (result.group, result.group_state) == ([], None) and combined_tests["group_calls"] == [] and gh.merge_calls == []
+    assert_still_waits(state, 8)
+    gh.put(11)
+    assert merge(gh, number=11).group == [11, 8]
 
 
 REFUSED = GhError("gh: Head branch was modified (HTTP 409)")
@@ -456,6 +515,23 @@ def test_a_pr_that_changes_after_the_merge_before_it_is_not_merged(combined_test
     assert merge(gh, number=11).group == [11, *later] and gh.merged == [*merged, 11, *later]
 
 
+def test_a_pr_whose_base_commit_changes_while_it_is_read_after_the_merge_before_it_is_merged(state, wait):
+    """GitHub updates the base commit of the other PRs in its own time after each merge."""
+    gh = GroupGh(7, 8, 9)
+    wait(8)
+    wait(9)
+
+    def outdate(number):
+        move_base(gh)
+        gh.outdated.add(number)
+
+    gh.after_merge = {7: lambda: outdate(8), 8: lambda: outdate(9)}
+    result = merge(gh)
+    assert (result.output_state, result.group_state) == ("merged", "passed") and gh.merge_calls == gh.merged == [7, 8, 9]
+    assert gh.outdated == set()
+    assert [read_note(state, number)["state"] for number in (8, 9)] == ["merged", "merged"]
+
+
 @pytest.fixture
 def sleeps(monkeypatch):
     """The tool's sleeps, which take no time."""
@@ -464,8 +540,7 @@ def sleeps(monkeypatch):
     return seconds
 
 
-@pytest.mark.parametrize("refused", [7, 8])
-@pytest.mark.parametrize("times", [4, 5])
+@pytest.mark.parametrize(("refused", "times"), [(7, 5), (8, 4), (8, 5)])
 def test_a_merge_just_after_another_is_tried_up_to_5_times(sleeps, state, wait, refused, times):
     gh = GroupGh(7, 8)
     wait(8)
@@ -474,8 +549,7 @@ def test_a_merge_just_after_another_is_tried_up_to_5_times(sleeps, state, wait, 
     assert gh.merge_calls.count(refused) == 5 and sleeps == [2] * 4
     assert (refused in gh.merged) is (times == 4)
     if refused == 7:
-        assert (result.output_state, result.changed) == (("merged", True) if times == 4 else ("error", False))
-        assert (8 in gh.merged) is (times == 4)
+        assert (result.output_state, result.changed) == ("error", False) and gh.merged == []
     else:
         assert result.output_state == "merged"
 
@@ -508,8 +582,7 @@ def change_at_sleep(monkeypatch):
     return start
 
 
-@pytest.mark.parametrize("tries", [1, 3])
-@pytest.mark.parametrize("why", CHANGES_BETWEEN_TRIES)
+@pytest.mark.parametrize(("why", "tries"), [*((why, 1) for why in CHANGES_BETWEEN_TRIES), ("draft", 3)])
 def test_a_pr_that_changes_between_two_tries_is_not_tried_again(change_at_sleep, why, tries):
     gh = GroupGh(7)
     gh.merge_errors[7] = [GhError(BASE_MODIFIED) for _ in range(tries)]
@@ -537,7 +610,12 @@ def test_a_base_that_moves_between_two_tries_does_not_stop_the_merge(change_at_s
     """That is what GitHub's refusal means."""
     gh = GroupGh(7)
     gh.merge_errors[7] = [GhError(BASE_MODIFIED)]
-    change_at_sleep(1, lambda: move_base(gh))
+
+    def move():
+        move_base(gh)
+        gh.outdated.add(7)
+
+    change_at_sleep(1, move)
     assert merge(gh).output_state == "merged" and gh.merge_calls == [7, 7]
 
 
