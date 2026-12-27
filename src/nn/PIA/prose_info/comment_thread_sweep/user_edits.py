@@ -26,7 +26,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import LEADER_CONTACT, SENDER, find_recipient, find_users_last_post, read_owner
+from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import LEADER_CONTACT, SENDER, find_recipient, read_owner
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name
 
 REPORT_WITHIN = timedelta(days=2)  # older news is never told, so the state file can forget it
@@ -60,17 +60,19 @@ def find_user_edits(
                     "id": thread["suggestionId"],
                     "decision": "accepted" if last["suggestionAction"] == "ACCEPT" else "rejected",
                     "summary": html.unescape(thread.get("summaryText") or ""),  # Google gives it as HTML
+                    "messages": [post["content"] for post in find_unanswered_posts(thread, human_user_ids)],
                     "time": last["createTime"],
                 }
             )
     new_comments = []
-    for thread in doc.get("threads_awaiting_agent") or []:
-        post = find_users_last_post(thread, doc, human_user_ids)
-        if post and (post.get("content") or "").strip() and now - datetime.fromisoformat(post["createTime"]) < REPORT_WITHIN:
-            posts = find_unanswered_posts(thread, doc, human_user_ids)
-            new_comments.append(
-                {**{key: thread[key] for key in ("kind", "id", "on")}, "last_message": post["content"], "messages": posts, "time": post["createTime"]}
-            )
+    for awaiting in doc.get("threads_awaiting_agent") or []:
+        key, id_key = ("comments", "commentId") if awaiting["kind"] == "comment" else ("suggestion_threads", "suggestionId")
+        thread = next((found for found in doc.get(key) or [] if found.get(id_key) == awaiting["id"]), {})
+        posts = find_unanswered_posts(thread, human_user_ids)
+        if posts and now - datetime.fromisoformat(posts[-1]["createTime"]) < REPORT_WITHIN:
+            words = [post["content"] for post in posts]
+            fields = {key: awaiting[key] for key in ("kind", "id", "on")}
+            new_comments.append({**fields, "last_message": words[-1], "messages": words, "time": posts[-1]["createTime"]})
     if not decisions and not new_comments:
         return None
     for items in (decisions, new_comments):
@@ -86,13 +88,12 @@ def find_user_edits(
     }
 
 
-def find_unanswered_posts(thread: dict[str, str], doc: dict[str, Any], human_user_ids: frozenset[str]) -> list[str]:
-    """The words of the user's posts at the end of the thread, after anyone else's last one: the user may write twice before anyone is told."""
-    key, id_key = ("comments", "commentId") if thread["kind"] == "comment" else ("suggestion_threads", "suggestionId")
-    found = next(entry for entry in doc[key] if entry.get(id_key) == thread["id"])
-    posts = [post for post in (found.get("headPost") or {}, *(found.get("replies") or [])) if post.get("deleted") is not True]
+def find_unanswered_posts(thread: dict[str, Any], human_user_ids: frozenset[str]) -> list[dict[str, Any]]:
+    """The user's posts with words at the end of the thread, after anyone else's last one. The user may write twice before anyone is told, or write and
+    then accept, reject or reopen, which are posts without words."""
+    posts = [post for post in (thread.get("headPost") or {}, *(thread.get("replies") or [])) if post.get("deleted") is not True]
     last_ones = takewhile(lambda post: get_user(post) in human_user_ids, reversed(posts))
-    return [post["content"] for post in reversed(list(last_ones)) if (post.get("content") or "").strip()]
+    return [post for post in reversed(list(last_ones)) if (post.get("content") or "").strip()]
 
 
 def get_user(post: dict[str, Any]) -> str:
@@ -106,6 +107,11 @@ def find_recipients(doc: dict[str, Any], agents: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def quote_users_words(item: dict[str, Any]) -> str:
+    """With their line breaks and spaces, which the user's request may be about."""
+    return f"\n  The user's words:\n{indent(chr(10).join(item['messages']), '    ')}" if item["messages"] else ""
+
+
 def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[str], *, is_for_owner: bool) -> str:
     """doc holds only what this recipient hasn't been told; it goes to others too, whether or not they are reached."""
     place = f"[{doc['doc_title']}](https://docs.google.com/document/d/{doc['doc_id']}/edit) (Owner: {doc['owner'] or 'none'})"
@@ -114,7 +120,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         parts.append(f"The user has decided on suggestions that agents made in {place}. Please go on with whatever waited for them.")
         for word in ("accepted", "rejected"):
             lines = [
-                f"- {decision['id']}: {' '.join(decision['summary'].split()) or '(no summary)'}"
+                f"- {decision['id']}: {' '.join(decision['summary'].split()) or '(no summary)'}{quote_users_words(decision)}"
                 for decision in doc["decisions"]
                 if decision["decision"] == word
             ]
@@ -123,8 +129,7 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         parts.append(f"Agents' suggestions still open in this doc: {doc['still_open']}.")
     if doc["new_comments"]:
         lines = [
-            f"- {comment['kind']} {comment['id']}, written {comment['time']}\n  On: {comment['on'] or '(no text)'}\n"
-            f"  The user's words:\n{indent(chr(10).join(comment['messages']), '    ')}"
+            f"- {comment['kind']} {comment['id']}, written {comment['time']}\n  On: {comment['on'] or '(no text)'}{quote_users_words(comment)}"
             for comment in doc["new_comments"]
         ]
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
@@ -135,8 +140,10 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
     why = "you own the doc, or because it has no live owner" if is_for_owner else 'the doc\'s header names you under "Notified of user edits"'
     sent_too = f"It also goes to {', '.join(others)}." if others else "It goes to nobody else."
     parts.append(f"You get this once, because {why}. {sent_too}")
-    if doc["decisions"] and not doc["notified_agents"]:  # the header doesn't say who else waits
-        parts.append("If another agent made one of these suggestions or waits for it, please tell that agent.")
+    if is_for_owner:  # the header may not name everyone: an agent's name comes into it only with its next suggestion or question
+        parts.append(
+            "If another agent, not named here, made one of these suggestions, asked the user something there or waits for an answer, please tell that agent."
+        )
     if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(name) for name in (doc["owner"], *doc["notified_agents"])):
         parts.append(f"It is also meant for {LEADER}, which a program can't message: please pass it on.")
     return "\n\n".join(parts)

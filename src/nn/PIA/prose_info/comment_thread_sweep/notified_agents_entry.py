@@ -78,20 +78,21 @@ def remove_finished_entries(
     read_state: Callable[[], ToldState],
     examine: Callable[[dict[str, Any], str, str], tuple[dict[str, Any] | None, dict[str, Any] | None]],
     removed: list[dict[str, Any]],
+    refused: list[dict[str, Any]],
     *,
     dry_run: bool,
 ) -> list[str]:
-    """Return what went wrong. removed gets each doc as soon as its entry is gone.
+    """Return what went wrong. removed gets each doc as soon as its entry is gone, and refused each one where nn-gdocs refused.
 
     examine gives, for a read doc, what the user did in it and its record as in docs_with_entry, or None for each. idle_since loses the docs
-    whose entry is gone or where the fresh read finds something open, so that a later entry gets its full time. A dry run doesn't list a doc
-    where someone is still to be told, unless it has been idle long enough, since it tells nobody.
+    whose entry is gone or where the fresh read finds something open, so that a later entry gets its full time. A dry run takes it that everyone
+    who is still to be told would be reached.
     """
     errors: list[str] = []
     for doc in docs_with_entry:
         doc_id, title = doc["doc_id"], doc["doc_title"]
         is_idle = doc_id in idle_since and now - datetime.fromisoformat(idle_since[doc_id]) >= IDLE_BEFORE_REMOVAL
-        is_finished = doc["user_edits"] is not None and not doc["has_open_item"] and is_everything_told(doc["user_edits"], read_state())
+        is_finished = doc["user_edits"] is not None and not doc["has_open_item"] and (dry_run or is_everything_told(doc["user_edits"], read_state()))
         if not (is_idle or is_finished):
             continue
         if not dry_run:
@@ -111,7 +112,9 @@ def remove_finished_entries(
                 run_gdocs(command)
             except SweepError as error:
                 # Exit 1 of the change: the doc has changed since the read, or its header can't be written directly. A later run tries again.
-                if command[0] == "read" or error.nn_gdocs_exit_code != 1:
+                if command[0] != "read" and error.nn_gdocs_exit_code == 1:
+                    refused.append({"doc_id": doc_id, "doc_title": title, "why": str(error)})
+                else:
                     errors.append(f"The entry Notified of user edits may still be in {title} ({doc_id}): {error}. The next run tries again.")
                 continue
         idle_since.pop(doc_id, None)

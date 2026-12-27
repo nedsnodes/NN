@@ -652,6 +652,7 @@ def sweep_comment_threads(
         "decisions_told": [],
         "docs_with_entry": docs_with_entry,
         "entries_removed": [],
+        "entries_not_removed": [],
         "candidates": candidates,
         "capped_candidates": capped_candidates,
         "closed": closed,
@@ -814,6 +815,7 @@ def run_comment_thread_sweep_cli(
                 lambda: read_told(args.decisions_state),
                 lambda doc, doc_id, title: examine_user_edits(doc, doc_id, title, config, run_time),
                 entries_removed,
+                result["entries_not_removed"],
                 dry_run=dry_run,
             )
             result["entries_removed"] = entries_removed
