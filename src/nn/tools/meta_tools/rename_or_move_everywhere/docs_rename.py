@@ -20,7 +20,7 @@ from typing import Any
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import NameMatcher
-from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import Change, Job, changes_in, why_kept, with_changes
+from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import Change, DecisionsClashError, Job, changes_in, why_kept, with_changes
 
 DOC_TEXT, TITLE = "doc_text", "title"  # the kinds of steps in the journal
 ALL, NAMES, SENTENCES = "all", "names", "sentences"
@@ -216,23 +216,30 @@ def edits_of(
                 continue
             del planned[paragraph][span]
 
-    news = {change.new for changes in planned.values() for change in changes.values()}
-    edits = []
-    alike: dict[tuple[str, str, str], list[Edit | None]] = defaultdict(list)  # every place that then holds a new name, in the doc's order
+    paragraphs = []
     for group in _by_paragraph(hits):
         paragraph = group[0]["paragraph"]
         made = [
-            (change, hit)
+            (change, Edit(hit["text"], change.new, hit["occurrence"], is_link=bool(hit["link"]), new_title_of=ids.get(change.new)))
             for hit in group
             if (change := planned[paragraph].get(_span(hit))) and not _why_left(hit, change.new, ids) and (hit["text"], hit["occurrence"]) not in refused
         ]
+        paragraphs.append((paragraph, made))
+    _note_places(paragraphs)
+    return [edit for _, made in paragraphs for _, edit in made], sorted(left)
+
+
+def _note_places(paragraphs: Sequence[tuple[str, Sequence[tuple[Change, Edit | None]]]]) -> None:
+    """Write into each edit what undo finds it by once these changes are made. The paragraphs are in the doc's order; a change without an edit is only made."""
+    news = {edit.new for _, made in paragraphs for _, edit in made if edit}
+    alike: dict[tuple[str, str, str], list[Edit | None]] = defaultdict(list)  # every place that then holds a new name
+    for paragraph, made in paragraphs:
         after = with_changes(paragraph, [change for change, _ in made])
         edit_at = {}
         shift = 0
-        for change, hit in made:
-            edit = Edit(hit["text"], change.new, hit["occurrence"], is_link=bool(hit["link"]), new_title_of=ids.get(change.new))
-            edit_at[change.start + shift, change.new] = edit
-            edits.append(edit)
+        for change, edit in made:
+            if edit:
+                edit_at[change.start + shift, change.new] = edit
             shift += len(change.new) - (change.end - change.start)
         for new in news:
             for match in re.finditer(f"(?={re.escape(new)})", after):
@@ -245,7 +252,6 @@ def edits_of(
         for nth, place in enumerate(places):
             if place:
                 place.nth, place.alike = nth, len(places)
-    return edits, sorted(left)
 
 
 def _why_left(hit: dict[str, Any], new: str, ids: Mapping[str, str]) -> str | None:
@@ -273,16 +279,17 @@ def _texts_to_find(job: Job, matcher: NameMatcher) -> list[str]:
 
 def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dict[str, Any]:
     matcher = NameMatcher(job.renames)
-    if across := next((decision for decision in job.decisions if "\n" in decision.find and fnmatch("a doc's title", decision.path)), None):
-        raise ValueError(
-            f"the decision on {across.find!r} spans paragraphs, which apply_text can't do; give it one for each paragraph, or the path of its file"
-        )
     report: dict[str, Any] = {"edits": {}, "kept": {}, "changed": False, "left": [], "seen": []}
     jobs: list[tuple[dict[str, Any], dict[str, list[Edit]]]] = []
     # The names file knows the docs by their titles from before the rename.
     old_titles = {step["doc"]: step["before"] for step in docs.journal.steps.values() if step["kind"] == TITLE and step["state"] != "undone"}
     found = docs.find(_texts_to_find(job, matcher), "edit" if scope.edits_suggest_docs else "auto")
     ids = {doc["title"]: doc["document_id"] for doc in found}
+    titles = [old_titles.get(doc["document_id"], doc["title"]) for doc in found]
+    for decision in job.decisions:
+        if "\n" in decision.find and any(fnmatch(title, decision.path) for title in titles):
+            why = "spans paragraphs, which apply_text can't do; give it one for each paragraph, or the path of its file"
+            raise DecisionsClashError(f"the decision on {decision.find!r} {why}")
     for doc in found:
         report["seen"].append(doc["document_id"])
         doc["title"] = old_titles.get(doc["document_id"], doc["title"])
@@ -423,7 +430,7 @@ def _undo_doc_step(docs: Docs, step: dict[str, Any], doc: dict[str, Any] | None)
         changed = result.get("changed")
         left += [f"{title}: {problem}" for problem in _problems(result)]
         status = {change["index"]: change["status"] for change in result.get("changes") or []}
-        waiting += [{**edit, "is_unsure": status.get(n) == "unverified"} for n, edit in enumerate(sent) if status.get(n) != "applied"]
+        waiting += _edits_not_taken_back([hit for hit in doc["hits"] if hit["tab_id"] == step["tab_id"]], sent, status)
         if "unverified" in status.values():
             left.append(f"{title}: nn-gdocs couldn't check that every old name is back; run undo again")
     if remaining := [*gone, *waiting]:
@@ -434,10 +441,32 @@ def _undo_doc_step(docs: Docs, step: dict[str, Any], doc: dict[str, Any] | None)
     return changed, bool(waiting), left
 
 
+def _edits_not_taken_back(
+    hits: Iterable[dict[str, Any]], sent: Sequence[tuple[dict[str, Any], dict[str, Any]]], status: Mapping[int, str]
+) -> list[dict[str, Any]]:
+    """The edits that nn-gdocs didn't take back, each with the words that stand around it now that others beside it were."""
+    if "applied" not in status.values():
+        return [{**edit, "is_unsure": status.get(n) == "unverified"} for n, (edit, _) in enumerate(sent)]
+    number = {id(hit): n for n, (_, hit) in enumerate(sent)}
+    paragraphs = []
+    for group in _by_paragraph(hits):
+        made: list[tuple[Change, Edit | None]] = []
+        for hit in group:
+            if (n := number.get(id(hit))) is None:
+                continue
+            edit = sent[n][0]
+            is_back = status.get(n) == "applied"
+            left = None if is_back else Edit(**{**edit, "is_unsure": status.get(n) == "unverified"})
+            made.append((Change(*_span(hit), edit["old"] if is_back else edit["new"], False), left))
+        paragraphs.append((group[0]["paragraph"], made))
+    _note_places(paragraphs)
+    return [edit.fields() for _, made in paragraphs for _, edit in made if edit]
+
+
 def _edits_back(
     step: dict[str, Any], hits: Iterable[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """The changes that put the old words back, the edits they are for, those that must wait, those whose place is gone, and problems."""
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """The changes that put the old words back, the edits they are for with their places, those that must wait, those whose place is gone, and problems."""
     may_be_gone = step["state"] == "started" or step.get("undoing")  # the edit was never made, or is taken back already
     standing = defaultdict(list)
     for hit in hits:
@@ -474,7 +503,7 @@ def _edits_back(
         }
         for edit, hit in ready
     ]
-    return changes, [edit for edit, _ in ready], [edit for edit, _ in waiting], gone, problems
+    return changes, ready, [edit for edit, _ in waiting], gone, problems
 
 
 def _is_blocked(edit: dict[str, Any], hit: dict[str, Any]) -> bool:
