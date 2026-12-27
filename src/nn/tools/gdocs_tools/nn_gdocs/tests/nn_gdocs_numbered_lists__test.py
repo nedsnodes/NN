@@ -244,6 +244,14 @@ REPLACED_BY_NUMBER = {
     ),
     "two_become_one": ("edit-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
     "two_become_one_suggested": ("suggest-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
+    "three_become_two_with_their_old_numbers": ("edit-replace", THREE_ITEMS, "1. one\n2. two\n3. three", "1. one\n3. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
+    "with_the_same_number_typed_below": (
+        "edit-replace",
+        [("number", "one"), ("text", "Below.")],
+        "1. one\nBelow.",
+        "1. one\n1. note",
+        [("number", "one"), ("text", "1. note")],
+    ),
     "with_the_same_number_typed_above": (
         "suggest-replace",
         TYPED_AND_REAL,
