@@ -23,12 +23,17 @@ and --effort=high for a coder or test_coder.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
-It also resumes the session that a coder parked with room left in its context, and then moves the worktree as for a new session.
+It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
+new session.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh.
+
+--first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME_first_prompt.md, and the
+previous dialog beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
+session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
 
 The first prompt is claude's positional argument, so the agent starts work at
 once. The token is read only inside the tmux session, so it never appears on a
@@ -40,9 +45,10 @@ Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
 
 Output is one JSON object on stdout: output_state "started" (with name,
-account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file and the standing text were written and whether the worktree moved), "already_running"
+account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file and the standing text were written and whether the worktree moved), "first_prompt_written"
+(--first_prompt_only; with first_prompt_file and previous_transcript), "already_running"
 (NAME's tmux session exists; nothing changed) or "error" (with the reasons).
-Exit 0 for started, 1 for already_running, 2 for error; each failure is also
+Exit 0 for started and first_prompt_written, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
 session, reports whether it would write the git author or the presets and the
 tmux command it would run, and writes and starts nothing. Its plan names the worktree move with its condition, unchecked. The --inside-tmux run prints nothing.
@@ -76,13 +82,14 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     read_named_agent_github_app_identity,
 )
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
+from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     add_session_list_line,
     build_session_handoff_note_fallback_prompt,
     build_session_handoff_note_first_prompt,
     find_last_session_transcript,
 )
-from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_newest_session_transcript, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
@@ -98,7 +105,7 @@ NAMED_AGENT_START_TOOL_NAME = "named_agent_start"
 NAMED_AGENT_START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START_MODULE}"
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
-NAMED_AGENT_START_EXIT_CODES = {"started": 0, "already_running": 1}
+NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1}
 # The first prompt's opening line and its last line, which says the launch wrote it; masters in NN Agent Instructions.
 NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start__opening__prompt.md")
 NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
@@ -146,6 +153,9 @@ class NamedAgentStartPaths:
 
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / f"{name}_previous_dialog.md"
+
+    def first_prompt(self, name: str) -> Path:
+        return self.state_folder / f"{name}_first_prompt.md"
 
     def session_handoff_note(self, name: str, session_id: str) -> Path:
         return find_session_handoff_note(self.state_folder, name, session_id)
@@ -246,6 +256,16 @@ def check_named_agent_start_inputs(name: str, account: str, paths: NamedAgentSta
             raise NamedAgentStartError(f"no {label} file {path}, or it is blank.")
 
 
+def check_named_agent_is_not_running(name: str, run: Callable[..., subprocess.CompletedProcess]) -> None:
+    # "=NAME" asks tmux for an exact match, so "nn" doesn't match a session "nn-leader".
+    try:
+        has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
+    except FileNotFoundError as error:
+        raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
+    if has_session.returncode == 0:
+        raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+
+
 def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str, session: SessionPlan) -> list[str]:
     return [
         "tmux",
@@ -291,13 +311,7 @@ def start_named_agent(
     check_named_agent_start_inputs(name, account, paths)
     # A broken prompt file stops the launch here, before anything is written.
     read_named_agent_first_prompt_lines(name)
-    # "=NAME" asks tmux for an exact match, so "nn" doesn't match a session "nn-leader".
-    try:
-        has_session = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True)
-    except FileNotFoundError as error:
-        raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
-    if has_session.returncode == 0:
-        raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+    check_named_agent_is_not_running(name, run)
     try:
         role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
         if role:  # the session's environment sets git's author and credentials (named_agent_github_app.py)
@@ -422,6 +436,86 @@ def is_gh_signed_in_as(account: str, environment: Mapping[str, str], run: Callab
     return done.returncode == 0 and done.stdout.strip() == account
 
 
+def build_named_agent_github_environment(
+    name: str, account: str, paths: NamedAgentStartPaths, environment: Mapping[str, str], run: Callable[..., subprocess.CompletedProcess]
+) -> dict[str, str]:
+    """environment with NAME's sign-in to GitHub: its own App's, gh's saved one if that is account's, or otherwise account's token in GH_TOKEN."""
+    try:
+        role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
+    except NamedAgentGitHubAppError as error:
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: {error} This session uses {account}'s token.", file=sys.stderr)
+        role = None
+    bot_user_id = read_named_agent_github_app_identity(name, role, paths.github_app_state_folder) if role else None
+    if role and bot_user_id is not None:
+        return build_named_agent_github_app_environment(name, role, bot_user_id, sys.executable, environment, paths.github_app_state_folder)
+    if role:
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
+    github_environment = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+    if not is_gh_signed_in_as(account, github_environment, run):
+        github_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
+    return github_environment
+
+
+def build_named_agent_first_prompt(
+    name: str,
+    account: str,
+    paths: NamedAgentStartPaths,
+    session: SessionPlan,
+    environment: Mapping[str, str],
+    run: Callable[..., subprocess.CompletedProcess],
+) -> str:
+    """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the previous session's dialog to its file."""
+    opening, provenance = read_named_agent_first_prompt_lines(name)
+    at_the_start = read_at_the_start_part(paths.instructions(name))
+    note_file = paths.session_handoff_note(name, session.previous_transcript.stem) if session.previous_transcript else None
+    try:
+        return build_session_handoff_note_first_prompt(
+            name,
+            account,
+            session=session,
+            worktree=paths.worktree(name),
+            note_file=note_file,
+            dialog_file=paths.previous_dialog(name),
+            config=paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME,
+            nn_gdocs=paths.nn_gdocs_program,
+            environment=environment,
+            opening=opening,
+            at_the_start=at_the_start,
+            instructions=paths.instructions(name),
+            provenance=provenance,
+            run=run,
+        )
+    except Exception as error:  # noqa: BLE001 - the agent must start all the same
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
+        return build_session_handoff_note_fallback_prompt(name, session, note_file, opening, at_the_start, paths.instructions(name), provenance)
+
+
+def write_named_agent_first_prompt(
+    name: str,
+    account: str,
+    paths: NamedAgentStartPaths,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    *,
+    dry_run: bool = False,
+    previous_transcript: Path | None = None,
+) -> Path | None:
+    """For --first_prompt_only: write the first prompt of a new session, and the previous dialog, and start nothing.
+
+    Return the previous session's transcript: previous_transcript, or else the newest one in the worktree that isn't the running session's own.
+    """
+    check_named_agent_start_inputs(name, account, paths)
+    read_named_agent_first_prompt_lines(name)
+    check_named_agent_is_not_running(name, run)
+    previous_transcript = previous_transcript or find_newest_session_transcript(
+        paths.claude_projects_folder, paths.worktree(name), except_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID")
+    )
+    if not dry_run:
+        environment = build_named_agent_github_environment(name, account, paths, os.environ, run)
+        session = SessionPlan("", previous_transcript=previous_transcript)
+        replace_private_file(paths.first_prompt(name), build_named_agent_first_prompt(name, account, paths, session, environment, run))
+    return previous_transcript
+
+
 def exec_named_agent_claude(
     name: str,
     account: str,
@@ -433,20 +527,7 @@ def exec_named_agent_claude(
 ) -> None:
     """Inside the tmux session: set GH_TOKEN if gh isn't signed in as account, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, build the
     first prompt (named_agent_session_handoff_note), then become claude."""
-    try:
-        role = named_agent_github_app_role(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME, paths.github_app_folder)
-    except NamedAgentGitHubAppError as error:
-        print(f"{NAMED_AGENT_START_TOOL_NAME}: {error} This session uses {account}'s token.", file=sys.stderr)
-        role = None
-    bot_user_id = read_named_agent_github_app_identity(name, role, paths.github_app_state_folder) if role else None
-    if role and bot_user_id is not None:
-        child_environment = build_named_agent_github_app_environment(name, role, bot_user_id, sys.executable, environment, paths.github_app_state_folder)
-    else:
-        if role:
-            print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
-        child_environment = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
-        if not is_gh_signed_in_as(account, child_environment, run):
-            child_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
+    child_environment = build_named_agent_github_environment(name, account, paths, environment, run)
     child_environment["NN_AGENT_NAME"] = name  # most agents share one Google account, so tools record the agent from this
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
     set_claude_temporary_folder(child_environment, paths.claude_temporary_folder(name))
@@ -455,30 +536,8 @@ def exec_named_agent_claude(
     folder_id = read_nn_agents_folder_id(paths)
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
-    opening, provenance = read_named_agent_first_prompt_lines(name)
-    at_the_start = read_at_the_start_part(paths.instructions(name))
-    plan = session or SessionPlan("")  # without a session, claude makes a new one with an ID of its own
-    note_file = paths.session_handoff_note(name, plan.previous_transcript.stem) if plan.previous_transcript else None
-    try:
-        first_prompt = build_session_handoff_note_first_prompt(
-            name,
-            account,
-            session=plan,
-            worktree=paths.worktree(name),
-            note_file=note_file,
-            dialog_file=paths.previous_dialog(name),
-            config=paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME,
-            nn_gdocs=paths.nn_gdocs_program,
-            environment=child_environment,
-            opening=opening,
-            at_the_start=at_the_start,
-            instructions=paths.instructions(name),
-            provenance=provenance,
-            run=run,
-        )
-    except Exception as error:  # noqa: BLE001 - the agent must start all the same
-        print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
-        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, note_file, opening, at_the_start, paths.instructions(name), provenance)
+    # Without a session, claude makes a new one with an ID of its own.
+    first_prompt = build_named_agent_first_prompt(name, account, paths, session or SessionPlan(""), child_environment, run)
     system_prompt_addition = paths.standing_text(name)
     try:
         write_named_agent_standing_text(name, paths)
@@ -504,7 +563,8 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
             "session is already running, 2 if it could not start it. Starts a named NN agent in "
-            "Claude Code in a detached tmux session, with no typing."
+            "Claude Code in a detached tmux session, with no typing. With --first_prompt_only, exit 0 "
+            "if the first prompt was written, 1 and 2 as above."
         ),
     )
     plain_word = build_argparse_type(check_named_agent_start_argument)
@@ -517,6 +577,13 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
         type=lambda argument: Path(argument).expanduser().absolute(),  # the new session runs in another folder
         metavar="PATH",
         help="start a new session, as --fresh does, that first reads the dialog of the session with this transcript, as after a hand-off",
+    )
+    parser.add_argument(
+        "--first_prompt_only",
+        action="store_true",
+        help="start nothing: write a new session's first prompt to a file, whose path the output gives, for a session that is already open, such as one in "
+        "the Claude desktop app. It follows the newest session in NAME's worktree, other than the one that runs this; previous_transcript in the output "
+        "names its transcript. If that is the wrong session, run this again with --previous_transcript",
     )
     return parser
 
@@ -586,6 +653,17 @@ def main(
     }
     try:
         try:
+            if args.first_prompt_only:
+                previous = write_named_agent_first_prompt(
+                    args.name, args.account, paths, run=run, dry_run=args.dry_run, previous_transcript=args.previous_transcript
+                )
+                output.update(
+                    output_state="first_prompt_written",
+                    changed=not args.dry_run,
+                    first_prompt_file=str(paths.first_prompt(args.name)),
+                    previous_transcript=str(previous) if previous else None,
+                )
+                return print_named_agent_start_output(output)
             result = start_named_agent(
                 args.name,
                 args.account,
@@ -673,6 +751,8 @@ def main(
         hint = (
             "This was a dry run, so nothing was written or started"
             if args.dry_run
+            else "No agent was started, and running this again is safe"
+            if args.first_prompt_only
             else f"Before running this again, check whether the session started: tmux has-session -t ={args.name}"
         )
         reason = f"unexpected {type(error).__name__}: {error}. {hint}"
