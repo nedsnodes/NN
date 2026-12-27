@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:43Z · #last\_fast\_review: 2026-12-27T10:43Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:59Z · #last\_fast\_review: 2026-12-27T10:59Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Read to use: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -44,13 +44,13 @@ Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
 - Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
 - [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
-- Lower-level docs link to their parent. In the header, "Read to use:" and "Read to change:" link only to the pages that a reader of this page needs next (section 5). In the text, a page for users, such as an `__AA` page or a `__runbook`, links only to other pages for users.
+- Lower-level docs link to their parent. In the header, "Read to use:" and "Read to change:" link only to the pages that a reader of this page needs next (section 5). In the text, a page for users, such as an `__AA` page or a `__runbook`, links only to other pages for users. A step may also link to a design, contract or test plan if it tells the reader to open or write that page.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
 
 ## 4. Page Titles and File Names
 
 - Do not repeat the Drive file name at the top of the page. The first line below the header block is a title in normal words (section 5).
-- Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
+- Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it. If the page is exported, tell docs\_manager the new name.
 - To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The copies in Git don't have the IDs, so documentation-expert, the agent that the ask-docs skill asks, doesn't know them.
 - A page's path in Git is in its own header (Exports To), not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens ([naming\_\_AA](../naming__AA.md)). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
@@ -64,7 +64,7 @@ Every page starts with a header block (its frontmatter), ended by a Google Docs 
 
 1. Parent: \<parent page link\> · Exports To: src/nn/\<subsystem\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · `#edit` or `#suggest` (default `#edit`) · `#last_edit`: TIME · `#last_fast_review`: TIME or pending · `#last_full_review`: TIME or pending · `#last_user_approval`: TIME (left out until the user has approved the page)
 2. Read to use: \<links to pages that help the reader use a system\>. On a design, this is the system's `__AA` page
-3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page for users, this is the system's `__HLD`. On a design, these are its `__contract`, its `__test_plan` and the designs it depends on
+3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page for users, these are the system's `__HLD` and every other design that has this page as its parent. On a design, these are its `__contract`, its `__test_plan` and the designs it depends on
 
 Leave out a line that would have no links. On an older page, "Related:" stays valid until the page is next rewritten: then sort its links into the two lines, and drop those that the reader doesn't need next.
 
@@ -77,7 +77,7 @@ The first line of the page's content, below the header block, is a title in norm
 - An `__AA` page: "The Pinfo system: what it is for, how to use it, and its limits"
 - A `__runbook` page: "How to park a named agent: the steps"
 
-If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. A `__handoff` doc has no title line or other metadata line. The tools that start and park agents read the first line of text below its header line, so that line must be the status line: Last updated: DATE · Status: active or parked · Wake on: WHAT · Last scratchpad entry handled: ENTRY HEADER. The last field is the cursor: at the next start, the agent gets the scratchpad entries after that one.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads.
 
 ## 6. Document Statuses. See [NN\_glossary](../glossaries/docs/NN_glossary.md)
 

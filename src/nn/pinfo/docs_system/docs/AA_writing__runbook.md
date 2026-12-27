@@ -23,11 +23,11 @@ An `__AA` is read by someone who has a job to do with the system: use it, not ch
 5. Give a reason only where a reader would do the job wrongly without it, in a few words.
 6. Take out what is for another reader. If the page it belongs on is `#suggest`, suggest it there, and cut it here only once the suggestion is accepted. Make the page if it is missing. Where it goes:
    - How the system works inside, and why: its design, which is the `__HLD` ([HLD\_writing\_\_runbook](./HLD_writing__runbook.md)). How to change the system, and who has to agree, goes there too.
-   - Steps for running the system, such as handling its alerts, restoring a backup or approving a job: a `__runbook` for its manager.
+   - Steps for running the system, such as handling its alerts, restoring a backup or approving a job: a `__runbook` for its manager. If other agents already read the system's runbook, don't add these steps there, but make a page of their own, SUBSYSTEM\_manager\_\_runbook.
    - What the code promises: the `__contract`. If the reader needs to know one of its promises, such as a limit, say it on the `__AA` too, in a few words.
    - History, such as who decided what, or how it worked before: delete it. Keep what tells the reader how far to trust a step, such as that a restore has never been tested, or that two names in use mean the same thing.
    - Before you cut a rule that another manager's page, prompt or code relies on, tell that manager, and wait until the other place is changed. Then correct the links and section numbers that pointed to the text you moved.
-   - The text links only to other pages for users. The one link to the design stands in the header, after "Read to change:". After "Read to use:" stand only the pages for users that this reader needs next. Leave out a line that would have no links.
+   - The text links only to other pages for users. Links to designs stand only in the header, after "Read to change:": the system's own design, and every other design that has this page as its parent. After "Read to use:" stand only the pages for users that this reader needs next. Leave out a line that would have no links.
 7. Test it.
    - If your page has rules and examples, put the examples through the rules. If the rules give another answer than the page, one of them is wrong.
    - Give a mini-agent (the call-agent skill says how) only the page, the messages and --help texts that the page relies on, and three or four real jobs from the last week, and ask what it would do. If there were fewer than three, add likely ones. Where it goes wrong, fix the page and test it again with a new mini-agent. The page passes when the mini-agent would do every job right.
@@ -45,5 +45,6 @@ Mixed: "changed\_files\_check runs after each Edit call and compares the path wi
 ## Gotchas
 
 - On one `__AA`, more than half of the words were steps for the system's manager, and every other reader had to skip them.
+- In the first split, two sections moved to a runbook that agents opened eight times as often as the `__AA`. That would have cost more reading than the shorter `__AA` saved. Before you add text to a page, ask who else opens it.
 - Moving text took less work than finding the one right place for a rule that stood on several pages. Search for the rule in the other pages first.
 - When you rewrite, don't lose anything useful. If a sentence fits none of the places in the list above, ask the system's manager before you delete it. If that is you, keep it on the page until you know where it belongs.

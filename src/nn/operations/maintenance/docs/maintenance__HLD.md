@@ -1,4 +1,4 @@
-Parent: [maintenance\_\_AA](../maintenance__AA.md) · Exports To: src/nn/operations/maintenance/docs/maintenance\_\_HLD.md · Owner: maintenance\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:20Z · #last\_fast\_review: 2026-12-27T06:24Z · #last\_full\_review: pending
+Parent: [maintenance\_\_AA](../maintenance__AA.md) · Exports To: src/nn/operations/maintenance/docs/maintenance\_\_HLD.md · Owner: maintenance\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:53Z · #last\_fast\_review: 2026-12-27T06:24Z · #last\_full\_review: pending
 
 Related: maintenance\_\_contract (Drive only) · [root\_cause](../../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)
 
@@ -14,7 +14,7 @@ What had to be swept once probably has to be swept regularly. So the set of main
 
 **Find.** A one-time sweep or cleanup is the best sign that a job is missing. Whoever does one says at its end what it becomes, in its pull request or, if there is none, in a message to maintenance\_manager:
 
-- a rule in changed\_files\_check, the program that looks at each new file right after an agent makes it, and at every file that a commit adds or changes, before the commit. In a file that was there before, only a mistake that the commit adds counts. This is the first choice, because it catches the problem when it is made.
+- a rule in changed\_files\_check, the program that checks agents' files as they make them and commit them. changed\_files\_check\_\_HLD (Drive only) says which files it checks, and when. This is the first choice, because it catches the problem when it is made.
 - a regular job, or a line in the weekly or monthly checks that maintenance\_manager does itself
 - nothing, with the reason, such as that the cause is gone
 
