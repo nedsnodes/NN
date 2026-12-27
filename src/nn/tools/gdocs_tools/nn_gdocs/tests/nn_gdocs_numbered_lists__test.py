@@ -817,6 +817,14 @@ BESIDE_EACH_OTHER = {
         [],
         ["2. new"],
     ),
+    "in_front_of_old_words": (
+        "suggest",
+        [ABOVE, ("text", "foo bar")],
+        [_change("replace", "foo", "1. one\n2. two\nend")],
+        [ABOVE, *ONE_TWO, ("text", "end bar")],
+        [{"one", "two"}],
+        [],
+    ),
     "below_a_new_bullet": (
         "edit",
         [ABOVE, ("text", "Alpha")],
