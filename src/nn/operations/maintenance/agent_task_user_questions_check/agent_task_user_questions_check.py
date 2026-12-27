@@ -125,7 +125,11 @@ def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runn
         planned += [f"update {told_file}"] if due or file_changes else []
         return result | {"changed": bool(planned), "planned_actions": planned}
     if file_changes:
-        write_atomically(told_file, json.dumps(still_told, indent=1))
+        try:
+            write_atomically(told_file, json.dumps(still_told, indent=1))
+        except OSError as error:  # after a send, the output must still say who was told
+            file_changes = False
+            reasons.append(f"couldn't write {told_file} ({type(error).__name__}: {error}), so the next run may tell the same rows again")
     result |= {"changed": bool(told) or file_changes, "told": told}
     return result | ({"output_state": "error", "reasons": reasons} if reasons else {})
 
@@ -150,7 +154,7 @@ def run_agent_task_user_questions_check_cli(
     try:
         result = run_agent_task_user_questions_check(home or Path.home(), args.docs_account, run, now(), args.dry_run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        result = {"output_state": "error", "dry_run": args.dry_run, "changed": None, "reasons": [f"{type(error).__name__}: {error}"]}
+        result = {"output_state": "error", "dry_run": args.dry_run, "changed": False, "reasons": [f"{type(error).__name__}: {error}"]}
     return print_tool_output(_TOOL_NAME, result, EXIT_CODES)
 
 
