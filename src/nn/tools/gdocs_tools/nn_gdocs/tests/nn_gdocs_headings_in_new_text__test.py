@@ -984,6 +984,27 @@ def test_new_lines_do_not_take_bold_or_italic_that_only_some_old_words_had(googl
 
 
 @pytest.mark.parametrize(
+    ("write", "look", "parts", "find", "new", "expected"),
+    [
+        ("edit", "bold", ["Old\n", "Status:", " open\nEnd.\n"], "Old\n", "x\ny\n", "x\ny\nStatus: open\nEnd.\n"),
+        ("suggest", "italic", ["Old\n", "Status:", " open\nEnd.\n"], "Old\n", "x\ny\n", "x\ny\nStatus: open\nEnd.\n"),
+        ("edit", "italic", ["It is ", "done", "\nOld\nEnd.\n"], "\nOld", "\nx\ny", "It is done\nx\ny\nEnd.\n"),
+        ("suggest", "bold", ["It is ", "done", "\nOld\nEnd.\n"], "\nOld", "\nx\ny", "It is done\nx\ny\nEnd.\n"),
+    ],
+    ids=["label_below", "label_below_suggested", "end_of_the_line_above", "end_of_the_line_above_suggested"],
+    indirect=["write"],
+)
+def test_new_lines_do_not_take_bold_or_italic_from_the_words_beside_them(google, write, look, parts, find, new, expected) -> None:
+    """The second part has the look, and only it has it afterwards."""
+    styled = [token | {"text_style": {look: True}} for token in google.text(parts[1])]
+    doc = google.add(google.text(parts[0]), styled, google.text(parts[2]))
+    write("replace", find, new)
+    assert doc.text(accepted=True) == expected
+    shown = [token for token in doc.tokens if token["kind"] == "char" and token["unit"] != "\n" and not token["deleted_by"]]
+    assert "".join(t["unit"] for t in shown if next(iter(t["style_changes"].values()), t["text_style"]).get(look)) == parts[1], shown
+
+
+@pytest.mark.parametrize(
     ("tag", "find", "new"),
     [("#edit", "\tOld", "- New"), ("#suggest", "Above\n\tOld\nLast", "One\n- New\nThree"), ("#edit", "\tOld\nLast", "- New\nTwo\nThree")],
     ids=["one_line", "one_of_as_many", "the_first_of_more"],
