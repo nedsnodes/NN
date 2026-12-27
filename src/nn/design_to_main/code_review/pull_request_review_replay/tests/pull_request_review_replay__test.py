@@ -29,7 +29,6 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_bad_argument,
     assert_reasons_say,
-    assert_stands_in_a_block,
     finding,
     git,
     github_review,
@@ -42,11 +41,10 @@ SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)
 NO_SUMMARY = {name: value for name, value in FOUND.items() if name != "summary"}
 REVIEW_S = 600
-ACCOUNTS = {"claude": ("nn-review1[bot]", "Bot"), "codex": ("nn-codex", "User"), "agy": ("nn-agy", "User")}
+ACCOUNTS = {"claude": ("nn-review1[bot]", "Bot"), "codex": ("nn-codex", "User")}
 MARKERS = {
     "claude": "<!-- pull_request_mini_agent_review sha={} base={} verdict={} -->",
     "codex": "<!-- pull_request_codex_review sha={} base={} verdict={} model=gpt-6.3-astra -->",
-    "agy": "<!-- pull_request_agy_review sha={} base={} verdict={} model=gemini-4-neon-high -->",
 }
 
 
@@ -54,9 +52,9 @@ def as_github_writes(at: datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def posted(reviewer: str, sha: str, at: datetime, *, text: str = "Text.", account: str | None = None, base: str = "main") -> dict:
+def posted(reviewer: str, sha: str, at: datetime, *, account: str | None = None, base: str = "main") -> dict:
     state = "CHANGES_REQUESTED" if reviewer == "claude" else "COMMENTED"
-    return github_review(*ACCOUNTS[account or reviewer], state, f"{text}\n\n{MARKERS[reviewer].format(sha, base, 'request_changes')}", as_github_writes(at))
+    return github_review(*ACCOUNTS[account or reviewer], state, f"Text.\n\n{MARKERS[reviewer].format(sha, base, 'request_changes')}", as_github_writes(at))
 
 
 class GitHubWithEdits(FakeGitHub):
@@ -142,7 +140,7 @@ def test_a_case_holds_what_the_reviewer_could_know(world):
     code, result = world.build_case()
     assert (code, result["output_state"]) == (0, "built")
     wanted = {"repo": REPO, "number": NUMBER, "title": "Today's title", "body": "Sets x to 1.", "branch": "some_agent/a-task", "base_ref": "main"}
-    assert result["case"] == wanted | {"head_sha": world.head, "earlier_reviews": []}
+    assert result["case"] == wanted | {"head_sha": world.head}
 
 
 @pytest.mark.parametrize("edited_before", [True, False], ids=["edited before", "only the first text before"])
@@ -178,31 +176,6 @@ def test_a_commit_without_a_review_in_the_log_is_an_error(world, other):
     assert world.build_case()[0] == 2
 
 
-def test_the_earlier_reviews_are_those_of_other_commits_before_the_start(world):
-    def at(hours: float) -> datetime:
-        return world.began + timedelta(hours=hours)
-
-    wanted = [posted("codex", HEAD, at(-3)), posted("agy", OTHER_SHA, at(-2)), posted("claude", OTHER_SHA, at(-1))]
-    not_wanted = [
-        posted("codex", OTHER_SHA, at(0.05)),  # while the review ran
-        posted("claude", world.head, at(-1)),
-        posted("codex", OTHER_SHA, at(-1), account="agy"),
-        github_review("nn-codex", "User", "COMMENTED", "No marker.", as_github_writes(at(-1))),
-    ]
-    reviews = [wanted[1], *not_wanted, wanted[2], wanted[0]]
-    world.github.reviews = [review | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#{place}"} for place, review in enumerate(reviews)]
-    code, result = world.build_case()
-    assert code == 0, result["reasons"]
-    reviews = result["case"]["earlier_reviews"]
-    assert [(review["reviewer"], review["head_sha"], review["verdict"]) for review in reviews] == [
-        ("codex", HEAD, "request_changes"),
-        ("agy", OTHER_SHA, "request_changes"),
-        ("claude", OTHER_SHA, "request_changes"),
-    ]
-    assert [datetime.fromisoformat(review["at"]) for review in reviews] == [at(-3), at(-2), at(-1)]
-    assert all("Text." in review["body"] for review in reviews)
-
-
 def test_the_base_is_that_of_nn_review1s_first_review_of_the_commit(world):
     """A stacked PR now points at main, but was reviewed against the branch below it."""
     git(world.origin, "branch", "below", "main")
@@ -217,7 +190,7 @@ def test_the_base_is_that_of_nn_review1s_first_review_of_the_commit(world):
     code, case = world.build_case()
     assert code == 0, case["reasons"]
     assert case["case"]["base_ref"] == "below"
-    code, result = world.replay_case({"case": case["case"] | {"earlier_reviews": []}})
+    code, result = world.replay_case(case)
     assert code == 0, result["reasons"]
 
 
@@ -240,16 +213,6 @@ def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     _, case = world.build_case()
     code, result = world.replay_case(case)
     assert (code, result["output_state"], len(world.reviews)) == (0, "replayed", 2)
-    assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
-
-
-def test_the_usual_prompts_do_not_need_the_commit_of_an_earlier_review(world):
-    """A force-push took that commit out of the PR, so DIR may not hold it."""
-    world.github.reviews = [posted("claude", OTHER_SHA, world.began - timedelta(hours=1)) | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#0"}]
-    _, case = world.build_case()
-    assert [review["head_sha"] for review in case["case"]["earlier_reviews"]] == [OTHER_SHA]
-    code, result = world.replay_case(case)
-    assert code == 0, result["reasons"]
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
 
 
@@ -298,9 +261,11 @@ def test_a_diff_that_is_too_large_exits_1_and_claude_is_not_started(world):
 
 
 def test_a_diff_with_files_that_are_not_text_can_be_replayed(world):
-    previous, files = world.head, {"image.png": b"\x89PNG\x00\xff\xfe", "latin.txt": "caf\u00e9\n".encode("latin-1")}
+    files = {"image.png": b"\x89PNG\x00\xff\xfe", "latin.txt": "caf\u00e9\n".encode("latin-1")}
     world.push_to_pr(files)
-    assert "image.png" in diff_since(world, previous)
+    git(world.clone, "fetch", "--quiet", "origin", world.head)
+    code, result = world.replay_case(case_of(world))
+    assert code == 0, result["reasons"]
     assert len(world.reviews) == 2 and all(call.files.items() >= files.items() for call in world.reviews)
 
 
@@ -381,8 +346,8 @@ def test_the_rules_and_the_setup_come_from_the_pack_ref_and_never_from_disk(worl
 # run: other prompts
 
 
-def copy_prompts(world: World, more: str = "") -> str:
-    """A folder with the five prompt files, with more text at the end of the main one, and a mark at the end of each."""
+def copy_prompts(world: World) -> str:
+    """A folder with the five prompt files, with a mark at the end of each."""
     folder = world.folder / "prompts"
     folder.mkdir()
     for file in PROMPTS.glob("*__prompt.md"):
@@ -390,97 +355,8 @@ def copy_prompts(world: World, more: str = "") -> str:
     assert len(list(folder.iterdir())) == 5
     for file in folder.iterdir():
         with file.open("a") as prompt:
-            prompt.write(f"{more if file.name == MAIN_PROMPT else ''}\nMARK OF {file.name}\n")
+            prompt.write(f"\nMARK OF {file.name}\n")
     return str(folder)
-
-
-EARLIER_FIELDS = """
-PREVIOUS={previous_head_sha}=
-
-{earlier_reviews_fence}
-{earlier_reviews}
-{earlier_reviews_fence}
-
-{diff_since_previous_head_fence}
-{diff_since_previous_head}
-{diff_since_previous_head_fence}
-"""
-
-
-def request_with_earlier_fields(world: World) -> str:
-    (request,) = [call.request for call in world.reviews if "PREVIOUS=" in call.request][:1]
-    return request.partition("PREVIOUS=")[2]
-
-
-def test_other_prompts_may_name_the_earlier_reviews_and_the_diff_since_then(world):
-    old = world.head
-    git(world.origin, "switch", "--quiet", "main")
-    world.commit({"docs/a.md": "Changed on main.\n"}, "Second on main")
-    git(world.origin, "switch", "--quiet", "--detach", old)
-    git(world.origin, "merge", "--quiet", "--no-ff", "--message=Merge main", "main")
-    world.head = git(world.origin, "rev-parse", "HEAD")
-    world.push_to_pr({"x.py": "x = 2\n", "fence.md": "`````\n"})
-    git(world.clone, "fetch", "--quiet", "origin", "main", world.head)
-    earlier = [
-        {"reviewer": "codex", "head_sha": OTHER_SHA, "verdict": "approve", "at": "2026-12-19T10:00:00Z", "body": "The older one."},
-        {"reviewer": "claude", "head_sha": old, "verdict": "request_changes", "at": "2026-12-19T11:00:00Z", "body": "The newer one.\n``````\ncode\n``````"},
-    ]
-    code, result = world.replay_case(case_of(world, earlier_reviews=earlier), "--prompts", copy_prompts(world, EARLIER_FIELDS))
-    assert (code, result["output_state"]) == (0, "replayed")
-    request = request_with_earlier_fields(world)
-    sha, reviews, diff = request.partition("=")[0], *split_blocks(request)
-    assert sha == old
-    assert reviews.index("The older one.") < reviews.index("The newer one.") and "``````\ncode\n``````" in reviews
-    assert "-x = 1" in diff and "+x = 2" in diff and "+`````" in diff and "docs/a.md" not in diff
-
-
-def diff_since(world: ReplayWorld, previous: str) -> str:
-    """What {diff_since_previous_head} becomes when previous was the last commit reviewed before world.head."""
-    git(world.clone, "fetch", "--quiet", "origin", "main", world.head)
-    earlier = [{"reviewer": "claude", "head_sha": previous, "verdict": "request_changes", "at": "2026-12-19T10:00:00Z", "body": "Text."}]
-    code, result = world.replay_case(case_of(world, earlier_reviews=earlier), "--prompts", copy_prompts(world, EARLIER_FIELDS))
-    assert code == 0, result["reasons"]
-    return split_blocks(request_with_earlier_fields(world))[1]
-
-
-def test_the_diff_since_the_previous_head_shows_what_was_taken_out_of_the_pr_again(world):
-    previous = world.push_to_pr({"added.py": "added = 1\n"})
-    world.push_to_pr({"added.py": None, "x.py": "x = 0\n", "docs/a.md": None, "docs/b.md": "A.\n"})
-    diff = diff_since(world, previous)
-    assert "-added = 1" in diff and "-x = 1" in diff and "+x = 0" in diff and "docs/a.md" in diff and "docs/b.md" in diff
-
-
-@pytest.mark.parametrize("merges_main", [False, True], ids=["empty commit", "nothing but a merge of main"])
-def test_the_diff_since_the_previous_head_is_none_if_nothing_is_left_to_show(world, merges_main):
-    previous = world.push_to_pr({"x.py": "x = 0\n"} if merges_main else {})
-    if merges_main:
-        world.commit({"docs/a.md": "Changed on main.\n"}, "Second on main")
-        git(world.origin, "switch", "--quiet", "--detach", previous)
-        git(world.origin, "merge", "--quiet", "--no-ff", "--message=Merge main", "main")
-        world.head = git(world.origin, "rev-parse", "HEAD")
-    world.push_to_pr({})
-    assert diff_since(world, previous) == "(none)"
-
-
-def split_blocks(request: str) -> tuple[str, str]:
-    """The texts of the first two blocks. Each stands between fences that are longer than any run of backticks in it."""
-    blocks, lines = [], iter(request.splitlines())
-    for line in lines:
-        if line.startswith("```") and len(blocks) < 2:
-            text = []
-            for inner in lines:
-                if inner == line:
-                    break
-                text.append(inner)
-            blocks.append("\n".join(text))
-            assert_stands_in_a_block(request, blocks[-1])
-    return blocks[0], blocks[1]
-
-
-def test_without_earlier_reviews_the_three_texts_are_none(world):
-    assert world.replay_case(case_of(world), "--prompts", copy_prompts(world, EARLIER_FIELDS))[0] == 0
-    request = request_with_earlier_fields(world)
-    assert request.startswith("(none)=") and split_blocks(request) == ("(none)", "(none)")
 
 
 def test_each_of_the_five_prompts_reaches_its_pass(world):
