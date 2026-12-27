@@ -24,6 +24,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, N
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
     MACHINE,
     MACHINE_NAME,
+    MACHINE_PLACES,
     SECRETS_FOLDER,
     Job,
     Plan,
@@ -46,6 +47,9 @@ RESUME_DAEMON = "nn-named-agent-resume-daemon.service"
 SESSION_SUFFIXES = ("", "-park", "-quiet-park")
 
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
+
+
+WAITS_FOR_WORKTREE = "The steps before that one wait for it, so that no agent is left half renamed; run undo again once it can be taken back"
 
 
 class RenameRefusedError(RuntimeError):
@@ -77,6 +81,8 @@ class Machine:
 
     def write(self, path: Path, new: str, *, before: str | None) -> None:
         """before is the text that new was made from; None if there was no file."""
+        if not path.resolve().is_relative_to(self.home):
+            raise RenameRefusedError(f"{path} is a link to {path.resolve()}, which isn't in {self.home}")
         if _text_of(path) != before:
             raise RenameRefusedError(f"{path} was changed by someone else just now; run the same command again")
         number = self.journal.start(TEXT, path=str(path), before=before, after=new)
@@ -90,8 +96,10 @@ class Machine:
         old.rename(new)
         self.journal.done(number)
 
-    def link(self, path: Path, target: str) -> None:
-        number = self.journal.start(LINK, path=str(path), before=str(path.readlink()), after=target)
+    def link(self, path: Path, target: str, *, before: str) -> None:
+        if str(path.readlink()) != before:
+            raise RenameRefusedError(f"{path} was changed by someone else just now; run the same command again")
+        number = self.journal.start(LINK, path=str(path), before=before, after=target)
         _replace_link(path, target)
         self.journal.done(number)
 
@@ -150,7 +158,11 @@ class Machine:
 
     def _nn_folder(self, worktree: Path) -> str:
         python = worktree / ".venv" / "bin" / "python"
-        done = self.run([str(python), "-c", "import nn; print(list(nn.__path__)[0])"], capture_output=True, text=True, check=False) if python.exists() else None
+        done = (
+            self.run([str(python), "-c", "import nn; print(list(nn.__path__)[0])"], capture_output=True, text=True, check=False, cwd=worktree)
+            if python.exists()
+            else None
+        )
         return done.stdout.strip() if done else ""
 
     def refresh_services(self) -> None:
@@ -187,6 +199,12 @@ def _replace_link(path: Path, target: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def refuse_if_running(machine: Machine, agent: str) -> None:
+    for session in (f"{agent}{suffix}" for suffix in SESSION_SUFFIXES):
+        if machine.run(["tmux", "has-session", "-t", f"={session}"], capture_output=True, text=True, check=False).returncode == 0:
+            raise RenameRefusedError(f"the tmux session {session} is running; {agent} must park first")
+
+
 def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
     """An agent is renamed only while it is parked, with nothing uncommitted."""
     state, worktrees = machine.home / ".local/state/nn-agents", machine.home / "NN-worktrees"
@@ -195,9 +213,9 @@ def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
         raise RenameRefusedError(f"nn-agents.json has both {old} and {new}")
     if old not in config and new not in config:
         raise RenameRefusedError(f"nn-agents.json has no agent {old}")
-    for session in (f"{old}{suffix}" for suffix in SESSION_SUFFIXES):
-        if machine.run(["tmux", "has-session", "-t", f"={session}"], capture_output=True, text=True, check=False).returncode == 0:
-            raise RenameRefusedError(f"the tmux session {session} is running; {old} must park first")
+    refuse_if_running(machine, old)
+    if old in config and (state / f"{new}-session.json").exists():
+        raise RenameRefusedError(f"{new}-session.json is there from an earlier time under that name; look whether its session is still needed, then delete it")
     record = _text_of(state / f"{old}-session.json")
     if record is not None and json.loads(record).get("parked") is not True:  # a coder may park with its session kept for the next start
         raise RenameRefusedError(f"{old}-session.json is there, so {old} crashed or never parked; start it and let it park")
@@ -232,6 +250,13 @@ def renamed_agents(machine: Machine, steps: list[dict[str, Any]]) -> bool:
     return any(step.get("path") == str(machine.path(AGENTS_CONFIG)) for step in steps)
 
 
+def _refuse_journal_among_places(machine: Machine) -> None:
+    """A journal that this rename also searches would get the new names itself, and could not be read or undone any more."""
+    folder = machine.journal.path.resolve().parent
+    if folder in {(machine.home / place).resolve() for place in MACHINE_PLACES}:
+        raise RenameRefusedError(f"the journal can't be in {folder}, because this action changes the files there; put it in a folder of its own")
+
+
 def refuse_wrong_undo(machine: Machine, job: Job) -> None:
     """The journal must be of this home folder and this names file, and an agent that already runs under its new name must park before its files go back."""
     steps = [step for step in machine.journal.to_undo() if step["kind"] in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT)]
@@ -241,11 +266,12 @@ def refuse_wrong_undo(machine: Machine, job: Job) -> None:
     agents = {rename.old: rename.new for rename in job.renames if rename.kind == AGENT}
     config = machine.path(AGENTS_CONFIG)
     for step in steps:
-        if step.get("path") == str(config) and (
-            gone := json.loads(step["before"])["agents"].keys() - json.loads(step["after"])["agents"].keys() - agents.keys()
-        ):
+        if step.get("path") != str(config):
+            continue
+        before, after = (json.loads(step[key])["agents"].keys() for key in ("before", "after"))
+        if other := sorted(old for old in before - after if agents.get(old) not in after - before):
             raise RenameRefusedError(
-                f"the journal renamed the agent {min(gone)}, which the names file doesn't name; give undo the names file that the rename had"
+                f"the journal gave the agent {other[0]} another new name than the names file; give undo the names file that the rename had"
             )
     now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and renamed_agents(machine, steps) else {}
     for old, new in agents.items():
@@ -307,6 +333,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     """
     matcher = NameMatcher(job.renames)
     agents = [rename for rename in job.renames if rename.kind == AGENT]
+    _refuse_journal_among_places(machine)
     for agent in agents:
         refuse_unless_parked(machine, agent.old, agent.new)
     plan = Plan()
@@ -316,9 +343,9 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     first_step = len(machine.journal.steps)
     machine.warnings += [f"Not searched: {what}" for what in [*plan.not_searched, *plan.unread]]
     others = other_agents(machine.home, job)
-    shown_places = {place.path for place in plan.places if place.group == MACHINE}
+    for_services = {place.path for place in plan.places if place.group == MACHINE and (place.path == AGENTS_CONFIG or place.path.startswith(UNITS))}
     services = next((number for number, step in machine.journal.steps.items() if step["kind"] == SERVICES and step["state"] == "started"), None)
-    if services is None and any(shown == AGENTS_CONFIG or shown.startswith(UNITS) for shown in shown_places):
+    if services is None and any(text != new for _, text, new in (_changes_of_place(machine, shown, job, matcher) for shown in for_services)):
         services = machine.journal.start(SERVICES)
 
     if agents:
@@ -336,20 +363,23 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             # A parked session belongs to its old worktree path. Without its record, the next start is a fresh one.
             record = machine.home / ".local/state/nn-agents" / f"{agent.old}-session.json"
             if record.exists():
-                machine.move(record, record.with_name(f"{record.name}.before_rename"))
+                machine.move(record, record.with_name(f"{record.name}.before_rename_{time.strftime('%Y%m%d_%H%M%S')}"))
 
     plan = Plan()
     plan_machine(machine.home, job, matcher, plan)
     for shown in sorted({place.path for place in plan.places if place.group == MACHINE}):
-        _change_place(machine, shown, job, matcher)
+        if shown != AGENTS_CONFIG or not agents:  # it has its new names already
+            _change_place(machine, shown, job, matcher)
     machine.by_hand += _transient_units(machine, matcher)
 
     worktrees = machine.home / "NN-worktrees"
-    for move in plan.machine_moves:
+    for move in sorted(plan.machine_moves, key=lambda move: -move["old"].count("/")):  # what is in a folder moves before the folder
         old, new = machine.path(move["old"]), machine.path(move["new"])
         if by_hand := _moved_by_hand(move):
             machine.by_hand.append(by_hand)
         elif old.parent == worktrees:
+            for name in (old.name, new.name):  # a message that was on its way at the start may have woken it
+                refuse_if_running(machine, name)
             machine.move_worktree(old, new)
         else:
             machine.move(old, new)
@@ -361,7 +391,11 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     if services is not None:
         machine.refresh_services()
         machine.journal.done(services)
-    return {"changed": len(machine.journal.steps) > first_step, "steps": len(machine.journal.steps) - first_step, "by_hand": machine.by_hand}
+    return {
+        "changed": len(machine.journal.steps) > first_step or services is not None,
+        "steps": len(machine.journal.steps) - first_step,
+        "by_hand": machine.by_hand,
+    }
 
 
 def _moved_by_hand(move: dict[str, str]) -> str | None:
@@ -403,10 +437,13 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
     if others := sorted(((now.keys() - after.keys()) | (moved & now.keys())) - agents.keys()):
         raise RenameRefusedError(f"{others[0]} is a named agent, so list it under names with its own new name and the kind {AGENT}")
     owners = [*other_agents(machine.home, job), *agents.values()]
+    moves = {move["old"] for move in plan.machine_moves}
     for path in machine_files(machine.home):
         shown = f"~/{path.relative_to(machine.home)}"
-        if (why := why_kept(shown, job)) and any(belongs_to(path.name, old, owners) for old in agents):
-            raise RenameRefusedError(f"keep has {shown} ({why}), but it belongs to an agent that is renamed")
+        is_owned = any(belongs_to(path.name, old, owners) for old in agents)
+        is_in_worktree = path.is_relative_to(machine.home / "NN-worktrees") and any(old in path.parts for old in agents)
+        if (is_owned and shown not in moves) or (is_in_worktree and why_kept(shown, job)):
+            raise RenameRefusedError(f"the names file keeps {shown} as it is, but it belongs to an agent that is renamed")
     for old, new in agents.items():
         worktree = machine.home / "NN-worktrees" / new
         # A stopped run is about to go on, and the agent may have been started under its new name since.
@@ -430,7 +467,7 @@ def _change_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) 
         return
     path, text, new_text = _changes_of_place(machine, shown, job, matcher)
     if new_text != text and shown.endswith(LINK_MARK):
-        machine.link(path, new_text)
+        machine.link(path, new_text, before=text)
     elif new_text != text:
         machine.write(path, new_text, before=text)
 
@@ -440,6 +477,8 @@ def _record_agents(machine: Machine, agents: list[tuple[str, str]]) -> None:
     before = _text_of(path)
     text = before or ""
     recorded = {tuple(line.split()[1:]) for line in text.splitlines()}
+    if text and not text.endswith("\n"):
+        text += "\n"
     lines = [f"{time.strftime('%F')} {old} {new}\n" for old, new in agents if (old, new) not in recorded]
     if lines:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -468,11 +507,17 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
 
 
 def undo_machine_step(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
-    """Take one step back, or say why it was left. A step whose result was changed since then is left, and the next undo tries it again."""
+    """Take one step back, or say why it was left. A step whose result was changed since then is left, and the next undo tries it again.
+
+    After a worktree that was left, the caller stops: with the older steps undone, its agent would have its old name and a worktree under the new one.
+    """
     if step["kind"] == SERVICES:
         _undo_services(machine, step["step"])
         return None
-    problem = _take_back(machine, step, job)
+    try:
+        problem = _take_back(machine, step, job)
+    except RenameRefusedError as refusal:
+        problem = str(refusal)
     if problem is None:
         machine.journal.undone(step["step"])
         machine.has_undone = True
@@ -481,7 +526,8 @@ def undo_machine_step(machine: Machine, step: dict[str, Any], job: Job) -> str |
 
 def _undo_services(machine: Machine, number: int) -> None:
     """This step was started before the settings changed, so it comes last. It stays in the journal while a setting is left, for the undo that takes that back."""
-    is_last = all(step["step"] == number or step["kind"] not in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT) for step in machine.journal.to_undo())
+    others = [step for step in machine.journal.to_undo() if step["kind"] in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT)]
+    is_last = all(step.get("path") == str(machine.path(EXPORT_CONFIG)) for step in others)  # no service reads that file
     if machine.has_undone or is_last:
         machine.refresh_services()
     if is_last:
@@ -523,6 +569,8 @@ def _take_back(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
         return f"{new} can't become {old} again: {'both are there' if is_moved else 'neither is there'}"
     if is_moved:
         if step["kind"] == WORKTREE:
+            for name in (new.name, old.name):
+                refuse_if_running(machine, name)
             machine.command("git", "-C", machine.home / "NN", "worktree", "move", new, old)
         else:
             new.rename(old)

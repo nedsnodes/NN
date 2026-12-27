@@ -180,8 +180,14 @@ def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     try:
         machine_rename.refuse_wrong_undo(machine, job)
     except machine_rename.RenameRefusedError as refusal:
-        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
-    left = [problem for step in steps if (problem := machine_rename.undo_machine_step(machine, step, job))]
+        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
+    left = []
+    for step in steps:
+        if problem := machine_rename.undo_machine_step(machine, step, job):
+            left.append(problem)
+            if step["kind"] == machine_rename.WORKTREE:
+                left.append(machine_rename.WAITS_FOR_WORKTREE)
+                break
     if machine_rename.renamed_agents(machine, steps):
         left += machine_rename.files_of_new_names(machine, job)
     return {
@@ -210,6 +216,8 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         return _plan_or_check(args, job)
     if args.action == REPO_FILES:
         return _apply_repo(args, job)
+    if args.action == UNDO and not args.journal.exists():
+        raise FileNotFoundError(f"there is no journal {args.journal}, so there is nothing to undo from it")
     machine = machine_rename.Machine(_home(args), Journal(args.journal), is_real=args.home is None)
     return undo(machine, job) if args.action == UNDO else _apply_machine(args, job, machine)
 
