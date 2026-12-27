@@ -24,6 +24,8 @@ LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-re
 IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
 SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
+# Only the value goes: the one unbroken string after the label. The bare word "token" is no label, because decisions use it.
+LABELED_SECRET_PATTERN = re.compile(r"""((?:password|passwd|pwd)["']?[ \t]*[:=][ \t]*|\bbearer[ \t]+)\S+""", re.IGNORECASE)
 NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
@@ -52,8 +54,8 @@ def read_typed_text(text: str) -> str:
 
 
 def blank_secrets(text: str) -> str:
-    """The text without tokens and private keys, because it goes to a mini-agent, a log and maybe another agent."""
-    return redact(PRIVATE_KEY_PATTERN.sub("[REDACTED]", text))
+    """The text without tokens, private keys and labeled passwords, because it goes to a mini-agent, a log and maybe another agent."""
+    return redact(LABELED_SECRET_PATTERN.sub(r"\1[REDACTED]", PRIVATE_KEY_PATTERN.sub("[REDACTED]", text)))
 
 
 def read_user_messages(transcript: Path) -> list[UserMessage]:
