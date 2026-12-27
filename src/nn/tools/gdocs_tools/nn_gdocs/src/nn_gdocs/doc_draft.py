@@ -16,6 +16,7 @@ import json
 import re
 import shlex
 import sys
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -265,12 +266,23 @@ class _ComparedLine(str):
 
 
 def _numbers_as_marks(lines: Sequence[str], items: Collection[int], after: Sequence[str]) -> tuple[list[_ComparedLine], list[_ComparedLine]]:
-    """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts."""
+    """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts.
+
+    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Those with the same number go first.
+    """
     saved = [_ComparedLine(_TYPED_NUMBER_RE.sub(_NUMBER, line) if n in items else line, line) for n, line in enumerate(lines)]
-    real = {line for n, line in enumerate(saved) if n in items}
     typed = {line for n, line in enumerate(lines) if n not in items}
-    marked = [(line, _TYPED_NUMBER_RE.sub(_NUMBER, line)) for line in after]
-    return saved, [_ComparedLine(compared if line not in typed and compared in real else line, line) for line, compared in marked]
+    left = Counter(str(saved[n]) for n in items)
+    marked = [_TYPED_NUMBER_RE.sub(_NUMBER, line) for line in after]
+    exact = Counter(lines[n] for n in items)
+    found: set[int] = set()
+    for is_exact in (True, False):
+        for n, line in enumerate(after):
+            if n not in found and line not in typed and left[marked[n]] and (exact[line] or not is_exact):
+                found.add(n)
+                left[marked[n]] -= 1
+                exact[line] -= is_exact
+    return saved, [_ComparedLine(marked[n] if n in found else line, line) for n, line in enumerate(after)]
 
 
 def _changed_parts(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int, int]]:
@@ -338,7 +350,6 @@ class LineChanges:
 
     now: dict[int, _ComparedLine | None] = field(default_factory=dict)
     added: dict[int, list[_ComparedLine]] = field(default_factory=dict)
-    same: dict[int, _ComparedLine] = field(default_factory=dict)  # each other old line as the new text has it: its original can have another number
 
 
 def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]) -> dict[int, int]:
@@ -352,8 +363,6 @@ def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]
 
 def line_changes(old: Sequence[str], new: Sequence[_ComparedLine]) -> LineChanges:
     found = LineChanges()
-    blocks = difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
-    found.same = {a + n: new[b + n] for a, b, size in blocks for n in range(size)}
     for a1, a2, b1, b2 in _changed_parts(old, new):
         pairs = _pair_the_rest(old[a1:a2], new[b1:b2], _pair_lines(old[a1:a2], new[b1:b2]))
         taken = b1
@@ -371,8 +380,9 @@ def line_changes(old: Sequence[str], new: Sequence[_ComparedLine]) -> LineChange
 
 def merge_lines(
     base: Sequence[_ComparedLine], theirs: Sequence[_ComparedLine], ours: Sequence[_ComparedLine]
-) -> tuple[list[_ComparedLine], list[tuple[str, str, str]]]:
-    """Merge two changed copies of base, line by line. The second result has the lines that both changed, in their three versions: they don't fit together.
+) -> tuple[list[_ComparedLine], LineChanges, list[tuple[str, str, str]]]:
+    """Merge two changed copies of base, line by line. The second result has what this changes in theirs. The third has the lines that both changed, in their
+    three versions: they don't fit together.
 
     They fit if theirs is only the #last_edit time, which each write sets, or the words of a smart chip, or if both made the same change to the line and all that one of
     them did alone is to remove lines. Otherwise words that both took out of the line may stand in another line of one copy.
@@ -384,15 +394,19 @@ def merge_lines(
         for found, other in ((their, our), (our, their))
     )
     merged: list[_ComparedLine] = []
+    to = LineChanges()
     conflicts: list[tuple[str, str, str]] = []
+    at = 0  # the number of the line of theirs
     for n in range(len(base) + 1):
         added = their.added.get(n, [])
         merged += added
-        if our.added.get(n) != added:
-            merged += our.added.get(n, [])
+        at += len(added)
+        if n in our.added and our.added[n] != added:
+            merged += our.added[n]
+            to.added.setdefault(at, []).extend(our.added[n])
         if n == len(base):
             break
-        now: _ComparedLine | None = our.same.get(n, base[n])
+        now: _ComparedLine | None = base[n]
         if n in their.now and n in our.now:
             now, yours = their.now[n], our.now[n]
             if now is not None and yours is not None and _is_same_but_for_time_and_chips(now, base[n]):
@@ -402,7 +416,11 @@ def merge_lines(
         elif n in their.now or n in our.now:
             now = {**their.now, **our.now}[n]
         merged += [] if now is None else [now]
-    return merged, conflicts
+        if their.now.get(n, base[n]) is not None:
+            if now != theirs[at]:
+                to.now[at] = now
+            at += 1
+    return merged, to, conflicts
 
 
 def _is_same_but_for_time_and_chips(now: str, was: str) -> bool:
@@ -495,10 +513,9 @@ class _ChangeFinder:
         self.restyled: set[int] = set()  # the numbers of the lines that get another kind
         self.found = DraftChanges()
 
-    def find(self, new: Sequence[_ComparedLine]) -> DraftChanges:
-        """The changes that make new of the doc's lines."""
+    def find(self, new: Sequence[_ComparedLine], to: LineChanges) -> DraftChanges:
+        """The changes that make new of the doc's lines. to says which lines change."""
         originals = [line.original for line in new]
-        to = line_changes([line.text for line in self.lines], new)
         self.added = to.added
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
@@ -1051,7 +1068,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
         nothing |= {"how_to_change": how_to_change(raw, tab, tab_id_only), "cold_read": cold_read_line(raw)}
         lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
-        merged, clashes = merge_lines(before, [_ComparedLine(line.text, line.shown) for line in lines], after)
+        merged, to, clashes = merge_lines(before, [_ComparedLine(line.text, line.shown) for line in lines], after)
         if clashes:
             conflicts = [dict(zip(("was", "is_now", "yours"), (line.replace(_NUMBER, "") for line in versions), strict=True)) for versions in clashes]
             reasons = [
@@ -1066,7 +1083,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
         finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
-        found = finder.find(merged)
+        found = finder.find(merged, to)
         is_changed = before != [line.text for line in lines]
         is_renumbered = items != [line.shown for line in lines if line.number]
         for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=is_changed, is_renumbered=is_renumbered):
