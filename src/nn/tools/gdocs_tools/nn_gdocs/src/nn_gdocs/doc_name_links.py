@@ -89,16 +89,20 @@ class CodeFontVerdict:
     def warning(self) -> str:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
+        redo = (
+            "with one doc_change_list_apply of two changes: a replace of these lines, with the line break below them (at the doc's end, above them), by an "
+            "empty text; and an insert_after the last words above them that have the ordinary font, whose text is a line break and"
+        )
+        take_back = "If the change was only suggested, first take it back with reject-suggestion, and then"
         if self.code_font == "kept":
             return (
                 f"The new text that starts with {start!r} has the code font of the lines that it replaced. If it is code, do nothing. Otherwise give it the "
-                "ordinary font with one doc_change_list_apply of two changes: a replace of these lines, with the line break above them, by an empty text; "
-                "and an insert_after the last words above them that have the ordinary font, whose text is a line break and the new lines."
+                f"ordinary font {redo} the new lines. {take_back} let the replace find the old lines."
             )
         return (
             f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
-            "a heading. If it is no code, do nothing. If it is code, put a line with ``` above and below it: then - and # stay as typed there. "
-            "Text that is sent that way in the first place also keeps the font."
+            f"a heading. If it is no code, do nothing. If it is code, write it anew {redo} the new lines, with their - and #, between two lines of ```. "
+            f"{take_back} send it again with a line of ``` above and below the new text. Text that is sent that way in the first place also keeps the font."
         )
 
 
