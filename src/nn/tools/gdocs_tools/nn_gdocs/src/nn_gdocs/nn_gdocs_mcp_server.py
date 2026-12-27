@@ -162,8 +162,8 @@ def gdocs_read(
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
     A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns those line starts
-    back into a real list item or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
-    with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
+    back into a real list item or heading, but numbered lines only if they count up from 1 right below each other, or stand beside an item
+    that they join; else they stay typed text, and warnings says so. [[TITLE]] is a link to the NN doc with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
     or ...__instructions only gdocs_overwrite_body_below_rule makes headings and new numbered lists. ``<chip: WORDS>`` is a smart chip (a date, person,
     file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.

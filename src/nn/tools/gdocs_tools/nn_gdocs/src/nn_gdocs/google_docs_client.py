@@ -1527,6 +1527,20 @@ def build_insertion(
     return requests
 
 
+def split_append(
+    raw: dict[str, Any], settled: SettledText, *, write_mode: WriteMode, find_names: NameFinder, tab_id: str | None, tab_id_only: bool
+) -> tuple[list[dict[str, Any]], str]:
+    """The requests for those first lines of an append that join the list above the doc's empty last paragraph, at its last item, and the rest of the text."""
+    if not settled.head or not settled.above:
+        return [], settled.text
+    lines = settled.text.split("\n")
+    joining = SettledText("\n".join(lines[: settled.head]), above=settled.above, head=settled.head)
+    end, resolved_tab = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)
+    anchor = TextRange(end, end, tab_id=resolved_tab)
+    requests = build_insertion(raw, joining, anchor, write_mode=write_mode, find_names_at=lambda _: find_names, tab_id=tab_id, tab_id_only=tab_id_only)
+    return requests, "\n".join(lines[settled.head :])
+
+
 def build_append_requests(
     text: str,
     *,
@@ -1539,27 +1553,31 @@ def build_append_requests(
     ends_in_list_item: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
+    at_item_above: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Build a batchUpdate payload appending ``text`` (with optional inline ``[label](url)`` links).
 
     Line-start ``- `` lines become real bullets. ``ends_in_list_item`` says the body's
     last paragraph is a real list item, so the appended paragraphs would inherit its
     bullet; they are cleared. ``at_paragraph_start`` says ``insert_index`` starts a paragraph. ``place`` is
-    ``insert_index`` in the doc; without it, ``# `` lines stay as typed.
+    ``insert_index`` in the doc; without it, ``# `` lines stay as typed. ``at_item_above`` are the requests that ``split_append`` made
+    for the lines in front of ``text``, which can then be empty.
     """
+    write_control: dict[str, Any] = {"writeMode": write_mode}
+    if required_revision_id:
+        write_control["requiredRevisionId"] = required_revision_id
+    if at_item_above and not text:
+        return {"requests": [*at_item_above], "writeControl": write_control}
     if not text:
         raise ValueError("Appended text must not be empty.")
     plain_text, inline_links, list_lines, headings, numbers = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Appended text must not be empty after normalizing control characters.")
-    write_control: dict[str, Any] = {"writeMode": write_mode}
-    if required_revision_id:
-        write_control["requiredRevisionId"] = required_revision_id
 
     needs_paragraphs = bool(list_lines or headings or numbers.lines or ((ends_in_list_item or place.in_heading) and "\n" in plain_text))
     in_headings = heading_lines_after_write(plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=True)
     names = find_names(plain_text, inline_links, in_headings)
-    if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
+    if at_item_above or inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
         text_styles = _build_inline_link_style_requests(
@@ -1585,7 +1603,7 @@ def build_append_requests(
             clear_inherited_bullets=ends_in_list_item,
             tab_id=tab_id,
         )
-        return {"requests": requests, "writeControl": write_control}
+        return {"requests": [*requests, *at_item_above], "writeControl": write_control}
 
     end_loc: dict[str, Any] = {}
     if tab_id:
@@ -3014,7 +3032,7 @@ class GoogleDocsClient:
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         requests = replacement.build_requests(write_mode)
-        warnings = [*names.warnings, *replacement.settled.warnings()]
+        warnings = [*names.warnings, *replacement.settled.warnings(is_edit=write_mode == "EDIT")]
         if not requests:
             return WriteResult(
                 changed=False,
@@ -3024,7 +3042,7 @@ class GoogleDocsClient:
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
-                warnings=replacement.settled.warnings(),
+                warnings=replacement.settled.warnings(is_edit=write_mode == "EDIT"),
                 how_to_change=how,
             )
         stamp_info: LastEditStamp | None = None
@@ -3181,15 +3199,18 @@ class GoogleDocsClient:
         at_start, ends_in_list_item = place.at_start, place.bulleted
         around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
         settled = settle_insertion(raw, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only)
-        text = settled.text = names.write_out_short_links(settled.text, around=around)
-        new = parse_new_text(text, place, at_start=at_start)
+        settled.text = names.write_out_short_links(settled.text, around=around)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         find_names = names.at(around) if link_names else names.only_font_at(around)
+        at_item_above, text = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=effective_tab, tab_id_only=tab_id_only)
+        new = parse_new_text(text, place, at_start=at_start)
         in_headings = heading_lines_after_write(
             new.plain, list_lines=new.list_lines | new.numbers.lines, headings=new.headings, place=place, last_line_ends_paragraph=True
         )
         names_found = find_names(new.plain, new.links, in_headings)
-        base_pinned = bool(new.links or names_found or trailing_link or new.marked_lines or ((ends_in_list_item or place.in_heading) and "\n" in new.plain))
+        base_pinned = bool(
+            at_item_above or new.links or names_found or trailing_link or new.marked_lines or ((ends_in_list_item or place.in_heading) and "\n" in new.plain)
+        )
         if base_pinned:
             insert_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             payload = build_append_requests(
@@ -3203,6 +3224,7 @@ class GoogleDocsClient:
                 ends_in_list_item=ends_in_list_item,
                 place=place,
                 find_names=find_names,
+                at_item_above=at_item_above,
             )
         else:
             _, resolved_tab = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)

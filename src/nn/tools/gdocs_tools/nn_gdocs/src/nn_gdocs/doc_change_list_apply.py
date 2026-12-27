@@ -89,6 +89,7 @@ from nn_gdocs.google_docs_client import (
     place_of_kind,
     plan_last_edit_stamp,
     plan_replacement,
+    split_append,
     thread_settle_refusals,
     threads_of_people_refusals,
     what_reply_lacks,
@@ -618,8 +619,10 @@ def plan_doc_changes(
         place = paragraph_at(raw, insert_idx, tab_id=tab_id, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
         settled = settle_insertion(raw, insert_idx, joined, tab_id=tab_id, tab_id_only=tab_id_only)
+        find_names = find_names_at(insert_idx, insert_idx)
+        at_item_above, rest = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=tab_id, tab_id_only=tab_id_only)
         reqs = build_append_requests(
-            settled.text,
+            rest,
             write_mode=write_mode,
             tab_id=resolved_tab,
             insert_index=insert_idx,
@@ -627,7 +630,8 @@ def plan_doc_changes(
             at_paragraph_start=at_start,
             ends_in_list_item=ends_in_list_item,
             place=place,
-            find_names=find_names_at(insert_idx, insert_idx),
+            find_names=find_names,
+            at_item_above=at_item_above,
         )["requests"]
         text_pos = max(0, len(full_text) - 1) if full_text.endswith("\n") else len(full_text)
         plan.located.append(
@@ -672,7 +676,7 @@ def plan_doc_changes(
             new_lines.requests = new_lines.build_below_heading(replace(heading_end, below=below))
 
     for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
-        plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit)) if loc.settled else []
+        plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit), is_edit=is_edit) if loc.settled else []
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):

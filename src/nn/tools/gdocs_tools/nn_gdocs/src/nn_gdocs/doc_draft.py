@@ -1056,8 +1056,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         warnings = [
             *names.warnings,
             *(
-                f"{line if len(line) <= 200 else line[:200] + '…'!r} gets its number as typed text, not as a numbered list: a draft can't make a line that the doc already has a numbered item. "
-                "For a real one, delete the line in a draft and add it as a new one, which takes the comments off it."
+                f"{line if len(line) <= 200 else line[:200] + '…'!r} gets its number as typed text, not as a numbered list: a draft can't make a line that the doc already has a numbered item."
+                + (
+                    ""
+                    if _keeps_marks_as_typed(base)
+                    else " For a real one it takes two drafts: delete the line in the first, and add it as a new line in one saved after that. Its comments go with the old line."
+                )
                 for line in found.typed_numbers
             ),
             *(

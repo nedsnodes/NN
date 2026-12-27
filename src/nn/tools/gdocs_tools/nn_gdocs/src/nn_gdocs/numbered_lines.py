@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -95,10 +96,12 @@ class SettledText:
     item_below: ListItem | None = None  # whose list lines above it join, which works only while it stays an item
     list_id: str = ""  # of those items
     added: int = 0  # how many of them are new
+    merged: int = 0  # how many items above the one that stays go into it, when one line takes the place of several
 
-    def warnings(self, shift: int = 0) -> list[str]:
-        """With shift, that many items more stand above these, because of other changes in the same write."""
-        numbers = [(line, number + shift if is_new else number) for line, number, is_new in self.counted]
+    def warnings(self, shift: int = 0, *, is_edit: bool = False) -> list[str]:
+        """With shift, that many items more stand above these, because of other changes in the same write. As a suggestion, merged items still count."""
+        merged = self.merged if is_edit else 0
+        numbers = [(line, number + shift if is_new else number - merged) for line, number, is_new in self.counted]
         others = [(line, number) for line, number in numbers if int(line.partition(".")[0]) != number]
         if not others:
             return self.reasons
@@ -183,7 +186,12 @@ def settle_replacement(
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
             slots[-1] = _Slot(target.end_index, is_whole=False)
-    return _Settler(raw, tab_id, tab_id_only, without_item_at).settle(text, slots, target.start_index, target.end_index, fence=first.fence)
+    settler = _Settler(raw, tab_id, tab_id_only, without_item_at)
+    settled = settler.settle(text, slots, target.start_index, target.end_index, fence=first.fence)
+    if count == 1:
+        gone = [item for item in settler.items.values() if target.start_index < item.end <= words[-1].start_index]
+        settled.merged = sum(item.list_id == settled.list_id and item.number is not None for item in gone)
+    return settled
 
 
 def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[ListItem]:
@@ -392,3 +400,8 @@ def _ends_pending(element: dict[str, Any]) -> bool:
     """Whether a paragraph's line break is only suggested, or pending deletion."""
     line_break = (element["paragraph"].get("elements") or [{}])[-1].get("textRun") or {}
     return _has_insertion_marker(line_break) or _has_deletion_marker(line_break)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)
