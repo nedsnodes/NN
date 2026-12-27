@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/test\_systems/test\_systems\_\_AA.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:43Z · #last\_fast\_review: 2026-12-26T20:59Z · #last\_full\_review: 2026-12-26T06:49Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/test\_systems/test\_systems\_\_AA.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:32Z · #last\_fast\_review: 2026-12-26T20:59Z · #last\_full\_review: 2026-12-26T06:49Z
 
 Related: [python\_tooling\_\_HLD](../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_HLD](../design_to_main/merge/docs/merge__HLD.md) · [benchmark\_systems\_\_AA](../benchmark_systems/benchmark_systems__AA.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tools/tool_and_meta_tool_writing__AA.md) · [setup\_\_AA](../operations/setup/setup__AA.md)
 
@@ -31,9 +31,9 @@ More systems can be added later (for example, an experiment runner from [benchma
 
 What: the \*\_\_test.py files under src/nn/ (section 8 says where they go). They replace every outside program (tmux, claude, git, gh, nn-gdocs) with fakes, so they are hermetic. How they run fast is in fast\_test\_runs\_\_HLD (Drive only).
 
-When most CI runs on main take 5 minutes or more, test\_systems\_manager makes the tests faster. Until then the merge gate and GitHub run every unit test for every change. In their own worktrees, agents run only the tests that their change can affect, with affected\_tests\_run (fast\_test\_runs\_\_HLD (Drive only), section 2). test\_systems\_manager checks the CI time each time it wakes.
+The merge gate and GitHub run every unit test for every change. test\_systems\_manager makes the tests faster as soon as a way to do so is worth more than it costs. In their own worktrees, agents run only the tests that their change can affect, with affected\_tests\_run (fast\_test\_runs\_\_HLD (Drive only), section 2). test\_systems\_manager checks the CI time each time it wakes. It also counts what the testing agents cost each day, and tells nn-leader when a day passes $100.
 
-Where and when: the [ci workflow](https://github.com/nedsnodes/NN/blob/main/.github/workflows/ci.yml), job lint-and-test, on a GitHub-hosted ubuntu-latest runner, on every pull request and every push to main. It runs uv sync, uv run ruff check . and uv run pytest -n 6. No agent takes part. nn\_gdocs is its own uv project inside NN (src/nn/tools/gdocs\_tools/nn\_gdocs): NN's pytest skips it, and the same job runs its tests in their own step.
+Where and when: the [ci workflow](https://github.com/nedsnodes/NN/blob/main/.github/workflows/ci.yml), job lint-and-test, on a GitHub-hosted ubuntu-latest runner, on every pull request and every push to main. It runs uv sync, uv run ruff check . and all unit tests: on main with uv run pytest -n 6, and on a pull request with affected\_tests\_run --then-others, which runs the tests that the change can affect first, and the others only if those pass. No agent takes part. nn\_gdocs is its own uv project inside NN (src/nn/tools/gdocs\_tools/nn\_gdocs): NN's pytest skips it, and the same job runs its tests in their own step.
 
 Failure: the lint-and-test check fails on the PR, and the PR author fixes it before merging. On main, a failure shows only on GitHub: no program tells anyone. It should be rare, because the merge gate tests each PR combined with the newest main before it merges.
 

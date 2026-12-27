@@ -29,8 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+
 _TOOL_NAME = "plain_text_masters_export"
-NN_GDOCS_TIMEOUT_S = 120
 
 # master title -> file path relative to the repo root
 PLAIN_TEXT_MASTERS: dict[str, str] = {
@@ -102,18 +103,11 @@ class MastersPaths:
         return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 
 
-def run_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
-    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
+def run_masters_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
     try:
-        done = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} failed: {type(error).__name__}: {error}") from error
-    if done.returncode != 0:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
-    try:
-        return json.loads(done.stdout)
-    except ValueError as error:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} printed no JSON: {done.stdout.strip()[:200]!r}") from error
+        return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
+    except NnGdocsError as error:
+        raise PlainTextMastersError(str(error)) from error
 
 
 def master_file_text(title: str, doc: dict[str, Any]) -> str:
@@ -161,14 +155,14 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
+    ids = find_master_ids(run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
     staged: dict[str, str] = {}
     for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
         try:
-            read = run_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
+            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)

@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:20Z · #last\_fast\_review: 2026-12-26T22:20Z · #last\_full\_review: 2026-12-25T22:55Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:04Z · #last\_fast\_review: 2026-12-27T01:12Z · #last\_full\_review: 2026-12-25T22:55Z
 
 Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -34,13 +34,13 @@ What to do depends on where the cause is. You don't need to say which of these r
 1. Collect evidence: reproduce the failure, and cite what you saw (log line, command output, file and section) using an `NN_citation`. For prose, quote the passage and say what a reader would wrongly do or believe. A reviewer's report is evidence, not the diagnosis: whoever wrote the code or the prose finds the cause. If the writer is gone, the owner of the code or prose finds it.
 2. Name the violated expectation, and the doc, contract or test that defines it. If nothing defines it, or two places disagree, the missing decision may be the cause.
 3. Walk the chain backwards. For each cause ask "why could this happen?" until you reach the earliest unsupported assumption, missing rule, or missing check. For prose, the cause may be in the word, the passage, the whole doc or another doc, or come before the doc, such as a decision nobody made.
-4. Look for siblings: where else does the same cause act? A root-cause fix covers them too.
+4. Before you decide on the fix, ask: where else does the same thing happen? Search for the other places where the same cause acts, such as every caller of the code or every copy of the text. A root-cause fix covers them too.
 5. Choose the strongest place for the fix that is practical (a better structure or default beats a block, and a block beats a line of prose; if you choose a block, start with a `reminder_block`, and use a stricter one only if the reminder hasn't worked). Inside NN, where a change can be undone, `PBR` what's easy to block, and `NUR` the rest. Put barriers at the exits, for what leaves NN, because that can't be undone.
 6. Write a test that fails before the fix and passes after it. For prose, reread the new text as the person whom the old text misled.
 
 ## 4. Root-Cause Report
 
-A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where the fix belongs; and what the user must decide, if anything. Many diagnoses need no decision from the user, so don't force one.
+A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where else the same thing happens, how you searched, and whether the fix covers it; where the fix belongs; and what the user must decide, if anything. Many diagnoses need no decision from the user, so don't force one.
 
 A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is, with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading and a short exact quote, not by line number ([citations\_\_best\_practices](../../PIA/prose_info/docs/citations__best_practices.md)).
 
@@ -58,7 +58,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why (PIA\_\_runbook, Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 

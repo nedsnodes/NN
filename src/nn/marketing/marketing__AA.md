@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/marketing/marketing\_\_AA.md · Owner: marketing\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T06:45Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/marketing/marketing\_\_AA.md · Owner: marketing\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:46Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
 
 ---
 
@@ -10,7 +10,10 @@ The user must approve all text before it is published, including one-line change
 
 Never draft in the first tab of ned\_lerner\_biography (Drive only), even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers small wording fixes and cold-read fixes too, so leave that Doc out of cold-read runs and cold-read the draft instead. Don't add a header or tags to it. For each change, make a new draft Google Doc in the marketing folder of the NN Drive folder, kept in Drive only. Once the user approves it, check that the first tab hasn’t changed since you made the draft, then copy the text in.
 
+NN’s image, the one to use wherever we show a picture for NN itself, such as on its README or website, is balloons.png (Drive only), in the marketing folder of the NN Drive folder. Don’t propose another image, and don’t trash the file.
+
 | **Doc** | **What it covers** |
 | --- | --- |
 | website\_publishing\_\_runbook (Drive only) | How we publish NedsNodes.com and Lerner1.com |
 | ned\_lerner\_biography (Drive only) | The master text of the biography on Lerner1.com |
+| ned\_lerner\_biography\_\_notes (Drive only) | What to know before you review the biography or a draft of it (Drive only) |
