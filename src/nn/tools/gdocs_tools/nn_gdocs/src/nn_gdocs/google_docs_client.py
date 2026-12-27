@@ -1965,7 +1965,7 @@ class GoogleDocsClient:
         while True:
             try:
                 resp = self._http.request(method, url, headers={**self._headers(), **extra_headers}, **kwargs)
-            except httpx.LocalProtocolError:
+            except (httpx.LocalProtocolError, httpx.UnsupportedProtocol):
                 # Its text can quote the Authorization header, so neither show it nor chain it.
                 raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
             except httpx.TransportError as exc:
