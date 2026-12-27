@@ -617,13 +617,19 @@ def _chip_doc(google, chip: str, *other_rows: list[str]):
     return doc, f"four {shown}", [f"four {in_cells}", f"due {in_cells}"]
 
 
-@pytest.mark.parametrize("chip", CHIPS)
-def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_mcp_tool, chip) -> None:
+@pytest.mark.parametrize(
+    ("chip", "as_read_shows_it"),
+    [*((chip, False) for chip in CHIPS), ("date", True), ("person_without_a_name", True), ("file", True)],
+)
+def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_command, run_mcp_tool, chip, as_read_shows_it) -> None:
     doc, key, cells = _chip_doc(google, chip)
     before = doc.snapshot()
     out = _apply(run_mcp_tool, google, _delete("four"))
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
     assert key in str(out["changes"][0]), out  # the reason names the first cell with the chip's words
+    if as_read_shows_it:
+        key = f"four <chip: {CHIPS[chip][1]}>"
+        assert f"| {key} | due <chip: {CHIPS[chip][1]}> |" in run_command("read", google.doc_id).out["text"]
     out = _apply(run_mcp_tool, google, _delete(key))
     assert out["output_state"] == "applied" and out["changes"][0]["cells"] == cells and _rows(doc) == [["Key", "Value"], ["five", "e"]], out
 
@@ -645,7 +651,8 @@ def test_a_dropdown_and_a_plain_word_that_show_the_same_are_ambiguous(google, ru
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "ambiguous") and doc.snapshot() == before, out
 
 
-def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool) -> None:
+@pytest.mark.parametrize("mark", ["Jan 5", "<chip: Jan 5>"], ids=["words", "as_read_shows_it"])
+def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool, mark) -> None:
     doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "old"], ["five", "e"]), google.text("End.\n"))
     end = doc.find("four ")[1]
     doc.tokens[end:end] = google.chip("dateElement", "Jan 5")
@@ -654,8 +661,21 @@ def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(g
     out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
     assert "four Jan 5" in str(out["changes"][0]), out
-    out = _apply(run_mcp_tool, google, change | {"row_key": "four Jan 5"})
+    out = _apply(run_mcp_tool, google, change | {"row_key": f"four {mark}"})
     assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
+
+
+@pytest.mark.parametrize("column", ["Due Jan 5", "due <chip: Jan 5>"], ids=["words", "as_read_shows_it"])
+def test_a_cell_is_set_under_a_heading_with_a_chip_by_all_the_words_of_the_heading(google, run_mcp_tool, column) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Due "], ["one", "old"]), google.text("End.\n"))
+    end = doc.find("Due ")[1]
+    doc.tokens[end:end] = google.chip("dateElement", "Jan 5")
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "row_key": "one", "text": "new"}
+    out = _apply(run_mcp_tool, google, change | {"column": "Due"})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    out = _apply(run_mcp_tool, google, change | {"column": column})
+    assert out["output_state"] == "applied" and doc.text_with_chips() == HEADER + "Key\nDue ⟨Jan 5⟩\none\nnew\nEnd.\n", out
 
 
 @pytest.mark.parametrize(
