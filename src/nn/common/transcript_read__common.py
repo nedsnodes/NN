@@ -23,8 +23,8 @@ from typing import Any
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
 
-# A subagent's report has the origin "peer", like another agent's message. Claude Code writes it with or without a line in front.
-SUBAGENT_REPORT_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message")
+# A subagent's report has the origin "peer", like another agent's message. Claude Code may put a line in front, whose wording varies.
+SUBAGENT_REPORT_OPENING = re.compile(r"(?:Another Claude session sent a message[^\n]*:\n)?<agent-message")
 _DAY = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
 _LAUNCH_TEXT = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
 _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
@@ -190,7 +190,7 @@ def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
         if _LAUNCH_TEXT.match(text):
             return TranscriptEvent(EventKind.PROGRAM, text, speaker="named_agent_start")
         return TranscriptEvent(EventKind.USER, text)
-    if source == "peer" and not text.startswith(SUBAGENT_REPORT_OPENINGS):
+    if source == "peer" and not SUBAGENT_REPORT_OPENING.match(text):
         if element := _PEER_MESSAGE.search(text):  # Claude Code puts its own notices before and after it
             text = element[0]
         sender = _SENDER.match(text)
