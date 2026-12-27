@@ -117,12 +117,14 @@ def test_a_change_list_whose_header_write_fails_says_it(google, run_command, tmp
     assert result.out["how_to_change"] == expected, result
 
 
-def test_a_change_list_for_two_docs_says_it_for_each_doc(google, run_command, tmp_path) -> None:
+def test_a_change_list_for_two_docs_says_it_for_each_doc_but_not_from_mcp(google, run_command, run_mcp_tool, tmp_path) -> None:
     kinds = {google.doc_id: "#edit", "1SecondDoc-0123456789-abcdefghijklmnopqrstuv": "#suggest"}
     for doc_id, kind in kinds.items():
         google.add(google.text(f"Owner: x · {kind}\n"), google.text(BODY), doc_id=doc_id)
-    changes = _changes_file(tmp_path, *({**TEXT_CHANGE, "doc": doc_id} for doc_id in kinds))
-    result = run_command("doc_change_list_apply", "--changes", changes)
+    changes = [{**TEXT_CHANGE, "doc": doc_id} for doc_id in kinds]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=changes, dry_run=True)
+    assert len(out["docs"]) == 2 and "how_to_change" not in json.dumps(out), out
+    result = run_command("doc_change_list_apply", "--changes", _changes_file(tmp_path, *changes))
     assert result.state == "applied" and {doc["document_id"] for doc in result.out["docs"]} == set(kinds), result
     for doc in result.out["docs"]:
         assert doc["how_to_change"] == _how_to_change(run_command, doc["document_id"], kinds[doc["document_id"]]), result
