@@ -2258,12 +2258,15 @@ def test_no_automatic_park_starts_with(box, start, case):
 
 
 @A_CODER
-def test_an_automatic_park_that_cannot_start_is_a_warning_and_alerts(box, start):
+def test_an_automatic_park_that_cannot_start_is_a_warning_and_alerts_and_the_prompt_stays_the_same(box, start, read_prompt):
     park_with_room(box)
     box.answers.append(answer(lambda command: is_new_session(command) and command[command.index("-s") + 1] != CODER))
     code, output, _ = start()
     assert (code, output["output_state"], output["resumed"]) == (0, "started", True) and output["warnings"]
     assert box.tmux == {CODER} and len(box.alerts) == 1
+    without_helper = read_prompt(output["tmux_command"])
+    box.tmux.add(f"{CODER}-automatic-park")
+    assert f"{CODER}-automatic-park" in without_helper and without_times(without_helper) == without_times(read_prompt(output["tmux_command"]))
 
 
 @A_CODER
