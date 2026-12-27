@@ -649,6 +649,14 @@ BESIDE_EACH_OTHER = {
         [{"a"}],
         ["2. new"],
     ),
+    "below_a_new_item": (
+        "suggest",
+        [("number", "a"), BELOW],
+        [SECOND, _change("insert_after", "a", "\nplain")],
+        [("number", "a"), ("number", "plain"), ("number", "new"), BELOW],
+        [{"a", "plain", "new"}],
+        ["2. new", "item 3"],
+    ),
     "below_a_new_bullet": (
         "edit",
         [ABOVE, ("text", "Alpha")],
