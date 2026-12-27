@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-26T23:41Z · #last\_full\_review: 2026-12-26T23:41Z
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T02:10Z · #last\_fast\_review: 2026-12-26T23:41Z · #last\_full\_review: 2026-12-26T23:41Z
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md) · [agent\_reincarnation\_\_runbook](../../../named_agents/docs/agent_reincarnation__runbook.md) · [tools\_\_list](../../../../tools/tools__list.md)
 
@@ -49,7 +49,7 @@ codex and agy (Gemini) can't be reached with SendMessage. An agent with a questi
 
 Both review every pull request, at the same time as Claude: the author starts all three reviews on ned-box with the merge gate's commands ([code\_review\_\_runbook](../../../../design_to_main/code_review/docs/code_review__runbook.md), step 2). Each command posts its review on the pull request, and its exit code tells the author the result. The hourly job transcript\_sweep\_timer\_run messages the author of a pull request that has waited 30 minutes or more for a review.
 
-- Nothing wakes the agy session on the user's Mac: only the user starts work there. To message a named agent on ned-box, codex or agy runs send\_named\_agent\_message there (section 5). A message for nn-leader goes to coordination\_manager, which passes it on.
+- Nothing wakes the agy session on the user's Mac: only the user starts work there. To message a named agent on ned-box, codex or agy runs send\_named\_agent\_message there (section 5). The agent can't reply to them with SendMessage, so a message that needs an answer names a file for it, as the call-agent skill describes. A message for nn-leader goes to coordination\_manager, which passes it on.
 
 ## 7. The Scratchpad
 
