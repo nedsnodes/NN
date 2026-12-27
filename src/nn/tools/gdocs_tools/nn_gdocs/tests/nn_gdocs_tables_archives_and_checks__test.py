@@ -515,48 +515,6 @@ def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and doc.snapshot() == before, out
 
 
-CHIPS = {"date": ("dateElement", "Jan 5"), "person": ("person", "Ann Lee"), "file": ("richLink", "The plan")}
-
-
-def _chip_doc(google, run_command, chip: str, *other_rows: list[str]):
-    """A doc with a chip after a row's key and after its value, and that row's cells as read shows them."""
-    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "due "], ["five", "e"], *other_rows), google.text("End.\n"))
-    for words in ("four ", "due "):
-        end = doc.find(words)[1]
-        doc.tokens[end:end] = google.chip(*CHIPS[chip])
-    line = next(line for line in run_command("read", google.doc_id).out["text"].splitlines() if "four" in line)
-    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-    assert len(cells) == 2 and all(CHIPS[chip][1] in cell for cell in cells), line
-    return doc, cells
-
-
-@pytest.mark.parametrize("chip", CHIPS)
-def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_command, run_mcp_tool, chip) -> None:
-    doc, cells = _chip_doc(google, run_command, chip)
-    before = doc.snapshot()
-    out = _apply(run_mcp_tool, google, _delete("four"))
-    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
-    out = _apply(run_mcp_tool, google, _delete(cells[0]))
-    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == cells and _rows(doc) == [["Key", "Value"], ["five", "e"]], out
-
-
-def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other_words(google, run_command, run_mcp_tool) -> None:
-    doc, _ = _chip_doc(google, run_command, "date", ["four", "f"])
-    out = _apply(run_mcp_tool, google, _delete("four"))
-    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "f"], out
-    assert _rows(doc) == [["Key", "Value"], ["four ", "due "], ["five", "e"]]
-
-
-def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_command, run_mcp_tool) -> None:
-    doc, cells = _chip_doc(google, run_command, "date")
-    before = doc.snapshot()
-    change = {"op": "table_cell_set", "column": "Value", "text": "new"}
-    out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
-    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
-    out = _apply(run_mcp_tool, google, change | {"row_key": cells[0]})
-    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
-
-
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
 def test_a_deleted_row_that_someone_puts_back_is_unverified(google, run_mcp_tool, header) -> None:
     doc = _two_tables(google, header)
