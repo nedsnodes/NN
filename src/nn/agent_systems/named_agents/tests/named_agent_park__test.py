@@ -746,7 +746,7 @@ def test_a_hand_off_passes_on_the_transcript_of_the_session_that_ran_last(ready,
 
 
 def test_a_restart_that_finds_the_agent_running_again_is_no_failure(ready, helper):
-    """The resume daemon, for example, started it between the end of its session and the helper's restart."""
+    """The wake daemon, for example, started it between the end of its session and the helper's restart."""
     busy(ready, 0, 5)
     checks = []
 
