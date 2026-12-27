@@ -23,6 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nn.common.prompt_file__common import read_prompt_file
+from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENINGS
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
@@ -33,8 +34,7 @@ SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args
 # Openings of text that Claude Code, not the user, puts into a user record or the message queue.
 INJECTED_TEXT_OPENINGS = (
     "<task-notification",
-    "<agent-message",  # a subagent's report
-    "Another Claude session sent a message:\n<agent-message",
+    *SUBAGENT_REPORT_OPENINGS,
     "<system-reminder>",
     "<local-command-",
     "<bash-stdout>",
