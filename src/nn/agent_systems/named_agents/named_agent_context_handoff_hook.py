@@ -49,10 +49,14 @@ TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
-PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_park_waits__prompt.md")  # with {helper} and {note}
-# The park helper's tmux session is NAME and one of these: while it waits for quiet, and while it ends NAME's session.
+PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_park_waits__prompt.md")  # with {helper} and {note_step}
+# The park helper's tmux session is NAME and one of these: while it waits for quiet, in a park that NAME asked for or in an automatic one,
+# and while it ends NAME's session.
 QUIET_PARK_SESSION_SUFFIX = "-quiet-park"
-PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, "-park")  # "-park" is named_agent_message_wake_hook.PARK_SESSION_SUFFIX
+AUTOMATIC_PARK_SESSION_SUFFIX = "-automatic-park"
+PARK_SESSION_SUFFIX = "-park"  # same as named_agent_message_wake_hook.PARK_SESSION_SUFFIX
+PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX, PARK_SESSION_SUFFIX)
+NOTE_STEP = " If what is still open has changed, correct your session handoff note, {note}. Don't write the note in the chat."
 TMUX_TIMEOUT_S = 2
 SESSION_RECORD_FILE_NAME = "session_record.json"
 
@@ -168,7 +172,9 @@ def build_park_waits_reminder(
             return None
         if is_waiting:
             note = find_session_handoff_note(paths.state_folder, name, str(session_id))
-            return PARK_WAITS_FILE.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note=note)
+            # An automatic park keeps the session for the next start, so it needs no note.
+            note_step = "" if suffix == AUTOMATIC_PARK_SESSION_SUFFIX else NOTE_STEP.format(note=note)
+            return PARK_WAITS_FILE.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note_step=note_step)
     return None
 
 
