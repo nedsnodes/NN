@@ -25,7 +25,7 @@ A design is read by someone who is about to change the system, or to review or t
    - Who has to read about it, to use it and to change it, and where does each of them read?
 5. Write the rest, leaving out what doesn't apply:
    - Parts: what each part does, what it doesn't do, and who owns it.
-   - Rules: a table with one row for each rule, as in the example below. The rule has the same name here, in the code and in its message. If the names differ, have them made the same. Write "no code checks this" where that is so.
+   - Rules that code or a message enforces, or should: a table with one row for each, as in the example below. What isn't such a rule goes under Decisions, with its reason. The rule has the same name here, in the code and in its message. If the names differ, have them made the same. Write "no code checks this" where that is so.
    - What holds for several rules, such as a kind of file that none of the rules applies to: once, above the table. If one file, command or message can break several rules that ask for different actions, say here which action wins.
    - Decisions: what we do and why, and the other way that a reader would think of, with the reason against it. If nobody knows the reason, write that.
    - Not built yet: what is planned, marked as planned.
