@@ -79,6 +79,10 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "pull_request_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__check_role__prompt.md",
     "agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
     "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
+    "named_agent_standing_text__prompt": "src/nn/agent_systems/agent_instructions/named_agent_standing_text__prompt.md",
+    "test_manager_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_manager_standing_text__prompt.md",
+    "coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/coder_standing_text__prompt.md",
+    "test_coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_coder_standing_text__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
 
