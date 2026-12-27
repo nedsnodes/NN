@@ -110,7 +110,15 @@ def text(
 
 
 def _link(token: Token) -> dict[str, Any] | None:
+    """The link in textStyle. Suggested text directly after a link has that link there, although the suggestion takes it off."""
     return token.get("text_style", {}).get("link")
+
+
+def _link_as_suggested(token: Token, suggestion: str | None = None) -> dict[str, Any] | None:
+    """The link that a token has with this suggestion accepted, and on text that is only suggested, with its own accepted."""
+    changes = token.get("style_changes", {})
+    change = changes.get(suggestion) if suggestion in changes or not token.get("inserted_by") else next(iter(changes.values()), None)
+    return _link(token if change is None else {"text_style": change})
 
 
 # What Google gives the text between Markdown's backticks: Roboto Mono in #188038.
@@ -603,7 +611,8 @@ class FakeDoc:
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
         style = dict(neighbor.get("text_style") or {})
-        if _link(left) != _link(right):  # only text put inside a link gets the link
+        link = _link if suggestion else _link_as_suggested
+        if link(left) != link(right):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
@@ -631,8 +640,7 @@ class FakeDoc:
         """The positions of all the words of each link that lies partly in the range and partly outside it."""
 
         def link(position: int) -> dict[str, Any] | None:
-            token = tokens[position] if position < len(tokens) else {}
-            return _link({"text_style": token["style_changes"][suggestion]} if suggestion in token.get("style_changes", {}) else token)
+            return _link_as_suggested(tokens[position], suggestion) if position < len(tokens) else None
 
         found: set[int] = set()
         for inside, outside in ((start, start - 1), (end - 1, end)):
@@ -658,16 +666,28 @@ class FakeDoc:
             # A font or color that reaches a paragraph's last character also goes on its line break. A link doesn't.
             spreading = fields & {"weightedFontFamily", "foregroundColor"}
             styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new}, suggestion)] if spreading else []
+        link_before = _link(tab.tokens[start - 1])
         for token, changed, values, change_id in styled:
             if token["kind"] != "char" or not changed:
                 continue
-            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | {
-                k: v for k, v in values.items() if k in changed or "*" in changed
-            }
+
+            def restyled(old: dict[str, Any], changed: set[str] = changed, values: dict[str, Any] = values) -> dict[str, Any]:
+                kept = {k: v for k, v in old.items() if k not in changed and "*" not in changed}
+                return kept | {k: v for k, v in values.items() if k in changed or "*" in changed}
+
+            others = {name: style for name, style in token["style_changes"].items() if name != change_id}
+            pending = token["style_changes"].get(change_id)
             if change_id and change_id not in token["inserted_by"]:
-                token["style_changes"] = {**token["style_changes"], change_id: style}
-            else:
-                token["text_style"] = style
+                token["style_changes"] = {**others, change_id: restyled(pending or token["text_style"])}
+                continue
+            token["text_style"] = restyled(token["text_style"])
+            if changed & {"link", "*"}:
+                token["style_changes"] = others
+                if change_id and link_before and not values.get("link"):  # suggested text directly after a link stays a part of it until it is accepted
+                    token["style_changes"] = {**others, change_id: token["text_style"]}
+                    token["text_style"] = token["text_style"] | {"link": link_before}
+            elif pending is not None:
+                token["style_changes"] = {**others, change_id: restyled(pending)}
 
     def _change_paragraphs(self, place: dict[str, Any], suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Change the paragraphs that a range touches. A suggestion changes its own new paragraphs at once, and is pending on the others."""
