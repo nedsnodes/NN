@@ -163,6 +163,7 @@ class FakeNnGdocs:
                 "paragraph": paragraph,
                 "start_in_paragraph": start - first,
                 "link": tab.link(start, end),
+                "holds_link": any(address for *_, address in tab.letters[start:end]),
                 "write_mode": mode,
                 "occurrence": same.index((start, end)) + 1 if (start, end) in same else None,
                 "overlaps_pending_suggestion": tab.pending(start, end),

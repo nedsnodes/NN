@@ -138,13 +138,15 @@ def _hits(
                 continue
             paragraph_start = view.text.rfind("\n", 0, start) + 1
             paragraph_end = view.text.find("\n", start)
-            addresses = {(link or {}).get("url") for link in view.link_of_char[start:end]}
+            links = view.link_of_char[start:end]
+            addresses = {(link or {}).get("url") for link in links}
             hits[key] = {
                 "text": key[2],
                 **about_tab,
                 "paragraph": view.text[paragraph_start : paragraph_end if paragraph_end >= 0 else len(view.text)],
                 "start_in_paragraph": start - paragraph_start,
                 "link": addresses.pop() if len(addresses) == 1 else None,
+                "holds_link": any(links),
                 "occurrence": view.occurrence(start, end) if view is seen_by_a_change else None,
                 "overlaps_pending_suggestion": not (key in accepted and key in rejected) or any(_overlaps(key[:2], p) for p in pending),
             }

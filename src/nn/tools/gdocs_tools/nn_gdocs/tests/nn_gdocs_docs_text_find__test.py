@@ -270,6 +270,7 @@ def test_a_hit_has_its_words_its_paragraph_and_its_link(google, find, add_doc) -
     for hit in found["hits"]:
         assert hit["paragraph"][hit["start_in_paragraph"] :].startswith(hit["text"]) and hit["tab_id"] == "t.0", hit
     assert [(hit["text"], hit["link"]) for hit in found["hits"]] == [("bEta", None), ("BETA", url), ("Beta", holding), ("page", holding)]
+    assert [hit["holds_link"] for hit in found["hits"]] == [False, True, True, True]
     assert found["hits"][0]["paragraph"] == "👩‍👩‍👧 🎉 a bEta here."
     assert [(link["tab_id"], link["words"], link["address"]) for link in found["link_hits"]] == [("t.0", "some words", holding), ("t.0", "Beta page", holding)]
 
@@ -522,7 +523,7 @@ def test_a_match_that_is_only_partly_a_link_has_no_link(google, find, add_doc) -
     url = "https://example.com/"
     add_doc("One", "See some ", google.text("beta", link=url), " here.\n")
     (found,) = find("some beta", "beta")["docs"]
-    assert {hit["text"]: hit["link"] for hit in found["hits"]} == {"some beta": None, "beta": url}
+    assert {hit["text"]: (hit["link"], hit["holds_link"]) for hit in found["hits"]} == {"some beta": (None, True), "beta": (url, True)}
 
 
 @MODES
