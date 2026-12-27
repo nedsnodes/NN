@@ -83,8 +83,17 @@ def mark_false_alarm(finding_id: str, home: Path) -> dict:
     line = next((line for line in read_lines(home) if line["id"] == finding_id), None)
     if line is None:
         return {"output_state": "not_found", "id": finding_id, "reasons": ["No finding in the log has this ID."]}
-    write_lines(home, [{name: line[name] for name in ("id", "worktree", "branch", "path", "rule")} | {"action": "false_alarm"}])
-    return {"output_state": "marked", "id": finding_id, "path": line["path"], "rule": line["rule"], "reasons": ["Now correct the rule."]}
+    is_marked = any(other["id"] == finding_id and other["action"] == "false_alarm" for other in read_lines(home))
+    if not is_marked:
+        write_lines(home, [{name: line[name] for name in ("id", "worktree", "branch", "path", "rule")} | {"action": "false_alarm"}])
+    return {
+        "output_state": "marked",
+        "changed": not is_marked,
+        "id": finding_id,
+        "path": line["path"],
+        "rule": line["rule"],
+        "reasons": ["Now correct the rule."],
+    }
 
 
 def read_reason(text: str) -> str:

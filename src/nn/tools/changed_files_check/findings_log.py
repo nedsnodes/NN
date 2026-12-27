@@ -25,8 +25,11 @@ def write_lines(home: Path, lines: Iterable[dict]) -> None:
     log_file = home / LOG_FILE
     log_file.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    with log_file.open("a", encoding="utf-8") as log:
-        log.write("".join(json.dumps({"time": now} | line) + "\n" for line in lines))  # in one write, so that parallel ones don't mix
+    with log_file.open("ab+") as log:
+        is_cut_off = log.tell() > 0 and log.seek(-1, 2) >= 0 and log.read(1) != b"\n"  # by a full disk, for example
+        log.write(
+            ("\n" * is_cut_off + "".join(json.dumps({"time": now} | line) + "\n" for line in lines)).encode()
+        )  # in one write, so that parallel ones don't mix
 
 
 def list_lines(about: dict, entries: Iterable[dict]) -> list[dict]:

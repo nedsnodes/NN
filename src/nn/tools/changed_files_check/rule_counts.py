@@ -24,7 +24,7 @@ def find_files(worktree: str, branch: str, home: Path, repo: Path) -> WorktreeFi
     """The files of the branch as they are now: in its worktree, or as Git has them. Once the branch is gone, main's."""
     folder = home / "NN-worktrees" / worktree
     try:
-        if get_branch(folder) == branch:
+        if not branch or get_branch(folder) == branch:
             return WorktreeFiles(folder)
     except GitError:
         pass  # the worktree is gone

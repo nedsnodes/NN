@@ -65,8 +65,8 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     if name in OUTSIDE_NAMES or name.startswith("."):
         return PathProblem(tuple(rules), None) if rules else None
     stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
-    if re.search(r"--|-_|_-|___", stem):  # which underscores were meant to mark a subtype?
-        certain = False
+    is_ambiguous = bool(re.search(r"--|-_|_-|___", stem))  # which underscores were meant to mark a subtype?
+    certain = certain and not is_ambiguous
     if extension in UNIT_EXTENSIONS and not stem.startswith("nn-"):
         rules.append("job_file_name")
         certain = False
@@ -85,7 +85,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
         certain = certain and bool(base) and unknown == list(range(len(unknown))) and len(unknown) < len(parts)  # a subtype before an unknown word may be meant
         kept = parts[unknown[-1] + 1 :]
         stem = "__".join(["_".join([base, *parts[: unknown[-1] + 1]]), *kept])
-    subtype = parts[-1] if parts else ""
+    subtype = parts[-1] if parts and not is_ambiguous else ""  # then nothing says yet where the file goes
     folders = folder.split("/")
     right_folder = folder
     if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders and (subtype, folder) != ("outside_dependency_test", OUTSIDE_TESTS_FOLDER):

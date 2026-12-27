@@ -17,7 +17,7 @@ from nn.tools.changed_files_check.findings_log import get_finding_id, read_lines
 from nn.tools.changed_files_check.judging import get_kept_file, judge, read_kept
 from nn.tools.changed_files_check.rule_set_types import Change
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
-from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, get_branch, move_file
+from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, get_branch, move_file, run_git
 
 TIME_LIMIT_S = 5
 
@@ -50,6 +50,10 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
         return refuse(path, f"The file that the check took from {path} is at {moved_to}, and something else is at {path} now. Compare the two and move one.")
     if moved_to is None and not target.is_file():
         return refuse(path, f"No file is at {path}, and no file that the check took from there is left. Give the path that the file had.")
+    if moved_to and run_git(worktree, "ls-files", "--", moved_to):
+        return refuse(
+            path, f"The file is at {moved_to} now, and it is staged or committed there. Move it back with git mv {moved_to} {path}, then run this again."
+        )
     if moved_to and not move_file(worktree / moved_to, target):
         raise OSError(f"{moved_to} could not be moved back to {path}")
     is_kept = False
@@ -66,16 +70,29 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
             told = f"{get_kept_file(path)} says this already. Commit it together with {path}."
             return {"output_state": "kept", "path": path, "changed": bool(moved_to), "kept_file": get_kept_file(path), "rules": rules, "reasons": [told]}
         kept_file.parent.mkdir(parents=True, exist_ok=True)
-        kept_file.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        kept_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
         is_kept = True
     finally:
         if moved_to and not is_kept:
             move_file(target, worktree / moved_to)
     about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": reason}
-    write_lines(home, [about | {"id": get_finding_id(worktree.name, branch, path, rule), "rule": rule} for rule in rules])
+    lines = [about | {"id": get_finding_id(worktree.name, branch, path, rule), "rule": rule} for rule in rules]
+    warnings = []
+    try:
+        write_lines(home, lines)
+    except OSError as error:  # the reason counts without the log
+        warnings.append(f"The reason is saved, but it could not be logged for rule_counts: {error}")
     next_step = f"Commit {get_kept_file(path)} together with {path}. Whoever moves or deletes the file deletes the reason too."
     replaced = [f"Your reason took the place of an earlier one: {earlier['reason']}"] if earlier and earlier["reason"] != reason else []
-    return {"output_state": "kept", "path": path, "changed": True, "kept_file": get_kept_file(path), "rules": rules, "reasons": [next_step, *replaced]}
+    return {
+        "output_state": "kept",
+        "path": path,
+        "changed": True,
+        "kept_file": get_kept_file(path),
+        "rules": rules,
+        "reasons": [next_step, *replaced],
+        "warnings": warnings,
+    }
 
 
 if __name__ == "__main__":

@@ -120,6 +120,11 @@ def test_no_path_is_named_where_more_than_one_could_be_right(path: str, rule: st
     assert rule in problem.rules
 
 
+def test_a_name_that_could_mean_two_things_says_nothing_about_its_folder() -> None:
+    problem = _check("src/nn/tools/sort--test.py")
+    assert (problem.rules, problem.action) == (("file_name",), "tell")
+
+
 def test_subtypes_and_agent_names_are_read_from_the_exported_pages() -> None:
     glossary = "| **Term** | **Meaning** |\n| `NN_handoff, __handoff` | Not `__this`. |\n| `outside_dependency_test, __outside_dependency_test` | A test. |\n"
     assert read_subtypes(glossary) == {"handoff", "outside_dependency_test"}

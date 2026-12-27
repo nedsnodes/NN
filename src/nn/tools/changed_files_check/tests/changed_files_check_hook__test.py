@@ -194,6 +194,26 @@ def test_keep_file_refuses_and_changes_nothing_without_a_broken_rule_a_file_or_a
     assert error.value.code == 2 and _files(session.worktree) == before
 
 
+def test_keep_file_leaves_a_moved_file_that_is_staged_at_its_new_path(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    session.call()
+    _git(session.worktree, "add", ".")
+    assert _keep(session, old) == 1 and not old.exists()
+    command = f"git mv {TOOLS}/sort_lines.py {TOOLS}/sort-lines.py"
+    assert command in capsys.readouterr().out
+    subprocess.run(command.split(), cwd=session.worktree, check=True)
+    assert _keep(session, old) == 0
+
+
+def test_a_cut_off_last_line_of_the_log_takes_no_other_with_it(session: Session) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    log = session.home / LOG_FILE
+    log.parent.mkdir(parents=True)
+    log.write_text('{"id": "ab')
+    session.call()
+    assert _keep(session, old) == 0 and old.exists()
+
+
 def test_keep_file_finds_a_file_that_was_moved_before_its_branch_was_made(session: Session) -> None:
     _git(session.worktree, "switch", "--quiet", "--detach")
     old = session.write(f"{TOOLS}/sort-lines.py")
@@ -855,14 +875,14 @@ def test_one_mistake_found_by_the_hook_before_the_branch_and_then_by_the_commit_
     assert "It was not moved" in session.call(command="tmux new-session")
     _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
     _git(session.worktree, "add", ".")
-    assert run_command(["check_changes", "--staged"], session.worktree, session.home) == 1
-    capsys.readouterr()
 
     def count() -> dict[str, int]:
         assert run_command(["rule_counts"], session.worktree, session.home) == 0
         [rule] = [rule for rule in json.loads(capsys.readouterr().out)["rules"] if rule["rule"] == "path_rules.file_name"]
         return {name: number for name, number in rule.items() if isinstance(number, int) and number}
 
+    assert count() == {"open": 1}  # logged on no branch, and not on main
+    assert run_command(["check_changes", "--staged"], session.worktree, session.home) == 1 and capsys.readouterr()
     assert count() == {"open": 1}
     assert _keep(session, file) == 0 and capsys.readouterr()
     assert count() == {"kept": 1}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -24,8 +25,8 @@ def find_left_reasons(changes: list[Change], files: GitFiles) -> list[dict]:
         path = reason_file.removeprefix(f"{KEPT_FILES_FOLDER}/").removesuffix(".json")
         if path not in files.paths and (path in gone or reason_file in changed):
             message = (
-                f"It holds the reason to keep {path}, which isn't there. Delete it with git rm. "
-                "If the file has a new path that breaks a rule too, run keep_file for that path."
+                f"It holds the reason to keep {path}, which isn't among the files of this change. If you forgot to stage {path}, stage it. "
+                f"Otherwise delete the reason: git rm -f {shlex.quote(reason_file)}. If the file has a new path that breaks a rule too, run keep_file for that path."
             )
             finding = {"rule": "changed_files_check.left_reason", "owner": "tools_manager", "message": message, "right_path": None, "action": "tell"}
             entries.append({"path": reason_file, "findings": [finding], "action": "tell", "right_path": None, "other_paths": []})
@@ -35,7 +36,8 @@ def find_left_reasons(changes: list[Change], files: GitFiles) -> list[dict]:
 def check_right_path(entry: dict, files: GitFiles) -> dict:
     """The entry without a right path that leads out of the worktree, and with taken, so that no command is given that can't work."""
     right = entry["right_path"] if entry["right_path"] and files.is_inside(entry["right_path"]) else None
-    return entry | {"right_path": right, "taken": bool(right) and (files.exists(right) or (files.worktree / right).exists())}
+    findings = [finding | {"right_path": finding["right_path"] if right else None} for finding in entry["findings"]]
+    return entry | {"findings": findings, "right_path": right, "taken": bool(right) and (files.exists(right) or (files.worktree / right).exists())}
 
 
 def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> tuple[dict, list[dict]]:
