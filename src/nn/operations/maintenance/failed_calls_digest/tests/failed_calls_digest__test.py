@@ -169,7 +169,7 @@ def test_setup_loads_and_its_pack_is_the_prompt():
 def _records(errors):
     records = []
     for i, (command, error) in enumerate(errors):
-        name, tool_input = ("Edit", command) if isinstance(command, dict) else ("Bash", {"command": command})
+        name, tool_input = command if isinstance(command, tuple) else ("Bash", {"command": command})
         tool_use = {"type": "tool_use", "id": f"t{i}", "name": name, "input": tool_input}
         usage = {"input_tokens": 10, "output_tokens": 10}
         records.append(
@@ -182,8 +182,8 @@ def _records(errors):
         )
         result = {"type": "tool_result", "tool_use_id": f"t{i}", "content": error, "is_error": True}
         record = {"type": "user", "uuid": f"r{i}", "timestamp": IN_WINDOW, "message": {"content": [result]}}
-        if error.startswith("PreToolUse:"):  # Claude Code records a hook's refusal this way
-            record["permissionDecision"] = {"decision": "reject", "source": "hook"}
+        if error.startswith(("PreToolUse:", "Message not sent.")):  # Claude Code records a hook's refusal this way
+            record["permissionDecision"] = {"decision": "reject", "source": "hook", "reasonType": "hook"}
         records.append(record)
     return records
 
@@ -790,6 +790,14 @@ def _digest(paths, capsys, model=None, runner=None, now=NOW):
 
 HOOK_REFUSAL = "PreToolUse:Bash hook error: "
 NN_REFUSAL = f"{HOOK_REFUSAL}Refused by NN's agent_tool_call_check, and nothing was run: "
+STARTED_TOO_OFTEN = "it was started 6 times in the last hour, which is the cap for one agent. Send again in 3 min."
+TOO_MANY_AGENTS = "30 agents are running, which is the most allowed at once. Send again when one of them has parked."
+
+
+def _unsent(agent, reason):
+    return ("SendMessage", {"to": agent, "message": "hi"}), f"Message not sent. {agent} isn't running and couldn't be started: {reason}"
+
+
 OLD, NEW = ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"), ("cp a b", "Exit code 9 ⏎ boom")
 
 
@@ -831,6 +839,8 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
             ("rm a", f"{NN_REFUSAL}the rules can't be read: TimeoutExpired: cat timed out after 5 seconds"),
             True,
         ),
+        (_unsent("tools_manager", STARTED_TOO_OFTEN), _unsent("tools_manager", TOO_MANY_AGENTS), True),
+        (_unsent("tools_manager", STARTED_TOO_OFTEN), _unsent("prose_review_system_test_manager", STARTED_TOO_OFTEN), False),
         (("rm a", f"{HOOK_REFUSAL}This command would delete a folder"), ("rm a", f"{HOOK_REFUSAL}This command would change PATH"), True),
     ],
 )
@@ -845,7 +855,7 @@ def _edit_refusal(path):
     reason = (
         f"this would change {path}. /home/x/NN is the shared checkout, which stays on main and is never edited: other agents and running tools use its files."
     )
-    return {"file_path": path}, NN_REFUSAL.replace("Bash", "Edit") + reason
+    return ("Edit", {"file_path": path}), NN_REFUSAL.replace("Bash", "Edit") + reason
 
 
 @pytest.mark.parametrize(
@@ -853,8 +863,10 @@ def _edit_refusal(path):
     [
         [_edit_refusal("/home/x/NN/a.md"), _edit_refusal(f"/home/x/NN/{'a_long_folder_name/' * 12}a.md")],
         [("rm a", f"{NN_REFUSAL}if ${name} were empty, this rm could delete from /.") for name in ("S", "TMPDIR")],
+        [("rm a", f"{HOOK_REFUSAL}Permission for this action was denied by the rules for {path}") for path in ("/home/x/a", "/srv/b/c")],
+        [_unsent(agent, TOO_MANY_AGENTS) for agent in ("tools_manager", "prose_review_system_test_manager")],
     ],
-    ids=["path", "shell variable"],
+    ids=["path", "shell variable", "denial wording", "agent"],
 )
 def test_refusals_by_a_hook_that_differ_only_in_a_variable_part_are_one_repeat(tmp_path, capsys, failures):
     _, output = _digest(_home(tmp_path, failures), capsys, model=_Model(state="error"))  # no model joins them
