@@ -9,7 +9,7 @@ The tool finds every place that holds an old name and changes them all. It chang
 
 - TOOL below is `uv run python -m nn.tools.meta_tools.rename_or_move_everywhere`, run from your worktree. `TOOL --help` has the options, and section 13 of tools__contract (Google Doc) every detail.
 - GDOCS below is `~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account ACCOUNT`, where ACCOUNT is claude, codex or agy, your model family's.
-- Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME/, never in a checkout. Write their whole paths in the commands, which are shortened here. The journals are what undo needs.
+- Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME/, never in a checkout. Write their whole paths in the commands, which are shortened here. The journal is what undo needs.
 - Exit 2 always means that a command couldn't finish. Do what its reason says and run it again: it goes on from there. After a rate limit, wait 20 seconds first, then 40 seconds and a last time.
 
 The tool renames Google Docs and Drive folders, but doesn't move them into another Drive folder: that is a separate step in Drive.
@@ -41,12 +41,13 @@ If only the title of a Google Doc changes, and nothing exports the doc or reads 
 3. In plan.json, look at the places whose context has the new name too, or says "renamed", "formerly" or "wrong". Some of them need the old name: the tool would turn "red_car became blue_van" into "blue_van became blue_van". Give only those a decision with new null, and plan again.
 4. Search for what the tool can't see, and change it by hand on the branch of part 3: names that code builds from parts (`git grep -nE '__\{|\}__'` finds many), and programs that read a file by its old path from an old commit or from saved state. Text that is only suggested in a doc isn't searched either: `GDOCS docs_text_find` finds it in a doc that holds the name in its normal text too.
 5. pull_requests in what `plan` prints are open pull requests that change the same files. Tell their owners. Later, merge main into your branch only if it conflicts.
+6. In two cases, stop here and message meta_tools_manager, with the path of plan.json. It does the rename with you, because the order of the steps then depends on the exports, the parked agents and the Mac. Case 1: you rename a named agent, or machine_moves in what `plan` prints isn't 0, or its counts have machine or machine_name. Case 2: under moves in plan.json is a page that is exported from a Google Doc (its path is in src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json). Prompts and skills aren't in that list, and need no stop.
 
 ## 3. Change the code
 
-If plan.json has no moves, and no places in the repo except in exported files, skip this part. If part 5 applies, read it now: its first step comes before the merge.
+If plan.json has no moves, and no places in the repo except in exported files, skip this part.
 
-1. On a new branch, `TOOL apply_repo names.json` changes and moves the files. Repo files that are exported from Google Docs move, but keep their text until the next export. If such a file moves or gets a new name, by itself or with its folder, the export's check in CI fails until the next export: read about --exports_later in `TOOL --help`, and agree with docs_manager on the order, before you open a pull request. That goes for pages: a prompt or a skill moves in the same pull request as the code that names it, without --exports_later.
+1. On a new branch, `TOOL apply_repo names.json` changes and moves the files. Repo files that are exported from Google Docs keep their text until the next export.
 2. Run all tests: `uv run python -m nn.test_systems.affected_tests_run --then-others -- --tb=no -rN --disable-warnings`. Then get the pull request reviewed and merged with the merge skill.
 
 ## 4. Change the docs, right after the merge, if there is one
@@ -59,18 +60,10 @@ Files and doc titles don't match until this is done, and the export of prompts a
    - `TOOL apply_text names.json --docs all --account ACCOUNT --journal journal_docs.jsonl`
 3. Exit 1 lists under left what wasn't changed, and why. #suggest docs are among them. If the change there is PAC (NN_glossary says what is), such as a new name that the user has approved everywhere, run apply_text again with `--suggest_docs edit`, and with --docs and the IDs of just these docs. Otherwise suggest it with `GDOCS doc_change_list_apply`. Where a pending suggestion is in the way, tell the doc's owner. The doc of AGENTS.md is never part of all. Suggest the change there, or, if the user has said yes to just this change, make it with --suggest_docs edit and --docs ID. The ID stands beside AGENTS.md in ~/.config/nedsnodes/docs-export.json.
 
-## 5. Change agents, exports and ned-box, if they hold the old name
+## 5. Check, and tell
 
-Do this only if you rename a named agent, an exported file's path or something that ned-box's settings name. What `plan` prints tells: machine_moves isn't 0, or counts has machine or machine_name. machine_exported alone doesn't count: those are copies of Google Docs, which a daily job writes anew.
-
-1. Before the merge, agree on the time with nn-leader, who changes the Mac's settings, and with docs_manager, because no export may run meanwhile. Each agent that gets a new name must be parked by then. So you can't rename yourself: ask nn-leader for another agent.
-2. In the same minute as the merge, and before part 4, `TOOL apply_export_config names.json --journal journal_machine.jsonl`. After part 4, `TOOL apply_machine names.json --journal journal_machine.jsonl`. Do what by_hand in the result says. docs_manager adds the old paths to retired_files in docs-export.json, but not before the links that --exports_later made are gone.
-
-## 6. Check, and tell
-
-1. Save the docs again, because docs.json still has the old text. Then `TOOL check names.json --docs_file docs.json --plan_file check.json`. Exit 0 means that no old name is left. Exit 1 is right as long as only exported files are left (exported, machine_exported and AGENTS.md in counts), places that wait for somebody, or the folder links that --exports_later made (repo_name). For any other place, go back to part 2.
+1. Save the docs again, because docs.json still has the old text. Then `TOOL check names.json --docs_file docs.json --plan_file check.json`. Exit 0 means that no old name is left. Exit 1 is right as long as only exported files are left (exported, machine_exported and AGENTS.md in counts), or places that wait for somebody. For any other place, go back to part 2.
 2. Get the exports done. For pages, ask docs_manager. For prompts and skills, run `uv run python -m nn.pinfo.docs_system.plain_text_masters_export` on a branch, and open a pull request of your own. For AGENTS.md, ask agent_instructions_manager. For machine_exported places, run `uv run --project ~/NN python -m nn.operations.maintenance.instructions_export_drift_check --apply` on ned-box.
-3. If you used --exports_later, change what still uses the old paths when the exports are merged, such as .github/workflows/ci.yml, and remove the links in a last pull request.
-4. When all that is merged, get the newest main into your worktree and check once more. Then tell everyone you asked or told before.
+3. When all that is merged, get the newest main into your worktree and check once more. Then tell everyone you asked or told before.
 
-To undo: `TOOL undo names.json --journal JOURNAL --account ACCOUNT`, first with journal_machine.jsonl, then with journal_docs.jsonl. Leave out a journal that you don't have. Take the code back with a pull request that reverts yours, merged at the same time. Then take back by hand what no journal holds (your suggestions and edits by hand), get the exports done again, because they have the new names, and plan once more to see that everything has its old name.
+To undo: `TOOL undo names.json --journal journal_docs.jsonl --account ACCOUNT`. Take the code back with a pull request that reverts yours, merged at the same time. Then take back by hand what no journal holds (your suggestions and edits by hand), get the exports done again, because they have the new names, and plan once more to see that everything has its old name.
