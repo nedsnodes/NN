@@ -478,7 +478,7 @@ def test_read_shows_the_marks_of_headings_and_bullets_that_a_command_wrote(googl
 def test_read_marks_a_title_but_not_an_empty_heading_or_what_is_in_a_table(google, run_ok) -> None:
     cells = google.table(["Head", "item"])
     ends = [token for token in cells if token.get("unit") == "\n"]
-    ends[0]["paragraph_style"], ends[1]["bullet"] = {"namedStyleType": "HEADING_2"}, True
+    ends[0]["paragraph_style"], ends[1]["bullet"] = {"namedStyleType": "HEADING_2"}, {"listId": "kix.list"}
     google.add(google.text("Name\n", style="TITLE"), google.text("\n", style="HEADING_1"), cells, google.text("End.\n"))
     shown = run_ok("read")["text"]
     assert shown.startswith("# Name\n") and "Head" in shown and "item" in shown

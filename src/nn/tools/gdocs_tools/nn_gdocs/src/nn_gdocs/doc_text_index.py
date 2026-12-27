@@ -8,6 +8,7 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import copy
 import itertools
 import re
 import sys
@@ -465,17 +466,27 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
+    numbered: bool = False  # a list item with a number or letter
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
+    paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
     replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
+    in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
 
     @property
     def in_heading(self) -> bool:
         return self.named_style in _HEADING_STYLES
+
+    @property
+    def kind(self) -> str:
+        """The paragraph's kind as paragraph_kind_set names it, or "" for any other, such as a title or a numbered item."""
+        if self.bulleted:
+            return "" if self.numbered or self.in_heading else "bullet"
+        return {"NORMAL_TEXT": "normal_text", **{f"HEADING_{n}": f"h{n}" for n in range(1, 7)}}.get(self.named_style, "")
 
 
 def paragraph_at(
@@ -505,11 +516,14 @@ def paragraph_at(
                 at_start=at_start,
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
+                numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
+                paragraph_end=end,
                 named_style=named_style,
                 in_table=in_table,
-                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
+                in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
+                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not in_code_block,
                 fence=_open_fence_at(body, index),
             )
     return ParagraphPlace()
@@ -1029,6 +1043,26 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     if _SUGGEST_TAG_RE.search(text):
         return "SUGGEST", f"the doc's header carries #suggest. {CHECK_FOR_PAC}"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
+
+
+def heading_hides_suggest_tag(raw: dict[str, Any], index: int, *, tab_id: str | None = None, tab_id_only: bool = False) -> bool:
+    """Whether a heading written at ``index`` would stop the doc's #suggest tag from counting.
+
+    That is so anywhere above the horizontal rule of a header whose tag counts only because it stands above that rule.
+    """
+
+    def is_suggest(doc: dict[str, Any]) -> bool:
+        return resolve_write_mode(doc, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
+
+    body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+    rule = _first_horizontal_rule_index(body)
+    if rule is None or index > body[rule].get("startIndex", 0) or not is_suggest(raw):
+        return False
+    changed = copy.deepcopy(raw)
+    for el in select_tab(changed, tab_id=tab_id, id_only=tab_id_only)[0]["body"]["content"][:rule]:
+        if "paragraph" in el:
+            el["paragraph"]["paragraphStyle"] = {**el["paragraph"].get("paragraphStyle", {}), "namedStyleType": "HEADING_1"}
+    return not is_suggest(changed)
 
 
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:
@@ -1617,12 +1651,15 @@ _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
     """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    if not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) != 0:
-        return False
+    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
+
+
+def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
+    """Whether a list item has a number or letter at its own nesting level."""
+    level = max(0, int(bullet.get("nestingLevel") or 0))
     list_def = lists_map.get(str(bullet.get("listId") or ""))
-    levels = ((list_def or {}).get("listProperties") or {}).get("nestingLevels") or [] if isinstance(list_def, dict) else []
-    glyph_type = str(levels[0].get("glyphType") or "") if levels and isinstance(levels[0], dict) else ""
-    return glyph_type not in _ORDERED_GLYPH_TYPES
+    levels = (list_def.get("listProperties") or {}).get("nestingLevels") or [] if isinstance(list_def, dict) else []
+    return level < len(levels) and isinstance(levels[level], dict) and str(levels[level].get("glyphType") or "") in _ORDERED_GLYPH_TYPES
 
 
 def _list_item_prefix(
@@ -1641,15 +1678,7 @@ def _list_item_prefix(
     for lvl in [lvl for lvl in level_marker_widths if lvl > level]:
         del level_marker_widths[lvl]
 
-    is_ordered = False
-    list_def = lists_map.get(list_id)
-    if isinstance(list_def, dict):
-        levels = (list_def.get("listProperties") or {}).get("nestingLevels") or []
-        if 0 <= level < len(levels) and isinstance(levels[level], dict):
-            glyph_type = str(levels[level].get("glyphType") or "")
-            is_ordered = glyph_type in _ORDERED_GLYPH_TYPES
-
-    if is_ordered:
+    if _is_numbered(bullet, lists_map):
         key = (list_id, level)
         ordered_counters[key] = ordered_counters.get(key, 0) + 1
         marker = f"{ordered_counters[key]}. "

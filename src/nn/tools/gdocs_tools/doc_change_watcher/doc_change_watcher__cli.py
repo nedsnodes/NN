@@ -71,7 +71,7 @@ def build_doc_change_watcher_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Do one round and print what the checks would write, without writing, saving the state or sending a message. Works beside a running watcher.",
+        help="Do one round and print what the checks would write and whom they would tell, without writing, saving the state or sending a message. Works beside a running watcher.",
     )
     return parser
 

@@ -359,7 +359,11 @@ def test_list_folder_pagination_and_create_doc_multipart() -> None:
         if request.method == "GET" and request.url.path == "/v1/documents/new_doc_1":
             return httpx.Response(
                 200,
-                json={"documentId": "new_doc_1", "tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": {"body": {"content": []}}}]},
+                json={
+                    "documentId": "new_doc_1",
+                    "revisionId": "rev-1",
+                    "tabs": [{"tabProperties": {"tabId": "t.0"}, "documentTab": {"body": {"content": []}}}],
+                },
             )
         if request.method == "POST" and request.url.path == "/v1/documents/new_doc_1:batchUpdate":
             payload = json.loads(request.content)
@@ -3092,6 +3096,7 @@ def test_create_doc_from_markdown_spaces_its_list_items(monkeypatch: pytest.Monk
     batches: list[dict[str, Any]] = []
     raw = {
         "documentId": "NEWDOC12345678901234",
+        "revisionId": "rev-1",
         "body": {
             "content": [
                 {

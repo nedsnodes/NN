@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T21:35Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-27T00:29Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
 
@@ -14,34 +14,34 @@ Agent state is what a running agent knows that isn't in project state yet: discu
 
 ## 2. The Goal: Stateless Agents
 
-A new agent, given a tool or a few files, should know all the useful things that the stopped agent knew. It doesn't have to be perfect; it has to be efficient. Losing detail is fine when the detail can be recovered from a log. So the handoff doc is a cheap solution with its limits stated: it leaves out what a log can give back, and it costs far less than keeping one session open for ever.
+A new agent, given a tool or a few files, should know all the useful things that the stopped agent knew. It doesn't have to be perfect; it has to be efficient. Losing detail is fine when the detail can be recovered from a log. So the session handoff note is a cheap solution with its limits stated: it leaves out what a log can give back, and it costs far less than keeping one session open for ever.
 
-## 3. The Handoff Doc
+## 3. The Session Handoff Note
 
-Each named agent keeps one handoff doc, a Drive working doc named "AGENT-NAME\_\_handoff" (for example "claude\_\_handoff (Drive only)"); named\_agent\_create creates it with the agent (Status: parked, cursor at the newest scratchpad entry). The agent updates the doc only when it parks or hands off, not after each round of work: small edits that add what no doc, Git or GitHub holds yet (open items on the session's own task list included), delete what is finished and fix what is wrong, never a rewrite. The one exception is a wrong line: whenever the agent notices one, it fixes or deletes it at once. It hands off before a compaction, or when its context passes 33% of the window (90% for -expert agents), which named\_agent\_context\_handoff\_hook reminds it of. After a crash, the session's transcript holds what the doc doesn't, so the next start of a Claude agent usually resumes that session; section 3.1 lists the exceptions. A codex or agy agent isn't resumed: it starts again from its handoff doc, and what the doc lacks is only in the old session's own log. Its first body line (the first one after the doc's header) says when it was last updated, so a restoring agent knows how stale it is, and holds two things that the tools read: Status (active or parked) and the cursor, "Last scratchpad entry handled: \[HEADER\]", which gives the header of the last scratchpad entry that the agent handled. The agent sets both when it parks or hands off; the new session sets Status back to active. Then the doc holds these sections, in this order, and stays under about two pages:
+Each named agent that named\_agent\_start starts writes a session handoff note ([NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md), `session_handoff_note`): the last message of its session, about ten lines on what it is in the middle of, who waits for whom, and what it deliberately isn't doing yet. named\_agent\_start gives it word for word to the next new session, after a park as well as a hand-off, with the old session's dialog (section 3.2), the state of the worktree, the agent's open pull requests and its open rows in agent\_tasks\_\_list (Drive only). So the agent keeps no doc of its own state, and nothing in one can go stale. It hands off if it still has work when its context passes 33% of the window (50% for a coder or test\_coder, 90% for an expert), which named\_agent\_context\_handoff\_hook reminds it of, once the task in hand is finished. With no work left, it parks. After a crash there is no note, and the next start usually resumes the session; section 3.1 lists the exceptions. Only nn-leader still keeps a handoff doc, which its first prompt tells it to read, because its own switch to a note isn't built yet. codex and agy keep neither. What the old handoff doc held now goes here:
 
-1. First actions on waking: what to do first, and what waits for whom.
-2. What the human wants now, in one paragraph.
-3. Active threads: each with its status, its next step and who it's waiting on.
-4. Decisions made: where each is recorded, or that it still needs recording.
-5. Open questions for the human.
-6. Work in flight: branches, worktrees, PRs, background watchers.
-7. Lessons learned this session that aren't in a project doc yet.
-8. Pointers for detail: the session transcript path and the `NN_scratchpad` entries.
+1. What it was in the middle of, and what to do first: the note.
+2. What the human wants now: the dialog has their own words; the note names what is still open.
+3. A job that waits for someone, a merge or a date: a row in agent\_tasks\_\_list (Drive only), added when the wait starts.
+4. Decisions made: the page they belong on.
+5. Open questions for the human: user\_tasks\_\_list (Drive only), with a row in agent\_tasks\_\_list (Drive only) if a job waits for the answer.
+6. Branches, worktrees and pull requests: Git and GitHub. named\_agent\_start puts the state of the agent's own worktree and its open pull requests in the first prompt. Work in another worktree, or on a branch without a pull request, needs a line in the note or a row in agent\_tasks\_\_list (Drive only). Background watchers and scheduled reminders: the note, with what starts each again.
+7. Lessons learned: the project doc they belong in.
+8. The old session's transcript: the first prompt names it.
 
-Promotion rule: anything durable moves into project state (a doc or code) as soon as it's settled. An item stays in the handoff doc only until a doc, Git or GitHub holds it; then the agent deletes it. A decision or lesson that waits for the user's yes to a suggestion stays until the user answers. If the answer is no, the agent deletes it.
+Promotion rule: anything durable moves into project state (a doc or code) as soon as it's settled, not at the end of the session. A rule or fact that stays true never goes in the note, because it would be copied from note to note.
 
-If Drive refuses the update, the agent doesn't park: named\_agent\_park would refuse too, because the doc still says Status: active. It tries again, and tells nn-leader if Drive keeps refusing. A hand-off may go on, because the new session gets the old one's dialog (section 3.2) and can bring the doc up to date.
+No tool stores or checks the note: it is in the session's transcript, so Drive can't refuse it.
 
-### Trial: Session Notes Instead of the Handoff Doc
+### The Switch from Handoff Docs
 
-Session notes replace handoff docs for every named agent that named\_agent\_start starts. Decided on 2026-12-26, after 8 starts of two agents in which nothing was lost. Until the setting named below is on for an agent, it works as the rest of this page says; so far it is on for tools\_manager and agent\_systems\_tester. A session note is the last message that a session writes: about ten lines on what it is in the middle of, who waits for whom, and what it deliberately isn't doing yet. named\_agent\_start gives it to the next new session, after a park as well as a hand-off, with the old session's dialog, the worktree's state, open pull requests and the agent's open rows in agent\_tasks\_\_list (Drive only). Jobs that wait for someone become rows there when the wait starts, and lasting facts go to the page they belong on. Once an agent has switched, its old handoff doc is no longer used. The setting is "session\_note": true in nn-agents.json; agent\_systems\_\_contract (Drive only), section 1, says exactly what it changes.
+Decided on 2026-12-26, after 8 starts of two agents in which nothing was lost, and on since that day for all named agents on ned-box. At its first start after that, each agent moves the open jobs from its old handoff doc to agent\_tasks\_\_list (Drive only) and marks the doc Status: emptied. The code for handoff docs is gone; a "session\_note" key left in nn-agents.json changes nothing. agent\_systems\_\_contract (Drive only) says what the start promises. What is left to do: nn-leader-session-note and handoff-docs-emptied in agent\_tasks\_\_list (Drive only).
 
 ### 3.1 Resuming a Crashed Agent
 
-named\_agent\_start gives each session its own ID and records it in \~/.local/state/nn-agents/NAME-session.json. named\_agent\_park deletes that record just before it ends the session, for a park or a hand-off. The one exception (`#aspirational` until the coders' start and park tools are on main) is a coder or test\_coder that parks with its context under 50%: its record stays, marked "parked": true, and the next start reopens that session (coders\_and\_test\_managers\_\_HLD (Drive only), section 2). So a record without that mark and with no running tmux session means that the session crashed or was killed. The next start then runs claude --resume with that ID, and the agent has its whole conversation back. Claude Code asks no question, and keeps the session ID, name and Remote Control link (checked 2026-12-23, Claude Code 2.1.357). Nothing watches for crashes: a crashed agent stays down until someone starts it by hand, or named\_agent\_resume\_daemon starts it because a message or a scratchpad entry arrived for it. A session that hangs while its tmux session lives on isn't noticed either; kill it, and the next start resumes it. This covers only agents that named\_agent\_start runs in Claude Code, not codex or agy.
+named\_agent\_start gives each session its own ID and records it in \~/.local/state/nn-agents/NAME-session.json. named\_agent\_park deletes that record just before it ends the session, for a park or a hand-off. The one exception is a coder or test\_coder that parks with its context under 50%: its record stays, marked "parked": true, and the next start reopens that session (coders\_and\_test\_managers\_\_HLD (Drive only), section 2). So a record without that mark and with no running tmux session means that the session crashed or was killed. The next start then runs claude --resume with that ID, and the agent has its whole conversation back. Claude Code asks no question, and keeps the session ID, name and Remote Control link (checked 2026-12-23, Claude Code 2.1.357; on 2026-12-26, 2.1.358 also asked nothing when it opened a forked copy of a session of 380,000 tokens that was ten hours old, with no first prompt on the command line). Nothing watches for crashes: a crashed agent stays down until someone starts it by hand, or named\_agent\_resume\_daemon starts it because a message arrived for it. A session that hangs while its tmux session lives on isn't noticed either; kill it, and the next start resumes it. This covers only agents that named\_agent\_start runs in Claude Code, not codex or agy.
 
-- The first prompt of a resumed session says that it crashed, that a command it was running may have finished, stopped partway or still be running, and which scratchpad entries follow its cursor.
+- The first prompt of a resumed session says that it crashed, and that a command it was running may have finished, stopped partway or still be running.
 - A resume leaves the worktree where it was, because the session remembers its files as they were. It does load the agent's instructions file as it is now (--system-prompt-snapshot off); by default Claude Code would keep the old text.
 - No loops: if the transcript's last write came less than 10 minutes after the last resume, the next start is a fresh session, and its first prompt tells the agent to read the end of the crashed transcript. A resumed agent that did a few minutes' work, sat idle and was then killed also gets a fresh session.
 - named\_agent\_start --fresh ignores the record, for a session that someone killed on purpose.
@@ -49,28 +49,58 @@ named\_agent\_start gives each session its own ID and records it in \~/.local/st
 
 ### 3.2 Reading the Previous Dialog
 
-The retiring agent writes the handoff doc from memory, so it can leave out or change what the user said. So at a hand-off, named\_agent\_park passes the ended session's transcript to named\_agent\_start, which writes the session's dialog to \~/.local/state/nn-agents/NAME\_previous\_dialog.md. The first prompt tells the new session to read it, take what is useful and carry on with the work.
+The retiring agent writes its note from memory, so it can leave out or change what the user said. So when a new session follows an old one, after a hand-off or a park, named\_agent\_start writes the old session's dialog ([NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md), `session_dialog`) to \~/.local/state/nn-agents/NAME\_previous\_dialog.md. The first prompt tells the new session to read it, take what is useful and carry on with the work.
 
-- The dialog holds, word for word, what the user typed, what the agent wrote, and the messages between agents. Queued messages that the old session never read come last. It leaves out tool calls and results, thinking, subagents, and text that programs wrote. It isn't the glossary's `session_dialog`, which leaves out repetition too.
-- A program writes it, so the retiring agent doesn't choose what its successor sees. It isn't shortened or summarized: the longest of 107 sessions' dialogs is about 32,000 tokens, a tenth of the hand-off threshold, so nothing handles a dialog that doesn't fit.
-- Price: reading it, about 8,000 to 18,000 tokens for most long sessions, once per hand-off; it then stays in the new session's context.
+- The dialog holds, word for word, what the user typed, what the agent wrote, and the messages between agents. Queued messages that the old session never read come last. It leaves out tool calls and results, thinking, subagents, and text that programs wrote.
+- A program writes it, so the retiring agent doesn't choose what its successor sees. It isn't shortened or summarized: the longest of 107 sessions' dialogs is about 32,000 tokens, a tenth of the managers' hand-off limit of 330,000, so nothing handles a dialog that doesn't fit.
+- Price: reading it, about 8,000 to 18,000 tokens for most long sessions, once per new session; it then stays in that session's context.
 - If the dialog can't be written, the first prompt names the transcript to search instead, and the hand-off goes on.
-- The new session doesn't go through the doc comparing it with the dialog, because that would fill its context with the mechanics of the hand-off. One guard stays, because the doc lasts longer than the one session that reads the dialog: where the doc misstates what was said, the dialog wins, and the new session fixes or deletes any such line that it notices, whenever that is.
-- Open question (#open-question): is a second, clean restart worth it once the new session has read the dialog? The doc would be rewritten and the session started again, to make its context smaller. Another idea is to save a session that started correctly and start the agent warm from it. Nothing is decided or built.
-- A start by hand, such as after a hand-off failed, does the same with named\_agent\_start NAME ACCOUNT --previous\_transcript PATH, which always starts a new session.
-- Not covered: an agent that parks and is woken later. No dialog is written for it; its handoff doc names the transcript, to search when a detail is missing.
+- The new session doesn't compare the note with the dialog, because that would fill its context with the mechanics of the hand-off. Where the note misstates what was said, the dialog wins.
+- Open question (#open-question): is a second, clean restart worth it once the new session has read the dialog? Its note would then hold what matters, and the next session would start smaller. Another idea is to save a session that started correctly and start the agent warm from it. Nothing is decided or built.
+- A start by hand, such as after a hand-off failed, gives the new session the note and the dialog too, with named\_agent\_start NAME ACCOUNT --previous\_transcript PATH, which always starts a new session.
+- Only the last session's dialog is given. What an older session said is in its transcript, to search when a detail is missing.
+
+### 3.3 Our Restart Compared with Claude Code's Compaction
+
+Our restart (a hand-off, or a park and the next start) is the normal way to get a small context. A compaction, in which Claude Code replaces the conversation with a summary, comes by itself, when a task runs far past the hand-off limit, to about 500,000 tokens (autoCompactWindow 645000 in each worktree's .claude/settings.local.json), or a session with more than 200,000 tokens has been idle for almost an hour; the agent then goes on with its task. The table shows what the agent has afterwards. The third way is to let the session compact, end its process and open the session again with claude --resume; nothing does that today.
+
+| **What an agent has** | **Our restart** | **Compaction** | **Compact, end, resume** | **How checked** |
+| --- | --- | --- | --- | --- |
+| Its instructions | new, exported from Drive | old, as at the session's start | new, if resumed with --system-prompt-snapshot=off, as named\_agent\_start does | restart: code; others: test |
+| AGENTS.md | new; the worktree first moves to main if that loses nothing | read again from the worktree, which nothing moves | as after a compaction | restart: code; others: test |
+| Pages read at the start | read again | only what the summary keeps, so old | as after a compaction | test |
+| Descriptions of the skills | new | new | new | test |
+| Text of a skill already used | gone; new when it is used again | kept in its old version, cut if long | as after a compaction | test; the cut: docs |
+| Hooks, and variables in the settings | new | new | new | test |
+| Claude Code's version, with its own tools | new | old | new | docs |
+| MCP servers | connected anew | stay connected as they were | connected anew | not tested |
+| Open jobs | the note, task rows, pull requests and git status, as written down | in the summary | as after a compaction | restart: code; others: test with questions |
+| The dialog | word for word, but only of the last session | in the summary; the rest in the transcript | as after a compaction | restart: code; others: test |
+| Files read, and results of commands | gone; in the transcript | what the summary keeps, and the names of up to 5 files changed last | as after a compaction | docs |
+| Background commands and watchers | ended; the note has to name them | go on, and the agent knows of them | ended, and the agent is told | commands: test; watchers: docs |
+| Scheduled reminders | gone | kept | kept | restart: docs; others: test |
+
+How it was checked, all on 2026-12-26 with Claude Code 2.1.358: "test" is a session in which each file was changed on disk between two questions, run in tmux and without a terminal, with manual and automatic compactions, on claude-sonnet-5-6 (scripts and results: \~/.local/state/nn-agents/agent\_systems\_manager/compaction\_compared\_2026-12-26 on ned-box); "docs" is Anthropic's documentation as it was that day; "code" is named\_agent\_start.
+
+What follows from it:
+
+- An agent that only compacts keeps following old instructions. That is the main reason for our restart. A hook that prints the current instructions after each compaction closes the gap; it is tested, and is being built (instructions-by-hook in agent\_tasks\_\_list (Drive only)).
+- An agent's instructions must not go into a file in .claude/rules/ or into CLAUDE.local.md: Claude Code loads both in subagents too, which would then take themselves for the named agent and park it. The system prompt and a SessionStart hook's output don't reach a fresh subagent. A fork does have both, because it starts from its parent's whole conversation, so tell it not to park.
+- A compaction is better in one thing: background commands and watchers go on.
+
+What agents forgot: a compaction's summary silently drops single facts, such as a doc's ID, while a restart can bring back an old line of a note that is no longer true. In our transcripts of December 9 to 26, 3 clear mistakes followed the 44 compactions (2 of the 3 came after one and the same compaction), and 1 followed the 204 restarts. Those are too few to compare as rates, and a loss that nobody noticed isn't counted. On questions about their open work, copies of 8 sessions scored 96.3 of 100 after our hand-off and 95.6 after a compaction. Several compactions in one session: nn-leader made 5 mistakes with a lost fact after 16 compactions, too few to say whether it gets worse with each. But 14 times a ruling of the user or a rule that one summary held was missing from the next. So a ruling belongs on its page or in the agent's instructions, not only in the conversation. Reports: losses\_after\_restart\_and\_compaction\_2026-12-26, repeated\_compactions\_2026-12-26 and compaction\_vs\_handoff\_2026-12-26, in \~/.local/state/nn-benchmark-systems on ned-box.
 
 ## 4. Restoring an Agent
 
-A new session loads AGENTS.md and its instructions file, then its handoff doc and, after a hand-off, the previous session's dialog (section 3.2), then follows the pointers only when it needs the detail. Before acting on anything under Work in flight, it checks what's true now, read-only (gh pr list, git worktree list, the end of `NN_scratchpad`), because another agent may have merged or changed that work while it was stopped. Each harness's own compaction summary is an agent-state snapshot too, but it is private to one harness and outside our control; the doc works across claude, codex and agy.
+A new session loads AGENTS.md and its instructions file, then its first prompt with the note and the lists that section 3 names, then the previous session's dialog (section 3.2), and follows pointers only when it needs the detail. Before acting on anything that was in flight, it checks what's true now, read-only (gh pr list, git worktree list), because another agent may have merged or changed that work while it was stopped. Each harness's own compaction summary is an agent-state snapshot too, but it is private to one harness and outside our control.
 
 ## 5. How We'll Know It Works
 
-A restore test in the A/B harness: a new session with the handoff doc answers questions about the in-flight work (scored against the original agent's answers), and the report compares its context cost with continuing the original long session.
+A restore test in the A/B harness: a new session with the note and the dialog answers questions about the in-flight work (scored against the original agent's answers), and the report compares its context cost with continuing the original long session.
 
 ### 5.1 What Has Been Tested
 
-The restore test has covered only recall and pointers: questions about work in flight, and where to look something up. Not tested yet: a restored agent that goes on with real work of several steps.
+With handoff docs, the restore test covered only recall and pointers: questions about work in flight, and where to look something up. With session handoff notes, copies of 8 sessions scored 96.3 of 100 on their open work (section 3.3). Not tested yet: a restored agent that goes on with its own half-done work of several steps.
 
 ## 6. Harness Memories
 
@@ -82,10 +112,10 @@ Rule: a harness memory (Claude Code's memory files; agy's Knowledge Items under 
 
 A harness's task list helps the agent plan complicated work, but it isn't set up for handoffs, isn't vetted or tested, and doesn't follow the citation rules.
 
-Rule: a harness task list is scratch work for one session. Whenever the agent updates its handoff doc, its own open items go into the doc's Active threads, with each bare citation, such as "PR 12", turned into the item's title with a link. bare\_citation\_rewrite ([tools\_\_list](../../../tools/tools__list.md)) does that. A task for another agent, or for whichever agent is free, goes into agent\_tasks\_\_list (Drive only), which holds every cross-agent task and its gate state; a GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new agent starts from its handoff doc, never from another session's task list.
+Rule: a harness task list is scratch work for one session. Before the agent parks or hands off, each open item of its own that waits, and every task for another agent or for whichever agent is free, goes into agent\_tasks\_\_list (Drive only), which holds every such task and its $task\_progress, with each bare citation, such as "PR 12", turned into the item's title with a link; bare\_citation\_rewrite ([tools\_\_list](../../../tools/tools__list.md)) does that. A GitHub issue is opened only when the work needs one (code tracked against a PR, or something outside NN to track), and the task record links it. A new session never starts from another session's task list.
 
-Mechanism (`#aspirational`): a meta-tool that reads the harness task list when the agent updates its handoff doc, writes it into Active threads, and rewrites bare citations, so the copy is cited and readable by any agent.
+Mechanism (`#aspirational`): a meta-tool that reads the harness task list when the agent ends its session, and offers its open items as rows for agent\_tasks\_\_list (Drive only).
 
 ## 8. Open Questions
 
-Settled: handoff docs live in Drive, as working docs, and named\_agent\_context\_handoff\_hook reminds a named agent to hand off once its context passes the threshold in section 3. The user can read and comment on them there, and they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo. The agent edits the doc with nn-gdocs doc\_change\_list\_apply. Open question (#open-question): should a /handoff skill write the doc? [skills\_\_list](../../../tools/skills__list.md) lists one as planned.
+None besides the one in section 3.2. Settled: notes and dialogs stay in transcripts and state files on ned-box, because they hold Drive IDs, local paths and in-flight talk with the user, which must never reach the public repo.

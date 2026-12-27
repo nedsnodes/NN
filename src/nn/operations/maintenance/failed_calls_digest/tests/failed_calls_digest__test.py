@@ -549,6 +549,8 @@ def test_a_repeat_that_an_unusable_answer_hides_is_reported_under_its_signature(
     assert (code, result["output_state"]) == (1, "posted")
     assert [(repeat["signatures"], repeat["count"]) for repeat in result["repeats"]] == [([LS_SIGNATURE], 2)]
     assert result["warnings"] and LS_SIGNATURE in runner.calls[0][-1]
+    (repeat,) = result["repeats"]
+    assert [repeat[field] for field in ("name", "cause", "fix", "fix_place", "owner")] == [LS_SIGNATURE, "", "", "unsure", "unsure"]
 
 
 def test_a_good_answer_gives_no_warning(tmp_path, capsys):
@@ -605,6 +607,44 @@ def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
     _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, "owner": owner}]}))
     assert result["repeats"][0]["owner"] == owner
     assert owner in runner.calls[0][-1]
+
+
+def test_the_models_text_is_cut(tmp_path, capsys):
+    limits = {"name": 120, "cause": 300, "fix": 400}
+    for extra in (0, 1, 500):
+        paths, runner = _home(tmp_path / str(extra), REPEATED), _Runner()
+        texts = {field: letter * (limit + extra) for (field, limit), letter in zip(limits.items(), "QXZ", strict=True)}
+        _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, **texts}]}))
+        for field, limit in limits.items():
+            letter, text = texts[field][0], result["repeats"][0][field]
+            assert len(text) == limit and text.startswith(letter * (limit if extra == 0 else limit - 5)), field  # it may end in dots
+            assert letter * (limit - 5) in runner.calls[0][-1] and letter * (limit + 1) not in runner.calls[0][-1], field
+
+
+def test_a_long_list_of_signatures_is_cut_in_the_message_only(tmp_path, capsys):
+    programs = [f"prog{letter}" for letter in "abcdefghijkl"]
+    paths, runner = _home(tmp_path, [(f"{program} x", "Exit code 9 ⏎ boom") for program in programs for _ in range(2)]), _Runner()
+    _, result = _digest(paths, capsys, runner=runner)
+    (repeat,) = result["repeats"]
+    assert len(repeat["signatures"]) == 12
+    (line,) = [line for line in runner.calls[0][-1].splitlines() if repeat["signatures"][0] in line]
+    listed = line[line.index(repeat["signatures"][0]) :].removesuffix("]")
+    assert len(listed) == 200
+    logged = json.loads(paths.runs_log.read_text())["repeats"][0]["signatures"]
+    assert logged == repeat["signatures"]
+
+
+def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
+    paths = _home(tmp_path, REPEATED)
+    fields = ["output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines"]
+    _, result = _run(paths, capsys)
+    (line,) = map(json.loads, paths.runs_log.read_text().splitlines())
+    assert datetime.fromisoformat(line.pop("time")) == NOW
+    assert {field: line[field] for field in fields} == {field: result[field] for field in fields}
+    assert set(line) <= {*fields, "sign_hits"}
+    _replace_failures(tmp_path, ONE_FAILURE)
+    _run(paths, capsys)
+    assert json.loads(paths.runs_log.read_text().splitlines()[-1])["model"] is None  # it wasn't asked
 
 
 def test_denials_by_the_built_in_safety_check_are_counted_but_never_reported(tmp_path, capsys):
