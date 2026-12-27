@@ -415,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Read a doc before you change it, and follow how_to_change, which says what the doc's #edit or #suggest tag allows. read gives it, and so does the result of each command that "
-            "places a change or a comment in a doc's text, for a doc that you haven't read. Before your first change in a "
+            "places a change or a comment in a doc's text, except entry-post and link_doc_names, for a doc that you haven't read. Before your first change in a "
             "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
             "whoever gave you the task."
         ),

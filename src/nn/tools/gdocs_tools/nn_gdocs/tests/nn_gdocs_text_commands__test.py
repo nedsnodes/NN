@@ -346,6 +346,41 @@ def test_overwriting_takes_a_tab_a_mode_and_a_dry_run(google, overwrite) -> None
     assert doc.text(0) == SUGGEST_HEADER + "First.\n"
 
 
+@pytest.mark.parametrize("tab", ["t.second", "Second"], ids=["by_id", "by_title"])
+def test_overwriting_a_tab_that_was_deleted_since_the_read_is_a_conflict(google, overwrite, tab) -> None:
+    doc = google.add(google.text(HEADER + "First.\n"))
+    google.add_tab(doc, google.text("Old text.\n"))
+    read = doc.revision_id
+    del doc.tabs[1]
+    doc.revision += 1
+    _assert_overwriting_writes_nothing(google, overwrite, doc, tab, read, "conflict")
+
+
+def test_overwriting_a_tab_that_was_renamed_since_the_read_is_a_conflict(google, overwrite) -> None:
+    doc = google.add(google.text(HEADER + "First.\n"))
+    google.add_tab(doc, google.text("Old text.\n"))
+    read = doc.revision_id
+    doc.tabs[1].title = "Renamed"
+    doc.revision += 1
+    _assert_overwriting_writes_nothing(google, overwrite, doc, "Second", read, "conflict")
+
+
+@pytest.mark.parametrize("tab", ["t.missing", "Missing"], ids=["by_id", "by_title"])
+def test_overwriting_a_tab_that_never_was_there_is_a_conflict_only_with_an_older_version(google, overwrite, tab) -> None:
+    doc = google.add(google.text(HEADER + "First.\n"))
+    read = doc.revision_id
+    _assert_overwriting_writes_nothing(google, overwrite, doc, tab, read, "not_found")
+    doc.someone_inserts("First", "Their words. ")
+    _assert_overwriting_writes_nothing(google, overwrite, doc, tab, read, "conflict")
+
+
+def _assert_overwriting_writes_nothing(google, overwrite, doc, tab: str, revision_id: str, state: str) -> None:
+    before = doc.snapshot()
+    out = overwrite("NEW", revision_id, tab_id=tab)
+    assert out.get("output_state") == state and out["reasons"], out
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
 OLD_ARGUMENTS = {"text": "NEW", "expected_revision_id": "rev-1", "tab_id": "t.0", "mode": "edit", "dry_run": True}
 
 
