@@ -41,6 +41,13 @@ def page(
     return f"Parent: {link} · Owner: {owner} · Status: #raw · {mode} · #last_edit: {edited}{more}\n\n---\n\n{text}\n"
 
 
+def in_drive(
+    owner: str | None = None, chosen: bool = False, approval: dict[str, Any] | None = None, full_review: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The drive_values of a doc in the folder's list."""
+    return {"owner": owner, "owner_is_chosen": chosen, "last_full_review": full_review, "user_approval": approval}
+
+
 class Drive:
     """Docs by title. A doc's ID is id-TITLE. with_suggestions holds texts, also of tabs by ID, with pending suggestions accepted."""
 
@@ -55,7 +62,7 @@ class Drive:
         self.write_moves_the_time = True  # False: Drive's list still shows the time from before the write
         self.write_lands_but_fails = False
         self.list_lags: dict[str, datetime] = {}  # the old times that the folder's list still shows
-        self.drive_values: dict[str, dict[str, Any] | None] = {}  # by title; a doc that isn't here has no such field
+        self.drive_values: dict[str, dict[str, Any] | None] = {}  # by title; for a doc that isn't here, Drive has no values
         self.hidden: set[str] = set()  # docs that the folder's list doesn't show at the moment
         self.just_before: dict[tuple[str, str], Callable[[], Any]] = {}  # what the user does before the next such call, by its name and doc
         self.just_after: dict[tuple[str, str], Callable[[], Any]] = {}
@@ -90,7 +97,7 @@ class Drive:
             return {
                 "files": [
                     {"id": f"id-{title}", "name": title, "mimeType": GOOGLE_DOC, "folder": folder, "modifiedTime": stamp[title]}
-                    | ({"drive_values": self.drive_values[title]} if title in self.drive_values else {})
+                    | {"drive_values": self.drive_values.get(title, in_drive())}
                     for title, folder in self.folders.items()
                     if title not in self.hidden
                 ]
@@ -779,10 +786,6 @@ def test_a_hyphenated_name_in_the_roster_is_the_same_agent(sweep: Sweep) -> None
 # The owner and the approval that Drive holds
 
 
-def in_drive(owner: str | None = None, chosen: bool = False, approval: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"owner": owner, "owner_is_chosen": chosen, "last_full_review": None, "user_approval": approval}
-
-
 def settle(sweep: Sweep, owner: str) -> None:
     sweep.paths["settled_owners"].write_text(json.dumps({"a__HLD": {"owner": owner}} if owner else {}))
 
@@ -820,8 +823,8 @@ def test_an_owner_set_on_purpose_that_is_not_live_is_to_be_decided(sweep: Sweep,
     [
         (in_drive("tools_manager"), "nn-leader", "", None, "nn-leader"),
         (in_drive("nn-leader"), "tools_manager", "", ("decide", "nn-leader"), "tools_manager"),
-        (in_drive("tools_manager"), "nn-leader", "agy", ("fix", "tools_manager"), "agy"),
-        (in_drive("tools_manager"), "agy", "agy", ("fix", "tools_manager"), "agy"),  # the header is right already, so nothing is written
+        (in_drive("tools_manager"), "nn-leader", "agy", ("fix", "tools_manager"), "nn-leader"),  # Drive has an owner, so nothing is written
+        (in_drive(None), "nn-leader", "agy", ("fix", "nn-leader"), "agy"),
         (in_drive("agy"), "tools_manager", "agy", None, "tools_manager"),
         (in_drive(None), "nn-leader", "", ("decide", "nn-leader"), "nn-leader"),
         (None, "nn-leader", "", ("decide", "nn-leader"), "nn-leader"),
@@ -836,16 +839,17 @@ def test_the_owner_in_drive_counts_before_the_one_in_the_header(
     sweep.drive.drive_values["a__HLD"] = values
     found = [(entry["kind"], entry["now"]) for entry in sweep.run()[1]["differences"]]
     assert found == ([expected] if expected else [])
-    code, output = sweep.run("--apply", "--field", "owner")
-    assert (code, titles(output["written"])) == (0, ["a__HLD"] if header_afterwards != header else [])
-    assert sweep.drive.texts["a__HLD"] == page(header_afterwards)
+    for writes in (header_afterwards != header, False):  # the second run checks the owner from the record
+        code, output = sweep.run(*BOTH)
+        assert (code, titles(output["written"])) == (0, ["a__HLD"] if writes else [])
+        assert sweep.drive.texts["a__HLD"] == page(header_afterwards)
 
 
 @pytest.mark.parametrize("header", ["#live", "#aspirational · #last_user_approval: pending"])
 def test_an_approval_in_drive_is_enough(sweep: Sweep, header: str) -> None:
     sweep.drive.add("a__HLD", page().replace("#raw", header))
     approval = {"time": "2026-12-24T10:00Z", "fingerprint": "abc"}
-    for values, missing in ((in_drive(approval=approval), {}), (in_drive(), {"last_user_approval": "missing"}), (None, {"last_user_approval": "missing"})):
+    for values, missing in ((in_drive(approval=approval), {}), (in_drive(), {"last_user_approval": "missing"})):
         sweep.drive.drive_values["a__HLD"] = values
         assert fields_that_differ(sweep.run()[1]) == missing
 
@@ -1090,6 +1094,32 @@ def test_an_edit_is_dated_as_usual_unless_the_review_came_between(sweep: Sweep, 
     time = sweep.drive.edit("a__HLD", page(text="New.", more=more))
     sweep.run(*LAST_EDIT)
     assert sweep.drive.texts["a__HLD"] == page(edited=tag(time), text="New.", more=more)
+
+
+def at(hours: int) -> dict[str, Any]:
+    """An approval or a review in Drive, some hours after the doc was recorded."""
+    return {"time": tag(START + timedelta(hours=hours)), "fingerprint": "abc"}
+
+
+@pytest.mark.parametrize(
+    "values, header, hours",
+    [
+        (in_drive(approval=at(5)), "", 5),
+        (in_drive(full_review=at(5)), "", 5),
+        (in_drive(approval=at(7), full_review=at(5)), "", 5),
+        (in_drive(approval=at(5)), f" · #last_fast_review: {at(7)['time']}", 5),
+        (in_drive(approval=at(7)), f" · #last_fast_review: {at(5)['time']}", 5),
+        (in_drive(approval=at(-5), full_review=at(48)), "", 24),
+        (in_drive(approval={"time": "2026-12-21", "fingerprint": "abc"}), "", 24),
+    ],
+)
+def test_an_approval_or_a_full_review_in_drive_limits_the_time_too(sweep: Sweep, values: dict[str, Any], header: str, hours: int) -> None:
+    """The text is edited, approved or reviewed, and then a comment moves the doc's modified time to 24 hours after its record."""
+    sweep.run(*LAST_EDIT)
+    sweep.drive.edit("a__HLD", page(text="New.", more=header), timedelta(hours=24))
+    sweep.drive.drive_values["a__HLD"] = values
+    sweep.run(*LAST_EDIT)
+    assert sweep.drive.texts["a__HLD"] == page(edited=tag(START + timedelta(hours=hours)), text="New.", more=header)
 
 
 def test_a_time_just_before_the_approval_is_not_rewritten(sweep: Sweep) -> None:
@@ -1801,11 +1831,10 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
         (in_drive("second_manager"), "writer_manager", "second_manager"),
         (in_drive("second_manager"), "", "second_manager"),
         (in_drive(None), "writer_manager", "writer_manager"),
-        (None, "writer_manager", "writer_manager"),
         (in_drive(None), "", ""),
     ],
 )
-def test_a_problem_names_the_owner_in_drive_or_else_the_one_in_the_header(sweep: Sweep, values: dict[str, Any] | None, header: str, expected: str) -> None:
+def test_a_problem_names_the_owner_in_drive_or_else_the_one_in_the_header(sweep: Sweep, values: dict[str, Any], header: str, expected: str) -> None:
     text = page(header) if header else page().replace("Owner: tools_manager · ", "")
     sweep.drive.drive_values["b__HLD"] = values
     new_docs(sweep, {"b__HLD": text})
