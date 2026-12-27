@@ -1,12 +1,12 @@
 """Plan a rename everywhere at once: code, docs, agents and this machine; or check that no old name is left.
 
-It changes nothing. The plan groups every place by how it is changed, and lists apart what code alone can't decide.
+Planning changes nothing. The plan groups every place by how it is changed, and lists apart what code alone can't decide.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -14,15 +14,14 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, Hit, NameMatcher, Rename, with_new_names
 
 TOOL_NAME = "rename_or_move_everywhere"
-EXIT_CODES = {"planned": 0, "needs_decisions": 1, "nothing_left": 0, "names_left": 1}
 MANIFEST = "docs_export_manifest.json"
 
 REPO = "repo"  # edited in Git
@@ -53,8 +52,20 @@ MACHINE_PLACES = (
 )
 MACHINE_WORKTREE_FILES = ".claude/settings.local.json"
 # Copies, logs and records: they say what was, so they keep the old names.
-MACHINE_HISTORY = ("*.before*", "*.bak*", "*.previous", "*_previous_dialog.md", "*.log", "*.jsonl", "*_standing_text.md", "agent_renames.txt", "*.pem")
+MACHINE_HISTORY = (
+    "*.before*",
+    "*.bak*",
+    "*.previous",
+    "*_previous_dialog.md",
+    "*.log",
+    "*.jsonl",
+    "*_standing_text.md",
+    "agent_renames.txt",
+    "named-agent-resume-daemon-state.json",
+    "*.pem",
+)
 MACHINE_FILE_MAX_BYTES = 2_000_000
+RETIRED_FILES = re.compile(r'"retired_files"\s*:\s*\[[^\]]*\]')  # in docs-export.json: paths that the export deletes, so they stay old
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,7 @@ class Job:
     renames: tuple[Rename, ...]
     keep: dict[str, str]  # path pattern -> why its old names stay
     decisions: tuple[Decision, ...]
+    drive_folders: tuple[dict[str, str], ...] = ()  # each with id, old and new
 
 
 @dataclass
@@ -103,14 +115,14 @@ class Plan:
 
 def read_job(text: str) -> Job:
     data = json.loads(text)
-    unknown = set(data) - {"names", "keep", "decisions"}
+    unknown = set(data) - {"names", "keep", "decisions", "drive_folders"}
     if unknown or not data.get("names"):
-        raise ValueError(f"the names file needs a list called names, and may have keep and decisions; it has also {sorted(unknown)}")
+        raise ValueError(f"the names file needs a list called names, and may have keep, decisions and drive_folders; it has also {sorted(unknown)}")
     renames = tuple(Rename(**item) for item in data["names"])
     for rename in renames:
         if rename.kind not in KINDS or not rename.old or not rename.new:
             raise ValueError(f"{rename}: old and new can't be empty, and kind is one of {', '.join(KINDS)}")
-    return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []))
+    return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []), tuple(data.get("drive_folders") or ()))
 
 
 def _line_of(text: str, at: int) -> tuple[int, str]:
@@ -121,22 +133,70 @@ def _line_of(text: str, at: int) -> tuple[int, str]:
     return text.count("\n", 0, at) + 1, line[max(0, offset - 160) : offset + 160].strip()
 
 
-def _decide(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[str, str | None]:
-    """The new text of this hit, and what was decided. A decision's find holds the hit; its new text must differ only there."""
+def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
+    hits = matcher.hits(text, is_code=is_code)
+    retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
+    return [hit for hit in hits if not (retired and retired.start() <= hit.start < retired.end())]
+
+
+def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
+    """The first decision whose find holds this hit, and where that find starts."""
     for decision in decisions:
         if not fnmatch(path, decision.path):
             continue
         at = text.find(decision.find, max(0, hit.start - len(decision.find)))
         while 0 <= at <= hit.start:
             if hit.end <= at + len(decision.find):
-                return (hit.text, f"keep: {decision.why}") if decision.new is None else (decision.new, "change")
+                return at, decision
             at = text.find(decision.find, at + 1)
-    return hit.new, None
+    return None
+
+
+def _decide(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[str, str | None]:
+    """The new text of this hit, and what was decided."""
+    found = decision_for(path, text, hit, decisions)
+    if not found:
+        return hit.new, None
+    decision = found[1]
+    return (hit.text, f"keep: {decision.why}") if decision.new is None else (decision.new, "change")
+
+
+@dataclass(frozen=True)
+class Change:
+    start: int
+    end: int
+    new: str
+    is_sentence: bool  # the wording was decided by hand
+
+
+def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> tuple[list[Change], list[Hit]]:
+    """What the rename changes in this text, in order and without overlaps, and the hits that still need a decision."""
+    names, sentences, open_hits = [], set(), []
+    for hit in hits_to_change(path, text, matcher, is_code=is_code):
+        found = decision_for(path, text, hit, decisions) if hit.unsure else None
+        if not hit.unsure:
+            names.append(Change(hit.start, hit.end, hit.new, False))
+        elif not found:
+            open_hits.append(hit)
+        elif found[1].new is not None:
+            sentences.add(Change(found[0], found[0] + len(found[1].find), found[1].new, True))
+    alone = [name for name in names if not any(name.start < sentence.end and sentence.start < name.end for sentence in sentences)]
+    changes = sorted([*alone, *sentences], key=lambda change: change.start)
+    for before, after in pairwise(changes):
+        if after.start < before.end:
+            raise ValueError(f"{path}: two decisions overlap at {text[before.start : after.end]!r}")
+    return changes, open_hits
+
+
+def with_changes(text: str, changes: Sequence[Change]) -> str:
+    for change in reversed(changes):
+        text = text[: change.start] + change.new + text[change.end :]
+    return text
 
 
 def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool = False) -> list[Place]:
     found = []
-    for hit in matcher.hits(text, is_code=is_code):
+    for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
         new, decided = _decide(path, text, hit, decisions) if hit.unsure else (hit.new, None)
         found.append(Place(group, path, line, hit.text, new, hit.unsure, hit.longer_name, context, decided))
@@ -289,11 +349,8 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     for path in sorted(paths):
         full = repo / path
         text = full.read_text(encoding="utf-8")
-        for decision in job.decisions:
-            if decision.new is not None and fnmatch(path, decision.path):
-                text = text.replace(decision.find, decision.new)
-        sure = [hit for hit in matcher.hits(text, is_code=not path.endswith(".md")) if not hit.unsure]
-        full.write_text(with_new_names(text, sure), encoding="utf-8")
+        changes, _ = changes_in(path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
+        full.write_text(with_changes(text, changes), encoding="utf-8")
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
@@ -331,67 +388,12 @@ def plan_fields(job: Job, plan: Plan) -> dict[str, Any]:
     }
 
 
-def _counts(plan: Plan) -> dict[str, dict[str, int]]:
+def plan_counts(plan: Plan) -> dict[str, dict[str, int]]:
     return {
         group: {"places": len(places), "in": len({place.path for place in places}), "undecided": sum(1 for place in undecided(plan) if place.group == group)}
         for group in (REPO, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
         if (places := [place for place in plan.places if place.group == group])
     }
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = ToolArgumentParser(
-        tool_name=TOOL_NAME,
-        prog=TOOL_NAME,
-        description="Plan a rename of names in code, docs, agents and this machine, or check that no old name is left. Changes nothing. "
-        "plan: exit 0 if every place is decided, 1 if some need a decision. check: exit 0 if no old name is left, 1 if some are. Both: 2 if it could not tell.",
-    )
-    parser.add_argument("action", choices=("plan", "check"))
-    parser.add_argument(
-        "names_file",
-        help='JSON: {"names": [{"old", "new", "kind"}], "keep": {PATH PATTERN: WHY}, "decisions": [{"find", "new" or null to keep, "why", "path"}]}; '
-        f'kind is one of {", ".join(KINDS)}; "-" reads it from stdin. A keep pattern for a Google Doc starts with doc:',
-    )
-    parser.add_argument("--plan_file", type=Path, required=True, help="write the full plan here, as JSON; stdout has only the counts")
-    parser.add_argument("--docs_file", type=Path, help="JSON list of the Google Docs, each with name, folder, text and hrefs; without it, no doc is searched")
-    parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the checkout to search (default: this folder)")
-    return parser
-
-
-def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    try:
-        job = read_job(sys.stdin.read() if args.names_file == "-" else Path(args.names_file).read_text(encoding="utf-8"))
-        docs = json.loads(args.docs_file.read_text(encoding="utf-8")) if args.docs_file else None
-        plan = plan_everything(args.repo.resolve(), Path.home(), job, docs, open_pull_requests)
-        args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
-        left = undecided(plan)
-        if args.action == "plan":
-            state = "needs_decisions" if left else "planned"
-            reasons = [f"{len(left)} places need a decision; they are under undecided in {args.plan_file}"] if left else []
-        else:
-            still = [place for place in plan.places if not (place.decided or "").startswith("keep")]
-            state = "names_left" if still or plan.moves or plan.machine_moves else "nothing_left"
-            reasons = (
-                [f"{len(still)} places and {len(plan.moves) + len(plan.machine_moves)} file names still hold an old name"] if state == "names_left" else []
-            )
-        output = {
-            "output_state": state,
-            "changed": False,
-            "plan_file": str(args.plan_file),
-            "counts": _counts(plan),
-            "moves": len(plan.moves),
-            "machine_moves": len(plan.machine_moves),
-            "kept": dict(plan.kept),
-            "pull_requests": [pull_request["number"] for pull_request in plan.pull_requests],
-            "for_the_user": for_the_user(job, plan),
-            "collisions": plan.collisions,
-            "reasons": reasons,
-            "warnings": [f"Not searched: {what}" for what in plan.not_searched],
-        }
-    except Exception as error:  # noqa: BLE001
-        output = {"output_state": "error", "changed": False, "reasons": [f"{type(error).__name__}: {error}"], "warnings": []}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 
 if __name__ == "__main__":
