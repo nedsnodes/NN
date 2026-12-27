@@ -684,7 +684,7 @@ class _ChangeFinder:
             elif len(cells) != len(above.cells):
                 self.found.refuse(row, f"The table has {len(above.cells)} columns, and this row {len(cells)}. Write | inside a cell as \\|.")
             elif pos is None:
-                self.found.refuse(row, "The row above is pending deletion, so the new one can't be placed. Put it below another row.")
+                self.found.refuse(row, "The row above is pending deletion or holds only smart chips, so the new one can't be placed. Put it below a row that has text.")
             else:
                 self._change("table_row_insert", pos, self._unbroken_end(pos, pos + _ANCHOR_LENGTH), row, cells=cells)
 
