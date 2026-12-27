@@ -217,5 +217,5 @@ def _read_numbers(item: dict[str, Any], name: str, piece_count: int) -> list[int
 
 
 if __name__ == "__main__":
-    print("run this tool as: uv run python -m nn.PIA.prose_review.tool_message_cold_read", file=sys.stderr)
+    print("tool_message_cold_read: run it as: uv run python -m nn.PIA.prose_review.tool_message_cold_read", file=sys.stderr)
     sys.exit(2)

@@ -529,5 +529,5 @@ def main(
 
 
 if __name__ == "__main__":
-    print(f"run this tool as: {COMMAND}", file=sys.stderr)
+    print(f"{TOOL_NAME}: run it as: {COMMAND}", file=sys.stderr)
     sys.exit(2)
