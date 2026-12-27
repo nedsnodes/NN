@@ -120,7 +120,9 @@ def sum_up_lines(lines: Iterable[str]) -> tuple[dict[str, ProgramUse], int]:
 
 
 def is_still_there(program: str, source: Path) -> bool:
-    """Whether a program of NN is still in the repo; nn-gdocs and scripts, whose names say no place, count as there."""
+    """Whether a program is still in the repo, which an agent's throwaway script never was; nn-gdocs counts as there."""
+    if program.endswith(".py"):
+        return any((source / "nn").rglob(program))
     if not program.startswith("nn."):
         return True
     path = source.joinpath(*program.split("."))
