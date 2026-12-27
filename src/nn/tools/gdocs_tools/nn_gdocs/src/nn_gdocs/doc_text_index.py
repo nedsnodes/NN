@@ -385,11 +385,17 @@ def find_text_range(
     found_pos, needle_len = hits[occurrence - 1]
 
     if not _is_contiguous_span(found_pos, needle_len, starts, ends, containers):
+        inside = range(starts[found_pos], ends[found_pos + needle_len - 1])
+        elements = _iter_container_elements(body_content, container_id="body", segment_end=None, skip_suggested_deletions=False)
+        chips = [chip for element, *_ in elements if int(element.get("startIndex", -1)) in inside and (chip := chip_mark(element))]
+        crossed = (
+            f"the smart chip {' and '.join(chips)}"
+            if chips
+            else "a pending deletion, inline object, table-cell boundary, or the hidden character at a code block's edge"
+        )
         raise ValueError(
-            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous "
-            "span (it crosses a pending deletion, inline object, table-cell boundary, or the hidden "
-            "character at a code block's edge) and was rejected to avoid modifying unselected content. "
-            "Use text from one side of it."
+            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous span (it crosses {crossed}) "
+            "and was rejected to avoid modifying unselected content. Use text from one side of it."
         )
 
     last_char_idx = found_pos + needle_len - 1
