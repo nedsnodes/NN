@@ -458,7 +458,7 @@ def plan_doc_changes(
                 else:  # comment
                     span = (target.start_index, target.end_index)
                     loc = _Located([i], *span, build_insert_comment_requests(target, text)["requests"])
-                if headings and heading_hides_suggest_tag(raw, place.paragraph_start, tab_id=tab_id, tab_id_only=tab_id_only):
+                if headings and heading_hides_suggest_tag(raw, loc.start, tab_id=tab_id, tab_id_only=tab_id_only):
                     raise ValueError("a heading there would end the doc's header, and its #suggest tag would stop working")
         except ValueError as exc:  # includes TargetNotFoundError and the request builders' refusals
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))

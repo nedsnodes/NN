@@ -184,6 +184,7 @@ def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(goo
     assert apply(_set("Some", "h2")).state == "applied"
     result = apply(_set("Some", kind))
     assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
+    assert "resolve that suggestion first" in result.out["changes"][0]["reason"], result
 
 
 @pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted", "break above inserted", "break above deleted"])
@@ -203,7 +204,7 @@ def test_a_kind_beside_a_pending_suggestion_is_refused(google, apply, suggested)
 def test_a_paragraph_that_starts_with_a_tab_gets_no_bullet(google, apply) -> None:
     _doc(google, google.text("\tSome words.\n"))
     result = apply(_set("Some", "bullet"))
-    assert _statuses(result) == ["invalid"] and "tab" in result.out["changes"][0]["reason"], result
+    assert _statuses(result) == ["invalid"] and "delete the tab first, in a list of its own" in result.out["changes"][0]["reason"], result
     assert apply(_set("Some", "h2")).state == "applied"
 
 
@@ -387,11 +388,14 @@ def test_the_suggested_style_of_an_empty_item_in_the_middle_is_in_the_suggestion
         {"op": "insert_before", "find": "Notes", "text": "# Introduction\n"},
         {"op": "replace", "find": "Notes \u00b7 #suggest", "text": "# Notes \u00b7 #suggest"},
         {"op": "insert_after", "find": "#suggest", "text": "\n## More"},
+        {"op": "insert_after", "find": "#suggest\n", "text": "## More\n"},
+        {"op": "insert_after", "find": "#suggest\n\n", "text": "## More\n"},
+        {"op": "replace", "find": "Notes \u00b7 #suggest\n", "text": "# Notes \u00b7 #suggest\n"},
     ],
-    ids=["before", "replace", "after"],
+    ids=["before", "replace", "after", "whole line at the blank line", "whole line at the rule", "whole line replaced"],
 )
 def test_new_text_with_a_heading_that_would_hide_the_suggest_tag_is_refused(google, apply, change) -> None:
-    doc = google.add(google.text("Notes \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    doc = google.add(google.text("Notes \u00b7 #suggest\n\n"), google.horizontal_line(), google.text("\nWords.\n"))
     before = doc.text()
     result = apply(change)
     assert _statuses(result) == ["invalid"] and "#suggest" in result.out["changes"][0]["reason"] and doc.text() == before, result
@@ -425,3 +429,9 @@ def test_a_new_kind_keeps_the_font(google, apply, header, kind) -> None:
     assert apply(_set("today", kind)).state == "applied"
     after = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
     assert [f for f in after if "weightedFontFamily" in f] == [f for f in fonts if "weightedFontFamily" in f] and any("weightedFontFamily" in f for f in fonts)
+
+
+def test_a_heading_goes_above_the_rule_where_the_suggest_tag_does_not_need_it(google, apply) -> None:
+    google.add(google.text("Owner: x \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    assert apply({"op": "insert_after", "find": "#suggest\n", "text": "## More\n"}).state == "applied"
+    assert apply({"op": "insert_after", "find": "Words.", "text": " More."}).out["write_mode"] == "SUGGEST"
