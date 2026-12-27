@@ -6,6 +6,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -583,3 +584,60 @@ def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):
     tool.run(case("#live"))
     new = {path for path in tool.folder.rglob("*") if path.is_file()} - before
     assert all(path.is_relative_to(tool.home / ".local/state/nn-agents/mini-agent-packs") for path in new)
+
+
+# On a copy of the repo, whose setup file or system prompt file is missing or broken
+
+FOLDER = "src/nn/PIA/prose_review/glossary_definition_check"
+
+
+def write_program(path, script):
+    path.parent.mkdir(parents=True)
+    path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def run_copy(root, folder, *options):
+    """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary, and the only claude on its PATH is one that fails."""
+    home, programs = folder / "home", folder / "programs"
+    write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"cat '{folder}/glossary.json'")
+    write_program(programs / "claude", f"touch '{folder}/claude_ran'\nexit 1")
+    (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
+    (folder / "cases.json").write_text(json.dumps([case("#live")]), encoding="utf-8")
+    env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    cmd = [sys.executable, "-m", "nn.PIA.prose_review.glossary_definition_check", "--cases", str(folder / "cases.json"), *options]
+    done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    assert "Traceback" not in done.stderr
+    return done.returncode, json.loads(done.stdout), (folder / "claude_ran").exists()
+
+
+@pytest.mark.parametrize(("options", "code", "state", "claude_runs"), [([], 2, "error", True), (["--dry_run"], 0, "planned", False)])
+def test_with_all_its_files_the_command_gets_as_far_as_the_readers(repo_copy, tmp_path, options, code, state, claude_runs):
+    got, result, claude_ran = run_copy(repo_copy, tmp_path, *options)
+    assert (got, result["output_state"], claude_ran) == (code, state, claude_runs)
+
+
+@pytest.mark.parametrize("options", [[], ["--dry_run"]])
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("glossary_definition_check__mini_agent_setup.json", None),
+        ("glossary_definition_check__mini_agent_setup.json", b"not JSON"),
+        ("glossary_definition_check_reader__prompt.md", None),
+        ("glossary_definition_check_reader__prompt.md", b"\xff\xfe\x00"),
+    ],
+    ids=["no setup", "setup is not JSON", "no system prompt", "system prompt is not UTF-8"],
+)
+def test_a_missing_or_broken_setup_or_system_prompt_file_reaches_no_reader(repo_copy, tmp_path, name, content, options):
+    target = repo_copy / FOLDER / name
+    good = target.read_bytes()
+    try:
+        if content is None:
+            target.unlink()
+        else:
+            target.write_bytes(content)
+        code, result, claude_ran = run_copy(repo_copy, tmp_path, *options)
+    finally:
+        target.write_bytes(good)
+    assert (code, result["output_state"], claude_ran) == (2, "error", False)
+    assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
