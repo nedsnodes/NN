@@ -669,7 +669,7 @@ def build_list_paragraph_requests(
         leaves_list = not bulleted or is_rebulleted
         # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
         bullets = _bullet_requests(rng, starts_list=starts_list) if bulleted and (is_rebulleted or not place.bulleted) else []
-        is_restyled = (n in headings or place.in_heading) and (last or style != place.named_style)
+        is_restyled = (n in headings or place.in_heading) and (n < last or style != place.named_style)
         reqs += _paragraph_requests(
             rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
         )
