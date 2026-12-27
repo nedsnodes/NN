@@ -233,6 +233,16 @@ def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
 
 
+def test_the_usual_prompts_do_not_need_the_commit_of_an_earlier_review(world):
+    """A force-push took that commit out of the PR, so DIR may not hold it."""
+    world.github.reviews = [posted("claude", OTHER_SHA, world.began - timedelta(hours=1)) | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#0"}]
+    _, case = world.build_case()
+    assert [review["head_sha"] for review in case["case"]["earlier_reviews"]] == [OTHER_SHA]
+    code, result = world.replay_case(case)
+    assert code == 0, result["reasons"]
+    assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
+
+
 def test_the_output_holds_a_record_of_each_pass(world):
     world.claude = [FOUND, CHECKED]
     code, result = world.replay_case(case_of(world))
