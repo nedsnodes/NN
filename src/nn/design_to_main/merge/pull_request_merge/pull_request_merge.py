@@ -390,8 +390,9 @@ def log_merge_run(result: PullRequestMergeResult) -> None:
             log.write(json.dumps(line) + "\n")
     except OSError as exc:
         result.warnings.append(
-            f"only this run's line in the merge log is missing ({exc}). output_state, changed and reasons are right: go by them, "
-            "and don't run the merge again because of this warning. Tell design_to_main_manager, who repairs the log"
+            f"this run's line in the merge log may be missing or incomplete ({exc}). Only the log is affected: output_state, changed and "
+            "reasons are right, so go by them. Don't run the merge again because of this warning. Send this warning to "
+            "design_to_main_manager, who repairs the log (the call-agent skill says how to message an agent)."
         )
 
 

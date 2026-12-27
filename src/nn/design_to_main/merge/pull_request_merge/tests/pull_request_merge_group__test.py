@@ -845,7 +845,8 @@ def test_a_log_that_cannot_be_written_is_only_a_warning(state):
     result = merge(GroupGh(7))
     assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
     [warning] = result.warnings
-    assert "output_state, changed and reasons are right" in warning and "don't run the merge again because of this warning" in warning
+    assert "output_state, changed and reasons are right" in warning and "Don't run the merge again because of this warning" in warning
+    assert "Send this warning to design_to_main_manager" in warning
 
 
 @pytest.mark.parametrize("group_state", ["passed", "failed"])
