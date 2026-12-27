@@ -143,6 +143,21 @@ def test_the_waiting_prs_are_tested_once_and_merged_one_after_another(combined_t
         assert (note["state"], note["group"], note["merged_sha"]) == ("merged", [7, 3, 12, 100], merged_sha_of(number))
 
 
+def test_a_pr_that_starts_to_wait_while_the_group_is_tested_is_not_merged_with_it(monkeypatch, state, wait):
+    """Its files weren't in the test."""
+    gh = GroupGh(7, 8, 10)
+    wait(8)
+
+    def test_as_another_comes(*_args, **_options):
+        wait(10)
+        return CombinedTestResult("passed", MAIN)
+
+    monkeypatch.setattr(node, "run_pull_request_group_combined_test", test_as_another_comes)
+    result = merge(gh)
+    assert result.output_state == "merged" and result.group == [7, 8] and gh.merge_calls == [7, 8]
+    assert_still_waits(state, 10)
+
+
 def test_a_group_has_only_prs_with_the_same_base(combined_tests, wait):
     gh = GroupGh(9)
     for number in (7, 8):
@@ -231,6 +246,24 @@ def test_a_group_with_a_pr_that_changed_while_it_was_tested_is_not_merged(monkey
     assert result.output_state == "merged" and gh.merged == [7] and len(combined_tests["calls"]) == 1
     assert (result.group, result.group_state) == ([7, 8, 9], "member_not_ready")
     assert read_note(state, 9)["state"] == "alone"
+
+
+def test_a_run_whose_group_was_not_merged_takes_no_others_on_its_own_turn(monkeypatch, combined_tests, state, wait):
+    gh = GroupGh(8, 9)
+    lock = (state / "nedsnodes-NN.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def sleep(_seconds):
+        if not lock.closed:
+            write_note(state, 8, state="alone")  # as the run that has the lock does
+            wait(9)
+            lock.close()
+
+    monkeypatch.setattr(node, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    result = merge(gh, number=8)
+    assert lock.closed and result.output_state == "merged" and (result.group, result.group_state) == ([], None)
+    assert combined_tests["group_calls"] == [] and len(combined_tests["calls"]) == 1 and gh.merge_calls == [8]
+    assert_still_waits(state, 9)
 
 
 class NoGoodAnswerGh(GroupGh):
