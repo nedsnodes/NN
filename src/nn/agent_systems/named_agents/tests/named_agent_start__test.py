@@ -1950,6 +1950,57 @@ def test_a_note_of_10000_bytes_is_whole(parked, start_and_read_prompt):
     assert note in start_and_read_prompt()[1]
 
 
+def with_a_part_for_the_start(size):
+    """Instructions whose part "At the Start" has about this many bytes."""
+    return WITH_BOTH_PARTS.replace(AT_THE_START, "ñ" * (size // 2) + " THE LAST READ.")
+
+
+def assert_cuts_the_part_for_the_start(box, text, short):
+    """short is the same prompt with a short part, so that only the cut can explain another mention of the file."""
+    assert len(text.encode()) < 48_000 and "launch command" in text.splitlines()[-1]
+    assert "ñ" in text and "THE LAST READ." not in text
+    assert text.count(box.instructions.name) > short.count(box.instructions.name)
+
+
+@FAILS
+def test_a_part_for_the_start_of_15000_bytes_is_whole_when_the_rest_is_short(parked, prompt, fails):
+    if fails:
+        build_fails(parked, is_gdocs)
+    parked.instruct(with_a_part_for_the_start(15_000))
+    assert "ñ" * 7_500 + " THE LAST READ." in prompt(session=SessionPlan(NEW_ID, previous_transcript=parked.transcript))
+
+
+@pytest.mark.parametrize(("size", "parts"), [(60_000, []), (15_000, list(LONG))], ids=["too long by itself", "beside four long parts"])
+def test_a_part_for_the_start_that_does_not_fit_is_cut_and_the_prompt_names_the_file(parked, prompt, size, parts):
+    session = SessionPlan(NEW_ID, previous_transcript=parked.transcript)
+    for part in parts:
+        LONG[part][1](parked)
+    parked.instruct(WITH_BOTH_PARTS)
+    short = prompt(session=session)
+    parked.instruct(with_a_part_for_the_start(size))
+    assert_cuts_the_part_for_the_start(parked, prompt(session=session), short)
+
+
+@pytest.mark.parametrize(
+    ("instructions", "is_told"),
+    [(WITH_BOTH_PARTS, True), (INTRODUCTION + START_PART + LAST_PART, False), (INTRODUCTION + DURABLE_PART + LAST_PART, False)],
+    ids=["both parts", "no durable part", "no part for the start"],
+)
+def test_after_an_unexpected_failure_the_prompt_still_holds_the_part_for_the_start(box, prompt, instructions, is_told):
+    box.instruct(instructions)
+    build_fails(box, is_gdocs)
+    text = prompt()
+    assert re.search(r"\bpreloaded\b", text) and (AT_THE_START in text) is ("THE FIRST READS" in text) is is_told
+
+
+def test_after_an_unexpected_failure_a_part_for_the_start_that_is_too_long_is_cut(box, prompt):
+    build_fails(box, is_gdocs)
+    box.instruct(WITH_BOTH_PARTS)
+    short = prompt()
+    box.instruct(with_a_part_for_the_start(60_000))
+    assert_cuts_the_part_for_the_start(box, prompt(), short)
+
+
 # --- a coder, whose parked session is opened again
 
 
