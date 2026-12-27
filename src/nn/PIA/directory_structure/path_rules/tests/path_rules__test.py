@@ -1,12 +1,16 @@
-"""What new_file_check says about a path: which rule it breaks, and the right path where only one can be right."""
+"""What path_rules says about a path: which rules it breaks, and the right path where only one can be right."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
-from nn.PIA.directory_structure.new_file_check.new_file_check import check_new_path, read_agent_names, read_subtypes
+from nn.PIA.directory_structure.path_rules import path_rules
+from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER, check_new_path, judge, read_agent_names, read_subtypes
+from nn.tools.changed_files_check.rule_set_types import Change, Finding
+from nn.tools.changed_files_check.rule_sets import read_messages
 
 SUBTYPES = {"test", "outside_dependency_test", "common", "cli", "prompt", "HLD", "contract", "runbook", "test_plan", "AA", "list", "instructions", "agent_eval"}
 AGENTS = {"nn-leader", "tools_manager"}
@@ -33,6 +37,11 @@ def _check(path: str):
         "src/nn/tools/sort_lines/tests/conftest.py",
         "src/nn/test_systems/outside_dependency_tests/codex_cli__outside_dependency_test.py",
         "src/nn/tools/docs/sort_lines__HLD.md",
+        "src/nn/tools/docs/sort_lines__contract.md",
+        "src/nn/tools/docs/sort_lines__runbook.md",
+        "src/nn/tools/docs/sort_lines__test_plan.md",
+        "src/nn/tools/tools__AA.md",
+        "src/nn/tools/sort_lines__instructions.md",
         "src/nn/tools/docs/tools_risky_cases__list.md",
         "src/nn/tools/sort_lines__prompt.md",
         "src/nn/tools/nn-leader_letter__prompt.md",
@@ -51,8 +60,6 @@ def test_a_right_path_gets_no_problem(path: str) -> None:
     ("path", "right_path"),
     [
         ("src/nn/tools/sort-lines.py", "src/nn/tools/sort_lines.py"),
-        ("src/nn/tools/sort_lines__common__fast__test.py", "src/nn/tools/tests/sort_lines_common_fast__test.py"),
-        ("src/nn/tools/doc_change__list__apply__test.py", "src/nn/tools/tests/doc_change_list_apply__test.py"),
         ("src/nn/tools/sort.v2__test.py", "src/nn/tools/tests/sort.v2__test.py"),
         ("src/nn/tools/sort_lines__test.py", "src/nn/tools/tests/sort_lines__test.py"),
         ("src/nn/tools/sort_lines__outside_dependency_test.py", "src/nn/tools/tests/sort_lines__outside_dependency_test.py"),
@@ -72,36 +79,45 @@ def test_the_right_path_is_named_where_only_one_can_be_right(path: str, right_pa
 
 
 @pytest.mark.parametrize(
-    ("path", "words"),
+    ("path", "rule"),
     [
-        ("src/nn/sort_lines.py", "only directories"),
-        ("src/nn/README.md", "only directories"),
-        ("src/nn/sort-lines/__init__.py", "directory names"),
-        ("src/nn/sort__lines/lines.py", "directory names"),
-        ("src/nn/tools/sort-lines.service", "starts with nn-"),
-        ("src/nn/tools/sort_lines.service", "starts with nn-"),
+        ("src/nn/sort_lines.py", "nothing_loose_at_the_top"),
+        ("src/nn/README.md", "nothing_loose_at_the_top"),
+        ("src/nn/sort-lines/__init__.py", "directory_name"),
+        ("src/nn/sort__lines/lines.py", "directory_name"),
+        ("src/nn/tools/sort-lines.service", "unit_name"),
+        ("src/nn/tools/sort_lines.service", "unit_name"),
         ("src/nn/tools/nn-sort lines.service", "snake_case"),
-        ("src/nn/tools/docs/sort_lines__test.py", "tests go in"),
-        ("src/nn/tools/sorter/src/sorter/sort_lines__test.py", "tests go in"),
+        ("src/nn/tools/docs/sort_lines__test.py", "tests_folder"),
+        ("src/nn/tools/sorter/src/sorter/sort_lines__test.py", "tests_folder"),
         ("src/nn/tools/sort lines.py", "snake_case"),
         ("src/nn/tools/sort--test.py", "snake_case"),
         ("src/nn/tools/sort-_test.py", "snake_case"),
         ("src/nn/tools/pnpm-lock.yaml", "snake_case"),
         ("src/nn/tools/sort-__fast__test.py", "snake_case"),
-        ("src/nn/tools/sort____test.py", "double underscore"),
+        ("src/nn/tools/sort____test.py", "known_subtype"),
         ("src/nn/tools/sort-lines-2026-12-26.json", "snake_case"),
         ("src/nn/tools/nn-leader-letter.md", "snake_case"),
-        ("src/nn/sort-lines/lines.py", "directory names"),
-        ("src/nn/tools/sort_lines__words.json", "double underscore"),
-        ("src/nn/tools/sort_lines__HLD.md", "goes in docs/"),
-        ("src/nn/tools/docs/sort_lines__prompt.md", "not in docs/"),
-        ("src/nn/tools/docs/sort_lines__list.md", "not in docs/"),
+        ("src/nn/sort-lines/lines.py", "directory_name"),
+        ("src/nn/tools/sort_lines__words.json", "known_subtype"),
+        ("src/nn/tools/sort_lines__HLD.md", "docs_folder"),
+        ("src/nn/tools/docs/sort_lines__prompt.md", "not_in_docs"),
+        ("src/nn/tools/docs/sort_lines__list.md", "not_in_docs"),
+        ("src/nn/tools/docs/examples/sort_lines__prompt.md", "not_in_docs"),
+        ("src/nn/tools/docs/sort_lines__AA.md", "not_in_docs"),
+        ("src/nn/tools/docs/sort_lines__instructions.md", "not_in_docs"),
+        ("src/nn/tools/sort_lines__contract.md", "docs_folder"),
+        ("src/nn/tools/sort_lines__runbook.md", "docs_folder"),
+        ("src/nn/tools/sort_lines__test_plan.md", "docs_folder"),
+        ("src/nn/tools/tools_risky_cases__list.md", "docs_folder"),
+        ("src/nn/tools/sort_lines__common__fast__test.py", "known_subtype"),
+        ("src/nn/tools/doc_change__list__apply__test.py", "known_subtype"),
     ],
 )
-def test_no_path_is_named_where_more_than_one_could_be_right(path: str, words: str) -> None:
+def test_no_path_is_named_where_more_than_one_could_be_right(path: str, rule: str) -> None:
     problem = _check(path)
     assert problem.right_path is None
-    assert words in " ".join(problem.reasons)
+    assert rule in problem.rules
 
 
 def test_subtypes_and_agent_names_are_read_from_the_exported_pages() -> None:
@@ -117,3 +133,32 @@ def test_a_week_of_real_new_files_raises_no_false_alarm() -> None:
     in_the_middle = {path for path in flagged if path.endswith(("__prompt.md", "__agent_eval.json"))}
     assert len(in_the_middle) == 11 and all(path.count("__") == 2 for path in in_the_middle)
     assert [Path(path).name for path in flagged - in_the_middle] == ["pull_request_combined_test__commands.json"]
+
+
+class _Files:
+    def __init__(self, on_main: dict[str, str]):
+        self.on_main = on_main
+
+    def read_on_main(self, path: str) -> str | None:
+        return self.on_main.get(path)
+
+
+def test_judge_reads_the_pages_of_main_and_judges_only_new_files_of_the_repo() -> None:
+    files = _Files({GLOSSARY: "| `__prompt` | A prompt. |\n", ROSTER: "| `tools_manager` | Tools. |\n"})
+    paths = ["src/nn/tools/sort-lines.py", "src/nn/tools/docs/sort-lines__prompt.md", "src/nn/tools/sort__prompt.md", "experiments/sort-lines.py"]
+    changes = [*(Change(path, "new") for path in paths), Change("src/nn/tools/old-name.py", "changed")]
+    assert judge(changes, files) == [
+        Finding(paths[0], "snake_case", "src/nn/tools/sort_lines.py", {"subtype": "sort-lines"}),
+        Finding(paths[1], "snake_case", None, {"subtype": "prompt"}),
+        Finding(paths[1], "not_in_docs", None, {"subtype": "prompt"}),
+    ]
+    with pytest.raises(FileNotFoundError, match="NN_glossary"):
+        judge(changes, _Files({}))
+    assert judge([], _Files({})) == []
+
+
+def test_every_rule_has_a_message_and_every_message_a_rule() -> None:
+    code = Path(path_rules.__file__)
+    rules = set(re.findall(r'rules\.append\("(\w+)"\)', code.read_text(encoding="utf-8")))
+    messages = read_messages(code)
+    assert rules == set(messages) and all(messages.values())
