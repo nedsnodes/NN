@@ -38,10 +38,10 @@ def _tool_use(call_id, name, tool_input):
     return {"type": "tool_use", "id": call_id, "name": name, "input": tool_input}
 
 
-def _result(call_id, text, is_error=False, ts=IN_WINDOW, decision=None):
+def _result(call_id, text, is_error=False, ts=IN_WINDOW, decision=None, source=None):
     record = {"type": "user", "timestamp": ts, "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": text, "is_error": is_error}]}}
     if decision:
-        record["permissionDecision"] = {"decision": decision}
+        record["permissionDecision"] = {"decision": decision, **({"source": source, "reasonType": source} if source else {})}
     return record
 
 
@@ -1074,6 +1074,38 @@ def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, c
     code, out = _sweep(tmp_path, capsys)
     assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
     assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "source", "text", "expected"),
+    [
+        (
+            "Bash",
+            {"command": "rm -rf $S/x"},
+            "hook",
+            "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: if $S were empty, this rm could delete from /.",
+            [],
+        ),
+        ("SendMessage", {"to": "a", "message": "hi"}, "hook", "Message not sent. a isn't running and couldn't be started: 30 agents are running.", []),
+        ("Bash", {"command": "ls"}, "hook", "PreToolUse:Bash hook error: Permission for this action was denied", []),
+        ("Bash", {"command": "ls"}, "config", "ls is not allowed here", [("denial", False)]),
+        (
+            "Bash",
+            {"command": "git push --force origin main"},
+            "hook",
+            "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: this would change PATH",
+            [("needs_user_approval", True)],
+        ),
+    ],
+)
+def test_a_refusal_is_a_failed_call_but_a_denial_only_if_no_hook_refused(tmp_path, capsys, tool, tool_input, source, text, expected):
+    call = _assistant("m1", content=[_tool_use("c1", tool, tool_input)])
+    result = _result("c1", text, is_error=True, decision="reject", source=source)
+    _transcript(tmp_path, "s.jsonl", f"{json.dumps(call)}\n{json.dumps(result)}\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
+    assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1]
 
 
 @pytest.mark.parametrize(
