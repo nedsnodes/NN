@@ -139,17 +139,42 @@ def test_a_closed_pr_is_not_reviewed(setting):
     assert_posts_nothing(setting, setting.github(state="closed"), 1, "not_open", reviewed=False)
 
 
-def test_a_pr_that_closes_during_the_review_gets_no_review(setting):
-    github = setting.github()
-    reviewers = setting.reviewers(during=lambda call: setattr(github, "state", "closed"))
-    assert_posts_nothing(setting, github, 1, "not_open", reviewers, reviewed=True)
+CLOSED, MERGED = {"state": "closed"}, {"state": "closed", "merged": True}
+NEW_HEAD, NEW_BASE = {"head": OTHER_SHA}, {"base": "release"}
 
 
-@pytest.mark.parametrize(("part", "value"), [("head", OTHER_SHA), ("base", "release")])
-def test_a_head_or_base_that_changes_during_the_review_gets_no_review(setting, part, value):
+def change_during_the_review(setting, verdict: str, change: dict) -> tuple[FakeGitHub, FakeReviewers]:
+    """A GitHub on which the PR changes while the reviewer runs, and that reviewer."""
     github = setting.github()
-    reviewers = setting.reviewers(during=lambda call: setattr(github, part, value))
-    assert_posts_nothing(setting, github, 1, "head_moved", reviewers, reviewed=True)
+    findings = [finding("important")] if verdict == "request_changes" else []
+    return github, setting.reviewers(answer(verdict, *findings), during=lambda call: vars(github).update(change))
+
+
+@pytest.mark.parametrize(
+    ("verdict", "change", "state"),
+    [
+        ("approve", CLOSED, "not_open"),
+        ("approve", MERGED, "not_open"),
+        ("approve", NEW_HEAD, "head_moved"),
+        ("approve", NEW_BASE, "head_moved"),
+        ("request_changes", CLOSED, "not_open"),
+        ("request_changes", NEW_BASE, "head_moved"),
+    ],
+    ids=str,
+)
+def test_a_pr_that_changes_during_the_review_gets_no_review(setting, verdict, change, state):
+    github, reviewers = change_during_the_review(setting, verdict, change)
+    assert_posts_nothing(setting, github, 1, state, reviewers, reviewed=True)
+
+
+@pytest.mark.parametrize("change", [NEW_HEAD, MERGED], ids=["new commit", "merged"])
+def test_a_late_request_for_changes_is_still_posted_on_the_reviewed_commit(setting, change):
+    github, reviewers = change_during_the_review(setting, "request_changes", change)
+    code, result = setting.run(github, reviewers)
+    assert (code, result["output_state"], result["changed"], result["head_sha"]) == (1, "request_changes", True, HEAD)
+    (post,) = github.posts
+    assert (post["event"], post["commit_id"]) == ("COMMENT", HEAD)
+    assert post["body"].splitlines()[-1] == setting.tool.marker(verdict="request_changes")
 
 
 @pytest.mark.parametrize("size", [DIFF_LIMIT_BYTES, DIFF_LIMIT_BYTES + 1])
