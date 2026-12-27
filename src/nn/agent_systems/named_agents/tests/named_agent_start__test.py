@@ -1397,6 +1397,7 @@ def assert_holds_the_last_session(box, text):
     assert all(said in dialog for said in ("THE USER SPOKE", "AN EARLIER MESSAGE", NOTE)) and not any(
         tool in dialog for tool in ("A TOOL CALL", "A TOOL RESULT", "AN OLDER DIALOG")
     )
+    assert says_left_out(dialog[dialog.index("THE USER SPOKE") :]) == []  # the session ran no park command
 
 
 @pytest.mark.parametrize("ending", ["park", "hand-off", "crash that isn't resumed", "crash soon after a resume"])
@@ -1529,6 +1530,96 @@ def test_what_comes_after_the_last_text_of_the_agent_itself_is_not_the_note(park
     _, text = start_and_read_prompt()
     assert_holds_the_last_session(parked, text)
     assert "NOT THE NOTE" not in text
+
+
+def hears(text):
+    """A message from another agent, as Claude Code records it."""
+    message = f'<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\n{text}\n</cross-session-message>'
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": f"Another Claude session sent a message:\n{message}"},
+        "origin": {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"},
+        "isMeta": True,
+    }
+
+
+def park_output(output_state="parking", **changes):
+    fields = {"output_state": output_state, "name": NAME, "hand_off": False, "dry_run": False, "changed": True, "reasons": [], "warnings": [], **changes}
+    return json.dumps({**fields, "next": "End your turn now with your session handoff note."}, indent=2)
+
+
+def parks(number, text, output, options=""):
+    """NAME says text, runs named_agent_park, and gets output. The number makes the call's ID unique."""
+    command = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park {NAME} {ACCOUNT}{options}"
+    call = {"type": "tool_use", "id": f"toolu_{number}", "name": "Bash", "input": {"command": command, "description": "Park"}}
+    result = {"type": "tool_result", "tool_use_id": f"toolu_{number}", "content": output, "is_error": False}
+    return [says([{"type": "text", "text": text}]), says([call]), {"type": "user", "message": {"role": "user", "content": [result]}}]
+
+
+def writes(text):
+    return says([{"type": "text", "text": text}])
+
+
+@pytest.fixture
+def read_dialog(box, start_and_read_prompt):
+    """Starts a new session after one with these records. Returns the file with the previous dialog and the first prompt."""
+
+    def run(*records):
+        transcript = box.write_transcript(OLD_ID, text="".join(json.dumps(record) + "\n" for record in records))
+        _, text = start_and_read_prompt("--previous_transcript", str(transcript))
+        dialog = (box.start_paths.state_folder / f"{NAME}_previous_dialog.md").read_text()
+        return dialog[dialog.index("MESSAGE") :], text  # above it, the file says what every such file leaves out
+
+    return run
+
+
+def says_left_out(dialog):
+    return [line for line in dialog.splitlines() if re.search(r"\bleft out\b", line)]
+
+
+PARKED = {  # what a park that went through may print, and the command's options
+    "the whole output": (park_output(), ""),
+    "a hand-off": (park_output("handing_off", hand_off=True), " --hand-off"),
+    "some fields, from jq": (json.dumps({"output_state": "parking", "changed": True, "reasons": []}, indent=2), " | jq '{output_state, changed, reasons}'"),
+    "some lines, from grep": ('  "output_state": "parking",\n--\n  "reasons": [],', " | grep -E 'output_state|reasons'"),
+}
+
+
+@pytest.mark.parametrize(("output", "options"), PARKED.values(), ids=PARKED)
+def test_the_previous_dialog_holds_only_the_last_of_a_sessions_notes(read_dialog, output, options):
+    dialog, text = read_dialog(
+        hears("MESSAGE ONE"), writes("WORK ONE"), *parks(1, "BEFORE PARK ONE", output, options), writes("NOTE ONE\n\n- its second line"),
+        hears("MESSAGE TWO"), writes("WORK TWO"), *parks(2, "BEFORE PARK TWO", output, options), writes("NOTE TWO"),
+        hears("MESSAGE THREE"), *parks(3, "BEFORE PARK THREE", output, options), writes(NOTE),
+    )  # fmt: skip
+    assert NOTE in text and not any(note in text for note in ("NOTE ONE", "NOTE TWO"))
+    assert not any(note in dialog for note in ("NOTE ONE", "its second line", "NOTE TWO")) and len(says_left_out(dialog)) == 2
+    kept = ["MESSAGE ONE", "WORK ONE", "BEFORE PARK ONE", "MESSAGE TWO", "WORK TWO", "BEFORE PARK TWO", "MESSAGE THREE", "BEFORE PARK THREE", NOTE]
+    places = [dialog.index(said) for said in kept]
+    assert places == sorted(places)
+    for before, after in (("BEFORE PARK ONE", "MESSAGE TWO"), ("BEFORE PARK TWO", "MESSAGE THREE")):
+        assert len(says_left_out(dialog[dialog.index(before) : dialog.index(after)])) == 1
+
+
+NOT_PARKED = {
+    "refused": (park_output("not_ready_to_park", changed=False, reasons=["the worktree has uncommitted changes"]), ""),
+    "a dry run": (park_output(dry_run=True), " --dry-run"),
+}
+
+
+@pytest.mark.parametrize(("output", "options"), NOT_PARKED.values(), ids=NOT_PARKED)
+def test_a_text_after_a_park_that_did_not_go_through_stays_in_the_previous_dialog(read_dialog, output, options):
+    dialog, _ = read_dialog(hears("MESSAGE"), *parks(1, "BEFORE", output, options), writes("NOT A NOTE"), hears("ANOTHER"), writes(NOTE))
+    assert "NOT A NOTE" in dialog and NOTE in dialog and says_left_out(dialog) == []
+
+
+ONLY_A_TOOL_CALL = says([{"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "A TOOL CALL"}}])
+
+
+@pytest.mark.parametrize("after", [[hears("LATER")], [hears("LATER"), ONLY_A_TOOL_CALL]], ids=["only others wrote", "only a tool call"])
+def test_the_last_note_stays_in_the_previous_dialog_whatever_follows_it(read_dialog, after):
+    dialog, text = read_dialog(hears("MESSAGE"), *parks(1, "BEFORE", park_output()), writes(NOTE), *after)
+    assert NOTE in dialog and NOTE in text and "LATER" in dialog and says_left_out(dialog) == []
 
 
 @pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
