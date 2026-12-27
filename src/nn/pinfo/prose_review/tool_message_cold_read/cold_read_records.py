@@ -11,12 +11,13 @@ import json
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line, write_file_atomically
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line
 
 FAILURES_BEFORE_SET_ASIDE = 3
 RECORDS_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read")  # in the home folder
@@ -74,16 +75,8 @@ class RecordsFolder:
     def read(self) -> Records:
         if not self.records_file.exists():
             return Records()
-        try:
-            data = json.loads(self.records_file.read_text(encoding="utf-8"))
-            if data.keys() != {f.name for f in fields(Records)}:
-                raise ValueError(f"its fields are {sorted(data)}")
-            return Records(**{**data, "findings": [Finding(**finding) for finding in data["findings"]]})
-        except (ValueError, TypeError, AttributeError) as error:
-            raise ValueError(
-                f"{self.records_file} doesn't hold what this tool wrote ({error}). Tell prose_review_system_manager, who restores it. Don't delete it: "
-                "it holds the owners' decisions"
-            ) from error
+        data = json.loads(self.records_file.read_text(encoding="utf-8"))
+        return Records(**{**data, "findings": [Finding(**finding) for finding in data["findings"]]})
 
     def change(self, change: Callable[[Records], Changed]) -> Changed:
         """Apply a change to the newest records and save them, or save nothing if it raises."""
@@ -92,7 +85,7 @@ class RecordsFolder:
             fcntl.flock(lock, fcntl.LOCK_EX)
             records = self.read()
             result = change(records)
-            write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n")
+            write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n", mode=0o600)
         return result
 
     def add_run(self, run: dict[str, Any]) -> None:
@@ -129,5 +122,5 @@ def count_decisions(folder: RecordsFolder, decisions: tuple[str, ...], days: int
 
 
 if __name__ == "__main__":
-    print("tool_message_cold_read: run it as: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
+    print("tool_message_cold_read: Run the package instead: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
     sys.exit(2)

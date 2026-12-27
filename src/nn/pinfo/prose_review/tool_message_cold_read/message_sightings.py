@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import defaultdict
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -84,6 +84,15 @@ def find_longest_part(piece: str) -> str:
 def can_be_counted(piece: str) -> bool:
     part = find_longest_part(piece)
     return len(part) >= MIN_PART_CHARS and sum(_LETTERS_ONLY.fullmatch(word) is not None for word in part.split()) >= MIN_PART_WORDS
+
+
+def find_rarest_sighting(pieces: Collection[str], sightings: Mapping[str, Sighting]) -> Sighting | None:
+    """The sighting that tells most about the message made of these pieces: the other pieces can come more often because other messages hold them too.
+    None if no piece can be counted, or if one that can be never came: then the whole message never came."""
+    counted = [piece for piece in pieces if can_be_counted(piece)]
+    if not counted or any(piece not in sightings for piece in counted):
+        return None
+    return min((sightings[piece] for piece in counted), key=lambda sighting: sighting.count)
 
 
 def is_counted_command(command: str) -> bool:
@@ -163,5 +172,5 @@ def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime
 
 
 if __name__ == "__main__":
-    print("tool_message_cold_read: run it as: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
+    print("tool_message_cold_read: Run the package instead: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
     sys.exit(2)
