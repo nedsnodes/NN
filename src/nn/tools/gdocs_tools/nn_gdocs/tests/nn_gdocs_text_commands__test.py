@@ -361,6 +361,48 @@ def test_only_words_of_one_link_pass_it_on_and_the_words_around_keep_theirs(goog
     assert doc.view() == f"{HEADER}{expected}\n", doc.view()
     if command == "suggest-replace":
         assert doc.view(accepted=False) == before
+        _assert_only_pending(doc, find, new)
+
+
+def _assert_only_pending(doc, old: str, new: str) -> None:
+    """Of the first tab's words, only old is pending deletion and only new is pending insertion, and nothing else has a suggested link or format."""
+    words = [token for token in doc.tokens if token["kind"] == "char"]
+    assert "".join(token["unit"] for token in words if token["deleted_by"]) == old, doc.tokens
+    assert "".join(token["unit"] for token in words if token["inserted_by"]) == new, doc.tokens
+    assert not [token for token in words if (token["style_changes"] or token["paragraph_changes"]) and not token["deleted_by"]], doc.tokens
+
+
+PAGE = URL + "page"
+
+
+@pytest.mark.parametrize(
+    ("change", "old", "new", "expected"),
+    [
+        (["suggest-replace", "--find", "zebra_crossing", "--replace", "NEW"], "zebra_crossing", "NEW", f"See [NEW page]({PAGE}) now."),
+        ({"text": "NEW", "find": "page"}, "page", "NEW", f"See [zebra_crossing NEW]({PAGE}) now."),
+        ({"text": "NEW", "find": "crossing pa"}, "crossing pa", "NEW", f"See [zebra_NEWge]({PAGE}) now."),
+        ({"text": "", "find": "zebra_crossing"}, "zebra_crossing", "", f"See [ page]({PAGE}) now."),
+        ({"text": f"[NEW]({URL}other)", "find": "zebra_crossing"}, "zebra_crossing", "NEW", f"See [NEW]({URL}other)[ page]({PAGE}) now."),
+        (
+            ["edit-replace", "--find", "zebra_crossing", "--replace", "NEW", "--no-preserve-link"],
+            *("zebra_crossing", "NEW", f"See NEW[ page]({PAGE}) now."),
+        ),
+        (["suggest-insert", "--after", "zebra_crossing", "--text", " NEW"], "", " NEW", f"See [zebra_crossing]({PAGE}) NEW[ page]({PAGE}) now."),
+        ({"text": "NEW", "find": "See zebra_crossing"}, "See zebra_crossing", "NEW", f"NEW[ page]({PAGE}) now."),
+    ],
+    ids=["first_word", "last_word", "letters_inside", "deletion", "a_link_of_its_own", "link_dropped", "insertion", "only_partly_a_link"],
+)
+def test_a_suggested_change_to_part_of_a_link_leaves_the_rest_as_it_is(google, run_command, run_mcp_tool, change, old, new, expected) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "See "), google.text("zebra_crossing page", link=PAGE), google.text(" now.\n"))
+    before = doc.view()
+    if isinstance(change, list):
+        assert run_command(change[0], google.doc_id, *change[1:]).state == "ok"
+    else:
+        out = _apply(run_mcp_tool, google, {"op": "replace"} | change)
+        assert out["output_state"] == "applied" and out["changes"][0]["suggestion_ids"] == [s["suggestionId"] for s in doc.suggestions], out
+    assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
+    _assert_only_pending(doc, old, new)
+    assert len(run_command("read", google.doc_id).out["suggestion_threads"]) == 1, doc.suggestions
 
 
 def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, run_command) -> None:
