@@ -890,7 +890,8 @@ def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: 
     """Whether an item of the same list still stands where the new lines of loc join it, right above or below them, once the other changes are made."""
     edge = item.end if is_above else item.start
     # What stands on the other side of deleted lines moves there.
-    deletions = [o for o in others if o.text_pos is not None and o.start < o.end and not o.new_text and o.starts_line]
+    whole_lines = [o for o in others if o.text_pos is not None and o.starts_line and full_text[o.text_pos : o.text_pos + o.old_len].endswith("\n")]
+    deletions = [o for o in whole_lines if o.start < o.end and not o.new_text]
     while gone := next((o for o in deletions if edge == (o.end if is_above else o.start)), None):
         edge = gone.start if is_above else gone.end
     found = next((o for o in items if edge == (o.end if is_above else o.start)), None)
