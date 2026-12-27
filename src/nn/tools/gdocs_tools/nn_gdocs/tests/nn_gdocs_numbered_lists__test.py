@@ -475,6 +475,15 @@ def test_other_runs_stay_as_typed_and_a_warning_names_them(make, change, new, na
     _assert_lines(doc, [("text", "Above."), *lines, ("text", "Below.")])
 
 
+def test_only_the_list_that_goes_on_further_down_stays_typed(google, make, run_command) -> None:
+    doc = make(("text", "Old."))
+    text = f"{HEADER}1. one\n2. two\ntext\n1. c\n2. d\nplain\n3. e"
+    result = run_command("edit-replace-all", google.doc_id, "--text", text, "--expected-revision-id", doc.revision_id)
+    warnings = "\n".join(result.out["warnings"])
+    assert result.state == "ok" and _names(warnings, "1. c", "3. e") and "1. one" not in warnings, result
+    _assert_lines(doc, [*ONE_TWO, *(("text", line) for line in ("text", "1. c", "2. d", "plain", "3. e"))])
+
+
 @pytest.mark.parametrize("title", ["some__prompt", "some__instructions"])
 def test_only_edit_replace_all_makes_a_new_list_in_a_doc_that_holds_a_files_source(google, make, change, run_command, title) -> None:
     doc = make(("text", "Above."), title=title)
@@ -588,6 +597,23 @@ def test_a_run_appended_above_an_empty_last_line_joins_the_list(google, make, ru
         out = run_command("edit-append", google.doc_id, "--text", new).out
     assert out["output_state"] == ("applied" if in_a_change_list else "ok") and out["warnings"] == [], out
     _assert_lines(doc, [*THREE[:2], *added], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize(
+    ("in_a_change_list", "new", "added"),
+    [(True, "2. new\n", [("number", "new"), ("text", "")]), (False, "\n3. three", [("number", ""), ("number", "three")])],
+    ids=["change_list_suggested_fills_it", "edit_append_below_it"],
+)
+def test_a_numbered_line_appended_at_an_empty_last_item_joins_its_list(google, make, run_command, run_mcp_tool, in_a_change_list, new, added) -> None:
+    before = [("number", "one"), ("number", "")]
+    doc = make(*before, header=SUGGEST_HEADER if in_a_change_list else HEADER)
+    if in_a_change_list:
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "append", "text": new}])
+    else:
+        out = run_command("edit-append", google.doc_id, "--text", new).out
+    assert out["output_state"] == ("applied" if in_a_change_list else "ok") and out["warnings"] == [], out
+    _assert_lines(doc, [before[0], *added], before)
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
