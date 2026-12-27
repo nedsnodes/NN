@@ -110,6 +110,7 @@ FULL_DOC_MIN_CHARS = 1_000_000
 _DISC_GLYPH = "\u25cf"
 _ORDERED_GLYPH_TYPES = frozenset({"DECIMAL", "ZERO_DECIMAL", "UPPER_ALPHA", "ALPHA", "UPPER_ROMAN", "ROMAN"})
 LIST_ITEM_SPACE_BELOW_PT = 6
+PARAGRAPH_KINDS = ("h1", "h2", "h3", "h4", "h5", "h6", "bullet", "normal_text")
 
 _DOC_URL_RE = re.compile(r"/document/d/([A-Za-z0-9_-]+)")
 _FOLDER_URL_RE = re.compile(r"/folders/([A-Za-z0-9_-]+)")
@@ -558,10 +559,10 @@ def _replaces_mixed(place: ParagraphPlace) -> bool:
     return first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
 
 
-def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool) -> bool:
-    """Whether the text is whole lines right above a heading or a list, which leave that paragraph as it is."""
+def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool, ends_list: bool = False) -> bool:
+    """Whether the text is whole lines right above a heading or a list, or with ends_list any list item, which leave that paragraph as it is."""
     is_whole_lines = len(lines) > 1 and (not last_line_ends_paragraph or not lines[-1])
-    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list) and is_whole_lines
+    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
 
 
 def heading_lines_after_write(
@@ -589,6 +590,7 @@ def build_list_paragraph_requests(
     list_lines: frozenset[int],
     last_line_ends_paragraph: bool,
     clear_inherited_bullets: bool = False,
+    ends_list: bool = False,
     headings: Mapping[int, int] | None = None,
     place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
@@ -603,7 +605,8 @@ def build_list_paragraph_requests(
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
     - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
-      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append) ends the list instead.
+      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` ends the list instead, and so does ``ends_list``,
+      which also leaves a list item as it is when whole lines are inserted right above it. (An append into an empty last item fills that item.)
 
     ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
@@ -613,8 +616,9 @@ def build_list_paragraph_requests(
     lines = plain_text.split("\n")
     last = len(lines) - 1
     replaces_mixed = _replaces_mixed(place)
-    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
-    if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
+    ends_list = ends_list and place.bulleted
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
+    if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or replaces_mixed or goes_above):
         return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
     reqs: list[dict[str, Any]] = []
@@ -632,8 +636,8 @@ def build_list_paragraph_requests(
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        # Deleting a bullet leaves its indent behind, so that is cleared with it.
-        if not bulleted:
+        # Deleting a bullet leaves its indent behind, so that is cleared with it. New bullets on a numbered item would keep its numbers.
+        if not bulleted or (place.numbered and n in list_lines):
             reqs.append({"deleteParagraphBullets": {"range": rng}})
         fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
         paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
@@ -810,6 +814,7 @@ def build_replace_requests(
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
+    leaves_list: bool = False,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -818,7 +823,8 @@ def build_replace_requests(
     With ``lists``, line-start ``- `` lines become real bullets (see
     ``build_list_paragraph_requests``); ``at_paragraph_start`` says ``target`` starts a
     paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline. ``place`` is the end of
-    ``target`` in the doc; without it, ``# `` lines stay as typed.
+    ``target`` in the doc; without it, ``# `` lines stay as typed. With ``leaves_list``, the list item that ``target`` is in
+    stops being one in the same write, so new lines without a mark are normal text, not more items.
     """
     _validate_not_protected_boundary(target, operation="replace")
     plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
@@ -857,6 +863,7 @@ def build_replace_requests(
                 plain_text=plain_replacement,
                 list_lines=list_lines,
                 last_line_ends_paragraph=at_paragraph_end,
+                clear_inherited_bullets=leaves_list,
                 headings=headings,
                 place=place,
                 tab_id=target.tab_id,
@@ -870,6 +877,40 @@ def build_replace_requests(
     return {"requests": requests, "writeControl": write_control}
 
 
+def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: int, tab_id: str | None = None) -> list[dict[str, Any]]:
+    """Make the paragraph at ``place`` a heading (h1 to h6), a bullet or normal_text, and leave its words alone. Nothing if it is that already.
+
+    The range is only the paragraph's first character, at start, so that the requests can also run after changes to its words.
+    """
+    if place.kind == kind:
+        return []
+    new = place_of_kind(place, kind)
+    rng = _api_range(start, start + 1, tab_id)
+    keeps_bullet = kind == "bullet" and place.bulleted and not place.numbered  # its nesting would go with it
+    style: dict[str, Any] = {"namedStyleType": new.named_style}
+    fields = ["namedStyleType", "spaceBelow"]
+    if kind == "bullet":
+        style["spaceBelow"] = {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}
+    else:
+        fields += ["indentStart", "indentFirstLine"]
+    reqs: list[dict[str, Any]] = []
+    if place.bulleted and not keeps_bullet:  # new bullets on a numbered item would keep its numbers
+        reqs.append({"deleteParagraphBullets": {"range": rng}})
+    reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": style, "fields": ",".join(fields)}})
+    if kind == "bullet" and not keeps_bullet:
+        reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
+    return reqs
+
+
+def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
+    """The same place once its paragraph has become this kind. A new bullet counts as the first of a list, so that lines put above it aren't items."""
+    if place.kind == kind:
+        return place
+    is_bullet = kind == "bullet"
+    named_style = f"HEADING_{kind[1]}" if kind in PARAGRAPH_KINDS[:6] else "NORMAL_TEXT"
+    return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, starts_list=is_bullet)
+
+
 def build_insert_after_requests(
     anchor: TextRange,
     text: str,
@@ -880,12 +921,14 @@ def build_insert_after_requests(
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
+    ends_list: bool = False,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload inserting ``text`` immediately after ``anchor``.
 
     Line-start ``- `` lines become real bullets; ``at_paragraph_start`` says
     ``anchor.end_index`` starts a paragraph and ``at_paragraph_end`` that it is that
     paragraph's closing newline. ``place`` is ``anchor.end_index`` in the doc; without it, ``# `` lines stay as typed.
+    With ``ends_list``, new lines without a mark below a list item are normal text, not more items.
     """
     if not text:
         raise ValueError("Inserted text must not be empty.")
@@ -920,6 +963,7 @@ def build_insert_after_requests(
             plain_text=plain_text,
             list_lines=list_lines,
             last_line_ends_paragraph=at_paragraph_end,
+            ends_list=ends_list,
             headings=headings,
             place=place,
             tab_id=anchor.tab_id,
