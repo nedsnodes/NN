@@ -1,14 +1,12 @@
-"""Claude Code PostToolUse hook: move a new file that has a wrong place or name to its right path, and tell the agent.
+"""Claude Code hook after a tool call, failed or not: move a new file that has a wrong place or name to its right path, and tell the agent.
 
-Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit; stdin is the hook's JSON input):
+Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit, and on a Bash call that failed; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py
 
 After each call it looks at the files that are new in the agent's own worktree under ~/NN-worktrees: untracked files that
 .gitignore doesn't cover, and files that the branch adds. new_file_check judges each new path. A renamed
 file isn't new, and neither is one whose name a file had that is gone from another folder: it was moved, even if it was
 edited too and Git doesn't know of the move yet.
-Outside the worktree it looks only at ~/.local/state/nn-agents, and only when the call names it: a new entry there must
-start with an agent's name.
 
 It moves a file only if all of this holds; otherwise it only tells the agent:
   - one path alone is right, and nothing is there yet. It never overwrites or deletes;
@@ -41,9 +39,8 @@ GIT_TIME_LIMIT_S = 3
 NN_FOLDER = Path(__file__).parents[5]
 GLOSSARY = "src/nn/PIA/glossaries/docs/NN_glossary.md"
 ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
-NN_AGENTS_PATH = re.compile(r"\.local/state/nn-agents/([\w.-]+)")
 STATE_FOLDER = ".local/state/new_file_check"
-STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&\s*(?:$|\)|disown)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
+STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=\s|\)|$)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
 
@@ -78,6 +75,9 @@ def find_worktree(project: str, home: Path) -> Path | None:
 
 def starts_background_command(call: dict) -> bool:
     arguments = call.get("tool_input") or {}
+    response = call.get("tool_response")
+    if isinstance(response, dict) and response.get("backgroundTaskId"):  # also set when Claude Code itself moved a long call to the background
+        return True
     return bool(arguments.get("run_in_background")) or (call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(arguments.get("command", ""))))
 
 
@@ -92,17 +92,16 @@ def move_file(old: Path, new: Path) -> bool:
     return True
 
 
-def judge_new_paths(call: dict, worktree: Path, home: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
+def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
     """Moves what it may, and returns the paths that this session hadn't seen and what was wrong with them."""
     untracked, new = list_new_files(worktree)
     new -= seen
-    entries = {f"nn-agents/{name}" for name in NN_AGENTS_PATH.findall(json.dumps(call.get("tool_input") or {}))} - seen
-    if not new and not entries:
+    if not new:
         return set(), []
     subtypes = read_subtypes((nn_folder / GLOSSARY).read_text(encoding="utf-8"))
     agents = read_agent_names((nn_folder / ROSTER).read_text(encoding="utf-8"))
     findings = []
-    now_seen = new | entries
+    now_seen = set(new)
     for path in sorted(new):
         folder, _, name = path.rpartition("/")
         problem = check_new_path(folder, name, subtypes, agents)
@@ -114,10 +113,6 @@ def judge_new_paths(call: dict, worktree: Path, home: Path, nn_folder: Path, see
         if moved:
             now_seen.add(right)
         findings.append({"action": "moved" if moved else "told", "path": path, "right_path": right, "reasons": problem.reasons})
-    for entry in sorted(entries):
-        if (home / ".local/state" / entry).exists() and not re.match(rf"nn-agents/(?:{'|'.join(map(re.escape, agents))})(?![a-zA-Z0-9])", entry):
-            reason = "nn-agents/ is for agents' own files, whose names start with the agent's name; a tool's state goes in ~/.local/state/TOOL/"
-            findings.append({"action": "told", "path": f"~/.local/state/{entry}", "right_path": None, "reasons": [reason]})
     return now_seen, findings
 
 
@@ -135,7 +130,7 @@ def write_note(findings: list[dict], worktree: Path) -> str:
         else:
             lines.append(f"- {path} breaks a rule: {rule}. Choose the right path and move it yourself, if it is yours.")
     pages = "The rules are in directory_structure__AA and naming__AA."
-    return "\n".join(["new_file_check, on files that are new in your worktree or that your call named:", *lines, f"{pages} {IF_WRONG}"])
+    return "\n".join(["new_file_check, on files that are new in your worktree:", *lines, f"{pages} {IF_WRONG}"])
 
 
 def check_call(call: dict, home: Path, project: str, nn_folder: Path) -> str | None:
@@ -160,7 +155,7 @@ def check_call(call: dict, home: Path, project: str, nn_folder: Path) -> str | N
         def may_move(name: str) -> bool:
             return not first_call and not starts_background and (not session["background"] or name in arguments)
 
-        new, findings = judge_new_paths(call, worktree, home, nn_folder, set(session["seen"]), may_move)
+        new, findings = judge_new_paths(worktree, nn_folder, set(session["seen"]), may_move)
         session["background"] = session["background"] or starts_background
         if findings:
             now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -205,7 +200,7 @@ def main(stdin=sys.stdin, stdout=sys.stdout, home: Path | None = None, project: 
     except Exception as error:  # noqa: BLE001 - a broken check must say so and never stop an agent's work
         note = note_failure(call.get("session_id", "unknown"), error, home)
     if note:
-        stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note}}))
+        stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": call.get("hook_event_name", "PostToolUse"), "additionalContext": note}}))
     return 0
 
 

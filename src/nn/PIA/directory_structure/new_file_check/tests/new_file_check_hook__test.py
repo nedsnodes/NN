@@ -53,15 +53,17 @@ class Session:
         file.write_text(text)
         return file
 
-    def call(self, command: str = "x", nn_folder: Path | None = None, **arguments: object) -> str:
+    def call(self, command: str = "x", nn_folder: Path | None = None, event: str = "PostToolUse", response: dict | None = None, **arguments: object) -> str:
         """The note that the agent reads after this call, or ""."""
         stdout = io.StringIO()
-        data = {"session_id": "s1", "cwd": "/", "tool_name": "Bash", "tool_input": {"command": command, **arguments}}
+        data = {"session_id": "s1", "cwd": "/", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command, **arguments}}
+        if response is not None:
+            data["tool_response"] = response
         assert main(io.StringIO(json.dumps(data)), stdout, self.home, str(self.worktree), nn_folder or self.worktree) == 0
         if not stdout.getvalue():
             return ""
         output = json.loads(stdout.getvalue())["hookSpecificOutput"]
-        assert output["hookEventName"] == "PostToolUse"
+        assert output["hookEventName"] == event
         return output["additionalContext"]
 
     def findings(self) -> list[dict]:
@@ -155,7 +157,18 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
     assert "Moved src/nn/implements/new-name.py" in session.call()
 
 
-@pytest.mark.parametrize("call", [{"run_in_background": True}, {"command": "server &"}, {"command": "(server &)"}, {"command": "nohup server > log"}])
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"run_in_background": True},
+        {"response": {"backgroundTaskId": "b1"}},
+        {"command": "server &"},
+        {"command": "(server &)"},
+        {"command": "server > log 2>&1 & echo $!"},
+        {"command": "server & sleep 2; curl localhost", "event": "PostToolUseFailure"},
+        {"command": "nohup server > log"},
+    ],
+)
 def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session: Session, call: dict) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
     assert "It was not moved" in session.call(**call) and file.exists()
@@ -168,18 +181,6 @@ def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session:
 def test_an_ordinary_and_or_redirect_is_no_background_command(session: Session) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
     assert "Moved" in session.call(command="make a && make b > log 2>&1 &> all\ncurl 'x?a=1&b=2'") and not file.exists()
-
-
-def test_tool_state_in_nn_agents_is_told_when_the_call_names_it(session: Session) -> None:
-    nn_agents = session.home / ".local/state/nn-agents"
-    for name in ("sort_lines", "tools_managers", "tools_manager", "tools_manager-park.log"):
-        (nn_agents / name).mkdir(parents=True)
-    assert session.call() == ""
-    note = session.call(
-        command="ls ~/.local/state/nn-agents/sort_lines/x ~/.local/state/nn-agents/tools_managers ~/.local/state/nn-agents/tools_manager-park.log ~/.local/state/nn-agents/gone"
-    )
-    assert "~/.local/state/nn-agents/sort_lines breaks a rule" in note and "nn-agents/tools_managers breaks" in note
-    assert "park.log" not in note and "gone" not in note
 
 
 def test_a_failure_is_said_once_and_the_work_goes_on(session: Session, tmp_path: Path) -> None:
@@ -205,7 +206,10 @@ def test_the_calls_and_new_files_are_counted(session: Session) -> None:
 
 
 def test_the_settings_run_the_hook_after_the_tools_that_make_files() -> None:
-    entries = json.loads(SETTINGS.read_text())["hooks"]["PostToolUse"]
-    commands = [(entry["matcher"], hook["command"]) for entry in entries for hook in entry["hooks"]]
+    hooks = json.loads(SETTINGS.read_text())["hooks"]
+    commands = [(event, entry["matcher"], hook["command"]) for event in hooks for entry in hooks[event] if "matcher" in entry for hook in entry["hooks"]]
     script = "src/nn/" + str(Path(new_file_check_hook.__file__)).split("/src/nn/")[1]
-    assert [matcher for matcher, command in commands if script in command] == ["Bash|Edit|Write|NotebookEdit"]
+    assert [(event, matcher) for event, matcher, command in commands if script in command] == [
+        ("PostToolUse", "Bash|Edit|Write|NotebookEdit"),
+        ("PostToolUseFailure", "Bash"),
+    ]

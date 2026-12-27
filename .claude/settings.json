@@ -53,6 +53,11 @@
             "type": "command",
             "command": "python3 ~/NN/src/nn/tools/missing_path_hint/missing_path_hint_hook.py 2>/dev/null || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "[ ! -f ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py ] || ~/NN/.venv/bin/python ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py 2>/dev/null || echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUseFailure\",\"additionalContext\":\"new_file_check could not start. Your call is not affected: go on, and tell directory_structure_manager with SendMessage.\"}}'",
+            "timeout": 10
           }
         ]
       }
