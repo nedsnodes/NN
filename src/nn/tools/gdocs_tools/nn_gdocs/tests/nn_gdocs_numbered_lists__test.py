@@ -340,13 +340,13 @@ def test_an_unmarked_line_below_a_run_continues_the_old_list_only_if_the_run_sta
 
 
 @pytest.mark.parametrize(("line", "item"), [("1. one", ("number", "one")), ("2. two", ("bullet", "2. two"))], ids=["real", "typed"])
-def test_unmarked_lines_between_two_replaced_items_continue_the_list_only_if_the_run_stays_typed(make, change, line, item) -> None:
+def test_unmarked_lines_in_place_of_two_items_continue_the_list_only_if_the_run_stays_typed(make, change, line, item) -> None:
     before = [("bullet", "a"), ("bullet", "b"), ("text", "Below.")]
     doc = make(*before, header=SUGGEST_HEADER)
     warnings = change("replace", "a\nb", f"New\n{line}\nMid\nLast", "change_list")
-    is_typed = item[0] == "bullet"
-    assert _names(warnings, line) if is_typed else warnings == "", warnings
-    _assert_lines(doc, [("bullet", "New"), item, ("bullet" if is_typed else "text", "Mid"), ("bullet", "Last"), before[-1]], before)
+    unmarked = item[0] if item[0] == "bullet" else "text"
+    assert _names(warnings, line) if unmarked == "bullet" else warnings == "", warnings
+    _assert_lines(doc, [("bullet", "New"), item, (unmarked, "Mid"), (unmarked, "Last"), before[-1]], before)
 
 
 # What stays as typed.
