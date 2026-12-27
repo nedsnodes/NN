@@ -16,7 +16,7 @@ reviews in its place, unless it has already reviewed the head or wrote the PR. c
 request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
-new commit, which needs a whole new round. While GitHub doesn't know yet, the reviews go on.
+new commit, which needs a whole new round. While GitHub doesn't know yet, the reviews go on, and it looks again after them.
 
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
@@ -295,6 +295,23 @@ def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[
     return pr, [review for page in pages for review in page]
 
 
+def conflicts(pr: dict) -> bool:
+    """Whether GitHub says that the PR conflicts with its base. mergeable is null while GitHub works it out."""
+    return pr.get("mergeable") is False
+
+
+def build_conflict_step(base: str) -> str:
+    return (
+        f"1. In the PR's worktree, run: git fetch origin && git merge origin/{base}\n"
+        "2. Resolve the conflict, and fix or decline any finding that is still open.\n"
+        "3. Commit, push, and run this command again."
+    )
+
+
+def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[dict]:
+    return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()]
+
+
 def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
@@ -363,15 +380,13 @@ def run_needed_reviews(
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
         return
-    if pr.get("mergeable") is False:  # null while GitHub works it out
-        result.output_state = "incomplete"
-        result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
-        result.next_step = (
-            f"Merge origin/{base} into the branch and resolve the conflict. Fix or decline any finding that is still open before you push. "
-            "Then push, and run this command again."
-        )
-        return
     state, known = build_review_state(pr, reviews), len(reviews)
+    if conflicts(pr):
+        result.output_state = "incomplete"
+        result.reviews = list_reviews(state, {})
+        result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
+        result.next_step = build_conflict_step(base)
+        return
     needed = find_missing_reviewers(state)
     if result.dry_run:
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
@@ -412,9 +427,7 @@ def run_needed_reviews(
         return
     state = build_review_state(pr, reviews)
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
-    result.reviews = [
-        {"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()
-    ]
+    result.reviews = list_reviews(state, summaries)
     unread = state.find_unread_request(known)
     if unread:
         result.reasons.append(f"agy requested changes on the earlier commit {unread.head_sha[:7]} too late for codex to read your answer: {unread.url}")
@@ -429,7 +442,13 @@ def run_needed_reviews(
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    result.next_step = build_next_step(result, state, unread) + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
+    if result.output_state == "approve" and conflicts(pr):
+        result.output_state = "incomplete"
+        result.reasons.append(f"PR {number} is approved, but conflicts with {base}, so it can't merge")
+        result.next_step = build_conflict_step(base)
+    else:
+        result.next_step = build_next_step(result, state, unread)
+    result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 
 def build_pull_request_needed_reviews_gh() -> GhRunner:

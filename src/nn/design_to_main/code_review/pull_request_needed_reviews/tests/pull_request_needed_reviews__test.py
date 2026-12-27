@@ -670,12 +670,18 @@ def test_a_closed_pr_gets_no_review(run):
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
 
 
-def test_a_pr_gets_no_review_only_if_github_says_that_it_conflicts(run):
-    code, result, launcher = run(github=FakeGitHub(mergeable=False, base="stable"))
-    assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "incomplete", False, [])
-    assert_says(result, "merge origin/stable", "run this command again")
-    code, result, _ = run(github=FakeGitHub(mergeable=None))
+def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
+    for argv in [(), ("--dry-run",)]:
+        code, result, launcher = run(posted("claude", YES), argv=argv, github=FakeGitHub(mergeable=False, base="main"))
+        assert (code, result["output_state"], result["changed"], result["planned"], launcher.ran) == (1, "incomplete", False, [], [])
+        assert [review["reviewer"] for review in result["reviews"]] == ["claude"]
+        assert_says(result, "git merge origin/main", "run this command again")
+    github = FakeGitHub(mergeable=None)
+    code, result, _ = run(github=github)
     assert (code, result["output_state"]) == (0, "approve")
+    code, result, _ = run(github=github, during=lambda _: setattr(github, "mergeable", False))
+    assert (code, result["output_state"]) == (1, "incomplete")
+    assert_says(result, "git merge origin/main")
 
 
 def test_a_diff_that_is_too_large_for_the_reviewers_is_too_large(run):
@@ -706,7 +712,7 @@ def assert_says(result: dict, *promised: str) -> None:
 
 
 def test_after_an_approval_the_next_step_is_to_merge(run):
-    assert_says(run()[1], "decline", "merge", "run this command again")
+    assert_says(run()[1], "decline", "merge", "only if it is a plain bug", "run this command again")
     assert_says(run(codex=FAILS)[1], "merge", "codex", "couldn't review")
 
 
