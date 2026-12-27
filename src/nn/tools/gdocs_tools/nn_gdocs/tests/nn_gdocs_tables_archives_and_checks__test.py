@@ -987,6 +987,17 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
     assert run_command("check_cold_read", folder.doc_id).state == state
 
 
+@pytest.mark.parametrize("line", ["Read to use:", "Read to change:"])
+def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(folder, run_command, line) -> None:
+    pages = " ".join(f"page{i}" for i in range(40))
+    doc = folder.add(folder.text(f"{HEADER}{line} {pages}\nRelated: a\n{OLD_TEXT}\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, OLD_TEXT)
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    doc.someone_inserts("Some words", MORE)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+
+
 @pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
 def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
     folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}

@@ -318,6 +318,29 @@ def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
     assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
 
 
+def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becomes_a_link(google, terms, insert, replace) -> None:
+    doc = google.add(google.text("Parent: x · #raw\nRead to use: one\nRead to change: two\nText\n"))
+    insert("one", " tester, tools__contract")
+    replace("two", "tester or tools__contract")
+    insert("Text", " tester")
+    link = LINKS["tools__contract"]
+    assert shown(doc) == f"Parent: x · #raw\nRead to use: one tester, {link}\nRead to change: tester or {link}\nText {{tester}}\n"
+
+
+@pytest.mark.parametrize(("way", "first"), [("create", "Parent: x · #raw\n"), ("gdocs_create", ""), ("edit-replace-all", "")])
+def test_a_term_in_the_header_lines_on_what_to_read_of_a_new_text_stays_plain(google, terms, create, run_ok, run_mcp_tool, way, first) -> None:
+    text = f"{first}Read to use: tester, tools__contract\nRead to change: a tester\nText tester\n"
+    if way == "create":
+        doc, _ = create(text)
+    elif way == "gdocs_create":
+        doc = google.docs[run_mcp_tool("gdocs_create", title="Fresh page", markdown=text)["document_id"]]
+    else:
+        doc = google.add(google.text("Old.\n"))
+        google.is_replacing_all = True
+        run_ok("edit-replace-all", "--text", text.rstrip("\n"), "--expected-revision-id", "rev-1")
+    assert shown(doc) == f"{first}Read to use: tester, {LINKS['tools__contract']}\nRead to change: a tester\nText {{tester}}\n"
+
+
 # Docs and commands that are left out.
 
 ELSEWHERE = "Other_0123456789-abcdefghijklmnopqrstuvwxyz"
