@@ -82,7 +82,7 @@ def _parser() -> argparse.ArgumentParser:
         "--exports_later",
         action="store_true",
         help="apply_repo: the first of several pull requests. Files that an export writes move with their folders but keep their names and text, "
-        "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in; pytest must ignore them",
+        "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in. Until then pytest must ignore them, and retired_files in docs-export.json must not get the old paths, because the export would delete the new files through the links",
     )
     parser.add_argument(
         "--journal",
