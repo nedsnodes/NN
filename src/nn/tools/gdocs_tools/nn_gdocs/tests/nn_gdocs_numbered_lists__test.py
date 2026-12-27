@@ -229,21 +229,45 @@ def test_a_typed_number_and_a_real_one_both_count(google, add, run_command) -> N
     assert run_command(*replace).state == "ok" and doc.text() == HEADER + "NEW\nBetween.\none\nNEW\nEnd.\n"
 
 
-# The items of a list of three, replaced by their numbers as read shows them: the command, the text to find, the new text, and the words of the items after it.
+THREE_ITEMS = [("number", "one"), ("number", "two"), ("number", "three")]
+TYPED_AND_REAL = [("text", "2. typed"), ("number", "a"), ("text", "mid"), ("number", "b")]
+NUMBER_IN_ITS_WORDS = [*THREE_ITEMS[:2], ("number", "3. three")]
+# Items replaced by their numbers as read shows them: the command, the old lines, the text to find, the new text, and the lines after it.
 REPLACED_BY_NUMBER = {
-    "one": ("edit-replace", "2. two", "2. two more", ["one", "two more", "three"]),
-    "two_suggested": ("suggest-replace", "1. one\n2. two", "1. one more\n2. two more", ["one more", "two more", "three"]),
-    "two_become_one": ("edit-replace", "2. two\n3. three", "2. three", ["one", "three"]),
-    "two_become_one_suggested": ("suggest-replace", "2. two\n3. three", "2. three", ["one", "three"]),
+    "one": ("edit-replace", THREE_ITEMS, "2. two", "2. two more", [THREE_ITEMS[0], ("number", "two more"), THREE_ITEMS[2]]),
+    "two_suggested": (
+        "suggest-replace",
+        THREE_ITEMS,
+        "1. one\n2. two",
+        "1. one more\n2. two more",
+        [("number", "one more"), ("number", "two more"), THREE_ITEMS[2]],
+    ),
+    "two_become_one": ("edit-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
+    "two_become_one_suggested": ("suggest-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
+    "with_the_same_number_typed_above": (
+        "suggest-replace",
+        TYPED_AND_REAL,
+        "2. typed\n1. a\nmid\n2. b",
+        "2. typed\n1. a2\nmid\n2. b2",
+        [("text", "2. typed"), ("number", "a2"), ("text", "mid"), ("number", "b2")],
+    ),
+    "number_in_its_words_taken_out": ("edit-replace", NUMBER_IN_ITS_WORDS, "3. 3. three", "3. three", THREE_ITEMS),
+    "number_in_its_words_kept": (
+        "edit-replace",
+        NUMBER_IN_ITS_WORDS,
+        "3. 3. three",
+        "3. 3. three more",
+        [*THREE_ITEMS[:2], ("number", "3. three more")],
+    ),
 }
 
 
-@pytest.mark.parametrize(("command", "find", "new", "words"), REPLACED_BY_NUMBER.values(), ids=REPLACED_BY_NUMBER)
-def test_an_item_replaced_by_its_number_does_not_get_the_number_twice(google, add, run_command, command, find, new, words) -> None:
-    doc = add(("one", "number"), ("two", "number"), ("three", "number"), "End.")
+@pytest.mark.parametrize(("command", "old", "find", "new", "lines"), REPLACED_BY_NUMBER.values(), ids=REPLACED_BY_NUMBER)
+def test_an_item_replaced_by_its_number_does_not_get_the_number_twice(google, add, run_command, command, old, find, new, lines) -> None:
+    doc = add(*(words if kind == "text" else (words, kind) for kind, words in old), "End.")
     before = doc.lines()
     result = run_command(command, google.doc_id, "--find", find, "--replace", new)
-    assert result.state == "ok" and doc.lines() == [before[0], *(("number", item) for item in words), ("text", "End.")], (result, doc.lines())
+    assert result.state == "ok" and doc.lines() == [before[0], *lines, ("text", "End.")], (result, doc.lines())
     assert set(doc.lists().values()) == {"kix.numbers"} and doc.lines(accepted=False) == (before if doc.suggestions else doc.lines())
     assert bool(doc.suggestions) == (command == "suggest-replace")
 
