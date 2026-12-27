@@ -411,7 +411,7 @@ def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merg
         ("[]", 1, None),
         (PASSED, 1, None),
         (FINDINGS, 0, None),
-        (PASSED | {"output_state": "error"}, 2, None),
+        ({"output_state": "error", "warnings": ["a rule failed (no\npage). Tell its owner.", "so did another"], "reasons": ["No rule could judge."]}, 2, None),
         ({"output_state": "findings", "reasons": FINDINGS["reasons"]}, 1, None),
         ({"output_state": "passed", "warnings": []}, 0, None),
         (FINDINGS, 1, "missing"),
@@ -430,7 +430,8 @@ def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit
     before, start = machine.head(machine.worktree), time.monotonic()
     done = machine.commit(machine.worktree)
     [line] = done.stderr.splitlines()
-    assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager"))
+    warnings = [warning.replace("\n", " ") for warning in answer.get("warnings", [])] if isinstance(answer, dict) else []
+    assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager", *warnings))
     assert machine.head(machine.worktree) != before
     assert time.monotonic() - start < 15
 
