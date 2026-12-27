@@ -125,9 +125,6 @@ def read_cases(source: str, stdin: TextIO) -> list[TermCase]:
 def _read_case(item: object) -> TermCase:
     given = read_external_tool_input(CaseInput, item)
     case = TermCase(given.term, tuple(read_external_tool_input(Example, example) for example in given.examples), given.definition, given.names)
-    texts = {"term": [case.term], "definition": [case.definition], "names": case.names, "example": [example.example for example in case.examples]}
-    if blank := [name for name, values in texts.items() if values is not None and not all(value is None or value.strip() for value in values)]:
-        raise ExternalToolTypeError(f"{blank[0]} is empty")
     if {example.covered for example in case.examples} != {True, False}:
         raise ExternalToolTypeError("examples needs at least one example that is covered and one that isn't")
     if case.names is not None and case.term not in case.names:
@@ -226,15 +223,17 @@ def read_answers(record: dict[str, Any], batch: Batch) -> dict[str, ReaderAnswer
     if record.get("output_state") != "answered":
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
     answer = record.get("answer")
-    items = answer.get("answers") if isinstance(answer, dict) and answer.get("output_state") == "answered" else None
+    if not isinstance(answer, dict) or answer.keys() != {"output_state", "answers"} or answer["output_state"] != "answered":
+        raise UnusableAnswerError("its answer isn't an object with only output_state answered and answers")
+    items = answer["answers"]
     if not isinstance(items, list) or not all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in items):
-        raise UnusableAnswerError("its answer isn't an object with output_state answered and a list of answers, each with an id")
+        raise UnusableAnswerError("its answers aren't a list of objects, each with a text as id")
     counts = Counter(item["id"] for item in items)
     if wrong := [id_ for id_ in [*batch.examples, *(counts.keys() - batch.examples.keys())] if counts[id_] != 1 or id_ not in batch.examples]:
         raise UnusableAnswerError(f"its answer leaves out, repeats or invents the ids {', '.join(wrong)}")
     for item in items:
-        if not isinstance(item.get("covered"), bool) or "unclear" not in item or not isinstance(item["unclear"], str | None):
-            raise UnusableAnswerError(f"its answer {item['id']} needs covered, true or false, and unclear, a text or null")
+        if item.keys() != {"id", "covered", "unclear"} or not isinstance(item["covered"], bool) or not isinstance(item["unclear"], str | None):
+            raise UnusableAnswerError(f"its answer {item['id']} needs only id, covered, true or false, and unclear, a text or null")
     return {item["id"]: ReaderAnswer(item["covered"], (item["unclear"] or "").strip() or None) for item in items}
 
 
@@ -270,7 +269,7 @@ def check_definitions(
             except UnusableAnswerError as error:
                 terms = ", ".join(dict.fromkeys(term for term, _ in batch.examples.values()))
                 reasons.append(
-                    f"a reader of batch {number} ({terms}) failed: {error}. Run this again once with only these terms. "
+                    f"a reader of batch {number} ({terms}) failed: {error}. Run this again once, with the same cases. "
                     "If it fails the same way, tell prose_review_system_manager."
                 )
         findings += list_findings(batch, readings)
@@ -310,5 +309,5 @@ def main(
 
 
 if __name__ == "__main__":
-    print(f"run this tool as: {COMMAND}", file=sys.stderr)
+    print(f"{TOOL_NAME}: run it as: {COMMAND}", file=sys.stderr)
     sys.exit(2)

@@ -69,6 +69,8 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_zero_context_reader__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_zero_context_reader__prompt.md",
     "cold_read_about_document__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_about_document__prompt.md",
     "cold_read_linked_docs_hook__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
+    "glossary_definition_check__prompt": "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
+    "glossary_definition_check_reader__prompt": "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md",
     "pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
     "pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
     "pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",

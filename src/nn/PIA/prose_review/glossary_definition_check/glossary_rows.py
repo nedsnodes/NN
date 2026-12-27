@@ -42,22 +42,25 @@ def split_names(names: str) -> tuple[str, ...]:
 def find_needed_rows(tested: GlossaryRow, rows: Sequence[GlossaryRow]) -> list[GlossaryRow]:
     """The tested row, the rows that its wording uses, and, for each group that it names or is, the group's row and its members' rows."""
     groups = [tested, *(row for row in rows if _names_as_group(tested.meaning, row))]
-    return [row for row in rows if row in groups or _uses(tested.meaning, row) or any(_is_member(row, group) for group in groups)]
+    used = _find_used_names(tested.meaning, [name for row in rows for name in row.names])
+    return [row for row in rows if row in groups or not used.isdisjoint(row.names) or any(_is_member(row, group) for group in groups)]
 
 
-def _uses(text: str, row: GlossaryRow) -> bool:
-    return any(_name_re(name).search(text) for name in row.names)
+def _find_used_names(text: str, names: Sequence[str]) -> set[str]:
+    """The names that the text uses, also with an s at the end. Longer names are looked for first, so that a name inside one doesn't count."""
+    longest_first = sorted(names, key=len, reverse=True)
+    any_name = "|".join(f"({_name_pattern(name)})" for name in longest_first)
+    return {longest_first[match.lastindex - 1] for match in re.finditer(rf"(?<![\w#$])(?:{any_name})s?(?!\w)", text)}
 
 
-def _name_re(name: str) -> re.Pattern[str]:
-    """The name with spaces for its inner underscores too, or with an s at its end, but never as a part of a longer name."""
+def _name_pattern(name: str) -> str:
+    """The name, with spaces for its inner underscores too."""
     sign = re.match(r"[#$]|__|", name)[0]
-    words = re.escape(name.removeprefix(sign)).replace("_", "[_ ]")
-    return re.compile(rf"(?<![\w#$]){re.escape(sign)}{words}s?(?!\w)")
+    return re.escape(sign) + re.escape(name.removeprefix(sign)).replace("_", "[_ ]")
 
 
 def _names_as_group(text: str, row: GlossaryRow) -> bool:
-    names = "|".join(re.escape(name) for name in row.names)
+    names = "|".join(_name_pattern(name) for name in row.names)
     return re.search(rf"{_GROUP_WORD} (?:{names})(?!\w)", _drop_code_marks(text)) is not None
 
 
@@ -72,5 +75,5 @@ def _drop_code_marks(text: str) -> str:
 
 
 if __name__ == "__main__":
-    print("run this tool as: uv run python -m nn.PIA.prose_review.glossary_definition_check", file=sys.stderr)
+    print("glossary_definition_check: run it as: uv run python -m nn.PIA.prose_review.glossary_definition_check", file=sys.stderr)
     sys.exit(2)
