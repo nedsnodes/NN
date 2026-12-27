@@ -56,8 +56,11 @@ _APPROVAL_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
+# Installing or removing a crontab. crontab -l only lists it.
+_CRONTAB_CHANGED = r"\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
 _GUARDED_FILE = re.compile(
-    r"(~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})[\"']?/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)(?![\w.-])|Library/LaunchAgents/|\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
+    r"(~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})[\"']?/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)(?![\w.-])|Library/LaunchAgents/|"
+    + _CRONTAB_CHANGED
 )
 # rm with a guarded file among its own arguments: an rm beside a command that only reads one deletes something else.
 _GUARDED_FILE_DELETED = re.compile(rf"(?<![\w.-])rm\s[^|;&]*({_GUARDED_FILE.pattern})")
@@ -69,7 +72,7 @@ _QUOTED_SHELL = re.compile(r"(?<![\w./-])ssh\s|\b(ba|z)?sh\s+-[a-z]*c\b")
 # quoted, as in -i "$HOME/.ssh/KEY"), or sh -c.
 _RUNS_NEXT_QUOTED = re.compile(r"(?<![\w./-])ssh\s(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\"'|;&])*$|\b(ba|z)?sh\s+-[a-z]*c\s+$")
 _WRITE_VERB = re.compile(
-    r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|\bcrontab\s|launchctl\s+(load|bootstrap)"
+    r"\btee\b|write_text\(|json\.dump\(|open\([^)]*[\"'][wa]\+?[\"']|\bsed\s+-i\b|\bmv\b|\bcp\b|\bln\s+-s|launchctl\s+(load|bootstrap)|" + _CRONTAB_CHANGED
 )
 _SOURCE_IN_WORKTREE = re.compile(r"/NN-worktrees/[^/]+/(src|tests?)/")
 # A shell command run inside an NN worktree that writes a source file there (a heredoc patch or append) is the
