@@ -317,16 +317,15 @@ def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> 
 
 
 @pytest.fixture(params=["edit", "suggest", "doc_change_list"])
-def write(request, run_ok, apply):
+def write(request, google, run_ok, apply):
     """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a doc_change_list."""
 
-    def run(op: str, find: str, new: str) -> None:
+    def run(op: str, find: str, new: str) -> dict:
         if request.param == "doc_change_list":
-            apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
-        elif op == "insert":
-            run_ok(f"{request.param}-insert", "--after", find, "--text", new)
-        else:
-            run_ok(f"{request.param}-replace", "--find", find, "--replace", new)
+            return apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
+        out = run_ok(f"{request.param}-{op}", "--after" if op == "insert" else "--find", find, "--text" if op == "insert" else "--replace", new)
+        assert request.param != "suggest" or google.docs[google.doc_id].suggestions, out
+        return out
 
     return run
 
@@ -531,6 +530,7 @@ def test_marked_lines_inserted_before_a_line_beside_a_nested_item_are_at_the_top
     a, b, c, d, e, text, f, g, heading = NESTED
     new_b, new_c, new_text, new_f, new_heading = (("bullet", f"new {words}") for words in ("b", "c", "Words.", "f", "Part"))
     _assert_lines(doc, [("text", header), a, new_b, b, new_c, c, d, e, new_text, text, new_f, f, g, new_heading, heading, ("text", "End.")], before)
+    assert bool(doc.suggestions) == ("#suggest" in header)
 
 
 @pytest.mark.parametrize(("write", "old"), [("edit", "Words."), ("suggest", "Part")], ids=["text", "heading"], indirect=["write"])
@@ -547,6 +547,7 @@ def test_a_marked_line_appended_below_a_nested_item_is_at_the_top_level(google, 
     doc = _add(google, before)
     run_ok("edit-append", "--text", "\n- new", *options)
     _assert_lines(doc, [*before, ("bullet", "new")], before)
+    assert bool(doc.suggestions) == bool(options)
 
 
 def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) -> None:
