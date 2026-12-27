@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
@@ -27,12 +27,14 @@ from nn_gdocs.doc_text_index import (
 from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
 
 if TYPE_CHECKING:
     from nn_gdocs.doc_change_list_apply import ChangeMode
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
 _READS_AT_ONCE = 2
+_NOT_FOUND = "No NN doc holds any of these texts, apart from what --help says is left out."
 
 
 def _plain_spaces(text: str) -> str:
@@ -46,19 +48,30 @@ def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
 
 
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
-    text = html.unescape(re.sub(r"<[^>]+>", "", page_html))  # bold on part of a word puts tags inside it
-    addresses = (unquote(html.unescape(address)) for address in re.findall(r'href="([^"]*)"', page_html))
-    return bool(_matches(text, wanted)) or any(_matches(address, wanted) for address in addresses)
+    page = re.sub(r"<style.*?</style>", "", page_html, flags=re.DOTALL)
+    page = re.sub(r'<a href="#(?:cmnt|ftnt)[^>]*>.*?</a>', "", page, flags=re.DOTALL)  # the mark of a comment, such as [a], can stand inside a name
+    text = html.unescape(re.sub(r"<[^>]+>", "", page))  # bold on part of a word puts tags inside it
+    return bool(_matches(text, wanted)) or any(_matches(address, wanted) for address in _addresses(page))
 
 
-def _links(text: str, link_of_char: Sequence[dict[str, Any] | None]) -> Iterator[tuple[str, str]]:
-    """The words and the address of each link."""
+def _addresses(page_html: str) -> Iterator[str]:
+    """The address of each link, both as written and with %20 and the like as characters."""
+    for written in re.findall(r'href="([^"]*)"', page_html):
+        address = html.unescape(written)
+        if address.startswith("https://www.google.com/url?"):  # Drive wraps addresses in this one, with parameters of its own
+            address = parse_qs(urlsplit(address).query).get("q", [address])[0]
+        yield address
+        yield unquote(address)
+
+
+def _links(text: str, starts: Sequence[int], ends: Sequence[int], link_of_char: Sequence[dict[str, Any] | None]) -> Iterator[tuple[int, str, str]]:
+    """Each link: where it starts in the doc, its words and its address. A picture between two links parts them."""
     start = 0
     for end in range(1, len(text) + 1):
         address = (link_of_char[start] or {}).get("url")
-        if end == len(text) or (link_of_char[end] or {}).get("url") != address:
+        if end == len(text) or (link_of_char[end] or {}).get("url") != address or starts[end] != ends[end - 1]:
             if address:
-                yield text[start:end], address
+                yield starts[start], text[start:end], address
             start = end
 
 
@@ -66,43 +79,51 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     tab_id = tab["tabProperties"]["tabId"]
     doc_tab = tab.get("documentTab") or {}
     body = doc_tab.get("body", {}).get("content", [])
-    is_edit = resolve_write_mode(raw, mode, tab_id, True)[0] == "EDIT"
+    write_mode = resolve_write_mode(raw, mode, tab_id, True)[0]
     pending = _suggestion_spans(doc_tab)
     bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
+    hits: dict[tuple[int, int, str], dict[str, Any]] = {}
+    links: dict[tuple[int, str], dict[str, Any]] = {}
 
-    def hits_in(*, skip_insertions: bool, skip_deletions: bool = True) -> tuple[dict[tuple[int, int], dict[str, Any]], str, Sequence[dict[str, Any] | None]]:
-        """Each match by its doc indexes."""
-        text, starts, ends, containers, *_, links = _build_char_index_map_with_links(
+    def look(*, skip_insertions: bool, skip_deletions: bool, is_what_a_change_sees: bool) -> None:
+        text, starts, ends, containers, *_, link_of_char = _build_char_index_map_with_links(
             body, skip_suggested_insertions=skip_insertions, skip_suggested_deletions=skip_deletions
         )
-        found = {}
+        ranks: dict[str, dict[tuple[int, int], int]] = {}
         for start, end in _matches(text, wanted):
-            span = starts[start], ends[end - 1]
+            words, span = text[start:end], (starts[start], ends[end - 1])
+            if (*span, words) in hits:
+                continue
+            occurrence = None
+            if is_what_a_change_sees and _is_contiguous_span(start, end - start, starts, ends, containers):  # no picture or the like in its middle
+                if words not in ranks:
+                    ranks[words] = {place: n for n, place in enumerate(find_needle_positions(text, starts, words, bullets), 1)}
+                occurrence = ranks[words].get((start, end - start))
             paragraph_start = text.rfind("\n", 0, start) + 1
             paragraph_end = text.find("\n", start)
-            same = [pos for pos, _ in find_needle_positions(text, starts, text[start:end], bullets)]
-            can_change = start in same and _is_contiguous_span(start, end - start, starts, ends, containers)  # no picture or the like in its middle
-            found[span] = {
-                "text": text[start:end],
+            addresses = {(link or {}).get("url") for link in link_of_char[start:end]}
+            hits[*span, words] = {
+                "text": words,
                 "tab_id": tab_id,
+                "write_mode": write_mode,
                 "paragraph": text[paragraph_start : paragraph_end if paragraph_end >= 0 else len(text)],
                 "start_in_paragraph": start - paragraph_start,
-                "link": (links[start] or {}).get("url"),
-                "occurrence": same.index(start) + 1 if can_change else None,
-                "overlaps_pending_suggestion": any(_overlaps(span, p) for p in pending),
+                "link": addresses.pop() if len(addresses) == 1 else None,
+                "occurrence": occurrence,
+                # What only another view of the doc shows is there, or not there, because of a pending suggestion.
+                "overlaps_pending_suggestion": not is_what_a_change_sees or any(_overlaps(span, p) for p in pending),
             }
-        return found, text, links
+        for start, words, address in _links(text, starts, ends, link_of_char):
+            if _matches(address, wanted) and not any(at <= start < at + len(link["words"]) and url == address for (at, url), link in links.items()):
+                links[start, address] = {"tab_id": tab_id, "words": words, "address": address}
 
-    hits, text, links = hits_in(skip_insertions=is_edit)
-    # What a change can't reach, but the caller must hear of: text that is pending deletion, as it stands if that is rejected, and in a direct edit
-    # also text that is only suggested.
-    for skip_insertions in (True, False):
-        for span, hit in hits_in(skip_insertions=skip_insertions, skip_deletions=False)[0].items():
-            if span not in hits and hit["overlaps_pending_suggestion"]:
-                hits[span] = {**hit, "occurrence": None}
-    hits = dict(sorted(hits.items()))
-    link_hits = [{"tab_id": tab_id, "words": words, "address": address} for words, address in _links(text, links) if _matches(address, wanted)]
-    return list(hits.values()), link_hits
+    is_edit = write_mode == "EDIT"
+    look(skip_insertions=is_edit, skip_deletions=True, is_what_a_change_sees=True)
+    # What a change can't reach, but the caller must hear of: the doc as it reads if pending suggestions are accepted, and if they are rejected.
+    if is_edit:
+        look(skip_insertions=False, skip_deletions=True, is_what_a_change_sees=False)
+    look(skip_insertions=True, skip_deletions=False, is_what_a_change_sees=False)
+    return [hit for _, hit in sorted(hits.items())], [link for _, link in sorted(links.items())]
 
 
 def _find_in_doc(client: GoogleDocsClient, file: dict[str, Any], wanted: Sequence[str], mode: ChangeMode) -> dict[str, Any] | None:
@@ -124,9 +145,13 @@ def _about(file: dict[str, Any]) -> dict[str, Any]:
     return {"document_id": file["id"], "title": file["name"], "url": doc_url(file["id"])}
 
 
+def is_text_to_find(text: str) -> bool:
+    return bool(text.strip()) and len(text.splitlines()) == 1 and text == text.rstrip("\r\n\v")
+
+
 def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: ChangeMode = "auto") -> dict[str, Any]:
     """Every place where one of these texts stands in the NN docs. A doc that can be neither exported nor read makes the state error."""
-    if not wanted or not all(text.strip() and "\n" not in text for text in wanted):
+    if not wanted or not all(map(is_text_to_find, wanted)):
         raise ValueError("each TEXT must hold more than spaces, and no line break.")
     folder = nn_folder()
     if not folder:
@@ -144,9 +169,12 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         try:
             return _find_in_doc(client, file, wanted, mode), None
         except (RuntimeError, httpx.HTTPError) as exc:
-            return None, {**_about(file), "why": " ".join(str(exc).split())}
+            return None, {**_about(file), "why": " ".join(str(exc).split()) or type(exc).__name__}
 
-    files = docs_to_search(client, folder)
+    try:
+        files = docs_to_search(client, folder)
+    except ApiNotFoundError as exc:  # not as it is: a 404 would read as if no doc held the text
+        raise RuntimeError(f"Nothing was searched, because the NN docs couldn't be listed: {exc}") from exc
     with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
         to_read = [file for file, needed in zip(files, pool.map(needs_a_read, files), strict=True) if needed]
     with ThreadPoolExecutor(_READS_AT_ONCE) as pool:
@@ -157,7 +185,7 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         "output_state": "error" if failed else "found" if docs else "not_found",
         "docs": docs,
         "docs_failed": failed,
-        "reasons": [f"couldn't read {doc['title']} ({doc['document_id']}): {doc['why']}" for doc in failed],
+        "reasons": [f"couldn't read {doc['title']} ({doc['document_id']}): {doc['why']}" for doc in failed] or ([] if docs else [_NOT_FOUND]),
     }
 
 
