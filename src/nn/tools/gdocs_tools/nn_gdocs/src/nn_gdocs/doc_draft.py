@@ -31,6 +31,7 @@ from nn_gdocs.doc_text_index import (
     _build_char_index_map_with_links,
     _has_insertion_marker,
     _is_top_level_unordered,
+    _keeps_marks_as_typed,
     bulleted_paragraph_starts,
     fence_after,
     find_needle_positions,
@@ -858,7 +859,8 @@ def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, ta
     threads = {kind: [t for t in raw.get(kind) or [] if isinstance(t, dict) and t.get("status") == "OPEN"] for kind in ("comments", "suggestions")}
     folder.mkdir(parents=True, exist_ok=True)
     draft.write_text(text, encoding="utf-8", newline="")
-    base_file.write_text(json.dumps({"document_id": doc_id, "tab_id": tab, "tab_id_only": tab_id_only, "text": text}), encoding="utf-8")
+    base = {"document_id": doc_id, "title": title, "tab_id": tab, "tab_id_only": tab_id_only, "text": text}
+    base_file.write_text(json.dumps(base), encoding="utf-8")
     threads_file.write_text(json.dumps(threads, ensure_ascii=False, indent=1), encoding="utf-8")
     return {
         "output_state": "ok",
@@ -942,7 +944,8 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         )
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
-    after = _without_added_blank_lines(before, after)
+    if not _keeps_marks_as_typed(base):  # there, an empty line is a part of the file's text
+        after = _without_added_blank_lines(before, after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
     busy = RevisionConflictError(
         f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
