@@ -5,10 +5,12 @@ The files of the temporary repository have made-up names, because a real file th
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import nn
 from nn.test_systems.affected_tests_run.affected_tests_run import main
 
 CODE = "src/nn/test_systems/affected_tests_run/affected_tests_run.py"
@@ -408,12 +411,60 @@ def test_the_temporary_folders_are_in_memory_when_it_has_space(repo, start, tmp_
         # This test's own run may have its temporary folder in memory already.
         patch.setenv("TMPDIR", str(usual))
         patch.setattr(tempfile, "tempdir", str(usual))
-        patch.setattr(os, "statvfs", lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12, f_bfree=free, f_bavail=free))
+        patch.setattr(os, "statvfs", lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12, f_bfree=free, f_bavail=free, f_flag=0))
         start("--then-others", fake=fake)
     assert set(fake.temporary) == {"nn", "others", "gdocs"}
     for folder in fake.temporary.values():
         assert folder.is_relative_to(memory if free else usual) and folder.is_relative_to(usual) == (not free)
         assert not folder.exists()
+
+
+SLOW_PYTEST = """
+import os, sys, time
+from pathlib import Path
+folder = Path(os.environ["PYTEST_DEBUG_TEMPROOT"])
+(folder / "left_behind").write_text("x")
+part = Path(__file__).with_name("part")
+part.write_text(str(folder))
+part.rename(part.with_name("started"))
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("whole_group", [True, False], ids=["every process", "the command alone"])
+def test_sigterm_deletes_the_temporary_folder_and_exits_2_without_a_result(tmp_path, whole_group):
+    """The real command, in a repository that holds a copy of its code, with a program in pytest's place."""
+    repo, fakes, usual = Repo(tmp_path / "repo"), tmp_path / "fakes", tmp_path / "usual"
+    code = Path(nn.__file__).parent
+    shutil.copytree(
+        code, repo.top / "src" / "nn", ignore=lambda folder, names: [n for n in names if n == "tests" or not (n.endswith(".py") or Path(folder, n).is_dir())]
+    )
+    repo.git("init", "--quiet", "--initial-branch=zoo_branch")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write(TESTS + "whole__test.py")
+    fakes.mkdir()
+    usual.mkdir()
+    (fakes / "pytest.py").write_text(SLOW_PYTEST, encoding="utf-8")
+    environment = {**os.environ, "TMPDIR": str(usual), "PYTHONPATH": f"{fakes}:{repo.top / 'src'}"}
+    command = [sys.executable, "-m", "nn.test_systems.affected_tests_run"]
+    with (tmp_path / "out").open("w") as out, (tmp_path / "err").open("w") as err:
+        run = subprocess.Popen(command, cwd=repo.top, env=environment, stdout=out, stderr=err, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not (fakes / "started").exists():
+            assert run.poll() is None and time.monotonic() < deadline, (tmp_path / "err").read_text()[-300:]
+            time.sleep(0.05)
+        folder = Path((fakes / "started").read_text())
+        assert folder.is_dir()
+        os.killpg(run.pid, signal.SIGTERM) if whole_group else run.terminate()
+        assert run.wait(timeout=10) == 2
+        assert not folder.exists() and list(usual.iterdir()) == []
+        assert (tmp_path / "out").read_text() == ""
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(run.pid, signal.SIGKILL)
+        run.wait()
 
 
 def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo, start):
