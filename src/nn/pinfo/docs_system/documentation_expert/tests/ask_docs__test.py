@@ -1,4 +1,4 @@
-"""Tests of ask_docs, the short command for documentation_expert_ask, against section 6 of prose_info__contract.
+"""Tests of ask_docs, the short command for documentation_expert_ask, against section 6 of docs_system__contract.
 
 The script runs for real, through a link in a temporary home folder. hostname, ssh and uv are fakes, and so is the ask_docs on the other machine.
 """

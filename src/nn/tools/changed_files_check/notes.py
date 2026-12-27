@@ -35,7 +35,7 @@ def _say(entry: dict, worktree: Path) -> str:
     if entry.get("exported"):
         return (
             f"- {path} breaks a rule. {why} It was not moved, because it is the export of a Google Doc: "
-            f"leave it here, and ask prose_info_manager, as the call-agent skill says, to rename the doc and its export together."
+            f"leave it here, and ask docs_manager, as the call-agent skill says, to rename the doc and its export together."
         )
     if entry.get("taken"):
         return f"- {path} should be {right}, but that file exists already. {why} Compare the two, keep what is needed of both, and overwrite neither unread."

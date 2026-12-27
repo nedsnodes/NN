@@ -104,7 +104,17 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
 @pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
     "name",
-    ["tools_manager", "pia_manager", "prose_review_tester", "documentation_expert", "tools_manager_2", "nn-leader", "tools-manager", "a-b-expert", "x-tester"],
+    [
+        "tools_manager",
+        "pinfo_manager",
+        "prose_review_tester",
+        "documentation_expert",
+        "tools_manager_2",
+        "nn-leader",
+        "tools-manager",
+        "a-b-expert",
+        "x-tester",
+    ],
 )
 def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
     assert home.stop(link("DOC1"), project=f"NN-worktrees/{name}", by_cwd=by_cwd)

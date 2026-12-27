@@ -2,7 +2,7 @@
 Description=Late each evening, bring NN doc headers up to date
 
 [Timer]
-# nn-doc-header-sweep-hourly.timer does the same work each hour; only this run messages prose_info_manager when it can't finish.
+# nn-doc-header-sweep-hourly.timer does the same work each hour; only this run messages docs_manager when it can't finish.
 OnCalendar=*-*-* 23:30:00 America/Los_Angeles
 Persistent=true
 

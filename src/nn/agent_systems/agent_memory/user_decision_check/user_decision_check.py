@@ -6,7 +6,7 @@ Usage:
 The timer nn-user-decision-check runs it once a day on ned-box. For each named agent, it takes what the user typed since
 the agent's last check, each time with the agent's message just before it. A read-only mini-agent lists the lasting
 decisions and looks for each in a copy of NN's Google Docs. The agent then gets a message with those that it didn't find;
-nn-leader's go to pia_manager, because a program can't message nn-leader. See agent_session_continuity__HLD, section 3.4.
+nn-leader's go to pinfo_manager, because a program can't message nn-leader. See agent_session_continuity__HLD, section 3.4.
 
 ~/.local/state/nn-agents/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
 checked) and checks.jsonl (what each check found and cost). The docs and the chats are private: nothing there may go into the repo.
@@ -47,7 +47,7 @@ SETUP_FILE = Path(__file__).with_name("user_decision_check__mini_agent_setup.jso
 INSTRUCTIONS_PROMPT_FILE = Path(__file__).with_name("user_decision_check__prompt.md")
 MESSAGE_PROMPT_FILE = Path(__file__).with_name("user_decision_check__message__prompt.md")
 LEADER = "nn-leader"  # its session runs on the Mac, and a program can't message it
-LEADER_RECIPIENT = "pia_manager"
+LEADER_RECIPIENT = "pinfo_manager"
 # The user may still change their mind, or the agent may still write the decision down.
 MIN_MESSAGE_AGE = timedelta(hours=4)
 MAX_BRIEF_CHARACTERS = 120_000

@@ -97,7 +97,7 @@ def load_header_records(state_path: Path) -> dict[str, dict[str, str]]:
     if not isinstance(records, dict) or not all(isinstance(entry, dict) and set(entry) == _RECORD_KEYS for entry in records.values()):
         why = records if isinstance(records, Exception) else "it doesn't hold one record per doc"
         raise DocHeaderSweepError(
-            f"can't use the state file {state_path}: {why}. Nothing was written. prose_info_manager: delete the file. The next run then "
+            f"can't use the state file {state_path}: {why}. Nothing was written. docs_manager: delete the file. The next run then "
             "records every doc again and moves no time, so edits made since the last good run keep their old one."
         )
     return records

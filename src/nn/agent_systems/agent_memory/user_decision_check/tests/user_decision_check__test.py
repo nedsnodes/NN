@@ -326,7 +326,7 @@ def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
 # --- which messages
 
 
-def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pia_manager(world):
+def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pinfo_manager(world):
     world.set_agents(TRIAL, OTHER)
     world.chat(types("Trial decides.", OLD))
     world.chat(types("Other decides.", OLD), agent=OTHER)
@@ -335,9 +335,9 @@ def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pia_manager(world):
     world.items = [item(quote) for quote in ("Trial decides.", "Other decides.", "Leader decides.", "Leader decides more.")]
     result = world.check()
     sent = {recipient: set(re.findall(r"DECIDED: ([\w ]+\.)", text)) for recipient, text in world.sent}
-    assert sent == {TRIAL: {"Trial decides."}, OTHER: {"Other decides."}, "pia_manager": {"Leader decides.", "Leader decides more."}}
-    assert len(world.sent) == 3 and {"agent": LEADER, "to": "pia_manager", "items": 2} in result["sent"]
-    assert {recipient for recipient, text in world.sent if LEADER in text} == {"pia_manager"}  # it is told whose chat the items come from
+    assert sent == {TRIAL: {"Trial decides."}, OTHER: {"Other decides."}, "pinfo_manager": {"Leader decides.", "Leader decides more."}}
+    assert len(world.sent) == 3 and {"agent": LEADER, "to": "pinfo_manager", "items": 2} in result["sent"]
+    assert {recipient for recipient, text in world.sent if LEADER in text} == {"pinfo_manager"}  # it is told whose chat the items come from
     named = {tuple(name for name in (TRIAL, OTHER) if name in brief) for brief in world.briefs if "Leader decides" not in brief}
     assert named == {(TRIAL,), (OTHER,)}
     assert all((TRIAL in brief) is ("Trial decides." in brief) for brief in world.briefs)

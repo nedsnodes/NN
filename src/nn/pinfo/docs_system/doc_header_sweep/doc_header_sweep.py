@@ -147,7 +147,7 @@ class DocTree:
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
             named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
-            # An abbreviation's page also spells it out: PIA_prose_information_architecture__AA.
+            # A main page may also spell the folder's name out, such as naming_rules__AA for naming.
             named_after_folder = named_after_folder or [doc for doc in found if doc.name.startswith(f"{system}_")]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
@@ -443,7 +443,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "suggestions_pending": sum(found["suggestion_pending"] for found in differences),
         "folders_with_no_main_page": tree.unclear_folders,
         "differences": differences,
-        "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell prose_info_manager." for line in unread],
+        "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell docs_manager." for line in unread],
     }
 
 

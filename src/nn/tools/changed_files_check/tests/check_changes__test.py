@@ -153,7 +153,7 @@ def test_an_export_of_a_google_doc_is_not_told_to_move(repo: Repo, check) -> Non
     repo.write(EXPORT_MAPS[0], json.dumps({f"{TOOLS}/sort__judge__HLD.md": "doc"}))
     repo.git("add", ".")
     text = "\n".join(check()[1]["reasons"])
-    assert "ask prose_info_manager" in text and "git -C" not in text
+    assert "ask docs_manager" in text and "git -C" not in text
 
 
 def test_it_says_when_it_cant_tell(repo: Repo, check) -> None:

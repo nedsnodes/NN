@@ -1,4 +1,4 @@
-"""Tests of citation_check against sections 8 and 12 of prose_info__contract.
+"""Tests of citation_check against sections 8 and 12 of docs_system__contract.
 
 git runs for real on a test repo. nn-gdocs is a fake that shows a doc and its suggestions as section 8 says.
 """
