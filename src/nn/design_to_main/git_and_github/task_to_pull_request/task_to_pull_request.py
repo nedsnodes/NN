@@ -36,7 +36,8 @@ GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
-GIT_DOCS = ("git_and_github_rules", "merge__HLD", "code_review__HLD", "github_accounts_and_tokens__HLD")
+GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD")  # those that the reviewers accept
+NEW_GIT_DOC = "code_review__HLD"  # counts as named, but isn't offered until the review prompts accept it: then move it to GIT_DOCS
 MERGE_SKILL = ".agents/skills/merge"  # a pull request that updates it needs to name no doc
 GIT_PATHS = (
     ".github",
@@ -167,7 +168,7 @@ class Task:
 
     def git_doc_warnings(self, base: str, description: str) -> list[str]:
         """A reminder if the branch seems to change how NN uses Git or GitHub and the description names no Git & GitHub doc."""
-        if any(doc in description for doc in GIT_DOCS):
+        if any(doc in description for doc in (*GIT_DOCS, NEW_GIT_DOC)):
             return []
 
         def changed(*arguments: str) -> list[str]:
