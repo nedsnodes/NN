@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -14,6 +14,7 @@ from nn.agent_systems.named_agents.named_agent_park import (
     report_named_agent_park_helper_failure,
     run_named_agent_park_helper,
 )
+from nn.agent_systems.named_agents.named_agent_session_dialog import LAUNCH_PROVENANCE_PROMPT_FILE
 from nn.agent_systems.named_agents.named_agent_start import main as start_main
 
 # --- The promises in section 3 of agent_systems__contract, through the functions that it names.
@@ -84,18 +85,27 @@ def state(box):
 )
 def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, setting, output_state, helper):
     ready.write_config(**setting)
+    ready.record.write_text(json.dumps({"session_id": "00000000-0000-4000-8000-000000000000", "resumed_at": None}))  # not the session that runs
     before = state(ready)
     code, output = park(*options)
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (0, output_state, True, [])
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
     said = output["next"]
-    assert re.search(r"\bend (your|the|this) turn now\b", said) and re.search(r"\bnote\b", said) and f"tmux kill-session -t ={helper}" in said
-    # Only the last message is passed on, so a further turn that ends with "Done" would lose the note.
+    assert str(ready.note_file(OLD_ID)) in said and re.search(r"\bend (your|the|this) turn\b", said) and f"tmux kill-session -t ={helper}" in said
     sentences = re.split(r"(?<=[.;:])\s+", said)
-    assert any(re.search(r"\bturn\b", part) and re.search(r"\b(whole|entire|full)\b.*\bnote\b", part) and re.search(r"\bagain\b", part) for part in sentences)
-    says_that_a_turn_cancels = re.search(r"\bcancels\b|\busually\b", said, re.IGNORECASE)
-    assert bool(says_that_a_turn_cancels) == (helper == QUIET)
+    assert any(re.search(r"\bchat\b", part) and re.search(r"\b(not|without|never)\b|n't\b", part) for part in sentences)  # the note isn't repeated there
+    says_that_no_turn_cancels = any(re.search(r"\bturn\b.*(\bnot|n't|\bnever)\b.*\bcancel", part) for part in sentences)
+    assert says_that_no_turn_cancels == (helper == QUIET)
+
+
+def test_an_agent_whose_session_cannot_be_found_is_asked_for_its_note_as_the_last_message(ready, park):
+    (ready.sessions_folder / f"{NAME}.json").unlink()
+    ready.record.unlink()
+    ready.transcript.unlink()
+    code, output = park()
+    assert (code, output["output_state"]) == (0, "parking")
+    assert "session_handoff_notes" not in output["next"] and re.search(r"\blast message\b", output["next"])
 
 
 @pytest.mark.parametrize(("options", "output_state"), [([], "parking"), (["--hand-off"], "handing_off")])
@@ -371,12 +381,13 @@ def helper(ready):
 
     def run_helper(*, hand_off=False, quiet_wait_s=0):
         ready.tmux.add(QUIET if quiet_wait_s else PARK)
-        ready.renamed_at = ready.killed_at = None
+        ready.killed_at = None
+        ready.renames = []  # (when, the helper's new name)
 
         def watch(command):
             if command[:2] == ["tmux", "rename-session"]:
-                assert command[2:] == ["-t", f"={QUIET}", PARK]
-                ready.renamed_at = ready.now
+                assert command[2:] in (["-t", f"={QUIET}", PARK], ["-t", f"={PARK}", QUIET]) and ready.record.exists()
+                ready.renames.append((ready.now, command[-1]))
             if command[:2] == ["tmux", "kill-session"] and command[-1] == f"={NAME}" and ready.killed_at is None:
                 ready.killed_at = ready.now
                 assert not ready.record.exists()  # deleted before the session ends
@@ -388,17 +399,21 @@ def helper(ready):
     return run_helper
 
 
-def busy(box, start, end, status="busy"):
+def busy(box, start, end, status="busy", then="idle"):
     box.at(start, lambda: box.change_session(status=status))
-    box.at(end, lambda: box.change_session(status="idle"))
+    box.at(end, lambda: box.change_session(status=then))
 
 
 def assert_parked(box, result):
     assert result[0] == 0 and NAME not in box.tmux and not box.record.exists() and box.alerts == [] and box.started() == []
 
 
-def assert_cancelled(box, result):
-    assert result[0] == 0 and box.killed_at is None and NAME in box.tmux and box.record.exists() and box.alerts == []
+def assert_closed_after_a_whole_quiet_wait(box, result, quiet_since, quiet_wait_s):
+    """The last rename is the one to NAME-park. 20 seconds later the session ends."""
+    assert_parked(box, result)
+    renamed_at, name = box.renames[-1]
+    assert name == PARK and quiet_since + quiet_wait_s <= renamed_at <= quiet_since + quiet_wait_s + 5
+    assert 20 <= box.killed_at - renamed_at <= 25
 
 
 @pytest.mark.parametrize("status", ["busy", "waiting"])
@@ -421,38 +436,137 @@ def test_a_turn_that_lasts_over_1800_seconds_leaves_the_agent_running_and_alerts
 @pytest.mark.parametrize("quiet_wait_s", [30, 600])
 def test_a_park_waits_for_quiet_then_20_seconds_more(ready, helper, quiet_wait_s):
     busy(ready, 0, 50)
-    assert_parked(ready, helper(quiet_wait_s=quiet_wait_s))
-    assert 50 + quiet_wait_s <= ready.renamed_at <= 50 + quiet_wait_s + 5
-    assert 20 <= ready.killed_at - ready.renamed_at <= 25
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=quiet_wait_s), 50, quiet_wait_s)
+    assert len(ready.renames) == 1
 
 
-@pytest.mark.parametrize("status", ["busy", "waiting"])
-@pytest.mark.parametrize(
-    ("start", "end"), [(8, 12), (8, 300), (30, 32), (64, 67)], ids=["soon and short", "soon and long", "in the middle", "in the last quiet second"]
-)
-def test_a_turn_during_the_quiet_wait_cancels_the_park(ready, helper, status, start, end):
+NEW_TURNS = {
+    "short, in the middle": [(30, 33)],
+    "short, in the last quiet second": [(64, 67)],
+    "long, in the middle": [(30, 10_030)],
+    "long, in the last quiet second": [(64, 10_064)],
+    "three": [(20, 23), (50, 53), (100, 103)],
+}
+
+
+@pytest.mark.parametrize(("turns", "status"), [*((turns, "busy") for turns in NEW_TURNS.values()), ([(30, 33)], "waiting")], ids=[*NEW_TURNS, "waiting"])
+def test_a_new_turn_during_the_quiet_wait_only_starts_the_wait_again(ready, helper, turns, status):
     busy(ready, 0, 5)
-    busy(ready, start, end, status)
-    assert_cancelled(ready, helper(quiet_wait_s=60))
+    for start, end in turns:
+        busy(ready, start, end, status)
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), turns[-1][1], 60)
+    assert len(ready.renames) == 1
 
 
-@pytest.mark.parametrize("after", [0.5, 10, 18.5], ids=["just after the rename", "in the middle", "in the last second"])
-def test_a_turn_after_the_rename_cancels_the_park_too(ready, helper, after):
+def new_turn_after_the_first_rename(box, after):
+    """Returns a list that then holds the end of that turn."""
+    ends = []
+
     def on_rename(command):
-        if command[:2] == ["tmux", "rename-session"]:
-            busy(ready, ready.now + after, ready.now + after + 3)
+        if command[:2] == ["tmux", "rename-session"] and not ends:
+            ends.append(box.now + after + 3)
+            busy(box, box.now + after, ends[0])
 
+    box.answers.append(on_rename)
+    return ends
+
+
+@pytest.mark.parametrize("after", [0.5, 18.5], ids=["just after the rename", "in the last second"])
+def test_a_new_turn_after_the_rename_starts_the_wait_again_too(ready, helper, after):
     busy(ready, 0, 5)
-    ready.answers.append(on_rename)
-    assert_cancelled(ready, helper(quiet_wait_s=60))
-    assert ready.renamed_at is not None
+    ends = new_turn_after_the_first_rename(ready, after)
+    result = helper(quiet_wait_s=60)
+    assert_closed_after_a_whole_quiet_wait(ready, result, ends[0], 60)
+    assert [name for _, name in ready.renames] == [PARK, QUIET, PARK]
+    assert [line["event"] for line in ready.session_list()] == ["end"]
 
 
-def test_a_helper_that_cannot_be_renamed_leaves_the_agent_running_and_alerts(ready, helper):
+@pytest.mark.parametrize("new_name", [PARK, QUIET], ids=["the first rename", "the one back"])
+def test_a_helper_that_cannot_be_renamed_leaves_the_agent_running_and_alerts(ready, helper, new_name):
     busy(ready, 0, 5)
-    ready.answers.append(fail(lambda command: command[:2] == ["tmux", "rename-session"]))
+    new_turn_after_the_first_rename(ready, 5)
+    ready.answers.append(fail(lambda command: command[:2] == ["tmux", "rename-session"] and command[-1] == new_name))
     assert helper(quiet_wait_s=60)[0] == 2
-    assert NAME in ready.tmux and ready.record.exists() and len(ready.alerts) == 1
+    assert NAME in ready.tmux and ready.record.exists() and len(ready.alerts) == 1 and ready.session_list() == []
+
+
+def test_a_background_command_after_a_new_turn_is_not_quiet(ready, helper):
+    busy(ready, 0, 5)
+    busy(ready, 30, 33, then="shell")
+    ready.at(300, lambda: ready.change_session(status="idle"))
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), 300, 60)
+
+
+@pytest.mark.parametrize("new_turn", [False, True])
+def test_a_background_command_that_ran_when_the_parking_turn_ended_counts_as_quiet(ready, helper, new_turn):
+    busy(ready, 0, 5, then="shell")
+    if new_turn:
+        busy(ready, 30, 33, then="shell")
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), 33 if new_turn else 5, 60)
+
+
+# --- how long the quiet wait is
+
+
+def entry(minutes_ago, content, origin, **fields):
+    """The tool reads the time from the real clock, so the times of a transcript count from now."""
+    timestamp = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return {"type": "user", "timestamp": timestamp, "message": {"role": "user", "content": content}, "origin": origin, **fields}
+
+
+def user_wrote(minutes_ago):
+    return entry(minutes_ago, "Please go on.", {"kind": "human"})
+
+
+def agent_wrote(minutes_ago):
+    message = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
+    origin = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
+    return entry(minutes_ago, f"Another Claude session sent a message:\n{message}", origin, isMeta=True)
+
+
+def program_wrote(minutes_ago):
+    """named_agent_start's prompt, which Claude Code records like a message from the user."""
+    return entry(minutes_ago, f"You had parked.\n\n{LAUNCH_PROVENANCE_PROMPT_FILE.read_text()}", {"kind": "human"})
+
+
+def subagent_reported(minutes_ago):
+    return entry(minutes_ago, "<task-notification>\ndone</task-notification>", {"kind": "task-notification"})
+
+
+LENGTHS = {
+    "the user wrote last, long ago": ([agent_wrote(130), user_wrote(120)], 600, 3_600),
+    "the user wrote 55 minutes ago, and then an agent": ([user_wrote(55), agent_wrote(1)], 600, 3_600),
+    "the user wrote 65 minutes ago, and then an agent": ([user_wrote(65), agent_wrote(1)], 600, 600),
+    "only agents wrote": ([agent_wrote(30), agent_wrote(1)], 600, 600),
+    "a program wrote last": ([agent_wrote(30), program_wrote(1)], 600, 600),
+    "a subagent reported last": ([agent_wrote(30), subagent_reported(1)], 600, 600),
+    "no transcript": (None, 600, 600),
+    "the configured wait is longer": ([user_wrote(1)], 7_200, 7_200),
+}
+
+
+@pytest.mark.parametrize(("entries", "configured", "length"), LENGTHS.values(), ids=LENGTHS)
+def test_the_quiet_wait_is_at_least_an_hour_after_a_message_from_the_user(ready, helper, entries, configured, length):
+    if entries is None:
+        ready.transcript.unlink()
+    else:
+        write_entries(ready, *entries)
+    busy(ready, 0, 5)
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=configured), 5, length)
+
+
+def test_without_a_quiet_wait_a_message_from_the_user_changes_nothing(ready, helper):
+    write_entries(ready, user_wrote(1))
+    busy(ready, 0, 5)
+    assert_parked(ready, helper())
+    assert 20 <= ready.killed_at <= 45
+
+
+@pytest.mark.parametrize("hand_off", [False, True], ids=["a park without a quiet wait", "a hand-off"])
+def test_without_a_quiet_wait_the_worktree_is_not_checked_again(ready, helper, hand_off):
+    busy(ready, 0, 5)
+    ready.at(3, lambda: (ready.worktree / "new").write_text("new"))
+    assert helper(hand_off=hand_off)[0] == 0 and ready.killed_at is not None and ready.alerts == []
 
 
 @pytest.mark.parametrize("quiet_wait_s", [0, 60])
@@ -609,12 +723,10 @@ def test_without_a_transcript_the_end_line_names_no_session(ready, helper):
     assert_end_line(line, "parked", session_id=None)
 
 
-@pytest.mark.parametrize("case", ["cancelled", "the turn never ends", "the rename fails"])
+@pytest.mark.parametrize("case", ["the turn never ends", "the rename fails"])
 def test_a_session_that_goes_on_gets_no_end_line(ready, helper, case):
     if case != "the turn never ends":
         busy(ready, 0, 5)
-    if case == "cancelled":
-        busy(ready, 30, 40)
     if case == "the rename fails":
         ready.answers.append(fail(lambda command: command[:2] == ["tmux", "rename-session"]))
     helper(quiet_wait_s=60)
@@ -751,12 +863,14 @@ def test_a_coders_hand_off_starts_a_new_session_even_with_room(ready, close_sess
 
 
 @A_CODER
-def test_a_coders_cancelled_park_leaves_its_record_as_it_was(ready, close_session):
+@pytest.mark.parametrize(("added", "stays"), [(FULL, False), (WITH_ROOM, True)], ids=["passes the limit", "has room"])
+def test_a_new_turn_during_the_quiet_wait_counts_for_the_context(ready, close_session, added, stays):
     write_entries(ready, WITH_ROOM)
-    before = ready.record.read_text()
     busy(ready, 0, 5)
     busy(ready, 30, 40)
-    assert close_session(quiet_wait_s=60) == 0 and ready.name in ready.tmux and ready.record.read_text() == before
+    ready.at(35, lambda: write_entries(ready, WITH_ROOM, added))
+    assert (close_session(quiet_wait_s=60), ready.alerts) == (0, []) and ready.name not in ready.tmux
+    assert record_after(ready) == (PARKED_RECORD if stays else None)
 
 
 @pytest.mark.parametrize("agent_name", [NAME, "trial_coders", "trial_coder_x"])

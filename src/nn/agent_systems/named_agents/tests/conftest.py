@@ -93,6 +93,16 @@ class Machine:
         config = {"folder_id": FOLDER_ID, "agent_tasks_id": TASKS_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
 
+    def note_file(self, session_id: str, name: str | None = None) -> Path:
+        """Where an agent writes the session handoff note of this session."""
+        return self.folder / "state" / (name or self.name) / "session_handoff_notes" / f"{session_id}.md"
+
+    def write_note(self, session_id: str, text: str, name: str | None = None) -> Path:
+        file = self.note_file(session_id, name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        return file
+
     def shared_text(self, kind: str) -> Path:
         return self.start_paths.shared_texts / f"{kind}_standing_text__prompt.md"
 
