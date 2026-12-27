@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/named\_agents/docs/agent\_reincarnation\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:41Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T22:51Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/named\_agents/docs/agent\_reincarnation\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:53Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T22:51Z
 
 Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
 
@@ -8,7 +8,7 @@ Read to change: [named\_agent\_lifecycle\_\_HLD](./named_agent_lifecycle__HLD.md
 
 How to hand off to a fresh session of yourself: what the messages don't say yet
 
-When to read this: before you run the hand-off command, and again in your new session, if one of the cases below holds. Otherwise the messages are enough: the reminder of a hook, the answer of named\_agent\_park --hand-off, and the first prompt of your new session. When an agent hands off and when it parks is on [agent\_systems\_\_AA](../../agent_systems__AA.md).
+You don't need this page any more: since 2026-12-27 the answer of named\_agent\_park --hand-off and the first prompt of your new session say what stands below, and where they differ, they count. It goes to the trash; don't add to it. When an agent hands off and when it parks is on [agent\_systems\_\_AA](../../agent_systems__AA.md).
 
 Who does it: any Claude named agent, for itself. nn-leader, in the Claude desktop app, follows its own instructions and [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md) instead.
 
