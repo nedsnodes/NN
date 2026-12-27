@@ -491,7 +491,8 @@ def is_list_folder(command):
 
 
 @pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
-def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes(box, start, crashed):
+def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes(box, start, crashed, monkeypatch):
+    monkeypatch.setenv("NN_AGENT_NAME", "another_agent")  # the one that starts this agent
     if crashed:
         crash(box)
     box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
@@ -500,6 +501,9 @@ def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes
     assert box.instructions.read_text().strip() == TEXT_WITHOUT_ESCAPES.strip()
     [export] = [command for command in box.commands if is_export(command)]
     assert export[1:3] == ["--account", "claude"]
+    ran = zip(box.commands, box.environments, strict=True)
+    names = [(is_export(command), environment.get("NN_AGENT_NAME")) for command, environment in ran if is_list_folder(command) or is_export(command)]
+    assert names == [(False, NAME), (True, NAME)]
 
 
 def test_the_instructions_file_is_right_before_the_session_starts(box, start):
