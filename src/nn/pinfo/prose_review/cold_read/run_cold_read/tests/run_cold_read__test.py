@@ -261,22 +261,33 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
         {"findings": [finding("Alpha beta"), {"anchor": "Kappa", "confidence": "sure"}]},
         {"findings": [finding("Alpha beta", " \n")]},
         {"findings": [finding("Alpha beta", None)]},
-        {"findings": [finding("Alpha beta", ["p"])]},
+        {"findings": [finding("Alpha beta", 5)]},
     ],
-    ids=["no findings", "null", "an object", "a text", "one without a problem", "a blank problem", "a null problem", "a list as problem"],
+    ids=["no findings", "null", "an object", "a text", "one without a problem", "a blank problem", "a null problem", "a number as problem"],
 )
 def test_a_reader_without_usable_findings_failed_and_the_other_readers_findings_are_kept(tool, answer):
     records = {"fast-clarify": answered() | {"answer": {"output_state": "answered", **answer}}, "defect-hunt": answered(finding("Kappa lambda", "kept"))}
-    code, result = tool.file(*BOTH, records=records)
-    assert code == 2 and "fast-clarify" in " ".join(result["reasons"])
+    tool.snapshots.mkdir()
+    code, result = tool.doc(*BOTH, records=records)
+    assert code == 2 and all(part in " ".join(result["reasons"]) for part in ("fast-clarify", "again")) and not tool.snapshot.exists()
     assert [change["text"] for change in tool.changes()] == ["Cold read (defect-hunt): kept"] and result["unplaced"] == []
     rows = {row["reader"]: row for row in result["readers"]}
     assert (rows["fast-clarify"]["output_state"], rows["fast-clarify"]["findings"]) == ("unparsed_answer", None)
     assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
 
 
-def test_when_every_reader_fails_the_doc_change_list_is_empty(tool):
-    code, result = tool.file(*BOTH, records={"fast-clarify": FAILED, "defect-hunt": FAILED})
+def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(tool):
+    code, result = tool.file(records={"fast-clarify": answered({"problem": "why", "confidence": "sure"})})
+    assert code == 1 and result["readers"][0]["output_state"] == "answered" and [item["problem"] for item in result["unplaced"]] == ["why"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "records"),
+    [(BOTH, {"fast-clarify": FAILED, "defect-hunt": FAILED}), ((), {"fast-clarify": answered(finding("Alpha beta"), finding("Kappa", ""))})],
+    ids=["no reply", "one reader without usable findings"],
+)
+def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, records):
+    code, result = tool.file(*argv, records=records)
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 
@@ -617,13 +628,20 @@ def test_a_table_row_is_one_sentence(tool):
     assert f"{rows}[s3] | Read it. [s4] Then stop.\n[s5] The last line." in tool.briefs["fast-clarify"]
 
 
+def test_a_code_block_is_one_sentence_whatever_its_lines_hold(tool):
+    first = "```bash\n# A note\nRun it. Then stop.\n\n1. Run it again.\n| One. | Two. |\n```\n"
+    second = "~~~\nLook. Then go on.\n~~~\n"
+    tool.file(text=f"{first}Then this.\n{second}The last line.\n")
+    assert f"[s1] {first}[s2] Then this.\n[s3] {second}[s4] The last line." in tool.briefs["fast-clarify"]
+
+
 @pytest.mark.parametrize(
     "marked",
     [
         *(f"|It ends{end} |then it goes on." for end in (".", "?", "!")),
         *(f"|It ends{end} |Then it goes on." for end in ('."', ".”", "?)", ".]", '.")', ".”])")),
         *(f"|It ends{end} then it goes on." for end in ('."', "?)", ".”])")),
-        *(f"|It ends.) |{start} goes on." for start in ("12 more", "“this”", "école")),
+        *(f"|It ends.) |{start} goes on." for start in ("12 more", "“this”", "école", "`run.py`", "#live")),
         "|Call main(now=...) -> int. |Then stop.",
         "|He said “wait...” The page, stand here.",
         *(f"|It ends. |{start} goes on." for start in ("Then it", "12 more", "“This”", "`run.py`", "#live")),
@@ -641,6 +659,12 @@ def test_a_table_row_is_one_sentence(tool):
         "|Wait... |Then stop.",
         *(f"|Do this:\n|{fence}bash\nRun it. Then stop.\n\nRun it again.\n{fence}" for fence in ("```", "~~~")),
         "|Do this:\n|```bash\n|Run it. |Then stop.\n\n|Run it again.",
+        *(
+            f"|{fence}\nRun it. Then stop.\n{inner}\nRun it again.\n{fence}"
+            for fence, inner in (("```", "~~~"), ("~~~", "```"), ("```", "```python"), ("````", "```"))
+        ),
+        *(f"|```\nRun it. Then stop.\n{closing}" for closing in ("`````", "  ```", "```  ")),
+        "|  ```\nRun it. Then stop.\n```",
     ],
 )
 def test_where_a_sentence_starts(tool, marked):
