@@ -196,8 +196,9 @@ def test_the_findings_of_the_readers_that_answered_are_listed_beside_a_lost_answ
     ]
     assert code == 2 and sorted(result["findings"], key=str) == sorted(expected, key=str)
     assert result["cost_usd"] == pytest.approx(0.6)
-    [reason] = result["reasons"]  # it names the terms of the failed batch, and whom to tell if a second run fails too
+    [reason] = result["reasons"]  # it names the terms of the failed batch, and says to run the same cases again and then whom to tell
     assert set(re.findall(r"filler\d", reason)) == {small["1"]["term"]} and "prose_review_system_manager" in reason
+    assert re.search(r"\bagain\b.*\bsame cases\b", reason)
 
 
 def test_without_any_answer_the_exit_is_2(tool):
@@ -301,6 +302,7 @@ def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
         ("Start with a cold_read of it.", {"cold_read"}),
         ("Start with a cold read of it.", {"cold_read"}),
         ("Start with two cold reads of it.", {"cold_read"}),
+        ("Start with a cold-read of it.", {"cold_read"}),
         ("Start with two cold_reads of it.", {"cold_read"}),
         ("A page that is #live now.", {"#live"}),
         ("A page that is live now.", set()),
@@ -313,6 +315,7 @@ def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
         ("Start with a Cold_Read of it.", set()),
         ("Look at the cold_read_tier of it.", {"cold_read_tier"}),
         ("Look at the cold read tier of it.", {"cold_read_tier"}),
+        ("Look at the cold-read-tier of it.", {"cold_read_tier"}),
         ("Look at the cold_read_list of it.", set()),
         ("Find a cold reader for it.", set()),
         ("A cosmetic change to a page that is #live.", {"cosmetic_change, #cosmetic_change", "#live"}),
@@ -334,6 +337,14 @@ def test_a_new_wording_stands_wherever_its_term_is_used(tool, terms_between):
     assert len(briefs) == (2 if terms_between else 1) and set().union(*(tool.rows_in(brief) for brief in briefs)) == {"deep_check"}
     for brief in briefs:
         assert brief.splitlines().count("- cold_read: A review by a stranger.") == 1
+
+
+def test_every_name_of_a_new_term_counts(tool):
+    first, second = tool.plan(
+        case("one", "A page that is #kept.", new=True), *fillers(7), case("kept_page", "It stays as it is.", names=["kept_page", "#kept"])
+    )
+    [line] = [line for line in second.splitlines() if line.startswith("- ") and line.endswith(": It stays as it is.")]
+    assert "kept_page" in line and "#kept" in line and line in first.splitlines()
 
 
 # How the glossary is read
@@ -444,6 +455,7 @@ def test_a_reader_is_a_run_of_claude(tool, too_slow):
             commands.append(cmd)
             is_first = len(commands) == 1
         assert kwargs["timeout"] == setup["timeout_s"]
+        assert cmd[cmd.index("--tools") + 1] == "" and list(Path(kwargs["cwd"]).iterdir()) == []  # so it can read no file of NN
         prompt = Path(cmd[cmd.index("--system-prompt-file") + 1])
         assert prompt.is_relative_to(tool.home / ".local/state/nn-agents/mini-agent-packs") and prompt.read_text(encoding="utf-8").strip()
         if too_slow and is_first:
@@ -474,25 +486,27 @@ ONLY_COVERED = [{"example": "One", "covered": True}, {"example": "Two", "covered
 ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
 
 
+# fields: what the reason must mention to tell the agent what to do, for the mistakes for which the contract promises that
 @pytest.mark.parametrize(
-    "cases",
+    ("cases", "fields"),
     [
-        pytest.param([case("#live"), case("#live")], id="a term twice"),
-        pytest.param([case("cosmetic_change"), case("#cosmetic_change")], id="a term twice, under two names"),
-        pytest.param([case("#live") | {"examples": ONLY_COVERED}], id="no example that isn't covered"),
-        pytest.param([case("#live") | {"examples": ONLY_NOT_COVERED}], id="no example that is covered"),
-        pytest.param([case("topic", new=True)], id="names without a definition"),
-        pytest.param([case("topic", "Something new.")], id="no row and no names"),
-        pytest.param([case("topic", "Something new.", names=["subject"])], id="a term that isn't in its names"),
-        pytest.param([case("#live", "Something new.", new=True)], id="names for a term with a row"),
-        pytest.param([case("#live", note="x")], id="an unknown field"),
-        pytest.param([case("#live") | {"examples": [shown | {"note": "x"} for shown in case("#live")["examples"]]}], id="an unknown field in an example"),
+        pytest.param([case("#live"), case("#live")], ("examples",), id="a term twice"),
+        pytest.param([case("cosmetic_change"), case("#cosmetic_change")], ("examples",), id="a term twice, under two names"),
+        pytest.param([case("#live") | {"examples": ONLY_COVERED}], (), id="no example that isn't covered"),
+        pytest.param([case("#live") | {"examples": ONLY_NOT_COVERED}], (), id="no example that is covered"),
+        pytest.param([case("topic", new=True)], (), id="names without a definition"),
+        pytest.param([case("topic", "Something new.")], ("names", "definition"), id="no row and no names"),
+        pytest.param([case("topic", "Something new.", names=["subject"])], (), id="a term that isn't in its names"),
+        pytest.param([case("#live", "Something new.", new=True)], ("names",), id="names for a term with a row"),
+        pytest.param([case("#live", note="x")], (), id="an unknown field"),
+        pytest.param([case("#live") | {"examples": [shown | {"note": "x"} for shown in case("#live")["examples"]]}], (), id="an unknown field in an example"),
     ],
 )
-def test_cases_that_break_a_rule_reach_no_reader(tool, cases):
+def test_cases_that_break_a_rule_reach_no_reader(tool, cases, fields):
     for options in ([], ["--dry_run"]):
         code, result = tool.run(case("cold_read"), *cases, options=options)
-        assert code == 2 and tool.briefs == [] and cases[-1]["term"] in " ".join(result["reasons"])
+        [reason] = result["reasons"]
+        assert code == 2 and tool.briefs == [] and cases[-1]["term"] in reason and all(field in reason for field in fields)
 
 
 def with_first_example(**fields):
@@ -546,7 +560,7 @@ def test_without_the_glossary_no_reader_runs(tool, answer):
         code, result = tool.run(case("topic", "Something new.", new=True), options=options)
         assert code == 2 and tool.briefs == []
         if isinstance(answer, subprocess.CompletedProcess):
-            assert answer.stderr.strip() in " ".join(result["reasons"])
+            assert (answer.stderr.strip() or "tables" * ("text" in answer.stdout)) in " ".join(result["reasons"])
 
 
 @pytest.mark.parametrize("argv", [(), ("--cases",), ("--cases", "-", "--dry-run-now")], ids=["no cases", "no value", "unknown option"])
