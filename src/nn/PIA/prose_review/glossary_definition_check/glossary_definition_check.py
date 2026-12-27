@@ -231,6 +231,8 @@ def ask_readers(batches: Sequence[Batch], home: Path, job_runner: JobRunner) -> 
 
 def read_answers(record: dict[str, Any], batch: Batch) -> dict[str, ReaderAnswer]:
     """The reader's answers by the example's id; raise UnusableAnswerError if one is missing or the form is another."""
+    if record.get("output_state") == "unparsed_answer":
+        raise UnusableAnswerError("its reply held no JSON object with an output_state")
     if record.get("output_state") != "answered":
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
     answer = record.get("answer")
