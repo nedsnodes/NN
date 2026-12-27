@@ -923,7 +923,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-md",
         type=Path,
         help=(
-            "Read replacement Markdown from a local file. Headings, top-level '- ' bullets and inline links are formatted; "
+            "Read replacement Markdown from a local file. Headings, top-level '- ' bullets, numbered lines from 1. up and inline links are formatted; "
             "tables and code fences go in as plain text, pipes and backticks included."
         ),
     )
@@ -966,12 +966,13 @@ def build_parser() -> argparse.ArgumentParser:
             "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
             "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
-            "A numbered item shows its number, but only Google counts, so the numbers can stay as they are. A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
+            "A numbered item shows its number, but only Google counts, so when you add one the numbers below it can stay as they are. New lines from 1. up, right below each other, become a new list. "
+            "A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or list line is added with it. "
             "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
             "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
             "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
-            "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
+            "so its comments go. In a direct edit, warnings names each open comment that loses all its words. "
             "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt or __instructions. "
             "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
             "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
@@ -999,8 +1000,9 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
             '{"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
-            'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. In table cells and code blocks both stay '
-            "as typed, and so does # in a doc whose title ends in __prompt or __instructions. For a paragraph that is there already, use paragraph_kind_set. "
+            'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
+            "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
+            "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt or __instructions. For a paragraph that is there already, use paragraph_kind_set. "
             "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
