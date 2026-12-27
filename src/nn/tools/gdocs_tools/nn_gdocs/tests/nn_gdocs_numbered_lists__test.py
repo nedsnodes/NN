@@ -834,6 +834,14 @@ BESIDE_EACH_OTHER = {
         [{"x!!!"}, {"one", "two"}],
         [],
     ),
+    "whose_last_line_gets_more_words_and_a_line": (
+        "suggest",
+        [("text", "Intro."), *ONE_TWO, BELOW],
+        [_change("replace", "Intro.", "Intro.\n1. x"), _change("insert_after", "Intro.", "!!!\n2. y")],
+        [("text", "Intro."), ("number", "x!!!"), ("number", "y"), *ONE_TWO, BELOW],
+        [{"x!!!"}, {"y", "one", "two"}],
+        ["2. y", "item 1"],
+    ),
     "above_a_new_plain_line": (
         "suggest",
         [*ONE_TWO, BELOW],
