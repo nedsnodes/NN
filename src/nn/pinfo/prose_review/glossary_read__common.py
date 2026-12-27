@@ -64,8 +64,8 @@ def _read_live_glossary(account: str, nn_gdocs: Path, runner: Runner) -> Glossar
     text = run_nn_gdocs(command, account=account, nn_gdocs=nn_gdocs, timeout_s=LIVE_READ_TIMEOUT_S, run=runner).get("text")
     if not isinstance(text, str):
         raise GlossaryReadError("nn-gdocs read gave no text")
-    lines = show_link_words(remove_suggestion_markers(text)).splitlines()
-    text = "\n".join(line for line in lines if not line.startswith("|  |")) + "\n"  # a row that is only suggested has lost its names
+    lines = show_link_words(remove_suggestion_markers(text)).split("\n")  # not splitlines(), which would also split a cell at a line break in it
+    text = "\n".join(line for line in lines if not line.startswith("|  |"))  # a row that is only suggested has lost its names
     rows = parse_glossary_rows(text)
     if not rows:
         raise GlossaryReadError("no line of its text is a term's row, so look whether its tables have changed")

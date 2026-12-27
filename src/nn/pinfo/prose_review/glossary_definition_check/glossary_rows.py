@@ -40,7 +40,8 @@ def show_link_words(text: str) -> str:
 
 
 def split_names(names: str) -> tuple[str, ...]:
-    return tuple(name for part in names.split(",") if (name := part.strip()))
+    """The names between commas, or on lines of their own in a cell: nn-gdocs read gives a line break in a cell as \\x0b."""
+    return tuple(name for part in re.split(r"[,\x0b]", names) if (name := part.strip()))
 
 
 def find_needed_rows(tested: GlossaryRow, rows: Sequence[GlossaryRow]) -> list[GlossaryRow]:
