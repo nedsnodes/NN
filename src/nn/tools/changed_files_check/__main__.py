@@ -14,7 +14,7 @@ from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.tools.changed_files_check.check_changes import check_changes
-from nn.tools.changed_files_check.findings_log import list_lines, read_lines, write_lines
+from nn.tools.changed_files_check.findings_log import list_lines, read_lines, read_log, write_lines
 from nn.tools.changed_files_check.keep_file import keep_file
 from nn.tools.changed_files_check.rule_counts import count_rules
 from nn.tools.changed_files_check.rule_set_types import Change
@@ -146,7 +146,7 @@ def main(arguments: list[str] | None = None, folder: Path | None = None, home: P
         elif given.command == "mark_false_alarm":
             output = mark_false_alarm(given.id, home)
         else:
-            output = {"output_state": "counted", "rules": count_rules(home, find_top(folder))}
+            output = {"output_state": "counted", "rules": count_rules(home, find_top(folder)), "unreadable_lines": read_log(home)[1]}
     except Exception as error:  # noqa: BLE001 - tool_and_meta_tool_writing__AA, section 3
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)

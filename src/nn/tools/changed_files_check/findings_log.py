@@ -40,11 +40,25 @@ def list_lines(about: dict, entries: Iterable[dict]) -> list[dict]:
     ]
 
 
-def read_lines(home: Path) -> list[dict]:
-    """The lines with an ID. Those from before 2026-12-27 have none, and one line for all rules that a file broke."""
+def read_log(home: Path) -> tuple[list[dict], int]:
+    """The lines with an ID, and how many can't be read, such as one that a full disk cut off.
+
+    Those from before 2026-12-27 have no ID, and one line for all rules that a file broke.
+    """
     log_file = home / LOG_FILE
-    lines = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
-    return [line for line in map(json.loads, lines) if "id" in line]
+    lines, unreadable = [], 0
+    for text in log_file.read_text(encoding="utf-8", errors="replace").splitlines() if log_file.exists() else []:
+        try:
+            line = json.loads(text)
+            if "id" in line:
+                lines.append(line)
+        except (ValueError, TypeError):
+            unreadable += 1
+    return lines, unreadable
+
+
+def read_lines(home: Path) -> list[dict]:
+    return read_log(home)[0]
 
 
 if __name__ == "__main__":
