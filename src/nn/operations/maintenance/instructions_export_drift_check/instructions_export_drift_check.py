@@ -56,7 +56,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import socket
@@ -72,6 +71,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
@@ -266,10 +266,7 @@ def find_orphan_copies(paths: DriftPaths, agents: set[str]) -> list[dict[str, An
 
 def write_atomically_keeping_previous(path: Path, text: str) -> None:
     shutil.copy2(path, path.with_name(path.name + ".previous"))
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    os.chmod(tmp.name, path.stat().st_mode & 0o777)
-    os.replace(tmp.name, path)
+    write_file_atomically(path, text, path.stat().st_mode & 0o777)
 
 
 def check_instructions_export_drift(
@@ -490,10 +487,7 @@ def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, no
         if not outcome.reached:
             raise DriftCheckError(outcome.problem)
     seen.update({key: now.isoformat() for key, _ in new})
-    paths.seen_file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=paths.seen_file.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps(seen, indent=2))
-    os.replace(tmp.name, paths.seen_file)
+    write_file_atomically(paths.seen_file, json.dumps(seen, indent=2), 0o600)
     return [key for key, _ in new]
 
 

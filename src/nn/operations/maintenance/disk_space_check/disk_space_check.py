@@ -11,13 +11,13 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 _TOOL_NAME = "disk_space_check"
@@ -99,10 +99,7 @@ def read_warned_level(path: Path) -> int:
 
 
 def write_warned_level(path: Path, level: int) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps({"level": level}))
-    os.replace(tmp.name, path)
+    write_file_atomically(path, json.dumps({"level": level}), 0o600)
 
 
 def run_disk_space_check(paths: DiskSpacePaths, run: Runner, read_usage: Callable[[str], Any], dry_run: bool) -> dict[str, Any]:

@@ -12,10 +12,8 @@ retries.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -23,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
 
@@ -78,13 +77,6 @@ def read_seen(path: Path, now: datetime) -> dict[str, str]:
     if not isinstance(seen, dict):
         raise TypeError(f"{path} is not a JSON object; {start_fresh}")
     return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
-
-
-def write_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    os.replace(tmp.name, path)
 
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
@@ -248,7 +240,7 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
             json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "window", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")}})
             + "\n"
         )
-    write_atomically(paths.seen_file, json.dumps(seen, indent=1))
+    write_file_atomically(paths.seen_file, json.dumps(seen, indent=1), 0o600)
     return result
 
 

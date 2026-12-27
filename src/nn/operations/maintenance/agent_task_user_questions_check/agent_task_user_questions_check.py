@@ -21,10 +21,10 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     parse_agent_tasks_table,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import SEEN_KEEP, read_seen
-from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import write_atomically
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_task_user_questions_check"
@@ -129,7 +129,7 @@ def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runn
         return result | {"changed": bool(planned), "planned_actions": planned}
     if file_changes:
         try:
-            write_atomically(told_file, json.dumps(still_told, indent=1))
+            write_file_atomically(told_file, json.dumps(still_told, indent=1), 0o600)
         except OSError as error:  # after a send, the output must still say who was told
             file_changes = False
             reasons.append(f"couldn't write {told_file} ({type(error).__name__}: {error}), so the next run may tell the same rows again")

@@ -38,6 +38,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -434,13 +435,6 @@ def read_known(path: Path, now: datetime) -> dict[str, str]:
     return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
 
 
-def write_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    Path(tmp.name).replace(path)
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
@@ -513,13 +507,13 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             if outcome.problem:
                 result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
         else:
-            write_atomically(paths.unsent_file, text)
+            write_file_atomically(paths.unsent_file, text, 0o600)
             reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
             result.update({"output_state": "error", "reasons": [reason]})
         # Known even if the send failed: the unsent file now holds these repeats and files, so a later run must not list them again.
         known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
         known.update({skipped_lines_key(s): stamp for s in new_skipped})
-        write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
+        write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {
