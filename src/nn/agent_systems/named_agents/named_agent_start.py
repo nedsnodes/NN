@@ -670,7 +670,7 @@ def main(
                     previous_transcript=str(previous) if previous else None,
                 )
                 if args.dry_run:
-                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous else [])]
+                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous and previous.is_file() else [])]
                     output["planned_actions"] = [f"write {file}" for file in files]
                 return print_named_agent_start_output(output)
             result = start_named_agent(
