@@ -4,8 +4,8 @@ Usage (from .claude/settings.json, on the Bash tool; stdin is the hook's JSON in
     python3 ~/NN/src/nn/tools/missing_path_hint/missing_path_hint_hook.py 2>/dev/null || true
 
 For each path that the command's output calls missing ("PATH: No such file or directory"), it gives the agent one line:
-- a relative path that exists from the session's folder or from the top of the NN checkout: its full path, because the
-  command ran in another folder (the hook isn't told which one, as after "cd FOLDER && ...")
+- a relative path that exists from the session's folder or from the top of the NN checkout: its full path. The
+  command probably ran in another folder, such as after "cd FOLDER && ...", but the hook isn't told which one
 - another path in an NN checkout: the files and folders of that name that Git tracks there
 - another path in the home folder: the nearest folder above it that exists
 It says nothing about any other path, and gives only paths, never a file's content.
@@ -25,7 +25,9 @@ from pathlib import Path, PurePosixPath
 
 MAX_HINTS = 5
 MAX_PLACES = 5
-MISSING_PATH_LINE = re.compile(r"(?:^|[\s:])(?:'([^'\n]+)'|([^\s:']+))(?: for reading)?: (?:\[Errno 2\] )?No such file or directory\.?$", re.MULTILINE)
+MISSING_PATH_LINE = re.compile(
+    r"(?:[\s:]'([^'\n]+)'|(?:^|: |can't read )([^\s:']+))(?: for reading)?: (?:\[Errno 2\] )?No such file or directory\.?$", re.MULTILINE
+)
 
 
 def find_missing_paths(error: str) -> list[str]:
@@ -34,7 +36,7 @@ def find_missing_paths(error: str) -> list[str]:
 
 def list_tracked_paths(checkout: Path) -> list[str]:
     """Every file that Git tracks in the checkout, and every folder that holds one."""
-    listed = subprocess.run(["git", "-C", str(checkout), "ls-files", "-z"], capture_output=True, text=True, timeout=5, check=True)
+    listed = subprocess.run(["git", "-C", str(checkout), "ls-files", "-z", "--deduplicate"], capture_output=True, text=True, timeout=5, check=True)
     files = [file for file in listed.stdout.split("\0") if file]
     folders = {str(folder) for file in files for folder in PurePosixPath(file).parents if str(folder) != "."}
     return sorted([*files, *folders])
@@ -52,13 +54,13 @@ def build_hint(missing: str, cwd: Path, home: Path, project: Path | None, tracke
     path = Path(os.path.normpath(cwd / missing))
     checkout = find_checkout(path, home)
     if not os.path.isabs(missing):
-        checkout = checkout or project
+        checkout = checkout or find_checkout(cwd, home) or project
         for folder in filter(None, (cwd, checkout)):
-            if (found := Path(os.path.normpath(folder / missing))).exists():
-                return f"{missing}: it is at {found}, but the command looked for it from another folder"
+            if (folder / missing).exists():
+                return f"{missing}: it is at {os.path.normpath(folder / missing)}; if the command ran in another folder, use that full path"
         if checkout is None:
             return None
-    elif path.exists():  # something has made it since
+    elif Path(missing).exists():  # something has made it since
         return None
     if checkout is None:
         nearest = next(folder for folder in path.parents if folder.is_dir())
@@ -79,7 +81,7 @@ def main(stdin=sys.stdin, stdout=sys.stdout, home: Path | None = None, project: 
         project = find_checkout(Path(os.environ["CLAUDE_PROJECT_DIR"]), home)
     hints = [build_hint(path, Path(hook_input["cwd"]), home, project, list_tracked_paths) for path in missing[:MAX_HINTS]]
     if lines := [hint for hint in hints if hint]:
-        text = "Where the missing paths are:\n" + "\n".join(lines)
+        text = "The missing paths, looked up on this machine:\n" + "\n".join(lines)
         stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": text}}))
     return 0
 
