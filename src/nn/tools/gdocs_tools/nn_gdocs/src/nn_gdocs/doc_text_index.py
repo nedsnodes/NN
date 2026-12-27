@@ -557,28 +557,53 @@ def _iter_paragraph_elements(content: list[dict[str, Any]]) -> Any:
                     yield from _iter_paragraph_elements(cell.get("content", []))
 
 
+def has_plain_numbers(bullet: dict[str, Any], lists_map: Mapping[str, Any]) -> bool:
+    """Whether the top level of a list item's list has plain numbers, such as 3, whatever mark follows them."""
+    levels = ((lists_map.get(str(bullet.get("listId") or "")) or {}).get("listProperties") or {}).get("nestingLevels") or [{}]
+    return bool(levels[0].get("glyphType") == "DECIMAL")
+
+
+def numbered_items(content: list[dict[str, Any]], lists_map: Mapping[str, Any]) -> dict[int, int]:
+    """The number that the doc shows for each top-level item of a list with plain numbers, by the start index of its paragraph.
+
+    Google counts all items of a list, wherever they stand, those with a pending suggestion included. So does a paragraph count that is only
+    suggested to become an item, though it has no number here.
+    """
+    numbers: dict[int, int] = {}
+    counts: dict[str, int] = {}
+    for el in _iter_paragraph_elements(content):
+        bullet = el["paragraph"].get("bullet")
+        is_item = isinstance(bullet, dict)
+        if not is_item:
+            changes = (el["paragraph"].get("suggestedBulletChanges") or {}).values()
+            bullet = next((new for change in changes if isinstance(new := change.get("bullet"), dict) and new.get("listId")), None)
+        if bullet is None or int(bullet.get("nestingLevel") or 0) > 0 or not has_plain_numbers(bullet, lists_map):
+            continue
+        list_id = str(bullet["listId"])
+        first = lists_map[list_id]["listProperties"]["nestingLevels"][0].get("startNumber")
+        counts[list_id] = counts.get(list_id, (1 if first is None else int(first)) - 1) + 1
+        if is_item and "startIndex" in el:
+            numbers[int(el["startIndex"])] = counts[list_id]
+    return numbers
+
+
 def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
     """The mark that ``read`` puts before each list item, by the start index of its paragraph: ``- `` or the number that the doc shows, as in ``3. ``.
 
     Only top-level items outside tables have one, and of the numbered lists only those with plain numbers. A heading in a list reads as ``# text``.
-    Google counts all items of a list, wherever they stand, those with a pending suggestion included.
     """
+    numbers = numbered_items(content, lists_map)
     marks: dict[int, str] = {}
-    counts: dict[str, int] = {}
-    shown = {id(el) for el in content if "paragraph" in el and (el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") not in _READ_HEADING_STYLES}
-    for el in _iter_paragraph_elements(content):
-        bullet = el["paragraph"].get("bullet")
-        if not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
+    for el in content:
+        paragraph = el.get("paragraph") or {}
+        start, bullet = el.get("startIndex"), paragraph.get("bullet")
+        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
+        if start is None or is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
             continue
-        mark = LIST_MARKER
-        if _is_numbered(bullet, lists_map):
-            list_id = str(bullet.get("listId") or "")
-            top = lists_map[list_id]["listProperties"]["nestingLevels"][0]
-            start = top.get("startNumber")
-            counts[list_id] = counts.get(list_id, (1 if start is None else int(start)) - 1) + 1
-            mark = f"{counts[list_id]}. " if top.get("glyphType") == "DECIMAL" else ""
-        if mark and id(el) in shown and "startIndex" in el:
-            marks[int(el["startIndex"])] = mark
+        if start in numbers:
+            marks[start] = f"{numbers[start]}. "
+        elif not _is_numbered(bullet, lists_map):
+            marks[start] = LIST_MARKER
     return marks
 
 

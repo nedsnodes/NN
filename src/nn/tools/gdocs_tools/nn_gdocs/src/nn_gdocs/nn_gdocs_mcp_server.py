@@ -161,8 +161,8 @@ def gdocs_read(
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
-    A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
-    back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
+    A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns ``- `` and ``# ``
+    back into a real bullet or heading, and a number that you write stays typed text. [[TITLE]] is a link to the NN doc
     with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
     or ...__instructions only gdocs_overwrite_body_below_rule makes headings. ``<chip: WORDS>`` is a smart chip (a date, person,
     file or dropdown), which can't be found or changed as text. code_blocks, given only

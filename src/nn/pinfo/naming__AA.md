@@ -1,6 +1,6 @@
 # naming\_\_AA
 
-Parent: [pinfo\_\_AA](./pinfo__AA.md) *· Exports To: src/nn/pinfo/naming\_\_AA.md* · Owner: pinfo\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
+Parent: [pinfo\_\_AA](./pinfo__AA.md) *· Exports To: src/nn/pinfo/naming\_\_AA.md* · Owner: pinfo\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-27T14:49Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
 
 **Related:** [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 
@@ -13,6 +13,8 @@ Why we have naming rules. To a compiler, a name is an arbitrary string: it knows
 ## 1. A name explains itself
 
 Someone who has never seen the thing can guess what it is or does from its name alone.
+
+Name a thing directly, for what it decides or does, not for a reason behind it. For example, #stable and #unstable were meant to set how often a doc is cold-read. But they say only how often the doc changes, so agents missed their purpose and proposed to delete them. A name such as cold\_read\_frequency would have said it directly.
 
 ## 2. One name, one meaning
 
@@ -44,4 +46,4 @@ There are four exceptions: a name that a language or outside tool requires, such
 
 ## 7. Existing names change too
 
-Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere it's used, code and docs, in one step. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes.
+Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere it's used, code and docs, in one step. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes. pinfo\_manager says when that is. If an old name misleads you before then, don't rename it yourself: tell pinfo\_manager.
