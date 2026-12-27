@@ -531,15 +531,12 @@ def _open_comments(raw: dict[str, Any], doc_tab: dict[str, Any]) -> list[tuple[s
 @dataclass(frozen=True)
 class _NewLine:
     text: str
+    mark: str  # what makes it a list item or a heading, or "" if there is none or it is only typed there
     is_fenced: bool
-    is_added: bool = False
 
     @property
-    def mark(self) -> str:
-        """The mark that makes the line a list item or a heading. A number on a line that the doc has stays typed, and an added list starts at 1."""
-        if self.is_fenced:
-            return ""
-        return found[0] if (found := _MARK_RE.match(self.text)) else "1. " if self.is_added and self.text.startswith("1. ") else ""
+    def is_code(self) -> bool:
+        return self.is_fenced or fence_after(self.text, None) is not None  # the line that opens the fence too
 
 
 @dataclass
@@ -562,7 +559,7 @@ class _ChangedRun:
         had_heading = any((line.mark or line.hidden_mark).startswith("#") for line in old)
         if headings and not had_heading or items and not any(line.is_item for line in old):
             return CodeFontVerdict("dropped", text)
-        is_in_doubt = self.replaces_code and len(new) != len(old) and not all(line.is_fenced for line in new)
+        is_in_doubt = self.replaces_code and len(new) != len(old) and not all(line.is_code for line in new)
         return CodeFontVerdict("kept", text) if is_in_doubt else None
 
 
@@ -641,7 +638,7 @@ class _ChangeFinder:
         for n in range(len(self.lines) + 1):
             if added := len(to.added.get(n, [])):
                 runs[-1].numbers.append(n)
-                runs[-1].new += [_NewLine(new[k], is_fenced=fenced[k], is_added=True) for k in range(at, at + added)]
+                runs[-1].new += [_NewLine(new[k], self._mark_of_added(new[k], is_fenced=fenced[k]), fenced[k]) for k in range(at, at + added)]
                 at += added
             line = self.lines[n] if n < len(self.lines) else None
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
@@ -654,7 +651,7 @@ class _ChangeFinder:
                     runs[-1].changes_code = True
                     runs[-1].replaces_code |= now is None or _is_rewritten(_words(line.text), _words(now))
                 if now is not None:
-                    runs[-1].new.append(_NewLine(now, is_fenced=fenced[at]))
+                    runs[-1].new.append(_NewLine(now, self._mark_of(now, line, is_fenced=fenced[at]), fenced[at]))
             at += now is not None
         return {n: verdict for run in runs if (verdict := run.verdict) for n in run.numbers}
 
@@ -693,7 +690,7 @@ class _ChangeFinder:
             self.found.refuse(new, _OTHER_FENCE)
             return
         if not old.text:
-            self._insert(old.newline_at, new, new)
+            self._insert_lines(old.newline_at, new, new)
             return
         mark = self._mark_of(new, old, is_fenced=is_fenced)
         if mark == LIST_MARKER != old.mark and old.is_nested:
@@ -717,7 +714,7 @@ class _ChangeFinder:
             if words.startswith(number[0]):
                 cut, cut_new = cut + number.end(), cut_new + number.end()
             elif not NUMBERED_LINE_RE.match(words):
-                self._insert(old.start, number[0], new)
+                self._insert_lines(old.start, number[0], new)
                 cut_new += number.end()
                 if not mark:
                     self.found.typed_numbers.append(new)
@@ -750,6 +747,12 @@ class _ChangeFinder:
         place = self.place_at(old.start)
         is_typed = is_fenced or place.in_code_block or not old.mark and old.text.startswith(mark) or mark != LIST_MARKER and not place.takes_headings
         return "" if is_typed else mark
+
+    def _mark_of_added(self, new: str, *, is_fenced: bool) -> str:
+        """The same for a line that is added. A new list of numbers starts at 1."""
+        found = _MARK_RE.match(new)
+        mark = found[0] if found else "1. " if new.startswith("1. ") else ""
+        return "" if is_fenced or mark != LIST_MARKER and self.types_indented else mark
 
     def _change_row(self, old: DraftLine, new: str) -> None:
         cells = _row_cells(new)
