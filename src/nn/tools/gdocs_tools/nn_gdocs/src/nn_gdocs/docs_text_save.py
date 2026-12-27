@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import shlex
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -74,14 +75,17 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
         json.dump(docs, new_file, ensure_ascii=False, indent=1)
     Path(new_file.name).replace(file)
     failed = [{**_about(doc), "why": doc["error"]} for doc in docs if "error" in doc]
+    reasons = [f"couldn't read {doc['title']} ({doc['document_id']}), so its text isn't in {file}: {doc['why']}" for doc in failed]
+    if failed:
+        reasons.append(
+            f"Run it again once: nn-gdocs --account {client.account} docs_text_save {shlex.quote(str(file))}. If a doc still fails, read that one yourself."
+        )
     return {
         "output_state": "partly_saved" if failed else "saved",
         "file": str(file),
         "docs": len(docs) - len(failed),
         "docs_failed": failed,
-        "reasons": [
-            f"couldn't read {doc['title']} ({doc['document_id']}), so its text isn't in the file; run the command again once: {doc['why']}" for doc in failed
-        ],
+        "reasons": reasons,
     }
 
 

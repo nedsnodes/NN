@@ -7,6 +7,8 @@ import stat
 
 import pytest
 
+from nn_gdocs.docs_text_save import _text_and_hrefs
+
 HEADER = "Owner: x · #edit\n"
 
 
@@ -61,6 +63,7 @@ def test_a_doc_that_can_not_be_read_has_an_error_in_the_file(google, run_command
     result = run_command("docs_text_save", str(tmp_path / "docs.json"))
     assert (result.state, result.exit_code, result.out["docs"]) == ("partly_saved", 1, 1), result
     assert [doc["document_id"] for doc in result.out["docs_failed"]] == [google.doc_id] and "first__AA" in result.reasons
+    assert f"docs_text_save {tmp_path / 'docs.json'}" in result.reasons
     failed = next(doc for doc in json.loads((tmp_path / "docs.json").read_text()) if doc["name"] == "first__AA")
     assert failed["error"] and "text" not in failed
 
@@ -71,3 +74,12 @@ def test_the_older_file_stays_when_the_folder_can_not_be_listed(google, run_comm
     file.write_text("older")
     result = run_command("docs_text_save", str(file))
     assert (result.state, result.exit_code) == ("error", 2) and file.read_text() == "older", result
+
+
+def test_each_paragraph_item_and_cell_ends_a_line() -> None:
+    page = (
+        "<style>p {}</style><h1><span>Head</span></h1><p><span>one<b>two</b></span></p><p>three<br>four&nbsp;five</p><ul><li>item a</li><li>item b</li></ul>"
+        "<table><tr><td><p>cell a</p></td><td><p>cell b</p></td></tr></table><p>last</p>"
+    )
+    lines = [line for line in _text_and_hrefs(page)["text"].split("\n") if line]
+    assert lines == ["Head", "onetwo", "three", "four five", "item a", "item b", "cell a", "cell b", "last"]
