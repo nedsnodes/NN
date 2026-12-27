@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:23Z · #last\_fast\_review: 2026-12-27T00:01Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:36Z · #last\_fast\_review: 2026-12-27T00:01Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -74,7 +74,7 @@ Steps, after every check in §2.3 has passed:
 
 2\. Read main's commit and combine it with the PR's head in a throwaway clone, giving the same files that the squash merge will give.
 
-3\. Copy those files to a new, empty folder of the Unix user nn-merge-test, and run the repo's CI commands there: first uv sync, which downloads the packages, then the rest at the same time. The commands are in pull\_request\_combined\_test\_\_commands.json, and a test checks that they match ci.yml. They are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list. A list without a command at the top of the repo that starts with uv run pytest blocks the PR, because it would pass with no tests run. Both reviews guard the list, as they do every file.
+3\. Copy those files to a new, empty folder of the Unix user nn-merge-test, and run the repo's CI commands there: first uv sync, which downloads the packages, then the rest at the same time. The commands are in pull\_request\_combined\_test\_\_commands.json, and a test checks that they match what ci.yml runs on main. On a pull request, ci.yml runs the same tests in another order, with affected\_tests\_run --then-others: those that the change can affect first, and the others only if they pass. They are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list. A list without a command at the top of the repo that starts with uv run pytest blocks the PR, because it would pass with no tests run. Both reviews guard the list, as they do every file.
 
 4\. Check that main is still at the commit from step 2. If it has moved, the PR is blocked, and the message says to run it again. Only the user's emergency merge (§5) can move it while a run holds the lock.
 
@@ -84,11 +84,11 @@ Groups: when a run gets the lock, other PRs may be waiting for it. The run takes
 
 - If the test passes, the run checks every PR of the group again, and that main hasn't moved, and then merges them all, each as its own commit with its own head pinned. It checks each of the others once more right before its merge.
 - If the test fails, two PRs conflict, or one of the PRs that waited is no longer ready, nothing is merged as a group. Each is then tested and merged alone, in steps 2 to 5. There is no search for the PR at fault in smaller groups, because testing each PR alone shows which one fails.
-- The authors run the same command as before. Each gets the result for their own PR from their own run, which also deletes that PR's branch. The runs find each other by notes in a folder beside the lock file, and the run that merged a PR writes that in the PR's note, where the waiting run sees it within a second or so.
+- The authors run the same command as before. Each gets the result for their own PR from their own run, which also deletes that PR's branch, unless somebody has pushed to it since. The runs find each other by notes in a folder beside the lock file, and the run that merged a PR writes that in the PR's note, where the waiting run sees it within a second or so.
 - If the run's own PR is no longer ready, that PR is blocked and nothing is merged. The others wait on, and the next run may take them as a group.
 - One gap is accepted: the PRs of a group reach main one after another, within seconds, and only the last of these commits was tested. If GitHub refuses a merge in the middle, or a PR is no longer ready then, the run stops merging the group. The PRs already merged were then tested only together with the rest, and the rest are tested again on the new main.
-- GitHub can refuse a merge that comes seconds after another one ("Base branch was modified"), so the run tries that up to 5 times, 2 seconds apart.
-- merge\_runs.jsonl, in \~/.local/state/NN\_logs/design\_to\_main/merge/ of nn-merge-gate, has a line for each run, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
+- GitHub can refuse a merge that comes seconds after another one ("Base branch was modified"), so the run tries that up to 5 times, 2 seconds apart, and checks the PR again before each new try.
+- merge\_runs.jsonl, in \~/.local/state/NN\_logs/design\_to\_main/merge/ of nn-merge-gate, has a line for each real run whose PR passed the first checks, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
 
 What the author sees when the PR doesn't merge:
 
@@ -97,7 +97,7 @@ What the author sees when the PR doesn't merge:
 
 Where the tests run: a PR's code can run during uv sync as well as during the tests, so both run as nn-merge-test. That user can't read nn-merge-gate's home, where the App keys are, and can't write to anything the gate runs. It has no keys, no logins and no sudo. Its environment is cleared, and its uv cache is its own. A sudoers rule lets nn-merge-gate, and no agent, run commands as nn-merge-test. merge\_gate\_install creates the user and the rule. merge\_gate\_install also copies the programs uv, claude and agy to nn-merge-gate's home. The gate runs those copies, so an update of ned-box's own programs reaches the gate only when merge\_gate\_install runs again. Each run gets its own process list (bwrap --unshare-pid --die-with-parent), so when time runs out nothing is left running, and its folder is deleted afterwards.
 
-Time: the wait for the lock has a limit of 1,800 seconds. The tests have their own limit of 480 seconds, which starts after the wait, so a long queue never shortens a test. A group's test has a limit of its own, 240 seconds. If the group isn't merged, each run then tests its own PR alone, with the full 480. The launcher stops a merge after 2,700 seconds, which leaves time for the checks before and after. NN's tests run in 6 processes at once (uv run pytest -n 6), here and in ci.yml, and nn\_gdocs' own tests beside them in 4, set in its pyproject.toml. Together they take about 40 to 65 seconds on ned-box. That leaves 6 of its 16 CPUs to the agents, and more once nn\_gdocs' tests end, after about 10 seconds.
+Time: the wait for the lock has a limit of 1,800 seconds. The tests have their own limit of 480 seconds, which starts after the wait, so a long queue never shortens a test. A group's test has a limit of its own, 240 seconds. If the group isn't merged, each run then tests its own PR alone, with the full 480. The launcher stops a merge after 2,700 seconds, which leaves time for the checks before and after. NN's tests run in 6 processes at once (uv run pytest -n 6), and nn\_gdocs' own tests beside them in 4, set in its pyproject.toml. Together they take about 40 to 65 seconds on ned-box. That leaves 6 of its 16 CPUs to the agents, and more once nn\_gdocs' tests end, after about 10 seconds.
 
 Changing the combined test, in this order, because a gate that wrongly blocks everything would also block its own fix:
 
@@ -163,7 +163,7 @@ Agents keep passwordless sudo, so even the separate user guards against accident
 
 \| Gate script \| None; CI runs ruff check and pytest \| Read-only script (lint, tests) run locally and called by CI. The formatting check runs only locally \| design\_to\_main\_manager \|
 
-\| CI calls the gate script \| ci.yml runs ruff check, NN's pytest, nn\_gdocs's own pytest (in src/nn/tools/gdocs\_tools/nn\_gdocs, with that project's environment) and the docs export gate (nn.PIA.prose\_info.docs\_export --verify-gate). An agent changes ci.yml only through pull\_request\_workflow\_push. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script \| The user \|
+\| CI calls the gate script \| ci.yml runs ruff check, NN's pytest, nn\_gdocs's own pytest (in src/nn/tools/gdocs\_tools/nn\_gdocs, with that project's environment) and the docs export gate (nn.PIA.prose\_info.docs\_export --verify-gate). On a pull request, affected\_tests\_run --then-others runs both sets of tests, those that the change can affect first. An agent changes ci.yml only through pull\_request\_workflow\_push. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script \| The user \|
 
 \| Rulesets on main \| Two: nn-main-merge-restriction (nn-merge is its bypass actor) and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
 
