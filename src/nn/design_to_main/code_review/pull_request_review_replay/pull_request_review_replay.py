@@ -47,6 +47,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PullRequestMiniAgentReviewError,
     Runner,
     build_code_fence,
@@ -130,11 +131,14 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
     }
 
 
-def build_earlier_round_fields(runner: Runner, case: dict, base: str, repo_dir: Path) -> dict[str, str]:
-    """The fields that only a prompt under test uses: the reviews of earlier commits, and what changed since the last of them."""
+def build_earlier_round_fields(runner: Runner, case: dict, base: str, repo_dir: Path, prompt: str) -> dict[str, str]:
+    """The fields that only a prompt under test uses: the reviews of earlier commits, and what changed since the last of them.
+
+    The diff is made only if prompt uses it, since repo_dir may lack a commit that a force-push took out of the PR."""
     reviews, previous, since = case.get("earlier_reviews") or [], "(none)", "(none)"
     if reviews:
         previous, head = reviews[-1]["head_sha"], case["head_sha"]
+    if reviews and "{diff_since_previous_head}" in prompt:
         # Only the files that the PR changes, or changed then: a merge of main into the branch brings in others.
         names = [
             run_command(runner, ["git", "-C", str(repo_dir), "diff", "--name-only", "--no-renames", "-z", f"{base}...{commit}"]).stdout
@@ -190,6 +194,7 @@ def replay_review(
     def run_claude(command: list[str], **options) -> subprocess.CompletedProcess:
         return runner(command, **{**options, "env": {name: os.environ[name] for name in CLAUDE_ENVIRONMENT if name in os.environ}})
 
+    prompt = (prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name).read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="nn-review-replay-") as folder:
         job = build_review_job(
             runner,
@@ -203,7 +208,7 @@ def replay_review(
             nn_dir=nn_dir,
             pack_ref=pack_ref,
             prompts=prompts,
-            more_fields=build_earlier_round_fields(runner, case, base, repo_dir),
+            more_fields=build_earlier_round_fields(runner, case, base, repo_dir, prompt),
         )
         setup = replace(job.setup, effort=effort or job.setup.effort)
         result |= {"model": setup.model, "effort": setup.effort, "claude_version": read_claude_version(run_claude)}
