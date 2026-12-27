@@ -43,7 +43,8 @@ class Hit:
 
     @property
     def session(self) -> str:
-        return self.path.stem.removeprefix("agent-")[:8]
+        """The start of the session's ID, or of a subagent's own, whose file is agent-ID.jsonl or, for a compaction, agent-acompact-ID.jsonl."""
+        return (self.path.stem.rpartition("-")[2] if self.path.stem.startswith("agent-") else self.path.stem)[:8]
 
     def to_line(self) -> str:
         who = f"{self.kind} ({self.speaker})" if self.speaker else self.kind
@@ -68,7 +69,7 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
     own_calls: set[str] = set()  # a search's own command and answer hold the text that it searched for
     for line, when, record in read_records(path, start, end):
         for number, event in enumerate(list_record_events(record)):
-            if event.kind == EventKind.CALL and TOOL_NAME in event.text:
+            if event.tool == "Bash" and TOOL_NAME in event.text:
                 own_calls.add(event.call_id)
             if event.kind not in kinds or (event.call_id and event.call_id in own_calls):
                 continue
@@ -111,7 +112,7 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
         description=(
             "Search the transcripts of NN's Claude sessions on ned-box, and its copies of the Mac's, which can be a minute or more behind. Codex and "
             "Gemini sessions aren't searched. Each hit is one line: Pacific time, agent, kind, the text around the match, and [SESSION:LINE]; "
-            "transcripts gives each SESSION's file. Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
+            "transcripts gives each SESSION's file. A Bash call that names this command is left out, with its result. Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
         ),
         epilog=(
             "Kinds: user (what the user typed), peer (a message from another agent), program (the launch text, reminders, skills and task "
@@ -136,7 +137,7 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
         parser.error("--days and --limit must be above 0")
     try:
         pattern = build_pattern(args.text, args.regex)
-    except re.error as error:
+    except (re.error, OverflowError, RecursionError) as error:
         parser.error(f"TEXT isn't a regular expression that Python can read: {error}")
     end = now or datetime.now(UTC)
     try:

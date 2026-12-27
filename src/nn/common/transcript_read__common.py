@@ -7,7 +7,7 @@ Claude Code writes one JSON object per line and can change the form. What this m
 - named_agent_start's launch text has the origin "human", like the user's own words.
 - An "assistant" line from the model "<synthetic>" is Claude Code's own text, such as an API error.
 - A resumed or forked session copies old lines into a new file, with the same uuid. A subagent has a file of its own.
-- What hooks told the agent is in "attachment" lines. hook_success only repeats their raw output, so it is left out.
+- What hooks told the agent is in "attachment" lines. A hook_success has it in content if the hook printed plain text; its stdout is raw output.
 """
 
 from __future__ import annotations
@@ -107,8 +107,7 @@ def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[i
                 when = datetime.fromisoformat(record["timestamp"])
             except (ValueError, KeyError, TypeError):
                 continue
-            when = when if when.tzinfo else when.replace(tzinfo=UTC)
-            if start <= when < end:
+            if when.tzinfo and start <= when < end:
                 yield number, when, record
 
 
@@ -148,7 +147,9 @@ def list_record_events(record: dict[str, Any]) -> list[TranscriptEvent]:
         if block.get("type") == "tool_use":
             events.append(_read_call(block))
         elif block.get("type") == "tool_result":
-            kind = EventKind.FAILED if block.get("is_error") else EventKind.RESULT
+            decision = record.get("permissionDecision")
+            refused = isinstance(decision, dict) and decision.get("decision") not in (None, "accept")
+            kind = EventKind.FAILED if block.get("is_error") or refused else EventKind.RESULT
             events.append(TranscriptEvent(kind, join_text(block.get("content")), call_id=str(block.get("tool_use_id") or "")))
     return events
 
@@ -158,7 +159,7 @@ def _list_attachment_events(attachment: dict[str, Any]) -> list[TranscriptEvent]
     if kind == "queued_command":
         return [_read_incoming(join_text(attachment.get("prompt")), attachment.get("origin"))]
     call_id = str(attachment.get("toolUseID") or "")
-    if kind == "hook_additional_context":
+    if kind == "hook_additional_context" or (kind == "hook_success" and attachment.get("content")):
         content = attachment.get("content")
         return [TranscriptEvent(EventKind.HOOK, "\n".join(map(str, content)) if isinstance(content, list) else str(content or ""), call_id=call_id)]
     if kind == "hook_blocking_error":
@@ -185,13 +186,22 @@ def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
 
 
 def _read_call(block: dict[str, Any]) -> TranscriptEvent:
-    """The text is the command of a Bash call, the recipient and the message of a SendMessage call, and otherwise a line NAME: VALUE for each field."""
+    """The text is the command of a Bash call, the recipient and the message of a SendMessage call, and otherwise a line NAME: VALUE for each field,
+    also of nested ones."""
     tool, given = str(block.get("name") or "?"), block.get("input")
     if tool == "Bash" and isinstance(given, dict):
         text = str(given.get("command") or "")
     elif tool == "SendMessage" and isinstance(given, dict):
         text = f"to {given.get('to')}: {given.get('message')}"
     else:
-        fields = given.items() if isinstance(given, dict) else []
-        text = "\n".join(f"{name}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for name, value in fields)
+        text = "\n".join(_list_fields(given))
     return TranscriptEvent(EventKind.CALL, text, tool=tool, call_id=str(block.get("id") or ""))
+
+
+def _list_fields(value: Any, name: str = "") -> Iterator[str]:
+    """Not as JSON, in which a quote or a line break in a text would look different."""
+    if isinstance(value, dict | list):
+        for key, part in value.items() if isinstance(value, dict) else ((name, part) for part in value):
+            yield from _list_fields(part, key)
+    else:
+        yield f"{name}: {value}"
