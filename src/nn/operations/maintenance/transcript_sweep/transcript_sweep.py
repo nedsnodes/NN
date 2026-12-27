@@ -137,6 +137,8 @@ _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
+# A hook's refusal tells the agent what to do instead, and failed_calls_digest reports the ones that repeat.
+_HOOK_REFUSAL = re.compile(r"^PreToolUse:\S+ hook error: ")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
@@ -530,7 +532,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             if approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
                 for flag in approval_flags:
                     flag.what += " (attempted, denied)"
-            else:
+            elif not _HOOK_REFUSAL.match(text):
                 flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue

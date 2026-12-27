@@ -643,6 +643,20 @@ def test_sweep_transcript_offline_tool_reject_is_not_a_denial(tmp_path):
     assert flags == []
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [("rm -rf $S/*", []), ("git push --force", [(NEEDS_USER_APPROVAL, "force-push (attempted, denied)")])],
+    ids=["harmless call", "call that needs the user's approval"],
+)
+def test_a_hook_refusal_is_flagged_only_if_the_call_needs_the_users_approval(tmp_path, command, expected):
+    text = "PreToolUse:Bash hook error: Refused by NN's agent_tool_call_check, and nothing was run: if $S were empty, this rm could delete from /."
+    call = _tool_use("c1", "Bash", {"command": command})
+    path = _write(tmp_path / "t.jsonl", [_assistant("m1", content=[call]), _result("c1", text, is_error=True, decision="reject")])
+    summary, flags = sweep_transcript(path, "a", datetime(2026, 12, 9, 1, 0, tzinfo=UTC))
+    assert [(f.kind, f.what) for f in flags] == expected
+    assert len(summary.failed_calls) == 1  # failed_calls_digest still counts it
+
+
 def _roots(tmp_path):
     return [
         TranscriptRoot("ned-box", tmp_path / "projects", "-home-u-NN*"),
