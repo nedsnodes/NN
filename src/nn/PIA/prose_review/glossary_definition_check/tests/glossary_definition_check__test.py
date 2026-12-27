@@ -499,6 +499,10 @@ ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
         pytest.param([case("topic", "Something new.")], ("names", "definition"), id="no row and no names"),
         pytest.param([case("topic", "Something new.", names=["subject"])], (), id="a term that isn't in its names"),
         pytest.param([case("#live", "Something new.", new=True)], ("names",), id="names for a term with a row"),
+        pytest.param([case("#live", "Something new.", names=["#live", "$cost"])], ("names",), id="names for a term with a row, one of another row"),
+        pytest.param([case("topic", "Something new.", names=["topic", "#live"])], ("names", "#live"), id="a name that has a row"),
+        # Every run has a case of cold_read, too.
+        pytest.param([case("topic", "Something new.", names=["topic", "cold_read"])], ("names", "cold_read"), id="a name that has a row and a case"),
         pytest.param([case("#live", note="x")], (), id="an unknown field"),
         pytest.param([case("#live") | {"examples": [shown | {"note": "x"} for shown in case("#live")["examples"]]}], (), id="an unknown field in an example"),
     ],
@@ -564,7 +568,9 @@ def test_without_the_glossary_no_reader_runs(tool, answer):
             assert (answer.stderr.strip() or "tables" * ("text" in answer.stdout)) in " ".join(result["reasons"])
 
 
-@pytest.mark.parametrize("argv", [(), ("--cases",), ("--cases", "-", "--dry-run-now")], ids=["no cases", "no value", "unknown option"])
+@pytest.mark.parametrize(
+    "argv", [(), ("--cases",), ("--cases", "-", "--dry-run-now"), ("--cases", "-", "--dry")], ids=["no cases", "no value", "unknown option", "shortened option"]
+)
 def test_bad_arguments_print_usage(tool, argv):
     try:
         code = tool.start(*argv)

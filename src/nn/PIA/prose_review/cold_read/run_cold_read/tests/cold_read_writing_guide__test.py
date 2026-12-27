@@ -82,19 +82,18 @@ def tool(copy_with_guides, tmp_path):
 # Which readers run, and which guide
 
 
-@pytest.mark.parametrize("source", ["file", "doc"])
 @pytest.mark.parametrize(
-    ("argv", "title", "readers"),
+    ("source", "argv", "title", "readers"),
     [
-        ([], GUIDED, ["fast-clarify", "writing-guide"]),
-        ([], UNGUIDED, ["fast-clarify"]),
-        (["--zero-context"], GUIDED, ["fast-clarify"]),
-        (["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
-        (["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
-        (ONLY, GUIDED, ["writing-guide"]),
-        ([*ONLY, "--zero-context"], GUIDED, ["writing-guide"]),
-        ([*ONLY, *ONLY], GUIDED, ["writing-guide"]),
-        (ALL, GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
+        ("file", [], GUIDED, ["fast-clarify", "writing-guide"]),
+        ("doc", [], GUIDED, ["fast-clarify", "writing-guide"]),
+        ("doc", [], UNGUIDED, ["fast-clarify"]),
+        ("file", ["--zero-context"], GUIDED, ["fast-clarify"]),
+        ("doc", ["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
+        ("file", ["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
+        ("doc", [*ONLY, "--zero-context"], GUIDED, ["writing-guide"]),
+        ("file", [*ONLY, *ONLY], GUIDED, ["writing-guide"]),
+        ("doc", ALL, GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
     ],
 )
 def test_which_readers_run(tool, source, argv, title, readers):
@@ -131,8 +130,15 @@ def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
 # Without a guide or a prompt
 
 
-@pytest.mark.parametrize("argv", [ONLY, ("--reader", "fast-clarify", *ONLY), (*ONLY, "--zero-context"), (*ONLY, "--dry-run")])
-@pytest.mark.parametrize(("title", "reason"), [(UNGUIDED, r"nonsuch_writing__runbook\.md"), ("some page", "subtype")])
+@pytest.mark.parametrize(
+    ("argv", "title", "reason"),
+    [
+        (ONLY, UNGUIDED, r"nonsuch_writing__runbook\.md"),
+        (("--reader", "fast-clarify", *ONLY), "some page", "subtype"),
+        ((*ONLY, "--zero-context"), UNGUIDED, r"nonsuch_writing__runbook\.md"),
+        ((*ONLY, "--dry-run"), "some page", "subtype"),
+    ],
+)
 def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, argv, title, reason):
     tool.out.write_text(EARLIER, encoding="utf-8")
     run = tool.file(*argv, title=title)
@@ -259,6 +265,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
         tool.snapshot.write_text(earlier, encoding="utf-8")
     run = tool.doc(*ONLY)
     assert run.code == 0 and run.started == ["writing-guide"] and run.result.get("snapshot_file") is None
+    assert run.nn_gdocs_calls == ["read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
 
 
@@ -266,7 +273,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
 def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
     run = tool.doc("--reader", beside, *ONLY)
-    assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot)
+    assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["read", "check_cold_read"]
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
 
 

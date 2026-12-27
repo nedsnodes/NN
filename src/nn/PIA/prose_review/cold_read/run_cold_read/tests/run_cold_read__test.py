@@ -38,6 +38,18 @@ def meaning(term):
     return re.search(rf"^\| `{re.escape(term)}`[^|]*\| (.+?) \|$", GLOSSARY.read_text(encoding="utf-8"), re.MULTILINE)[1]
 
 
+MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
+
+
+def pending(text):
+    """The field suggestions that nn-gdocs read gives with a text: a link's words without its address, and a line break at the end of a line."""
+    kinds = {"INS": "insertion", "DEL": "deletion", "LINK": "style"}
+    return [
+        {"type": kinds[kind], "ids": [f"suggest.{n}"], "text": f"{words or ''}{plain or ''}{end}", "start": n}
+        for n, (kind, words, plain, end) in enumerate(MARKER.findall(text), 1)
+    ]
+
+
 class Tool:
     """Runs the command with fakes. records holds each reader's record; the fake tells the readers apart by the sentence ids."""
 
@@ -135,6 +147,7 @@ def tool(tmp_path, capsys, monkeypatch):
     [
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--nonsuch"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "nonsuch"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--rea", "fast-clarify"],
         ["--file", "x.md", "--doc", "D", "--doc_change_list_file", "o.json"],
         ["--doc_change_list_file", "o.json"],
         ["--file", "x.md"],
@@ -328,7 +341,7 @@ def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_las
 
 def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them_as_accepted(tool):
     head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
-    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head}
+    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head, "suggestions": pending(head)}
     _, result = tool.doc("--zero-context")
     assert "Owner: x" in result["header"] and "#suggest" in result["header"]
     assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
@@ -461,7 +474,8 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
         ("[+SUGGESTED_INS:An added line.]", "An added line."),
         ("- kept[-SUGGESTED_DEL: old]", "- kept"),
         ("| kept | [-SUGGESTED_DEL:old] |", "| kept |  |"),
-        ("Alpha[+SUGGESTED_INS: in [the page](https://example.com/page)] beta.", "Alpha in the page beta."),
+        ("Alpha[+SUGGESTED_INS: in ][+SUGGESTED_INS:[the page](https://example.com/page)] beta.", "Alpha in the page beta."),
+        ("Alpha [+SUGGESTED_INS:[the page](https://example.com/a_(b))] beta.", "Alpha the page beta."),
         ("Alpha [+SUGGESTED_LINK:[the page](https://example.com/page)] beta.", "Alpha the page beta."),
         ("Alpha [-SUGGESTED_LINK:the page] beta.", "Alpha the page beta."),
     ],
@@ -473,12 +487,14 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
         "part of a list item",
         "part of a table row",
         "insertion with a link",
+        "address with parentheses",
         "added link",
         "dropped link",
     ],
 )
 def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, given, accepted):
-    tool.read["text"] = f"First line.\n{given}\nLast line.\n"
+    text = f"First line.\n{given}\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
     tool.doc(*BOTH, "--zero-context")
     for brief in tool.briefs.values():
         shown = re.sub(r"\[s\d+\] ?", "", brief)
@@ -491,14 +507,24 @@ def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, 
     ids=["paragraph", "list item", "table row"],
 )
 def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_an_id(tool, line):
-    tool.read["text"] = f"First line.\n{line}\nLast line.\n"
+    text = f"First line.\n{line}\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
     tool.doc(*BOTH, "--zero-context")
     assert "[s1] First line.\n\n[s2] Last line." in tool.briefs["fast-clarify"]
     assert "First line.\n\nLast line." in tool.briefs["defect-hunt"]
 
 
-@pytest.mark.parametrize("field", [{"suggestions": []}, {"suggestions": [{"suggestion_id": "suggest.1"}]}, {}], ids=["none", "one", "no field"])
-def test_text_that_looks_like_markers_is_the_docs_own_only_if_it_has_no_suggestions(tool, field):
+@pytest.mark.parametrize(
+    ("field", "own"),
+    [
+        ({"suggestions": []}, True),
+        ({"suggestions": pending("[+SUGGESTED_INS:another text]")}, True),
+        ({"suggestions": pending("[+SUGGESTED_INS:new]")}, False),
+        ({}, False),
+    ],
+    ids=["no suggestion", "another suggestion", "this suggestion", "no field"],
+)
+def test_text_that_looks_like_a_marker_is_the_docs_own_unless_it_holds_a_suggestion(tool, field, own):
     marked = "Write [+SUGGESTED_INS:new] here."
     tool.read |= {"text": f"{marked}\nLast line.\n", **field}
     records = {
@@ -506,7 +532,6 @@ def test_text_that_looks_like_markers_is_the_docs_own_only_if_it_has_no_suggesti
         "defect-hunt": answered(finding("Write new here", "the word")),
     }
     _, result = tool.doc(*BOTH, "--zero-context", records=records)
-    own = field.get("suggestions") == []
     for brief in tool.briefs.values():
         assert (marked in brief, "Write new here." in brief) == (own, not own)
     assert [change["find"] for change in tool.changes()] == ["Write [+SUGGESTED_INS:new] here"] * own
@@ -515,7 +540,8 @@ def test_text_that_looks_like_markers_is_the_docs_own_only_if_it_has_no_suggesti
 
 @pytest.mark.parametrize("anchor", ["new part", "Alpha new", "delta epsilon"], ids=["inserted text", "partly inserted text", "across a deletion"])
 def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_change(tool, anchor):
-    tool.read["text"] = "Alpha[+SUGGESTED_INS: new part] beta gamma delta[-SUGGESTED_DEL: old] epsilon zeta.\n"
+    text = "Alpha[+SUGGESTED_INS: new part] beta gamma delta[-SUGGESTED_DEL: old] epsilon zeta.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
     _, result = tool.doc(records={"fast-clarify": answered(finding(anchor, "touches"), finding("beta gamma", "beside"))})
     assert [(change["find"], change["text"]) for change in tool.changes()] == [("beta gamma", "Cold read (fast-clarify): beside")]
     (item,) = result["unplaced"]
@@ -610,8 +636,9 @@ def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
     assert "Owner: x" in header and "second" not in header
 
 
-def test_a_first_paragraph_is_not_a_header(tool):
-    assert tool.file(text="This page says what to do.\nIt is short.\n\nMore text.\n")[1]["header"] is None
+@pytest.mark.parametrize("first", ["This page says what to do.\nIt is short.", "Related: another__AA", "Read to use: the tool.\nRead to change: its parts."])
+def test_first_lines_without_a_tag_an_owner_or_a_status_are_not_a_header(tool, first):
+    assert tool.file(text=f"{first}\n\nMore text.\n")[1]["header"] is None
 
 
 def test_the_header_of_a_google_doc_is_what_nn_gdocs_gives(tool):

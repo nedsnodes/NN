@@ -21,6 +21,7 @@ class CopyRun:
     code: int
     result: dict
     calls: list  # One for each start of claude: reader, context and input.
+    nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs.
 
     @property
     def started(self):
@@ -40,7 +41,7 @@ def run_on_copy(root, home, *argv, read=None, answers=None):
     assert done.stdout and "Traceback" not in done.stderr, f"no result: {done.stderr.splitlines()[-1:]}"
     result = json.loads(done.stdout)
     assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[done.returncode]
-    return CopyRun(done.returncode, result, json.loads(calls_file.read_text(encoding="utf-8")))
+    return CopyRun(done.returncode, result, *json.loads(calls_file.read_text(encoding="utf-8")))
 
 
 def main():
@@ -50,9 +51,10 @@ def main():
     tool_file = Path(sys.modules[run_cold_read_cli.__module__].__file__).resolve()
     assert tool_file.is_relative_to(Path.cwd().resolve()), "the tool isn't the copy's"
     case = json.load(sys.stdin)
-    home, calls, lock = Path(case["home"]), [], threading.Lock()
+    home, calls, nn_gdocs_calls, lock = Path(case["home"]), [], [], threading.Lock()
 
     def nn_gdocs(cmd, **kwargs):
+        nn_gdocs_calls.append(cmd[3])
         read = case["read"]
         check = {"output_state": "never", "doc_id": read["document_id"], "revision_id": read["revision_id"], "text": read["text"]}
         return subprocess.CompletedProcess(cmd, 0, json.dumps(check if "check_cold_read" in cmd else read), "")
@@ -79,7 +81,7 @@ def main():
         pack_dir=home / "packs",
         snapshots_dir=home / "snapshots",
     )
-    Path(case["calls_file"]).write_text(json.dumps(calls), encoding="utf-8")
+    Path(case["calls_file"]).write_text(json.dumps([calls, nn_gdocs_calls]), encoding="utf-8")
     return code
 
 
