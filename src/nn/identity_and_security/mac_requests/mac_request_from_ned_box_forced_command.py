@@ -69,6 +69,7 @@ OPEN_NN_LEADER_ACK = "nn-leader-open-ack"
 OPEN_NN_LEADER_JOB = "com.nedsnodes.nn-leader-open"
 OPEN_NN_LEADER_ANSWERS_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "nn-leader-open.jsonl"
 OPEN_NN_LEADER_TIMEOUT_SECONDS = 125
+OPEN_NN_LEADER_LOOK_SECONDS = 0.5
 LAUNCHCTL_PROGRAM = "/bin/launchctl"
 
 EXIT_REFUSED = 2
@@ -162,7 +163,7 @@ def open_nn_leader(request):
         failure = str(error)
         deadline = 0
     while answer is None and time.monotonic() < deadline:
-        time.sleep(0.5)
+        time.sleep(OPEN_NN_LEADER_LOOK_SECONDS)
         answer = read_nn_leader_answer(asked_at)
     state = answer.get("output_state") if answer else None
     is_open = state in ("opened", "already_open")
