@@ -68,9 +68,9 @@ def is_setup_of_all_tests(path: str) -> bool:
 
 
 def is_untested_by_design(path: str) -> bool:
-    """Files that no test needs to reach: pages, and code that pytest never collects or that has tests of its own."""
+    """Files that no test needs to reach: pages, systemd's job files, and code that pytest never collects or that has tests of its own."""
     page = path.endswith(".md") and not path.endswith("__prompt.md")
-    return page or path.endswith("__outside_dependency_test.py") or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
+    return page or path.endswith((".service", ".timer", "__outside_dependency_test.py")) or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
 
 
 def read_imports(path: str, text: str) -> set[str]:

@@ -6,6 +6,8 @@ import datetime as dt
 from pathlib import Path
 
 import pytest
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
 
 from nn_gdocs import agent_oauth_tokens as auth
 
@@ -19,7 +21,7 @@ def test_login_rejects_partial_oauth_scope_grant_without_overwriting_existing_to
     existing.write_text('{"keep": "working"}', encoding="utf-8")
     original_bytes = existing.read_bytes()
 
-    partial_creds = auth.Credentials(
+    partial_creds = Credentials(
         token="PARTIAL_ACCESS",
         refresh_token="PARTIAL_REFRESH",
         token_uri="https://oauth2.googleapis.com/token",
@@ -34,7 +36,7 @@ def test_login_rejects_partial_oauth_scope_grant_without_overwriting_existing_to
         def run_local_server(self, **_kwargs):
             return partial_creds
 
-    monkeypatch.setattr(auth.InstalledAppFlow, "from_client_secrets_file", lambda *_a, **_kw: FakeFlow())
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", lambda *_a, **_kw: FakeFlow())
     with pytest.raises(RuntimeError, match="did not grant all required scopes"):
         auth.login("agy", open_browser=False)
     assert existing.read_bytes() == original_bytes

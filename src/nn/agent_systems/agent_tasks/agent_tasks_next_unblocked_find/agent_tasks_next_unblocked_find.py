@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn.PIA.prose_info.docs_export.docs_export import resolve_nn_gdocs_bin
+from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"

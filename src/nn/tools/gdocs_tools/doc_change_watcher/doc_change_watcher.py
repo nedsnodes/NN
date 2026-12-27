@@ -273,7 +273,7 @@ class DocChangeWatcher:
         )
 
     def _check_headers(self, docs: list[str]) -> CheckResult:
-        command = [sys.executable, "-m", "nn.PIA.prose_info.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
+        command = [sys.executable, "-m", "nn.pinfo.docs_system.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
         for doc_id in docs:
             command += ["--doc", doc_id]
         if self._dry_run:
@@ -314,7 +314,7 @@ class DocChangeWatcher:
     def _check_comments(self, doc_id: str) -> CheckResult:
         """Close the finished threads, tell the doc's owner and the agents in its header entry what the user decided and wrote, and remove that entry
         when no agent waits any more. Without --apply, the check does none of it."""
-        command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", *([] if self._dry_run else ["--apply"])]
+        command = [sys.executable, "-m", "nn.pinfo.docs_system.comment_thread_sweep", *([] if self._dry_run else ["--apply"])]
         command += ["--tell_decisions", "--account", self._account, "--doc", doc_id]
         try:
             result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)

@@ -17,7 +17,7 @@ from typing import Literal, NoReturn
 
 from nn.tools.changed_files_check.rule_set_types import Change, FileLookup, Finding
 
-Caller = Literal["hook", "check_path"]
+Caller = Literal["hook", "commit", "merge", "check_path"]
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,12 @@ class RuleSet:
 
 
 RULE_SETS = (  # they run in this order
-    RuleSet("path_rules", "nn.PIA.directory_structure.path_rules.path_rules", "directory_structure_manager", frozenset({"hook", "check_path"})),
+    RuleSet(
+        "path_rules",
+        "nn.pinfo.directory_structure.path_rules.path_rules",
+        "directory_structure_manager",
+        frozenset({"hook", "commit", "merge", "check_path"}),
+    ),
 )
 
 

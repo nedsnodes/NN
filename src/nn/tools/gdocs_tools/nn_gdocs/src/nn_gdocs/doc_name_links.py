@@ -309,6 +309,16 @@ class DocNameLinker:
         except Exception as exc:
             raise ValueError(f"The list of the NN folder's docs couldn't be loaded ({type(exc).__name__}: {' '.join(str(exc).split())}). Try again.") from exc
 
+    def writing_guide(self) -> str | None:
+        """What to tell the maker of this doc: the address of SUBTYPE_writing__runbook, for a title that ends in __SUBTYPE. None without such a guide or without the titles."""
+        subtype = self._doc_title.rpartition("__")[2] if "__" in self._doc_title else ""
+        if not subtype or self._load_titles is None or self.load_error:
+            return None
+        with contextlib.suppress(Exception):  # a missing hint is no reason to lose the new doc
+            guides = [doc_id for doc_id, title in self._load_titles().items() if title == f"{subtype}_writing__runbook"]
+            return f"Guide for this kind of page: {_address(guides[0])}. Compare your page with it before the cold read." if guides else None
+        return None
+
     def is_short_link(self, words: str, url: str) -> bool:
         """Whether [[WORDS]] stands for exactly this link, so that a read may leave out the address."""
         if self._load_titles is None or not _may_be_title(words) or not url.startswith(_DOC_ADDRESS_START) or not SHORT_LINK_RE.fullmatch(f"[[{words}]]"):

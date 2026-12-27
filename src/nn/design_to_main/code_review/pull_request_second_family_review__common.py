@@ -223,8 +223,6 @@ def review_pull_request_with_second_family(
     problems = validate_pull_request_mini_agent_review_answer(answer)
     if problems:
         raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
-    if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
-        answer["output_state"] = "request_changes"
     result.summary, result.findings = answer["summary"], answer["findings"]
     body = build_second_family_review_body(tool, answer, head, base)
 

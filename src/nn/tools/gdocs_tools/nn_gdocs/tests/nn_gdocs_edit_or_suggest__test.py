@@ -73,6 +73,11 @@ HEADERS = {
     "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
+    "a_read_to_use_line_above_the_tag": ([("text", "Parent: x · #raw\nRead to use: a\nRelated: b\nStatus: #suggest\n")], True),
+    "a_read_to_change_line_above_the_tag": ([("text", "Parent: x · #raw\nRelated: b\nRead to change: a\nStatus: #suggest\n")], True),
+    "read_to_use_without_its_colon_above_the_tag": ([("text", "Parent: x · #raw\nRead to use a\nStatus: #suggest\n")], False),
+    "only_a_read_to_use_line": ([("text", "Read to use: a · #suggest\n")], False),
+    "only_a_read_to_change_line": ([("text", "Read to change: a · #suggest\n")], False),
     "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
     "a_horizontal_line_in_the_header_lines_paragraph": ([("text", "Owner: x · #suggest"), ("line", "")], True),
     "a_pending_table_above_the_tag": ([("text", "Parent: x\n"), ("inserted_table", ""), ("text", "Owner: y · #suggest\n")], True),
@@ -351,6 +356,54 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
     assert doc.view(accepted=False) == (HEADER + BODY).replace(find, new) and not doc.suggestions
 
 
+@pytest.mark.parametrize(
+    ("lines", "find"),
+    [
+        ("Read to use: one\nRead to change: two\n", "one"),
+        ("Read to use: one\nRead to change: two\n", "two"),
+        ("Read to use: one\nRelated: three\n", "three"),
+        ("Read to change: two\nRelated: three\n", "three"),
+        ("Related: three\nRead to use: one\n", "one"),
+    ],
+    ids=["read_to_use", "read_to_change", "below_read_to_use", "below_read_to_change", "below_related"],
+)
+def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run_mcp_tool, lines, find) -> None:
+    header = f"Parent: up · #suggest\n{lines}"
+    doc = google.add(google.text(header), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW")
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT") and not doc.suggestions, result
+    changes = [{"op": "replace", "find": "NEW", "text": "newer"}, TEXT_CHANGE]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert out["output_state"] == "applied" and [change["write_mode"] for change in out["changes"]] == ["EDIT", "SUGGEST"], out
+    assert doc.view(accepted=False) == header.replace(find, "newer") + BODY
+    assert doc.view() == header.replace(find, "newer") + BODY.replace("beta", "NEW")
+
+
+@pytest.mark.parametrize(
+    ("line", "find", "new"),
+    [("Read to use: one", "Read to use: one", "See also: one"), ("Read to use: one", "Read to use:", "Read to use"), ("Read to use one", "two", "NEW")],
+    ids=["drops_the_line", "drops_its_colon", "below_a_line_without_the_colon"],
+)
+def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, run_command, line, find, new) -> None:
+    text = f"Parent: up · #suggest\n{line}\nStatus: two\n{BODY}"
+    doc = google.add(google.text(text))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, text)
+
+
+def test_edit_link_is_direct_only_for_the_link_in_the_header(google, run_command) -> None:
+    link = "https://example.com/"
+    parts = [google.text("Parent: up · #suggest\nRead to use: "), google.text("page", link=link), google.text("\nSee "), google.text("page", link=link)]
+    doc = google.add(*parts, google.text(" now.\n"))
+    for occurrence, written in ((1, "EDIT"), (2, "SUGGEST")):
+        result = run_command("edit-link", google.doc_id, "--text", "page", "--url", link + "new", "--occurrence", str(occurrence))
+        assert (result.state, result.out["write_mode"]) == ("ok", written), result
+        text = f"Parent: up · #suggest\nRead to use: [page]({link}new)\nSee [page]({link}) now.\n"
+        assert doc.view(accepted=False) == text
+    assert doc.view() == text.replace(f"({link})", f"({link}new)")
+
+
 def test_a_header_change_below_the_docs_fifth_line_is_direct(google, run_command) -> None:
     header = "Title\nParent: x · #tag\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n"
     doc = google.add(google.text(header), google.text(BODY))
@@ -494,6 +547,20 @@ def test_any_other_header_change_is_a_suggestion(google, run_command, find, new)
     _assert_only_suggested(doc, HEADER + BODY)
 
 
+@pytest.mark.parametrize("name", ["Related:", "Read to use:"])
+def test_a_change_that_takes_a_soft_line_break_out_of_a_header_line_is_a_suggestion(google, run_command, run_mcp_tool, name) -> None:
+    text = f"Owner: x · #suggest\n{name} one page\vWords of the user.\n{BODY}"
+    for find, new in (("page\vWords of the user.", "NEW"), ("\vWords", "")):
+        doc = google.add(google.text(text))
+        result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+        assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+        _assert_only_suggested(doc, text)
+        doc = google.add(google.text(text))
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": new})
+        assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST"), out
+        _assert_only_suggested(doc, text)
+
+
 def test_two_header_changes_that_together_change_the_tag_are_never_made(google, run_mcp_tool) -> None:
     doc = google.add(google.text("Owner: x · #e12t · #suggest\n"), google.text(BODY))
     before = doc.view(accepted=False)
@@ -522,6 +589,56 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert doc.view(accepted=False).replace("{end: Why?}", "") == HEADER.replace("Owner: x", "Owner: y") + BODY
     assert "NEW" in doc.text(accepted=True) and "LAST" in doc.text(accepted=True)
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
+
+
+TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: alpha page\n"
+FIRST_PAGE = {"find": "alpha page", "occurrence": 1}
+TO_BETA = {"op": "replace", **FIRST_PAGE, "text": "beta page"}
+TO_PROSE = {"op": "replace", "find": "Related: alpha page", "text": "Some prose now"}  # a suggestion, because it takes a header line away
+TO_NEW_TAG = {"op": "replace", **FIRST_PAGE, "text": "new · #edit"}  # a suggestion, because it adds a tag
+
+
+@pytest.mark.parametrize(
+    ("changes", "second_status", "expected", "is_direct"),
+    [
+        ([TO_PROSE, TO_BETA], "overlaps_other_change", "Some prose now", False),
+        ([TO_BETA, TO_PROSE], "overlaps_other_change", "Related: beta page", False),
+        ([TO_NEW_TAG, FIRST_PAGE | {"op": "insert_before", "text": "see "}], "applied", "Related: see new · #edit", False),
+        ([FIRST_PAGE | {"op": "insert_after", "text": " too"}, TO_NEW_TAG], "applied", "Related: new · #edit too", False),
+        ([TO_NEW_TAG, {"op": "insert_before", "find": " · #raw", "text": " too"}], "applied", "Related: new · #edit too", False),
+        ([TO_NEW_TAG, {"op": "insert_after", "find": "Related: ", "text": "see "}], "applied", "Related: see new · #edit", True),
+    ],
+    ids=["overlap", "overlap_header_change_first", "insert_before_its_words", "insert_after_its_words", "insert_where_it_ends", "insert_where_it_starts"],
+)
+def test_a_header_change_that_touches_a_suggestion_of_its_list_is_one_too(google, run_mcp_tool, changes, second_status, expected, is_direct) -> None:
+    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [c["status"] for c in out["changes"]] == ["applied", second_status], out
+    assert out["output_state"] == ("applied" if second_status == "applied" else "partly_applied"), out
+    assert out["write_mode"] == ("MIXED" if is_direct else "SUGGEST"), out
+    assert doc.view() == TWO_PAGES.replace("Related: alpha page", expected) + BODY
+    assert doc.view(accepted=False) == (TWO_PAGES.replace("Related: ", "Related: see ") if is_direct else TWO_PAGES) + BODY
+
+
+def test_a_header_change_beside_a_suggestion_elsewhere_lands_at_its_occurrence(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
+    out = _apply(run_mcp_tool, google, TEXT_CHANGE, TO_BETA)
+    assert out["output_state"] == "applied" and [c["write_mode"] for c in out["changes"]] == ["SUGGEST", "EDIT"], out
+    header = TWO_PAGES.replace("Related: alpha", "Related: beta")
+    assert doc.view(accepted=False) == header + BODY and doc.view() == header + BODY.replace("beta", "NEW")
+
+
+def test_header_changes_behind_a_line_break_that_the_same_list_suggests_are_not_written(google, run_command, tmp_path) -> None:
+    header = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: gamma page\n"
+    doc = google.add(google.text(header), google.text(BODY))
+    pairs = [("alpha page", "new page\nsecond line"), ("Owner: x", "Owner: y"), ("#raw", "#live"), ("gamma", "delta")]
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "replace", "find": find, "text": text} for find, text in pairs]))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    assert [c["status"] for c in result.out["changes"]] == ["applied", "applied", "not_in_header", "not_in_header"], result
+    written = header.replace("Owner: x", "Owner: y") + BODY
+    assert doc.view(accepted=False) == written and doc.view() == written.replace("alpha page", "new page\nsecond line")
 
 
 def test_a_comment_on_header_words_goes_beside_a_header_change_and_not_on_it(google, run_mcp_tool) -> None:
@@ -710,6 +827,19 @@ def test_a_new_line_below_the_header_sets_the_time_unless_it_is_a_header_line(go
     doc = google.add(google.text(STAMPED_HEADER + "Related: a\n" + BODY))
     assert run_command("edit-insert", google.doc_id, "--after", "Related: a", "--text", f"\n{line}").state == "ok"
     assert f"Related: a\n{line}\n" in doc.view() and (OLD_TIME not in doc.view()) == is_stamped, doc.view()
+
+
+@pytest.mark.parametrize("name", ["Read to use:", "Read to change:"])
+def test_a_header_line_on_what_to_read_leaves_the_time_alone(google, run_command, name) -> None:
+    doc = google.add(google.text(STAMPED_HEADER + BODY))
+    for command, *options in (
+        ["edit-insert", "--after", OLD_TIME, "--text", f"\n{name} one"],
+        ["edit-replace", "--find", f"{name} one", "--replace", f"{name} two"],
+    ):
+        assert run_command(command, google.doc_id, *options).state == "ok"
+    assert doc.view() == f"{STAMPED_HEADER}{name} two\n{BODY}"
+    assert run_command("edit-insert", google.doc_id, "--after", f"{name} two", "--text", "\nSome prose.").state == "ok"
+    assert f"{name} two\nSome prose.\n" in doc.view() and OLD_TIME not in doc.view(), doc.view()
 
 
 @pytest.mark.parametrize("is_dry_run", [False, True], ids=["real_run", "dry_run"])

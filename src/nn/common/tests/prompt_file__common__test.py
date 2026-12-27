@@ -13,9 +13,9 @@ from nn.agent_systems.named_agents import (
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
-from nn.PIA.prose_info.documentation_expert import documentation_expert_shared as expert
-from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.PIA.prose_review.cold_read.run_cold_read import run_cold_read as cold_read
+from nn.pinfo.docs_system.documentation_expert import documentation_expert_shared as expert
+from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
+from nn.pinfo.prose_review.cold_read.run_cold_read import run_cold_read as cold_read
 from nn.tools.browser_use import browser_use_runbook_hook
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -45,6 +45,10 @@ REAL_PROMPT_FILES = {
         "helper": "trial-manager-quiet-park",
         "later_turn": " A later turn does not cancel the park.",
     },
+    **{
+        REPO_ROOT / f"src/nn/agent_systems/agent_memory/user_decision_check/{name}__prompt.md": fields
+        for name, fields in {"user_decision_check": {}, "user_decision_check__role": {}, "user_decision_check__message": {"chat": "nn-leader"}}.items()
+    },
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
@@ -59,14 +63,13 @@ REAL_PROMPT_FILES = {
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
-    REPO_ROOT / "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
-    REPO_ROOT / "src/nn/PIA/prose_review/cold_read/cold_read_writing_guide__prompt.md": {},
+    REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
 }
 
 
 # Prompt files whose text shows an answer as JSON, which the test of REAL_PROMPT_FILES would take for a field that wasn't filled in.
 PROMPT_FILES_WITH_JSON = [
-    REPO_ROOT / "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
+    REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
 ]
 
 
@@ -79,7 +82,8 @@ def test_each_of_these_prompt_files_has_a_master(path):
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
-    assert text.strip() and "{" not in text and not text.endswith("\n")
+    assert text.strip() and not text.endswith("\n")
+    assert "{" not in text or path.name == "user_decision_check__prompt.md"  # which shows JSON
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 
