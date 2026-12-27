@@ -102,6 +102,16 @@ OTHER_LIST_ITEMS = {
     "roman number": {"listId": "kix.roman"},
 }
 
+# The other lists weren't made by a preset of KIND_OF_PRESET, so nothing that a write makes joins them by itself. Each has a name for lines().
+KIND_OF_OTHER_LIST = {
+    "kix.second": "number",
+    "kix.from_5": "number",
+    "kix.from_12": "number",
+    "kix.bracket": "number",
+    "kix.letters": "letter",
+    "kix.roman": "roman number",
+}
+
 
 def _numbered_levels(glyph_type: str = "DECIMAL", *, first: int = 1, mark: str = ".") -> dict[str, Any]:
     levels = [{"glyphType": glyph_type, "glyphFormat": f"%{level}{mark}", "startNumber": first if level == 0 else 1} for level in range(2)]
@@ -458,7 +468,7 @@ class FakeDoc:
     comments: list[dict[str, Any]] = field(default_factory=list)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
     new_ids: int = 0
-    list_presets: dict[str, str] = field(default_factory=lambda: dict(PRESET_OF_LIST))  # by the list's ID
+    list_presets: dict[str, str] = field(default_factory=lambda: PRESET_OF_LIST | KIND_OF_OTHER_LIST)  # by the list's ID
     suggested_lists: dict[str, str] = field(default_factory=dict)  # the ID of the suggestion that made a list, by the list's ID
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])

@@ -2124,7 +2124,7 @@ def test_a_draft_whose_write_can_not_be_read_back_is_not_sent_again(google, run_
     assert again.exit_code == 2 and "was sent already" in again.reasons and doc.text().count("One 2 three") == 1
 
 
-# Numbered lists (section 2). Lines that a draft adds to a list, or moves, with a number are not here.
+# Numbered lists (section 2).
 
 
 def _numbered_doc(google, header: str = HEADER):
@@ -2209,3 +2209,41 @@ def test_a_line_without_a_mark_below_a_lettered_item_is_another_item(google, run
         *((words, "kix.letters") for words in ("one", "two", "three")),
         ("End.", None),
     ]
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_an_item_added_in_the_middle_of_a_list_is_all_that_is_written(google, run_command, draft, header) -> None:
+    doc = _numbered_doc(google, header)
+    old = doc.lines()
+    doc.comment_on("three", "comment.a", "The user")
+    file = draft()
+    _edit(file, ("1. one\n", "1. one\n2. new\n"))  # the numbers below it stay as they were
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and len(result.out["changes"]) == 1, result
+    assert doc.lines()[2:] == [*(("number", words) for words in ("one", "new", "two", "three")), ("text", "End.")], doc.lines()
+    assert set(doc.lists().values()) == {"kix.numbers"} and sum("anchors" in token for token in doc.tokens) == len("three")
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False) == old
+
+
+def test_an_item_that_is_moved_stays_in_its_list(google, run_command, draft) -> None:
+    doc = _numbered_doc(google)
+    file = draft()
+    _edit(file, ("1. one\n2. two\n3. three\n", "3. three\n1. one\n2. two\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[2:] == [*(("number", words) for words in ("three", "one", "two")), ("text", "End.")], doc.lines()
+    assert set(doc.lists().values()) == {"kix.numbers"} and not doc.wrong_indents()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(("new", "kind"), [("1. one\n2. two\n", "number"), ("2. two\n3. three\n", "text")], ids=["from_1", "from_2"])
+def test_a_new_run_in_a_draft_is_a_list_if_it_starts_at_1(google, run_command, draft, header, new, kind) -> None:
+    doc = google.add(google.text(header + "Above.\nBelow.\n"))
+    old = doc.lines()
+    file = draft()
+    _edit(file, ("Above.\n", "Above.\n" + new))
+    result = run_command("doc_draft_apply", str(file))
+    lines = [(kind, line.partition(" ")[2] if kind == "number" else line) for line in new.splitlines()]
+    assert result.state == "applied" and doc.lines()[1:] == [("text", "Above."), *lines, ("text", "Below.")], (result, doc.lines())
+    assert any("2. two" in warning for warning in result.out["warnings"]) == (kind == "text"), result
+    assert not doc.wrong_indents() and (header == HEADER or doc.lines(accepted=False) == old)

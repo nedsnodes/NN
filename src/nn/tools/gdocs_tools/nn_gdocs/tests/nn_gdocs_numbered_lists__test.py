@@ -1,6 +1,7 @@
-"""tools__contract, section 2, "Numbered lines and numbered lists": the numbers that read, text to find and export give the items of a real list.
+"""tools__contract, section 2, "Numbered lines and numbered lists": the numbers that read, text to find and export give the items of a real list, and
+the numbered lines in new text that become such items.
 
-What drafts do with them is tested in nn_gdocs_drafts__test.py."""
+What drafts do with them is tested in nn_gdocs_drafts__test.py. In create --from-md, Google itself makes the lists, so no test here can show that."""
 
 from __future__ import annotations
 
@@ -224,3 +225,312 @@ def test_an_export_counts_a_suggested_item_only_when_it_applies_the_suggestions(
     for options, shown in (([], ["1. one", "2. three"]), (["--pending-suggestions", "apply"], ["1. one", "2. two", "3. three"])):
         markdown = run_command("export", google.doc_id, *options).out["markdown"]
         assert [" ".join(item) for item in re.findall(r"^(\d+\.) +(\w+)", markdown, re.MULTILINE)] == shown, markdown
+
+
+# New text. A run is a group of numbered lines that directly follow each other.
+
+SUGGEST_HEADER = "Owner: x · #suggest\n"
+ONE_TWO = [("number", "one"), ("number", "two")]
+
+
+@pytest.fixture
+def make(google):
+    """Make the test doc of these lines, each with its kind as doc.lines() names it, or as a name in OTHER_LIST_ITEMS."""
+
+    def run(*lines: tuple[str, str], header: str = HEADER, **options: str):
+        parts = [
+            google.text(f"{words}\n", bullet=False if kind in ("text", "h2") else kind, style="HEADING_2" if kind == "h2" else None) for kind, words in lines
+        ]
+        return google.add(google.text(header), *parts, **options)
+
+    return run
+
+
+@pytest.fixture
+def change(google, run_command, run_mcp_tool):
+    """Make one change as an edit, as a suggestion or in a change list. Gives its warnings, as one text."""
+
+    def run(op: str, find: str, new: str, how: str = "edit") -> str:
+        if how == "change_list":
+            out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": op, "find": find, "text": new}])
+            assert out["output_state"] == "applied", out
+            if google.docs[google.doc_id].suggestions:
+                made = {suggestion["suggestionId"] for suggestion in google.docs[google.doc_id].suggestions}
+                assert set(out["changes"][0]["suggestion_ids"]) == made, (out, made)
+        else:
+            options = ["--find", find, "--replace", new] if op == "replace" else ["--after", find, "--text", new]
+            result = run_command(f"{how}-{op.removesuffix('_after')}", google.doc_id, *options)
+            assert result.state == "ok", result
+            out = result.out
+        return "\n".join(out["warnings"])
+
+    return run
+
+
+def _assert_lines(doc, lines: list[tuple[str, str]], before: list[tuple[str, str]] | None = None) -> None:
+    """The lines below the header, with the right indents. If they are only suggested, a reject gives the old ones."""
+    assert doc.lines()[1:] == lines and not doc.wrong_indents(), (doc.lines(), doc.wrong_indents())
+    if doc.suggestions:
+        assert doc.lines(accepted=False)[1:] == before and not doc.wrong_indents(accepted=False), (doc.lines(accepted=False), doc.wrong_indents(accepted=False))
+
+
+def _names(warnings: str, *lines: str) -> bool:
+    """The warnings name each of these lines."""
+    return all(line in warnings for line in lines)
+
+
+# What becomes a new list.
+
+RUN = "1. one\n2. two\n3. three"
+NEW_LIST = {
+    "edit-insert": ["--after", "Above.", "--text", f"\n{RUN}"],
+    "suggest-insert": ["--after", "Above.", "--text", f"\n{RUN}"],
+    "edit-replace": ["--find", "Above.", "--replace", f"Above.\n{RUN}"],
+    "edit-append": ["--text", f"\n{RUN}"],
+    "edit-replace-all": ["--text", f"{HEADER}Above.\n{RUN}", "--expected-revision-id", "rev-1"],
+}
+
+
+@pytest.mark.parametrize("name", NEW_LIST)
+def test_a_run_from_1_becomes_a_new_list(google, make, run_command, name) -> None:
+    doc = make(("text", "Above."))
+    result = run_command(name, google.doc_id, *NEW_LIST[name])
+    assert result.state == "ok" and result.out["warnings"] == [], result
+    lines = [("text", "Above."), *ONE_TWO, ("number", "three")]
+    _assert_lines(doc, lines, lines[:1])
+    assert len(set(doc.lists().values())) == 1
+    text = run_command("read", google.doc_id).out["text"]
+    assert name == "suggest-insert" or text.endswith(f"Above.\n{RUN}"), text
+
+
+def test_a_single_line_with_1_becomes_a_list_in_a_change_list(make, change) -> None:
+    doc = make(("text", "Above."), ("text", "Below."))
+    assert change("insert_before", "Below.", "1. one\n", "change_list") == ""
+    _assert_lines(doc, [("text", "Above."), ("number", "one"), ("text", "Below.")])
+
+
+def test_two_runs_from_1_are_two_lists(make, change) -> None:
+    doc = make(("text", "Above."), ("text", "Below."))
+    assert change("insert_after", "Above.", "\n1. one\n2. two\n- point\n1. other one\n2. other two") == ""
+    _assert_lines(doc, [("text", "Above."), *ONE_TWO, ("bullet", "point"), ("number", "other one"), ("number", "other two"), ("text", "Below.")])
+    lists = doc.lists()
+    assert lists["one"] == lists["two"] != lists["other one"] == lists["other two"], lists
+
+
+@pytest.mark.parametrize("beside", ["letter", "bullet"])
+def test_a_run_from_1_beside_a_list_without_plain_numbers_is_a_list_of_its_own(make, change, beside) -> None:
+    doc = make((beside, "item"), ("text", "Below."))
+    old = doc.lists()["item"]
+    assert change("insert_after", "item", "\n1. one\n2. two") == ""
+    _assert_lines(doc, [(beside, "item"), *ONE_TWO, ("text", "Below.")])
+    lists = doc.lists()
+    assert lists["item"] == old != lists["one"] == lists["two"], lists
+
+
+# A numbered line counts like a - line for the unmarked lines beside it only if it becomes an item.
+
+
+@pytest.mark.parametrize(("line", "item"), [("1. one", ("number", "one")), ("2. two", ("bullet", "2. two"))], ids=["real", "typed"])
+def test_an_unmarked_line_below_a_run_continues_the_old_list_only_if_the_run_stays_typed(make, change, line, item) -> None:
+    doc = make(("bullet", "top"), ("text", "Below."))
+    warnings = change("insert_after", "top", f"\n{line}\nplain")
+    is_typed = item[0] == "bullet"
+    assert _names(warnings, line) if is_typed else warnings == "", warnings
+    _assert_lines(doc, [("bullet", "top"), item, ("bullet" if is_typed else "text", "plain"), ("text", "Below.")])
+
+
+@pytest.mark.parametrize(("line", "item"), [("1. one", ("number", "one")), ("2. two", ("bullet", "2. two"))], ids=["real", "typed"])
+def test_unmarked_lines_in_place_of_two_items_continue_the_list_only_if_the_run_stays_typed(make, change, line, item) -> None:
+    before = [("bullet", "a"), ("bullet", "b"), ("text", "Below.")]
+    doc = make(*before, header=SUGGEST_HEADER)
+    warnings = change("replace", "a\nb", f"New\n{line}\nMid\nLast", "change_list")
+    unmarked = item[0] if item[0] == "bullet" else "text"
+    assert _names(warnings, line) if unmarked == "bullet" else warnings == "", warnings
+    _assert_lines(doc, [("bullet", "New"), item, (unmarked, "Mid"), (unmarked, "Last"), before[-1]], before)
+
+
+# What stays as typed.
+
+TYPED_WITH_A_WARNING = {
+    "starts_at_2": ("2. two\n3. three", ["2. two"]),
+    "leaves_a_number_out": ("1. one\n3. three", ["1. one"]),
+    "goes_on_below_a_bullet": ("1. one\n- point\n2. two", ["1. one", "2. two"]),
+    "goes_on_below_an_empty_line": ("1. one\n\n2. two", ["1. one", "2. two"]),
+}
+
+
+@pytest.mark.parametrize(("new", "named"), TYPED_WITH_A_WARNING.values(), ids=TYPED_WITH_A_WARNING)
+def test_other_runs_stay_as_typed_and_a_warning_names_them(make, change, new, named) -> None:
+    doc = make(("text", "Above."), ("text", "Below."))
+    warnings = change("insert_after", "Above.", f"\n{new}")
+    assert _names(warnings, *named), warnings
+    lines = [("bullet", line[2:]) if line.startswith("- ") else ("text", line) for line in new.split("\n")]
+    _assert_lines(doc, [("text", "Above."), *lines, ("text", "Below.")])
+
+
+@pytest.mark.parametrize("title", ["some__prompt", "some__instructions"])
+def test_only_edit_replace_all_makes_a_new_list_in_a_doc_that_holds_a_files_source(google, make, change, run_command, title) -> None:
+    doc = make(("text", "Above."), title=title)
+    assert _names(change("insert_after", "Above.", "\n1. one\n2. two"), "1. one")
+    _assert_lines(doc, [("text", "Above."), ("text", "1. one"), ("text", "2. two")])
+    result = run_command("edit-replace-all", google.doc_id, "--text", f"{HEADER}1. one\n2. two", "--expected-revision-id", doc.revision_id)
+    assert result.state == "ok" and result.out["warnings"] == [], result
+    _assert_lines(doc, ONE_TWO)
+
+
+@pytest.mark.parametrize("line", ["2026. x", "01. x", "a. x", "1) x", "1.x", " 1. x"])
+def test_a_line_that_is_no_numbered_line_stays_as_typed_without_a_warning(make, change, line) -> None:
+    doc = make(("text", "Above."), ("text", "Below."))
+    assert change("insert_after", "Above.", f"\n{line}") == ""
+    _assert_lines(doc, [("text", "Above."), ("text", line), ("text", "Below.")])
+
+
+# Where a numbered line lands -> the doc's lines, the text to find, the new text, and the doc's lines after it.
+TYPED_WITHOUT_A_WARNING = {
+    "heading": ([("h2", "Part")], "Part", "1. one", [("h2", "1. one")]),
+    "typed_code_block": ([("text", "```"), ("text", "run"), ("text", "```")], "run", "run\n1. one", ["```", "run", "1. one", "```"]),
+    "code_block_in_the_new_text": ([("text", "Above.")], "Above.", "Above.\n```\n1. one\n```", ["Above.", "```", "1. one", "```"]),
+    "googles_code_block": ([("text", "\ue907run"), ("text", "\ue907")], "run", "run\n1. one", ["\ue907run", "1. one", "\ue907"]),
+    "in_front_of_old_text": ([("text", "beta words.")], "beta", "1. one", ["1. one words."]),
+    "in_place_of_a_typed_number": ([("text", "1. old"), ("text", "2. more")], "1. old", "1. one", ["1. one", "2. more"]),
+}
+
+
+@pytest.mark.parametrize(("old", "find", "new", "after"), TYPED_WITHOUT_A_WARNING.values(), ids=TYPED_WITHOUT_A_WARNING)
+def test_a_numbered_line_stays_as_typed_without_a_warning_where_it_can_be_no_item(make, change, old, find, new, after) -> None:
+    doc = make(*old, ("text", "End."))
+    assert change("replace", find, new) == ""
+    _assert_lines(doc, [*(line if isinstance(line, tuple) else ("text", line) for line in after), ("text", "End.")])
+
+
+def test_a_numbered_line_stays_as_typed_in_a_table_cell(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["alpha", "beta"]), google.text("End.\n"))
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "beta", "text": "1. one\n2. two"}])
+    assert (out["output_state"], out["warnings"]) == ("applied", []), out
+    _assert_lines(doc, [("text", words) for words in ("Name", "State", "alpha", "1. one", "2. two", "End.")])
+
+
+# What joins a list.
+
+THREE = [("number", "a"), ("number", "b"), ("number", "c")]
+# Where a run lands beside a list of three -> the op, the text to find, the run's first number, and the place of its two items.
+PLACES = {
+    "above_the_first": ("insert_before", "a", 1, 0),
+    "between_two": ("insert_after", "a", 2, 1),
+    "below_the_last": ("insert_after", "c", 4, 3),
+}
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(("op", "find", "first", "place"), PLACES.values(), ids=PLACES)
+def test_a_run_beside_a_list_joins_it(make, change, header, op, find, first, place) -> None:
+    before = [("text", "Above."), *THREE, ("text", "Below.")]
+    doc = make(*before, header=header)
+    run = f"{first}. x\n{first + 1}. y"
+    assert change(op, find, f"{run}\n" if op == "insert_before" else f"\n{run}", "change_list") == ""
+    _assert_lines(doc, [before[0], *THREE[:place], ("number", "x"), ("number", "y"), *THREE[place:], before[-1]], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}, doc.lists()
+
+
+def test_a_run_with_other_numbers_joins_too_and_a_warning_says_so(google, make, change, run_command) -> None:
+    doc = make(("number from 5", "a"), ("text", "Below."))
+    warnings = change("insert_after", "a", "\n2. x\n3. y")
+    assert re.search(r"\b2\b", warnings) and re.search(r"\b6\b", warnings), warnings
+    assert run_command("read", google.doc_id).out["text"] == f"{HEADER}5. a\n6. x\n7. y\nBelow."
+    assert set(doc.lists().values()) == {"kix.from_5"}
+
+
+def test_a_run_joins_a_list_in_a_doc_that_holds_a_files_source(make, change) -> None:
+    doc = make(*THREE, ("text", "Below."), title="some__prompt")
+    assert change("insert_after", "c", "\n4. x") == ""
+    _assert_lines(doc, [*THREE, ("number", "x"), ("text", "Below.")])
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+def test_a_run_between_two_lists_joins_the_one_above(make, change) -> None:
+    doc = make(("number", "a"), ("number of a second list", "b"))
+    assert change("insert_after", "a", "\n2. x") == ""
+    _assert_lines(doc, [("number", "a"), ("number", "x"), ("number", "b")])
+    assert doc.lists() == {"a": "kix.numbers", "x": "kix.numbers", "b": "kix.second"}
+
+
+@pytest.mark.parametrize(
+    ("op", "find", "new", "place"),
+    [("insert_after", "first", "\n2. x", 1), ("insert_after", "in it", "\n2. x", 2)],
+    ids=["above_an_indented_item", "between_an_indented_and_a_top_level_item"],
+)
+def test_a_run_beside_an_indented_item_joins_at_the_top_level(make, change, op, find, new, place) -> None:
+    before = [("number", "first"), ("nested number", "in it"), ("number", "second"), ("text", "Below.")]
+    doc = make(*before)
+    assert change(op, find, new, "change_list") == ""
+    _assert_lines(doc, [*before[:place], ("number", "x"), *before[place:]])
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize(
+    "below", [[("nested number", "in b"), ("number", "c")], [("text", "Below.")], [("h2", "Part")], []], ids=["indented_item", "text", "heading", "the_end"]
+)
+def test_a_run_below_an_indented_item_stays_typed_where_google_can_make_it_no_top_level_item(make, change, below) -> None:
+    before = [("number", "a"), ("nested number", "in a")]
+    doc = make(*before, *below)
+    warnings = change("insert_after", "in a", "\n2. x\n3. y")
+    assert _names(warnings, "2. x"), warnings
+    _assert_lines(doc, [*before, ("text", "2. x"), ("text", "3. y"), *below])
+
+
+# In place of old text.
+
+
+@pytest.mark.parametrize("how", ["edit", "suggest"])
+@pytest.mark.parametrize("number", [2, 5], ids=["its_number", "another_number"])
+def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make, change, how, number) -> None:
+    before = [*THREE, ("text", "Below.")]
+    doc = make(*before)
+    warnings = change("replace", "2. b", f"{number}. new", how)
+    assert (warnings == "") if number == 2 else re.search(r"\b5\b", warnings), warnings
+    _assert_lines(doc, [before[0], ("number", "new"), *before[2:]], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, change) -> None:
+    doc = make(*THREE, ("text", "Below."))
+    assert change("replace", "b", "2. new\n3. more") == ""
+    _assert_lines(doc, [("number", "a"), ("number", "new"), ("number", "more"), ("number", "c"), ("text", "Below.")])
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize("old", ["text", "bullet"])
+def test_a_numbered_line_in_place_of_a_whole_paragraph_is_an_item_of_a_new_list(make, change, old) -> None:
+    doc = make((old, "top"), (old, "old words"), ("text", "Below."))
+    assert change("replace", "old words", "1. new") == ""
+    _assert_lines(doc, [(old, "top"), ("number", "new"), ("text", "Below.")])
+    assert doc.lists()["new"] != doc.lists().get("top")
+
+
+@pytest.mark.parametrize(
+    ("old", "argv"), [("text", None), ("bullet", None), ("text", ["edit-append", "--text", "1. new"])], ids=["text", "bullet", "empty_end"]
+)
+def test_a_run_in_place_of_a_paragraph_beside_a_list_stays_typed(google, make, change, run_command, old, argv) -> None:
+    doc = make(("number", "a"), (old, "" if argv else "old words"))
+    if argv:
+        warnings = "\n".join(run_command(argv[0], google.doc_id, *argv[1:]).out["warnings"])
+    else:
+        warnings = change("replace", "old words", "1. new")
+    assert _names(warnings, "1. new"), warnings
+    _assert_lines(doc, [("number", "a"), (old, "1. new")])
+
+
+@pytest.mark.parametrize("item", ["letter", "nested number"])
+def test_a_numbered_line_in_place_of_an_item_without_a_shown_number_stays_typed(make, change, item) -> None:
+    top = ("letter" if item == "letter" else "number", "top")
+    doc = make(top, (item, "old words"), ("text", "Below."))
+    assert _names(change("replace", "old words", "1. new"), "1. new")
+    _assert_lines(doc, [top, (item, "1. new"), ("text", "Below.")])
+
+
+def test_an_old_line_whose_number_is_only_suggested_counts_and_shows_none(google, read) -> None:
+    doc = google.add(google.text(HEADER), *(google.text(f"{words}\n", bullet=item) for words, item in (("one", "number"), ("two", False), ("three", "number"))))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    end = doc.tokens[doc.find("two\n")[1] - 1]
+    end["paragraph_changes"] = {"suggest.a": {"bullet": {"listId": "kix.numbers"}, "paragraph_style": end["paragraph_style"]}}
+    assert read() == ["1. one", "two", "3. three"]
