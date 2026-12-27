@@ -43,7 +43,7 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.numbered_lines import NUMBERED_LINE_RE
+from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
@@ -555,7 +555,7 @@ class _ChangeFinder:
         # A plain line whose words get a number would become an item, and only some of several such lines, because each line is a change of its own. An
         # item's or a bullet's words would lose the number. So the number is a change apart, which stays typed.
         cut_new, words = len(mark), old.text[cut:]
-        number = NUMBERED_LINE_RE.match(new[cut_new:])
+        number = (ITEM_LINE_RE if mark == _NUMBER else NUMBERED_LINE_RE).match(new[cut_new:])
         lines_above = len(self.inserts.get(old.start, {"text": ""})["text"])  # new lines that go in at the same place
         if number and not is_fenced and not self._is_code(old.newline_at):
             if words.startswith(number[0]):
@@ -567,7 +567,7 @@ class _ChangeFinder:
                     self.found.typed_numbers.append(new)
         self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
         insert = self.inserts.get(old.start)
-        if mark == _NUMBER and insert and NUMBERED_LINE_RE.match(insert["text"][lines_above:]):
+        if mark == _NUMBER and insert and ITEM_LINE_RE.match(insert["text"][lines_above:]):
             insert["text"] = (
                 insert["text"][:lines_above] + old.number + insert["text"][lines_above:]
             )  # the planner takes one number off text in front of an item's words

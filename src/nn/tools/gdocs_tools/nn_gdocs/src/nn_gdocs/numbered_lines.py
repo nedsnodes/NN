@@ -30,7 +30,7 @@ from nn_gdocs.doc_text_index import (
 )
 
 NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=\S)")
-_ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
+ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
 _ITEM = "\ue9f2"  # already in the place of an item's words, or becomes one by taking on the list and level of the item that it is put in at
 _JOINS_BELOW = "\ue9f3"  # as _ITEM, but the item that it is put in at is the one below
 _NEW_LIST = "\ue9f4"
@@ -235,7 +235,7 @@ def settle_replacement(
         return _Slot(
             words[n].start_index,
             starts=n > 0 or starts,
-            is_whole=(n > 0 or starts) and (n < old - 1 or last.at_text_end),
+            is_whole=(n > 0 or starts) and (n < old - 1 or old == 1 < count or last.at_text_end),
             is_item=is_item[n],
             has_typed_number=has_typed_number(n),
         )
@@ -279,7 +279,7 @@ def _with_plain_line_breaks(text: str) -> str:
 
 
 def _has_numbered_line(text: str) -> bool:
-    return any(map(_ITEM_LINE_RE.match, text.split("\n")))
+    return any(map(ITEM_LINE_RE.match, text.split("\n")))
 
 
 def _runs(numbers: Iterable[int]) -> list[tuple[int, int]]:
@@ -326,7 +326,7 @@ class _Settler:
                 was_open is None
                 and fence is None
                 and self._starts_a_plain_paragraph(slots[n])
-                and (match := NUMBERED_LINE_RE.match(line) or self._item_whose_words_go(slots[n]) and _ITEM_LINE_RE.match(line))
+                and (match := NUMBERED_LINE_RE.match(line) or self._item_whose_words_go(slots[n]) and ITEM_LINE_RE.match(line))
             ):
                 numbers[n] = int(match[1])
         runs = _runs(numbers)
@@ -387,7 +387,7 @@ class _Settler:
         settled.counted.sort(key=lambda line: line.place)
         for n in sorted(marks):
             if marks[n] != _OFF_LIST:
-                lines[n] = _ITEM_LINE_RE.sub("", lines[n], count=1)
+                lines[n] = ITEM_LINE_RE.sub("", lines[n], count=1)
             lines[n] = marks[n] + lines[n]
         settled.text = "\n".join(lines)
         return settled
