@@ -1,0 +1,2 @@
+
+Your park or hand-off is waiting (tmux session {helper}). It goes on by itself once this turn has ended, so don't run named_agent_park again. If this prompt brings work that goes on after this turn, such as a background command or a subagent, cancel it now with tmux kill-session -t "={helper}", and park again when that work is done. If what is still open has changed, correct your session handoff note, {note}. Don't write the note in the chat.

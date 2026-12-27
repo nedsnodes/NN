@@ -23,7 +23,7 @@ If NAME's last session ended without named_agent_park (a crash or a kill), it re
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context, and then moves the worktree as for a new session.
 
-The first prompt of a new session holds the previous session's handoff note, which is its last message
+The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh.
@@ -64,6 +64,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
     NamedAgentGitHubAppError,
@@ -143,6 +144,9 @@ class NamedAgentStartPaths:
 
     def previous_dialog(self, name: str) -> Path:
         return self.state_folder / f"{name}_previous_dialog.md"
+
+    def session_handoff_note(self, name: str, session_id: str) -> Path:
+        return find_session_handoff_note(self.state_folder, name, session_id)
 
     def claude_temporary_folder(self, name: str) -> Path:
         """NAME's CLAUDE_CODE_TMPDIR. Keep it short: a Unix socket's path in it may have at most 107 bytes."""
@@ -446,12 +450,14 @@ def exec_named_agent_claude(
     opening, provenance = read_named_agent_first_prompt_lines(name)
     at_the_start = read_at_the_start_part(paths.instructions(name))
     plan = session or SessionPlan("")  # without a session, claude makes a new one with an ID of its own
+    note_file = paths.session_handoff_note(name, plan.previous_transcript.stem) if plan.previous_transcript else None
     try:
         first_prompt = build_session_handoff_note_first_prompt(
             name,
             account,
             session=plan,
             worktree=paths.worktree(name),
+            note_file=note_file,
             dialog_file=paths.previous_dialog(name),
             config=paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME,
             nn_gdocs=paths.nn_gdocs_program,
@@ -464,7 +470,7 @@ def exec_named_agent_claude(
         )
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
-        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, opening, at_the_start, paths.instructions(name), provenance)
+        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, note_file, opening, at_the_start, paths.instructions(name), provenance)
     system_prompt_addition = paths.standing_text(name)
     try:
         write_named_agent_standing_text(name, paths)
