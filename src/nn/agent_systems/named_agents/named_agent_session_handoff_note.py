@@ -129,8 +129,8 @@ def build_when_no_work_is_left(name: str, session: SessionPlan, config: Path) ->
     if not parks_by_itself:
         return "run named_agent_park again at once: your session stays open until it has been quiet for a while, and messages still reach it until then."
     return (
-        "just end your turn: this session parks by itself once it has been quiet for a while, so don't run named_agent_park, and write no note. "
-        "Only if you wait for a timer or a scheduled wake-up of this session, which that park can't see, "
+        "just end your turn: this session parks by itself once it has been quiet for a while, so don't run named_agent_park, even if your instructions say to, and write no note. "
+        "If you wait for a timer or a scheduled wake-up of this session, which that park can't see, "
         f'cancel it with tmux kill-session -t "={name}{AUTOMATIC_PARK_SESSION_SUFFIX}", and run named_agent_park when you have no work left.'
     )
 

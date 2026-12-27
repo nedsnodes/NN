@@ -777,6 +777,7 @@ def main(
                     if result.session.is_resume and not result.session.was_parked
                     else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"]
                 )
+                + [f"end a park helper of {args.name} that still waits, if there is one"]
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
                     + (
@@ -786,7 +787,7 @@ def main(
                     )
                 ]
                 + (
-                    [f"start a park helper, which parks {args.name} again once it has been quiet for {result.automatic_park_wait_s}s"]
+                    [f"start a park helper, which parks {args.name} again once it has been quiet for at least {result.automatic_park_wait_s}s"]
                     if result.automatic_park_wait_s
                     else []
                 )
