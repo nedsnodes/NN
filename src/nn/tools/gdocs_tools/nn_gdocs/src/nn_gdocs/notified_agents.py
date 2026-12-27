@@ -109,7 +109,7 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
         why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
     return None, (
         f"{name} may not be in the doc's header entry Notified of user edits, and then gets no message when the user decides or answers there ({why}). "
-        f"To add it, which changes nothing if it is there already: nn-gdocs --account {client.account} notified_agents_change {doc_id} --add {name}"
+        f"Once that is settled, add it, which changes nothing if it is there already: nn-gdocs --account {client.account} notified_agents_change {doc_id} --add {name}"
     )
 
 

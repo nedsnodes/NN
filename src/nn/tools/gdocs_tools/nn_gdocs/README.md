@@ -114,7 +114,8 @@ NN_GDOCS_ACCOUNT = "codex"
 NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 
 # Required for headless `codex exec` (`approval = "never"`). Approve only the
-# non-destructive read/comment/suggest tools so direct live edits stay gated:
+# non-destructive read/comment/suggest tools so direct live edits stay gated. One edit isn't: if NN_AGENT_NAME
+# is set, a suggestion or a question also adds that agent to the header entry "Notified of user edits":
 [mcp_servers.nn-gdocs.tools.gdocs_whoami]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_list_folder]
