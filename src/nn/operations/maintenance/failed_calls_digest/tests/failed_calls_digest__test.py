@@ -411,11 +411,12 @@ def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name
     [
         ("usage: python -m nn.x.transcript_sweep [-h]\ntranscript_sweep: error: unrecognized arguments: --x", True),
         ("usage: python -m nn.x.transcript_sweep\n       [-h]\n       [--minutes N]\ntranscript_sweep: error: unrecognized arguments: --x", True),
+        ("python -m nn.x.transcript_sweep: error: unrecognized arguments: --x", True),
         ("transcript_sweep: error: NnGdocsError: the server answered 503", False),
     ],
-    ids=["after a usage line", "usage over several lines", "no usage line"],
+    ids=["after a usage line", "usage over several lines", "whole name", "no usage line"],
 )
-def test_an_error_line_is_a_usage_error_only_after_a_usage_line(tmp_path, capsys, result, is_usage):
+def test_an_error_line_is_a_usage_error_after_a_usage_line_or_with_the_whole_name(tmp_path, capsys, result, is_usage):
     paths = _home(tmp_path, [("python -m nn.x.transcript_sweep", f"Exit code 2\n{result}")])
     _, output = _run(paths, capsys)
     assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
