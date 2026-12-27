@@ -850,7 +850,7 @@ def launch(box):
         session = session or SessionPlan(NEW_ID)
         calls = []
         exec_named_agent_claude(
-            NAME, ACCOUNT, box.start_paths, environment=environment or {"PATH": "/bin", "KEPT": "yes"}, execvpe=lambda *call: calls.append(call), run=box.run, session=session
+            box.name, ACCOUNT, box.start_paths, environment=environment or {"PATH": "/bin", "KEPT": "yes"}, execvpe=lambda *call: calls.append(call), run=box.run, session=session
         )  # fmt: skip
         [(program, command, passed_on)] = calls
         assert program == "claude"
@@ -1446,6 +1446,26 @@ def test_a_new_session_is_told_who_it_is_and_where_its_work_stands(parked, start
         assert task in text
     assert re.search(r"\buser\b.*\bown-free\b", text)  # the blockers of own-asks
     assert not any(other in text for other in ("OWN DONE", "OTHER TITLE", "UNCLAIMED TITLE", "A TOOL RESULT"))
+
+
+@pytest.mark.parametrize("agent_name", ["nn-leader"])
+@pytest.mark.parametrize("fails", [False, True], ids=["all can be read", "an unexpected failure"])
+def test_nn_leader_is_told_to_read_its_handoff_doc_and_never_to_empty_it_or_park(stocked, prompt, fails):
+    """The machine's fake nn-gdocs refuses to read a handoff doc, so the start itself doesn't read it."""
+    transcript = write_noted_transcript(stocked, OLD_ID)
+    if fails:
+        build_fails(stocked, is_gdocs)
+    text = prompt(session=SessionPlan(NEW_ID, previous_transcript=transcript))
+    assert text.startswith("Start up as nn-leader.") and "launch command" in text.splitlines()[-1]
+    sentences = re.split(r"(?<=[.;:])\s+", text)
+    assert any(re.search(r"\bread\b.*\bnn-leader__handoff\b", sentence, re.IGNORECASE) for sentence in sentences)
+    forbids = r"\b(never|don't|do not)\b[^.]*"
+    empties = [sentence for sentence in sentences if re.search(r"\bempt(y|ied)\b", sentence) and "scratch folder" not in sentence]
+    assert empties and all(re.search(forbids + r"\bempty\b", sentence, re.IGNORECASE) for sentence in empties)
+    assert any(re.search(forbids + r"\bpark\b", sentence, re.IGNORECASE) for sentence in sentences)
+    if not fails:  # nothing else differs from any agent's prompt
+        assert_holds_the_last_session(stocked, text)
+        assert all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
 
 
 def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):

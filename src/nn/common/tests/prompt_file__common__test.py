@@ -18,6 +18,7 @@ REAL_PROMPT_FILES = {
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
     named_agent_start.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
+    named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "nn-leader"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE: {
         "dialog": "/x/trial-manager_previous_dialog.md",
