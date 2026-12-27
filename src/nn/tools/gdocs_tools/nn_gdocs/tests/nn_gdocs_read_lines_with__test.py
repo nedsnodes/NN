@@ -117,6 +117,13 @@ def test_a_line_in_a_code_block_is_not_a_heading(google, lines, typed) -> None:
     assert lines("beta") == ["# Setup", "uv sync beta", "# run beta", "After, beta.", "# Next", "Last beta."]
 
 
+def test_a_heading_can_start_with_a_code_blocks_closing_edge(google, lines) -> None:
+    code = google.text("\ue907# install\nuv sync beta\n\ue907")
+    google.add(google.text(HEADER), _heading(google, "Setup"), code, _heading(google, "Next part", 2), google.text("Last beta.\n"))
+    assert lines("beta") == ["# Setup", "uv sync beta", "## Next part", "Last beta."]
+    assert lines("beta", options=("--section", "Next")) == ["## Next part", "Last beta."]
+
+
 def test_only_the_given_section_or_tab_is_searched(google, lines) -> None:
     one = [_heading(google, "One"), google.text("beta a\n"), _heading(google, "Nested", 2), google.text("beta b\n")]
     doc = google.add(google.text(HEADER + "Above beta.\n"), *one, _heading(google, "Two"), google.text("beta c\n"))
