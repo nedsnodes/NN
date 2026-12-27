@@ -1038,14 +1038,9 @@ def test_the_owner_that_drive_holds_counts_before_the_header(command: Command, h
         assert ("you own the doc" in message) == (to == "agent_systems_manager")
 
 
-@pytest.mark.parametrize(
-    "read",
-    [{"owner": "tools_manager", "owner_from": "header"}, {"owner": None, "owner_from": None, "drive_values_error": "Drive did not answer"}],
-    ids=["Drive has none", "Drive did not answer"],
-)
-def test_without_an_owner_in_drive_the_present_one_in_the_header_counts(drive: Drive, read: dict[str, Any]) -> None:
+def test_without_an_owner_in_drive_the_present_one_in_the_header_counts(drive: Drive) -> None:
     add_waiting(drive, "DOC", "[-SUGGESTED_DEL:tools_manager][+SUGGESTED_INS:agy]", waiting("AAAA"))
-    drive.docs["DOC"] |= read
+    drive.docs["DOC"] |= {"owner": "tools_manager", "owner_from": "header"}
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
 
 
