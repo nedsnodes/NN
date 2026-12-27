@@ -142,6 +142,8 @@ class _Located:
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
+    heading_end: ParagraphPlace | None = None  # for new lines that a suggestion puts below a heading: where the heading ends
+    build_below_heading: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = None  # their requests, for another paragraph below them, or for none
 
 
 @dataclass
@@ -553,6 +555,8 @@ def plan_doc_changes(
                     )
                     new_text, _, list_lines, headings = parse_new_text(text, place, at_start=place.at_start)
                     loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text, starts_line=place.at_start)
+                    if place.below and "\n" in new_text:
+                        loc.heading_end, loc.build_below_heading = place, build
                     if place.bulleted and "\n" in new_text and not (list_lines or headings or change.get("ends_list") is True):
                         loc.build_off_list = partial(build, place, ends_list=True)
                     if place.at_start:
@@ -572,6 +576,8 @@ def plan_doc_changes(
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
                         loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
+                    if reqs and new.last.below and "\n" in new_text and "\n" not in target.text:
+                        loc.heading_end, loc.build_below_heading = new.last, partial(new.build_requests, write_mode)
                     if reqs and "\n" in target.text and new.last.at_start:
                         loc.build_at = partial(new.build_requests, write_mode)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
@@ -660,6 +666,15 @@ def plan_doc_changes(
             if above:  # the next item now starts the list
                 place = replace(place, starts_list=place.bulleted)
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
+
+    for new_lines in (o for o in plan.located if o.heading_end and o.build_below_heading) if not is_edit else ():
+        # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on.
+        heading_end, others = new_lines.heading_end, [o for o in plan.located if o is not new_lines and not o.kind]
+        next_kind = next((o.becomes for o in plan.located if o.becomes and o.requests and heading_end.paragraph_end in (o.start, o.sets_kind_at)), "")
+        is_cut = any(o.start <= new_lines.end < o.end for o in others)
+        if is_cut or next_kind:
+            below = None if is_cut else place_of_kind(heading_end.below, next_kind)
+            new_lines.requests = new_lines.build_below_heading(replace(heading_end, below=below))
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
