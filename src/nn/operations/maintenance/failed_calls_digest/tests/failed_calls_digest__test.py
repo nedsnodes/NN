@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     CLI_USAGE,
     DENIAL,
@@ -431,11 +432,34 @@ def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_is_no_us
     assert output["failed_calls"] == 1 and CLI_USAGE not in output["by_kind"]
 
 
-def test_an_error_line_of_a_tool_that_names_a_timeout_is_a_timeout(tmp_path, capsys):
+def _nn_gdocs_timeout() -> str:
+    """What a tool reports when nn-gdocs, run through NN's shared wrapper, is still running at its time limit."""
+
+    def never_finishes(command, *, timeout, **_):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    with pytest.raises(NnGdocsError) as raised:
+        run_nn_gdocs(["read", "X"], nn_gdocs="/x/nn-gdocs", run=never_finishes)
+    return f"NnGdocsError: {raised.value}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "is_timeout"),
+    [
+        ("TimeoutExpired: Command '['git', 'fetch']' timed out after 60 seconds", True),
+        (_nn_gdocs_timeout(), True),
+        ("the job ran past --timeout 600s and was stopped", True),
+        ("git fetch took longer than 60 seconds", True),
+        ("git fetch didn't finish within 20 seconds", True),
+        ("the server did not return within 30s", True),
+        ("the page ran past 3 sections", False),
+    ],
+    ids=["python's words", "nn-gdocs wrapper", "ran past an option", "took longer", "didn't finish", "did not return", "no time"],
+)
+def test_an_error_line_of_a_tool_that_names_a_timeout_is_a_timeout(tmp_path, capsys, reason, is_timeout):
     tool = "instructions_export_drift_check"
-    error = f"{tool}: error: TimeoutExpired: Command '['git', 'fetch']' timed out after 60 seconds"
-    _, output = _run(_home(tmp_path, [(f"python -m nn.operations.maintenance.{tool}", f"Exit code 2\n{error}")]), capsys)
-    assert output["by_kind"] == {"timeout": 1}
+    _, output = _run(_home(tmp_path, [(f"python -m nn.operations.maintenance.{tool}", f"Exit code 2\n{tool}: error: {reason}")]), capsys)
+    assert output["failed_calls"] == 1 and (output["by_kind"].get("timeout", 0) == 1) is is_timeout
 
 
 @pytest.mark.parametrize("case", command_failure.RESULTS)
