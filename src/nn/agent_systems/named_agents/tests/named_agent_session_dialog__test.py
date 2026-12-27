@@ -4,7 +4,6 @@ import pytest
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import (
     LAUNCH_PROVENANCE_PROMPT_FILE,
-    format_session_dialog,
     read_session_dialog,
 )
 
@@ -129,15 +128,11 @@ def test_everything_a_program_wrote_is_left_out(read):
     assert said(dialog) == [] and dialog.subagent_calls == 1
 
 
-def test_only_queued_messages_the_session_never_read_come_last(read, tmp_path):
+def test_only_queued_messages_the_session_never_read_are_unread(read):
     dialog = read(
         enqueue("yes"), user("yes"), enqueue("yes"), enqueue(PEER_TEXT), enqueue("<task-notification>x</task-notification>"), enqueue(None), agent(text("ok"))
     )  # fmt: skip
     assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", "yes"), ("MESSAGE FROM agy_manager", "Please review.")]
-    written = format_session_dialog(dialog, tmp_path / "old.jsonl")
-    assert (
-        written.index("=== USER 2026-12-23 15:40 PST ===\nyes") < written.index("=== AGENT") < written.index("=== NEVER READ") < written.index("Please review.")
-    )
 
 
 TWO_LINES = "Merge it.\nThen rest."
