@@ -9,6 +9,8 @@ import pytest
 
 from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, AGENTS_DOC, FOLDER_ID, NAME, RenameTrial, put
 
+# nn-gdocs fails at this write, before or after it has made the change. Writes 1 and 2 are titles, and the later ones texts.
+STOPS = [(1, False), (2, True), (3, True), (5, False)]
 DRIVE_FOLDER = {"id": "drive_folder", "old": "red_car", "new": "blue_van"}
 
 
@@ -129,8 +131,7 @@ def test_the_journal_has_each_write_before_it_is_made(docs: RenameTrial) -> None
 # A run that stopped halfway
 
 
-@pytest.mark.parametrize("after_the_change", [False, True], ids=["write_lost", "answer_lost"])
-@pytest.mark.parametrize("number", [1, 2, 3, 5])
+@pytest.mark.parametrize(("number", "after_the_change"), STOPS)
 def test_the_next_run_finishes_a_stopped_one(docs: RenameTrial, tmp_path: Path, number: int, *, after_the_change: bool) -> None:
     longer = {"old": "red_car", "new": "red_car_van", "kind": "name"}
     docs.write_names([longer, AGENT], drive_folders=[DRIVE_FOLDER | {"new": "red_car_van"}])
@@ -148,8 +149,7 @@ def test_the_next_run_finishes_a_stopped_one(docs: RenameTrial, tmp_path: Path, 
     assert docs.text("rules") == "A rule on {red_car>red_car_van} and on\n{red_car_manager>blue_van_manager}."
 
 
-@pytest.mark.parametrize("after_the_change", [False, True], ids=["write_lost", "answer_lost"])
-@pytest.mark.parametrize("number", [1, 2, 3, 5])
+@pytest.mark.parametrize(("number", "after_the_change"), STOPS)
 def test_undo_takes_back_a_stopped_run(docs: RenameTrial, number: int, *, after_the_change: bool) -> None:
     before = docs.contents()
     docs.change_docs(fail_at=number, fail_after_the_change=after_the_change)

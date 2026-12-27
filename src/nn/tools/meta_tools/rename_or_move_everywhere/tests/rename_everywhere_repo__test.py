@@ -77,7 +77,7 @@ def checkout(trial: RenameTrial) -> RenameTrial:
 
 def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTrial) -> None:
     result = checkout.run("apply_repo")
-    assert (result["output_state"], result["changed"], result["links"]) == ("applied", True, [])
+    assert (result["output_state"], result["changed"], bool(result["links"])) == ("applied", True, False)
     files = _files(checkout)
     del files[MANIFEST]
     assert files == {

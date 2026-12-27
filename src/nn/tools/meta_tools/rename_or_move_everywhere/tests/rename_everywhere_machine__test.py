@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, NAME, RenameTrial, git, put, snapshot
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, RenameTrial, git, put, snapshot
 
 OLD, NEW = "red_car_manager", "blue_van_manager"
 
@@ -101,7 +101,7 @@ def test_parked_agents_get_their_new_names(machine: RenameTrial) -> None:
 
 def test_the_next_run_finishes_a_stopped_one(machine: RenameTrial) -> None:
     machine.uv_fails.write_text("")
-    assert machine.run("apply_machine", exit_code=None)["output_state"] in ("error", "partly_applied")
+    assert machine.run("apply_machine", exit_code=2)["output_state"] == "error"
     machine.uv_fails.unlink()
     assert machine.run("apply_machine")["output_state"] == "applied"
     _check_renamed(machine)
@@ -112,7 +112,7 @@ def test_undo_takes_back_a_run(machine: RenameTrial, *, stopped: bool) -> None:
     before = snapshot(machine.home)
     if stopped:
         machine.uv_fails.write_text("")
-    machine.run("apply_machine", exit_code=None if stopped else 0)
+    machine.run("apply_machine", exit_code=2 if stopped else 0)
     machine.uv_fails.unlink(missing_ok=True)
     assert machine.run("undo")["output_state"] == "undone"
     after = snapshot(machine.home)
@@ -171,24 +171,48 @@ def test_undo_lists_and_keeps_files_made_under_the_new_name(machine: RenameTrial
 
 
 def test_a_renamed_github_app_is_left_to_a_person(machine: RenameTrial) -> None:
-    machine.write_names([AGENT, {"old": f"nn-{OLD}", "new": f"nn-{NEW}", "kind": "github_app"}])
+    machine.write_names([AGENT, {"old": "nn-red-car-manager", "new": "nn-blue-van-manager", "kind": "github_app"}])
     config = json.loads(machine.agents_file.read_text())
     config["agents"][OLD]["github_app"] = True
     put(machine.agents_file, config)
-    key = put(machine.home / f".config/nedsnodes/github-apps/nn-{OLD}.json", {"app": f"nn-{OLD}"})
+    key = put(machine.home / ".config/nedsnodes/github-apps/nn-red-car-manager.json", {"app": "nn-red-car-manager"})
     result = machine.run("apply_machine")
     assert json.loads(machine.agents_file.read_text())["agents"][NEW]["github_app"] is False
-    assert "github-apps" in str(result["by_hand"])
+    assert "nn-red-car-manager" in str(result["by_hand"])
     assert key.exists()
 
 
-def test_a_place_that_needs_a_decision_stops_everything(machine: RenameTrial) -> None:
-    machine.write_names([AGENT, NAME])
-    put(machine.home / ".claude/CLAUDE.md", "Take my_red_car_2.\n")
+def _undecided_name(trial: RenameTrial) -> str:
+    put(trial.home / ".claude/CLAUDE.md", f"Take my_{OLD}_2.\n")
+    return f"my_{OLD}_2"
+
+
+def _similar_agent(trial: RenameTrial) -> str:
+    trial.add_agents(f"{OLD}_two")
+    return f"{OLD}_two"
+
+
+def _file_in_the_way(trial: RenameTrial) -> str:
+    return put(trial.agents_file.with_name(f"{NEW}__instructions.md"), "another\n").name
+
+
+def _folder_in_the_way(trial: RenameTrial) -> str:
+    put(trial.state_folder / NEW / "notes.txt", "another\n")
+    return NEW
+
+
+def _worktree_in_the_way(trial: RenameTrial) -> str:
+    put(trial.home / "NN-worktrees" / NEW / "notes.txt", "another\n")
+    return NEW
+
+
+@pytest.mark.parametrize("hindrance", [_undecided_name, _similar_agent, _file_in_the_way, _folder_in_the_way, _worktree_in_the_way])
+def test_a_hindrance_is_found_before_anything_changes(machine: RenameTrial, hindrance: Callable[[RenameTrial], str]) -> None:
+    named = hindrance(machine)
     before = snapshot(machine.home)
     result = machine.run("apply_machine", exit_code=1)
-    assert result["output_state"] == "refused"
-    assert "my_red_car_2" in " ".join(result["reasons"]) or "CLAUDE.md" in " ".join(result["reasons"])
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert named in " ".join(result["reasons"])
     assert snapshot(machine.home) == before
 
 

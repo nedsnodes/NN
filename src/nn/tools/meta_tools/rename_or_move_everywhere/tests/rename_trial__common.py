@@ -230,7 +230,7 @@ class RenameTrial:
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         command = [sys.executable, "-m", TOOL, *arguments]
-        done = subprocess.run(command, cwd=self.repo, env=environment, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command, check=False, cwd=self.repo, env=environment, capture_output=True, text=True, timeout=60)
         assert list(self.real_home.iterdir()) == [], "the tool wrote to HOME although --home names another folder"
         return done
 
