@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from nn.PIA.directory_structure.new_file_check import new_file_check_hook
-from nn.PIA.directory_structure.new_file_check.new_file_check_hook import EXPORT_MANIFEST, GLOSSARY, LOG_FILE, ROSTER, STATE_FOLDER, main
+from nn.PIA.directory_structure.new_file_check.new_file_check_hook import EXPORT_MAPS, GLOSSARY, LOG_FILE, ROSTER, STATE_FOLDER, main
 
 SETTINGS = Path(__file__).parents[6] / ".claude" / "settings.json"
 TOOLS = "src/nn/tools"
@@ -86,7 +87,7 @@ def test_a_wrong_name_is_moved_and_the_note_says_how_to_take_it_back(session: Se
     assert new.read_text() == "content\n" and not old.exists()
     assert f"Moved {TOOLS}/sort-lines.py to {TOOLS}/sort_lines.py" in note
     assert "snake_case" in note and "tell directory_structure_manager at once" in note
-    assert f"mv '{new}' '{old}'" in note
+    assert f"mv -n {new} {old}" in note
     assert [(finding["action"], finding["path"], finding["right_path"]) for finding in session.findings()] == [
         ("moved", f"{TOOLS}/sort-lines.py", f"{TOOLS}/sort_lines.py")
     ]
@@ -121,10 +122,36 @@ def test_a_staged_or_committed_file_is_only_told_and_once(session: Session) -> N
     assert "join-lines.py should be" in session.call()
 
 
-def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(session: Session) -> None:
-    page = session.write(f"{TOOLS}/sort-lines.md")
-    session.write(EXPORT_MANIFEST, json.dumps({f"{TOOLS}/sort-lines.md": "doc"}))
-    assert "It is an export of a Google Doc: rename the doc" in session.call() and page.exists()
+@pytest.mark.parametrize("export_map", EXPORT_MAPS)
+def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(session: Session, export_map: str) -> None:
+    page = session.write(f"{TOOLS}/sort__judge__prompt.md")
+    session.write(export_map, json.dumps({f"{TOOLS}/sort__judge__prompt.md": "doc"}))
+    note = session.call()
+    assert f"rename the doc, change the path in {export_map}, and export again" in note and page.exists()
+
+
+def test_the_export_maps_name_real_files_the_way_the_hook_looks_for_them() -> None:
+    repo = SETTINGS.parents[1]
+    for export_map in EXPORT_MAPS:
+        paths = re.findall(r'"(src/nn/[^"]+\.md)"', (repo / export_map).read_text(encoding="utf-8"))
+        assert any((repo / path).exists() for path in paths)
+
+
+def test_the_commands_in_the_notes_work_as_written(session: Session) -> None:
+    old = session.write(f"{TOOLS}/sort-lines__test.py", "first\n")
+    undo = session.call().split("To take it back: ")[1].split(" (it")[0]
+    old.write_text("written again\n")
+    subprocess.run(["bash", "-c", undo], check=False)
+    assert old.read_text() == "written again\n"
+    old.unlink()
+    subprocess.run(["bash", "-c", undo], check=True)
+    assert old.read_text() == "first\n"
+    staged = session.write("src/nn/pages/cut_lines__test.py")
+    _git(session.worktree, "add", "src/nn/pages")
+    command = session.call().split("change whatever names it: ")[1].split("\n")[0]
+    subprocess.run(["bash", "-c", command], check=True)
+    listed = subprocess.run(["git", "-C", str(session.worktree), "ls-files", "src/nn/pages"], capture_output=True, text=True, check=True).stdout
+    assert listed == "src/nn/pages/tests/cut_lines__test.py\n" and not staged.exists()
 
 
 def test_a_problem_without_one_right_path_is_only_told(session: Session) -> None:
@@ -144,6 +171,15 @@ def test_old_renamed_and_ignored_files_are_left_alone(session: Session) -> None:
     session.write(f"{TOOLS}/ignored-files/a-b.py")
     _git(session.worktree, "mv", f"{TOOLS}/old-name.py", f"{TOOLS}/other-name.py")
     assert session.call() == ""
+
+
+def test_a_folder_that_only_the_branch_has_can_be_renamed_with_a_plain_mv(session: Session) -> None:
+    session.write("src/nn/pages/cut-lines.py")
+    _git(session.worktree, "add", ".")
+    _git(session.worktree, "commit", "--quiet", "--message", "x")
+    session.call()
+    (session.worktree / "src/nn/pages").rename(session.worktree / "src/nn/sheets")
+    assert session.call() == "" and (session.worktree / "src/nn/sheets/cut-lines.py").exists()
 
 
 @pytest.mark.parametrize("step", ["moved", "staged", "committed"])
@@ -224,11 +260,12 @@ def test_the_settings_run_the_hook_after_the_tools_that_make_files() -> None:
     ]
 
 
-@pytest.mark.parametrize("tool", ["Bash", "Edit", "Write", "NotebookEdit"])
-def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_script(session: Session, tool: str) -> None:
-    [command] = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"]["PostToolUse"] for hook in entry["hooks"]]
+@pytest.mark.parametrize(("event", "tool"), [*(("PostToolUse", tool) for tool in ("Bash", "Edit", "Write", "NotebookEdit")), ("PostToolUseFailure", "Bash")])
+def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_script(session: Session, event: str, tool: str) -> None:
+    hooks = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"][event] for hook in entry["hooks"]]
+    [command] = [command for command in hooks if "new_file_check" in command]
     environment = {"HOME": str(session.home), "CLAUDE_PROJECT_DIR": str(session.worktree), "PATH": "/usr/bin:/bin"}
-    call = json.dumps({"session_id": "s1", "cwd": "/", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": {"file_path": "x"}})
+    call = json.dumps({"session_id": "s1", "cwd": "/", "hook_event_name": event, "tool_name": tool, "tool_input": {"file_path": "x"}})
     file = session.write(f"{TOOLS}/sort-lines.py")
 
     def run() -> str:
@@ -242,7 +279,8 @@ def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_s
         shutil.copy(session.worktree / name, main_checkout / name)
     script.parent.mkdir(parents=True, exist_ok=True)
     script.symlink_to(new_file_check_hook.__file__)
-    assert "new_file_check could not start" in json.loads(run())["hookSpecificOutput"]["additionalContext"]
+    output = json.loads(run())["hookSpecificOutput"]
+    assert "new_file_check could not start" in output["additionalContext"] and output["hookEventName"] == event
     python = main_checkout / ".venv/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')

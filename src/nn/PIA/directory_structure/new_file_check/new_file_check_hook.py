@@ -28,6 +28,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -43,7 +44,10 @@ GLOSSARY = "src/nn/PIA/glossaries/docs/NN_glossary.md"
 ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
 STATE_FOLDER = ".local/state/new_file_check"
 LOG_FILE = ".local/state/NN_logs/PIA/directory_structure/new_file_check/findings.jsonl"
-EXPORT_MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
+EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
+    "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json",
+    "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
+)
 STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=\s|\)|$)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
@@ -58,7 +62,8 @@ def run_git_list(worktree: Path, *arguments: str) -> list[str]:
 def list_new_files(worktree: Path) -> tuple[set[str], set[str]]:
     """The new untracked files, and all new files: those and the files that the branch adds. Moved files are in neither."""
     untracked = set(run_git_list(worktree, "ls-files", "--others", "--exclude-standard"))
-    added, gone_names = set(), set()
+    added = set()
+    gone_names = {path.rpartition("/")[2] for path in run_git_list(worktree, "ls-files", "--deleted")}
     fields = iter(run_git_list(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADR", "--merge-base", "origin/main"))
     for status in fields:
         path = next(fields)
@@ -104,8 +109,7 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         return set(), []
     subtypes = read_subtypes((nn_folder / GLOSSARY).read_text(encoding="utf-8"))
     agents = read_agent_names((nn_folder / ROSTER).read_text(encoding="utf-8"))
-    manifest_file = worktree / EXPORT_MANIFEST
-    manifest = manifest_file.read_text(encoding="utf-8") if manifest_file.exists() else ""
+    maps = {name: (worktree / name).read_text(encoding="utf-8") for name in EXPORT_MAPS if (worktree / name).exists()}
     findings = []
     now_seen = set(new)
     for path in sorted(new):
@@ -115,7 +119,7 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         if problem is None or not old.exists():
             continue
         right = problem.right_path
-        exported = f'"{path}"' in manifest  # the next export looks for the page at this path
+        exported = next((name for name, text in maps.items() if f'"{path}"' in text), None)  # the next export looks for the file at this path
         moved = bool(
             right and not exported and may_move(name) and path in untracked and old.is_file() and not old.is_symlink() and move_file(old, worktree / right)
         )
@@ -123,7 +127,15 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
             now_seen.add(right)
         taken = bool(right) and not moved and (worktree / right).exists()
         findings.append(
-            {"action": "moved" if moved else "told", "path": path, "taken": taken, "exported": exported, "right_path": right, "reasons": problem.reasons}
+            {
+                "action": "moved" if moved else "told",
+                "path": path,
+                "taken": taken,
+                "exported": exported,
+                "untracked": path in untracked,
+                "right_path": right,
+                "reasons": problem.reasons,
+            }
         )
     return now_seen, findings
 
@@ -132,21 +144,27 @@ def write_note(findings: list[dict], worktree: Path) -> str:
     lines = []
     for finding in findings:
         path, right, rule = finding["path"], finding["right_path"], "; ".join(finding["reasons"])
+        old, new = (shlex.quote(str(worktree / name)) for name in (path, right or path))
         if finding["action"] == "moved":
             lines.append(
                 f"- Moved {path} to {right}. Rule: {rule}. Change whatever names the old path. "
-                f"To take it back: mv '{worktree / right}' '{worktree / path}' (it won't be moved again in this session)."
+                f"To take it back: mv -n {new} {old} (it won't be moved again in this session)."
             )
         elif finding["exported"]:
             lines.append(
-                f"- {path} breaks a rule: {rule}. It is an export of a Google Doc: rename the doc, change its path in docs_export's map, and export again."
+                f"- {path} breaks a rule: {rule}. It was not moved, because it is the export of a Google Doc: "
+                f"rename the doc, change the path in {finding['exported']}, and export again."
             )
         elif finding["taken"]:
             lines.append(
                 f"- {path} should be {right}, but that file exists already. Rule: {rule}. Compare the two, keep what is needed of both, and overwrite neither unread."
             )
         elif right:
-            lines.append(f"- {path} should be {right}. Rule: {rule}. It was not moved: move it yourself with mv -n, and change whatever names it.")
+            move = "mv -n" if finding["untracked"] else f"git -C {shlex.quote(str(worktree))} mv"
+            lines.append(
+                f"- {path} should be {right}. Rule: {rule}. It was not moved. Once no command is still writing it, move it and change whatever names it: "
+                f"mkdir -p {shlex.quote(str((worktree / right).parent))} && {move} {old} {new}"
+            )
         else:
             lines.append(f"- {path} breaks a rule: {rule}. Choose the right path and move it yourself, if it is yours.")
     pages = "The rules are in directory_structure__AA and naming__AA."

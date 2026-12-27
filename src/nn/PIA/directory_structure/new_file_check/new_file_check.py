@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
+TEST_FOLDERS = {"tests", "outside_dependency_tests"}  # test_systems__AA, section 5, explains the second
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
 NOT_DOCS_SUBTYPES = {"AA", "prompt", "list", "instructions"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
@@ -53,8 +54,8 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
     if "--" in stem or "___" in stem.replace("-", "_"):  # which underscores were meant to mark a subtype?
         certain = False
-    if extension in UNIT_EXTENSIONS and "-" in stem and not stem.startswith("nn-"):
-        reasons.append("the name of a service, timer or plist starts with nn-, so that NN_job.conf applies to it")
+    if extension in UNIT_EXTENSIONS and not stem.startswith("nn-"):
+        reasons.append("the name of a service, timer or plist starts with nn-")
         certain = False
     elif extension not in UNIT_EXTENSIONS or " " in stem:
         without_agents = stem
@@ -74,7 +75,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     subtype = parts[-1] if parts else ""
     folders = folder.split("/")
     right_folder = folder
-    if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders:
+    if extension == "py" and subtype in TEST_SUBTYPES and not TEST_FOLDERS & set(folders):
         reasons.append("tests go in the tests/ of their subsystem")
         certain = certain and not {"docs", "src"} & set(folders[1:])  # the subsystem's own folder is further up
         right_folder = f"{folder}/tests"
