@@ -2216,8 +2216,9 @@ def test_an_item_whose_words_change_stays_in_its_place_in_the_list(google, run_c
         (SUGGEST_HEADER, "bullet", "- three", "- 1. new"),
         (SUGGEST_HEADER, "number", "3. three", "3. 2. new three"),
         (HEADER, "number", "3. 3. three", "3. 2. new"),
+        (SUGGEST_HEADER, "number", "3. three", "3. 2.  new"),
     ],
-    ids=["number", "bullet_suggested", "in_front_suggested", "in_place_of_a_number"],
+    ids=["number", "bullet_suggested", "in_front_suggested", "in_place_of_a_number", "two_spaces_suggested"],
 )
 def test_an_item_whose_new_words_start_with_a_number_keeps_its_kind_and_them(google, run_command, draft, header, bullet, old, new) -> None:
     doc = google.add(google.text(header), google.text(f"one\ntwo\n{old.partition(' ')[2]}\n", bullet=bullet), google.text("End.\n"))
