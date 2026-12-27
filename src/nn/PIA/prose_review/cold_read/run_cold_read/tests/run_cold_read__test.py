@@ -515,6 +515,30 @@ def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_
 
 
 @pytest.mark.parametrize(
+    ("line", "suggested", "shown"),
+    [
+        ("Write [+SUGGESTED_INS:new] and [+SUGGESTED_INS:own] here.", "new", "Write new and [+SUGGESTED_INS:own] here."),
+        ("Write [-SUGGESTED_DEL:own] here.", "\n", "Write [-SUGGESTED_DEL:own] here."),
+        ("Write [+SUGGESTED_INS:see [1] now] here.", "see [1] now", "Write see [1] now here."),
+    ],
+    ids=["beside one of the doc's own", "only a line break is suggested", "square brackets"],
+)
+def test_only_a_marker_that_holds_the_text_of_a_suggestion_counts(tool, line, suggested, shown):
+    suggestion = pending("[+SUGGESTED_INS:x]")[0] | {"text": suggested}
+    tool.read |= {"text": f"{line}\nLast line.\n", "suggestions": [suggestion]}
+    tool.doc(*BOTH, "--zero-context")
+    assert all(f"{shown}\n" in brief for brief in tool.briefs.values())
+
+
+def test_a_suggestion_in_a_table_with_a_bar_in_its_text_counts(tool):
+    text = "First line.\n| kept | [+SUGGESTED_INS:one \\| two] |\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": [pending("[+SUGGESTED_INS:x]")[0] | {"text": "one | two\n"}]}
+    tool.doc(*BOTH, "--zero-context")
+    for brief in tool.briefs.values():
+        assert "SUGGESTED" not in brief and re.search(r"\| kept \| one \\?\| two \|\n", brief)
+
+
+@pytest.mark.parametrize(
     ("field", "own"),
     [
         ({"suggestions": []}, True),
@@ -560,6 +584,7 @@ def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_ch
         "|It says “i.e.” The page, stand here.",
         "|Use cf. this page. |then stop.",
         "|1. Read it.\n|2. Then look.\n|12. then stop.",
+        r"|1\. Read it.",
         "|Run run.py and v2.1 now.",
     ],
 )
@@ -576,6 +601,7 @@ def test_where_a_sentence_starts(tool, marked):
     [
         ("Owner: x · Status: #raw\nBuilds: the tool\n\n---\nBody: y · Status: #live\n", ["Owner: x", "Builds: the tool"], ["Body"]),
         ("Owner: x · Status: #raw\n\nBody text.\n", ["Owner: x · Status: #raw"], ["Body"]),
+        ("Owner: x · Exports To: y\n\nBody text.\n", ["Owner: x · Exports To: y"], ["Body"]),
         *(
             ("\n".join(["Owner: x · Status: #raw", *lines, "", "Body text.\n"]), ["Owner: x · Status: #raw", *lines], ["Body"])
             for lines in (
@@ -636,7 +662,9 @@ def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
     assert "Owner: x" in header and "second" not in header
 
 
-@pytest.mark.parametrize("first", ["This page says what to do.\nIt is short.", "Related: another__AA", "Read to use: the tool.\nRead to change: its parts."])
+@pytest.mark.parametrize(
+    "first", ["This page says what to do.\nIt is short.", "Owner: x", "Related: another__AA", "Read to use: the tool.\nRead to change: its parts."]
+)
 def test_first_lines_without_a_tag_an_owner_or_a_status_are_not_a_header(tool, first):
     assert tool.file(text=f"{first}\n\nMore text.\n")[1]["header"] is None
 
