@@ -241,7 +241,8 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
     sentences = re.split(r"(?<=[.;])\s+", text)
     assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
-    assert re.search(r"\bpark again\b", text)
+    after_the_cancel = text.split(f"={helper}", 1)[1]
+    assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b", after_the_cancel)  # and not only the tmux command
     assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
     assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
     assert remind() == text
