@@ -250,7 +250,9 @@ def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run
     before = doc.snapshot()
     assert run_command(command, google.doc_id, "--suggestion-id", "suggest.user").state == "refused" and doc.snapshot() == before
     assert run_command(command, google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
-    assert doc.view(accepted=False) == HEADER + ("Text agent's.\n" if command == "accept-suggestion" else "Text.\n")
+    accepted = command == "accept-suggestion"
+    assert doc.view(accepted=False) == HEADER + ("Text agent's.\n" if accepted else "Text.\n")
+    assert doc.view() == HEADER + ("Text agent's user's.\n" if accepted else "Text user's.\n")
     assert _thread(doc, "suggest.user")["status"] == "OPEN"
 
 
@@ -605,11 +607,15 @@ def test_reading_commands_never_write(google, run_command, doc, tmp_path) -> Non
 
 def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_command, doc) -> None:
     author = {"displayName": USER, "me": False}
-    _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
+    for number, thread in enumerate(("comment.agent", "suggest.agent")):
+        _thread(doc, thread)["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": f"p{number}"})
     _thread(doc, "comment.user")["replies"].append(_reply())
     _thread(doc, "suggest.user")["status"] = "ACCEPTED"
-    listed = json.dumps(run_command("read", google.doc_id).out["threads_awaiting_agent"])
-    assert "comment.agent" in listed and all(other not in listed for other in ("comment.user", "suggest.user", "suggest.agent")), listed
+    doc.add_thread("suggestion", "suggest.unanswered", AGENT)
+    for options in ([], ["--tail-chars", "3"]):
+        listed = json.dumps(run_command("read", google.doc_id, *options).out["threads_awaiting_agent"])
+        assert "comment.agent" in listed and "suggest.agent" in listed, listed
+        assert all(other not in listed for other in ("comment.user", "suggest.user", "suggest.unanswered")), listed
 
 
 def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> None:
@@ -671,12 +677,16 @@ def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, run_mcp_
 
 def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_command, run_mcp_tool, doc) -> None:
     doc.add_thread("comment", "comment.closed", USER, status="RESOLVED")
+    doc.tokens[-1:-1] = google.text(" A link", link="https://example.com/")
     google.add_tab(doc, google.text("Other tab.\n"))
     waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
     narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
     for out in narrowed:
         assert out["counts"] == {"open_comments": 2, "open_suggestion_threads": 2, "inline_suggestion_ranges": 2}, out
         assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
+        assert not any(out.get(name) for name in ("comments", "suggestion_threads", "suggestions", "links")), out
+    asked = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_comments=True, include_suggestions=True, include_links=True)
+    assert all(asked.get(name) for name in ("comments", "suggestion_threads", "links")), asked
     asked = json.dumps(run_command("read", google.doc_id, "--tail-chars", "3", "--include-comments").out["comments"])
     assert "comment.agent" in asked and "comment.user" in asked and "comment.closed" not in asked
     everything = json.dumps(run_command("read", google.doc_id).out)

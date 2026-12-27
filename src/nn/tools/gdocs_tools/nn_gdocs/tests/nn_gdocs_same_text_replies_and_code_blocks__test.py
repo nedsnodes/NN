@@ -113,9 +113,11 @@ def test_a_suggested_link_does_not_stop_a_replacement(google, run_mcp_tool, head
         token["style_changes"], token["text_style"] = {"suggest.a": token["text_style"]}, {}
     doc = google.add(google.text(header + "one "), linked, google.text(" three.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
     assert (out["output_state"], out["changes"][0]["status"], out["changed"]) == ("applied", "applied", new == "NEW"), out
     assert doc.text(accepted=True).endswith(f"\n{new} three.\n"), doc.text(accepted=True)
+    assert new == "NEW" or (google.writes_received == 0 and doc.snapshot() == before)
 
 
 @pytest.mark.parametrize("new", ["one two", "NEW"], ids=["same", "real_change"])

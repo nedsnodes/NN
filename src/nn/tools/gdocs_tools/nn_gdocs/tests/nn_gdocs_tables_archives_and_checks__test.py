@@ -207,9 +207,23 @@ def test_the_widths_of_removed_columns_do_not_count(folder, run_command, width, 
     assert run_command("check-table-widths").state == state
 
 
-def _add_wide_table(folder, doc) -> None:
-    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
-    next(t for t in doc.tokens if t["kind"] == "table")["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": 330, "unit": "PT"}}] * 2
+def _add_table(folder, doc, *widths: float) -> None:
+    """Add a table with columns of these widths. Without widths it has two columns as Google makes them, evenly distributed and with no width."""
+    table = folder.table(["a"] * (len(widths) or 2))
+    if widths:
+        table[0]["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}} for width in widths]
+    doc.tokens[-1:-1] = folder.text("\n") + table
+
+
+@pytest.mark.parametrize(
+    ("tables", "state"),
+    [([()], "ok"), ([(100, 100), (100, 500)], "ok"), ([(100, 100), (100, 600)], "wide_tables_found"), ([(100, 600), ()], "wide_tables_found")],
+    ids=["no_widths", "all_narrow", "second_too_wide", "first_too_wide"],
+)
+def test_check_table_widths_looks_at_every_table_and_adds_up_its_columns(folder, run_command, tables, state) -> None:
+    for widths in tables:
+        _add_table(folder, folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"], *widths)
+    assert run_command("check-table-widths").state == state
 
 
 @pytest.mark.parametrize(("failure", "state", "exit_code"), [(503, "error", 2), (404, "not_found", 1)])
@@ -228,13 +242,13 @@ def test_check_table_widths_passes_over_files_that_are_not_docs(folder, run_comm
 
 
 def test_check_table_widths_looks_only_in_the_folder_it_is_given(folder, run_command) -> None:
-    _add_wide_table(folder, folder.docs["FolderDoc0_abcdefghijklmnopqrstuvwx"])  # in the NN folder itself, not in the one below
+    _add_table(folder, folder.docs["FolderDoc0_abcdefghijklmnopqrstuvwx"], 330, 330)  # in the NN folder itself, not in the one below
     folder.folders["Other_abcdefghijklmnopqrstuvwxyz"] = [folder.nn_folder_id]
     other = folder.add(folder.text("Text.\n"), doc_id="OtherDoc_0123456789-abcdefghijklmn")
     other.drive = {"parents": ["Other_abcdefghijklmnopqrstuvwxyz"]}
     assert run_command("check-table-widths").state == "wide_tables_found"
     assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "ok"
-    _add_wide_table(folder, other)
+    _add_table(folder, other, 330, 330)
     assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "wide_tables_found"
 
 
