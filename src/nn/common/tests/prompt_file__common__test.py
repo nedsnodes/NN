@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,10 @@ REAL_PROMPT_FILES = {
         "helper": "trial-manager-quiet-park",
         "later_turn": " A later turn does not cancel the park.",
     },
+    **{
+        REPO_ROOT / f"src/nn/agent_systems/agent_memory/user_decision_check/{name}__prompt.md": fields
+        for name, fields in {"user_decision_check": {}, "user_decision_check__role": {}, "user_decision_check__message": {"chat": "nn-leader"}}.items()
+    },
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
@@ -70,7 +75,7 @@ def test_each_zero_context_reader_prompt_has_a_master(path):
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
-    assert text.strip() and "{" not in text and not text.endswith("\n")
+    assert text.strip() and not re.search(r"\{\w*\}", text) and not text.endswith("\n")  # a prompt may show JSON, but no unfilled field
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 
