@@ -1137,6 +1137,15 @@ def test_a_command_that_removes_the_words_that_need_a_cold_read(google, run_comm
     assert out["changed"] is True and bool(out.get("cold_read")) is not in_a_list, out
 
 
+def test_a_draft_that_makes_a_cold_read_due_says_so(google, run_command, tmp_path) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read(google.doc_id, "Some beta.\n")
+    draft = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
+    draft.write_text(draft.read_text().replace("beta", "beta" + MANY_WORDS))
+    result = run_command("doc_draft_apply", str(draft))
+    assert result.state == "applied" and result.out["cold_read"], result
+
+
 BUILDS = "Builds: some_tool\n"
 
 

@@ -825,3 +825,14 @@ def test_an_entry_that_is_there_twice_or_has_a_pending_suggestion_is_left_alone(
     assert doc.snapshot() == before
     without, with_agent = same_as_without_an_agent(header, lambda: run(SUGGEST), THREE)
     assert len(with_agent) == len(without) + 1 and _warned({"warnings": with_agent}, THREE)
+
+
+def test_a_draft_with_a_suggestion_adds_the_agent(google, run, run_command, add_page, act_as, tmp_path) -> None:
+    doc = add_page(_header())
+    act_as(ONE)
+    draft = Path(run(["doc_draft_save", "--dir", str(tmp_path)]).out["draft"])
+    _assert_header(doc, _header())
+    draft.write_text(draft.read_text().replace("beta", "NEW"))
+    result = run_command("doc_draft_apply", str(draft))
+    assert result.state == "applied" and doc.suggestions, result
+    _assert_header(doc, _header(ONE))

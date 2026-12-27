@@ -34,6 +34,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
+from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.drive_changes import list_drive_changes
@@ -912,6 +913,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
     )
 
+    # doc_draft_save, doc_draft_apply
+    ds = sub.add_parser(
+        "doc_draft_save",
+        help="Save a doc's text as a Markdown file to edit; doc_draft_apply then makes your changes in the doc.",
+        description=(
+            "Write a doc's text to TITLE.md in DIR, for you to edit with any file tool, and its open comments and suggestions to TITLE.threads.json. "
+            "The text leaves pending suggestions out. Then run doc_draft_apply. Exit 0 if saved, 1 if the doc isn't found or the file is already there, 2 on error."
+        ),
+    )
+    ds.add_argument("doc", help="Document ID or URL.")
+    ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
+    ds.add_argument("--tab", help="Optional tab ID or title.")
+    ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
+    da = sub.add_parser(
+        "doc_draft_apply",
+        help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
+        description=(
+            "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag: all of them, or nothing if any can't be made. "
+            "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
+            "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
+            "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
+            "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
+            "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
+            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
+            "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
+            "Empty lines that you add outside a typed ``` code block are left out. "
+            "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
+            "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
+        ),
+    )
+    da.add_argument("draft", type=Path, help="The TITLE.md that doc_draft_save wrote.")
+    da.add_argument("--mode", choices=("auto", "edit", "suggest"), default="auto", help="As in doc_change_list_apply.")
+    da.add_argument("--dry-run", action="store_true", help="Say what would be done, and write nothing.")
+
     # doc_change_list_apply
     ca = sub.add_parser(
         "doc_change_list_apply",
@@ -1420,6 +1456,14 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
             )
             _print_json(out)
+            return {"applied": 0, "error": 2}.get(out["output_state"], 1)
+        elif args.command == "doc_draft_save":
+            _print_json(save_draft(client, args.doc, folder=args.dir, tab_id=args.tab, with_text=args.with_text))
+        elif args.command == "doc_draft_apply":
+            out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
+            _print_json(out)
+            if out["output_state"] != "applied":
+                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
             res = client.link_text(
