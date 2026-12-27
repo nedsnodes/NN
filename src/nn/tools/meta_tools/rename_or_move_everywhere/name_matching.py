@@ -25,7 +25,7 @@ IN_SENTENCE = "in_sentence"
 
 _JOINT = r"(?:\\?_|-)?"  # exported Markdown writes red\_car
 _WORDS_JOINT = r"(?:\\?_|[ -])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
-_ID_MIN_CHARS = 16  # letters of both kinds and digits in one piece, such as the ID of a Google Doc
+_ID_MIN_CHARS = 24  # letters of both kinds and digits in one piece, such as the ID of a Google Doc
 _ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
 
