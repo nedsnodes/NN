@@ -1,4 +1,4 @@
-"""Tests both ned-box commands as a caller runs them: each in its own process, with a temporary HOME and a fake ssh.
+"""Tests open_doc_on_mac as a caller runs it: in its own process, with a temporary HOME and a fake ssh.
 
 No test here may reach the user's Mac or run the real open program, so every run gets a fake ssh, even one that should send nothing.
 """
@@ -20,22 +20,18 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
     DESTINATION,
     DOC_ID,
     DOC_URL,
-    OPEN,
+    OPEN_ACKNOWLEDGEMENT,
+    OPEN_NAME,
+    OPEN_REQUEST,
     REFUSAL_START,
-    WAKE,
-    Command,
     Mac,
     NedBox,
     files_under,
 )
 
-both_commands = pytest.mark.parametrize("command", [WAKE, OPEN], ids=lambda command: command.name)
-
-
 # Section 1.1: refused only when the forced command itself refused
 
 
-@both_commands
 @pytest.mark.parametrize(
     "script",
     [
@@ -47,65 +43,73 @@ both_commands = pytest.mark.parametrize("command", [WAKE, OPEN], ids=lambda comm
         pytest.param(f"echo '{REFUSAL_START.strip()}no space' >&2; exit 2", id="no space after the colon"),
     ],
 )
-def test_an_exit_2_without_the_forced_commands_own_line_is_not_confirmed(ned_box: NedBox, command: Command, script: str) -> None:
+def test_an_exit_2_without_the_forced_commands_own_line_is_not_confirmed(ned_box: NedBox, script: str) -> None:
     ned_box.answer_with(script)
-    code, result, stderr = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
-    assert stderr.startswith(command.name)
-    assert ned_box.requests_sent() == [command.request]
+    code, result, stderr = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (2, "not_opened")
+    assert stderr.startswith(OPEN_NAME)
+    assert ned_box.requests_sent() == [OPEN_REQUEST]
 
 
-@both_commands
-def test_a_missing_forced_command_file_is_not_confirmed(ned_box: NedBox, command: Command) -> None:
+def test_a_missing_forced_command_file_is_not_confirmed(ned_box: NedBox) -> None:
     ned_box.answer_with(f"exec {shlex.quote(sys.executable)} -I {shlex.quote(str(ned_box.folder / 'no-such-file.py'))}")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (2, "not_opened")
 
 
-@both_commands
 @pytest.mark.parametrize("exit_code", [3, 255])
-def test_the_forced_commands_lines_with_another_exit_code_are_shown_and_not_confirmed(ned_box: NedBox, command: Command, exit_code: int) -> None:
-    ned_box.answer_with(f"echo '{REFUSAL_START}it failed' >&2; echo 'second line' >&2; exit {exit_code}")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
+def test_the_forced_commands_lines_with_another_exit_code_are_shown_and_not_confirmed(ned_box: NedBox, exit_code: int) -> None:
+    ned_box.answer_with(f"echo '{REFUSAL_START}it failed' >&2; echo 'second line' >&2; echo 'on stdout'; exit {exit_code}")
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (2, "not_opened")
     reasons = "\n".join(result["reasons"])
-    assert exit_code == 255 or ("it failed" in reasons and "second line" in reasons)  # 255 is ssh's own
+    assert exit_code == 255 or all(line in reasons for line in ("it failed", "second line", "on stdout"))  # 255 is ssh's own
 
 
-@both_commands
 @pytest.mark.parametrize("line_before", ["", "echo 'Warning: a line from ssh' >&2; "], ids=["alone", "after another line"])
-def test_the_forced_commands_own_refusal_is_refused_with_every_line_it_printed(ned_box: NedBox, command: Command, line_before: str) -> None:
-    ned_box.answer_with(f"{line_before}echo '{REFUSAL_START}first line' >&2; echo 'second line' >&2; exit 2")
-    code, result, stderr = ned_box.run(command, command.good_argument)
+def test_the_forced_commands_own_refusal_is_refused_with_every_line_it_printed(ned_box: NedBox, line_before: str) -> None:
+    ned_box.answer_with(f"{line_before}echo '{REFUSAL_START}first line' >&2; echo 'second line' >&2; echo 'on stdout'; exit 2")
+    code, result, stderr = ned_box.run(DOC_URL)
     assert (code, result["output_state"]) == (1, "refused")
     reasons = "\n".join(result["reasons"])
-    assert "first line" in reasons and "second line" in reasons
-    assert stderr.startswith(command.name)
+    assert all(line in reasons for line in ("first line", "second line", "on stdout"))
+    assert stderr.startswith(OPEN_NAME)
 
 
-@both_commands
-def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox, command: Command) -> None:
-    ned_box.answer_with(f"echo first; echo '{command.acknowledgement}'; echo last")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (0, command.done)
+def test_an_acknowledgement_before_other_lines_counts(ned_box: NedBox) -> None:
+    ned_box.answer_with(f"echo first; echo '{OPEN_ACKNOWLEDGEMENT}'; echo last")
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (0, "opened")
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(f"echo '{OPEN_ACKNOWLEDGEMENT}'; printf '\\377\\n' >&2", (0, "opened"), id="an acknowledged open"),
+        pytest.param(f"printf '{REFUSAL_START}\\377\\n' >&2; exit 2", (1, "refused"), id="a refusal"),
+    ],
+)
+def test_a_byte_that_is_not_text_does_not_change_the_result(ned_box: NedBox, script: str, expected: tuple[int, str]) -> None:
+    ned_box.answer_with(script)
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == expected
 
 
 # Both ends together
 
 
-@both_commands
-def test_a_request_reaches_the_forced_command_and_its_acknowledgement_comes_back(ned_box: NedBox, mac: Mac, command: Command) -> None:
+def test_a_request_reaches_the_forced_command_and_its_acknowledgement_comes_back(ned_box: NedBox, mac: Mac) -> None:
     ned_box.answer_from(mac)
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"], result["request"]) == (0, command.done, command.request)
-    assert mac.outcomes() == ["accepted", command.done]
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"], result["request"]) == (0, "opened", OPEN_REQUEST)
+    assert mac.outcomes() == ["accepted", "opened"]
 
 
 def test_an_open_that_fails_on_the_mac_is_not_opened_with_every_line_it_printed(ned_box: NedBox, mac: Mac) -> None:
     mac.open_with("exit 1")
-    printed = mac.run(OPEN.request).stderr.splitlines()
+    printed = mac.run(OPEN_REQUEST).stderr.splitlines()
     ned_box.answer_from(mac)
-    code, result, _ = ned_box.run(OPEN, DOC_URL)
+    code, result, _ = ned_box.run(DOC_URL)
     assert (code, result["output_state"]) == (2, "not_opened")
     reasons = "\n".join(result["reasons"])
     assert printed and all(line in reasons for line in printed) and "give the user the link" in reasons
@@ -114,33 +118,11 @@ def test_an_open_that_fails_on_the_mac_is_not_opened_with_every_line_it_printed(
 # Which arguments are accepted
 
 
-def test_agy_can_be_woken(ned_box: NedBox) -> None:
-    ned_box.answer_with("echo 'nn-wake-ack agy'")
-    code, result, _ = ned_box.run(WAKE, "agy")
-    assert (code, result["output_state"], result["agent"], result["request"]) == (0, "woken", "agy", "wake agy")
-
-
-@both_commands
-def test_setup_is_not_read_for_an_argument_that_is_refused(ned_box: NedBox, command: Command) -> None:
+def test_setup_is_not_read_for_an_argument_that_is_refused(ned_box: NedBox) -> None:
     ned_box.config.unlink()
     ned_box.key.unlink()
-    code, result, _ = ned_box.run(command, "no-such")
+    code, result, _ = ned_box.run("no-such")
     assert (code, result["output_state"], ned_box.requests_sent()) == (1, "refused", [])
-
-
-@pytest.mark.parametrize("name", ["", "nn-leader", "codex", "AGY", " agy", "agy ", "agy\n", "agy;true", "../agy", "-agy", "agy nn-leader"], ids=repr)
-def test_any_other_name_is_refused_and_not_sent(ned_box: NedBox, name: str) -> None:
-    code, result, stderr = ned_box.run(WAKE, name)
-    assert (code, result["output_state"], result["agent"], result["request"]) == (1, "refused", name, f"wake {name}")
-    assert result["reasons"] and stderr.startswith("mac_agent_wake")
-    assert ned_box.requests_sent() == []
-
-
-@pytest.mark.parametrize(("name", "names_it"), [("nn-leader", True), ("codex", False), ("nn-leader-2", False)])
-def test_only_a_refused_nn_leader_is_pointed_to_the_command_that_opens_it(ned_box: NedBox, name: str, names_it: bool) -> None:
-    code, result, _ = ned_box.run(WAKE, name)
-    assert (code, result["output_state"], ned_box.requests_sent()) == (1, "refused", [])
-    assert ("nn.identity_and_security.mac_requests.open_nn_leader_on_mac" in " ".join(result["reasons"])) == names_it
 
 
 GOOD_LINKS = {
@@ -157,7 +139,7 @@ GOOD_LINKS = {
 @pytest.mark.parametrize(("url", "doc_id"), GOOD_LINKS.items())
 def test_a_link_or_id_is_sent_as_its_id_alone(ned_box: NedBox, url: str, doc_id: str) -> None:
     ned_box.answer_with(f"echo 'nn-open-ack {doc_id}'")
-    code, result, _ = ned_box.run(OPEN, url)
+    code, result, _ = ned_box.run(url)
     assert (code, result["output_state"], result["url"], result["request"]) == (0, "opened", url, f"open {doc_id}")
     assert ned_box.requests_sent() == [f"open {doc_id}"]
 
@@ -189,7 +171,7 @@ BAD_LINKS = [
 
 @pytest.mark.parametrize("url", BAD_LINKS, ids=repr)
 def test_anything_else_is_refused_and_not_sent(ned_box: NedBox, url: str) -> None:
-    code, result, stderr = ned_box.run(OPEN, url)
+    code, result, stderr = ned_box.run(url)
     assert (code, result["output_state"], result["url"]) == (1, "refused", url)
     assert result["request"].startswith("open ") and result["reasons"] and stderr.startswith("open_doc_on_mac")
     assert ned_box.requests_sent() == []
@@ -215,79 +197,75 @@ NOT_A_LINK = [
     ],
 )
 def test_the_request_of_a_refused_argument_is_what_would_have_been_sent(ned_box: NedBox, url: str, shown: str) -> None:
-    code, result, _ = ned_box.run(OPEN, url)
+    code, result, _ = ned_box.run(url)
     assert (code, result["request"], ned_box.requests_sent()) == (1, f"open {shown}", [])
 
 
 # Results, usage and help
 
 
-@both_commands
 @pytest.mark.parametrize(
     "script",
     [
         pytest.param("exit 0", id="no acknowledgement"),
-        pytest.param("echo 'nn-wake-ack nn-leader'", id="the other agent"),
+        pytest.param(r"printf '\377\376\n'", id="not text"),
+        pytest.param("echo 'nn-leader-open-ack'", id="the leader's"),
         pytest.param(f"echo 'nn-open-ack {'x' * 40}'", id="another doc"),
         pytest.param("echo 'ACK'x", id="a longer one"),
         pytest.param("echo 'got ACK'", id="after other text on its line"),
-        pytest.param("echo 'ACK'; exit 255", id="the connection failed"),
+        *(pytest.param(f"echo 'ACK'; exit {code}", id=f"exit {code}") for code in (1, 2, 7, 127, 255)),
+        pytest.param("echo 'ACK'; kill -9 $$", id="ssh is killed"),
         pytest.param("echo 'No route to host' >&2; exit 255", id="unreachable"),
         pytest.param("echo 'Permission denied (publickey).' >&2; exit 255", id="the key is refused"),
     ],
 )
-def test_without_exit_0_and_the_right_acknowledgement_nothing_is_confirmed(ned_box: NedBox, command: Command, script: str) -> None:
-    ned_box.answer_with(script.replace("ACK", command.acknowledgement))
-    code, result, stderr = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"], result["request"]) == (2, command.not_confirmed, command.request)
+def test_without_exit_0_and_the_right_acknowledgement_nothing_is_confirmed(ned_box: NedBox, script: str) -> None:
+    ned_box.answer_with(script.replace("ACK", OPEN_ACKNOWLEDGEMENT))
+    code, result, stderr = ned_box.run(DOC_URL)
+    assert (code, result["output_state"], result["request"]) == (2, "not_opened", OPEN_REQUEST)
     assert result["reasons"] and all(isinstance(reason, str) for reason in result["reasons"])
-    assert stderr.startswith(command.name)
-    assert ned_box.requests_sent() == [command.request]  # never tried again
+    assert stderr.startswith(OPEN_NAME)
+    assert ned_box.requests_sent() == [OPEN_REQUEST]  # never tried again
 
 
 WRONG_ARGUMENTS = [
-    (WAKE, []),
-    (WAKE, ["agy", "nn-leader"]),
-    (WAKE, ["--dry-run", "agy"]),
-    (WAKE, ["--help", "agy"]),
-    (OPEN, []),
-    (OPEN, ["--dry-run"]),
-    (OPEN, [DOC_URL, DOC_URL]),
-    (OPEN, [DOC_URL, "--dry-run"]),
-    (OPEN, ["--dry-run", DOC_URL, DOC_URL]),
+    [],
+    ["--dry-run"],
+    [DOC_URL, DOC_URL],
+    [DOC_URL, "--dry-run"],
+    ["--help", DOC_URL],
+    ["--dry-run", DOC_URL, DOC_URL],
 ]
 
 
-def call_main(monkeypatch: pytest.MonkeyPatch, ned_box: NedBox, command: Command, arguments: list[str]) -> tuple[int, str, str]:
+def call_main(monkeypatch: pytest.MonkeyPatch, ned_box: NedBox, arguments: list[str]) -> tuple[int, str, str]:
     """Call main() in this process, for arguments with which it reads no setup: this process has the real HOME."""
     monkeypatch.setenv("NN_MAC_SSH_PROGRAM", str(ned_box.ssh))
     out, err = io.StringIO(), io.StringIO()
-    module = import_module(f"nn.identity_and_security.mac_requests.{command.name}")
+    module = import_module(f"nn.identity_and_security.mac_requests.{OPEN_NAME}")
     return module.main(arguments, out=out, err=err), out.getvalue(), err.getvalue()
 
 
-@pytest.mark.parametrize(("command", "arguments"), WRONG_ARGUMENTS)
-def test_wrong_arguments_print_the_usage_on_stderr_only_and_send_nothing(ned_box: NedBox, command: Command, arguments: list[str]) -> None:
-    result = ned_box.run_raw(command, *arguments)
+@pytest.mark.parametrize("arguments", WRONG_ARGUMENTS, ids=repr)
+def test_wrong_arguments_print_the_usage_on_stderr_only_and_send_nothing(ned_box: NedBox, arguments: list[str]) -> None:
+    result = ned_box.run_raw(*arguments)
     assert (result.returncode, result.stdout) == (2, b"")
-    assert result.stderr.decode().startswith(command.name) and "usage" in result.stderr.decode().lower()
+    assert result.stderr.decode().startswith(OPEN_NAME) and "usage" in result.stderr.decode().lower()
     assert ned_box.requests_sent() == []
 
 
-@both_commands
 @pytest.mark.parametrize("option", ["--help", "-h"])
-def test_help_exits_0(ned_box: NedBox, command: Command, option: str) -> None:
-    result = ned_box.run_raw(command, option)
-    assert result.returncode == 0 and command.name in result.stdout.decode()
+def test_help_exits_0(ned_box: NedBox, option: str) -> None:
+    result = ned_box.run_raw(option)
+    assert result.returncode == 0 and OPEN_NAME in result.stdout.decode()
     assert ned_box.requests_sent() == []
 
 
-@both_commands
 @pytest.mark.parametrize(("arguments", "expected"), [(["--help"], 0), ([], 2), (["no-such"], 1)])
 def test_main_returns_the_exit_code_and_writes_to_the_given_streams(
-    ned_box: NedBox, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], command: Command, arguments: list[str], expected: int
+    ned_box: NedBox, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], arguments: list[str], expected: int
 ) -> None:
-    code, out, err = call_main(monkeypatch, ned_box, command, arguments)
+    code, out, err = call_main(monkeypatch, ned_box, arguments)
     assert (code, bool(out), bool(err)) == (expected, expected != 2, expected != 0)
     assert capfd.readouterr() == ("", "")
 
@@ -296,11 +274,11 @@ def test_main_returns_the_exit_code_and_writes_to_the_given_streams(
 
 
 def test_a_dry_run_checks_everything_but_ssh_and_sends_nothing(ned_box: NedBox) -> None:
-    code, result, _ = ned_box.run(OPEN, "--dry-run", DOC_URL, NN_MAC_SSH_PROGRAM=str(ned_box.folder / "no-such-ssh"))
+    code, result, _ = ned_box.run("--dry-run", DOC_URL, NN_MAC_SSH_PROGRAM=str(ned_box.folder / "no-such-ssh"))
     assert (code, result["output_state"], result["dry_run"], result["changed"]) == (0, "opened", True, True)
     (planned,) = result["planned_actions"]
-    assert OPEN.request in planned
-    ned_box.run(OPEN, "--dry-run", DOC_URL)
+    assert OPEN_REQUEST in planned
+    ned_box.run("--dry-run", DOC_URL)
     assert ned_box.requests_sent() == []
 
 
@@ -308,7 +286,7 @@ def test_a_dry_run_checks_everything_but_ssh_and_sends_nothing(ned_box: NedBox) 
 def test_a_dry_run_that_could_not_be_sent_plans_nothing(ned_box: NedBox, missing: str) -> None:
     if missing != "valid link":
         getattr(ned_box, missing).unlink()
-    code, result, _ = ned_box.run(OPEN, "--dry-run", "short" if missing == "valid link" else DOC_URL)
+    code, result, _ = ned_box.run("--dry-run", "short" if missing == "valid link" else DOC_URL)
     assert (code, result["output_state"]) == ((1, "refused") if missing == "valid link" else (2, "error"))
     assert (result["dry_run"], result["changed"], result["planned_actions"]) == (True, False, [])
 
@@ -331,44 +309,40 @@ def test_a_missing_or_bad_config_is_an_error_and_sends_nothing(ned_box: NedBox, 
         ned_box.config.unlink()
     else:
         ned_box.config.write_text(config, encoding="utf-8")
-    code, result, stderr = ned_box.run(WAKE, "agy")
-    assert (code, result["output_state"], result["request"]) == (2, "error", WAKE.request)
-    assert result["reasons"] and stderr.startswith(WAKE.name)
+    code, result, stderr = ned_box.run(DOC_URL)
+    assert (code, result["output_state"], result["request"]) == (2, "error", OPEN_REQUEST)
+    assert result["reasons"] and stderr.startswith(OPEN_NAME)
     assert ned_box.requests_sent() == []
 
 
-@both_commands
-def test_a_destination_that_no_program_can_be_given_is_an_error(ned_box: NedBox, command: Command) -> None:
+def test_a_destination_that_no_program_can_be_given_is_an_error(ned_box: NedBox) -> None:
     ned_box.config.write_text(json.dumps({"mac_ssh_destination": "login@mac\0"}), encoding="utf-8")
-    code, result, stderr = ned_box.run(command, command.good_argument)
+    code, result, stderr = ned_box.run(DOC_URL)
     assert (code, result["output_state"], ned_box.requests_sent()) == (2, "error", [])
-    assert result["reasons"] and stderr.startswith(command.name)
+    assert result["reasons"] and stderr.startswith(OPEN_NAME)
 
 
-@both_commands
-def test_a_login_may_hold_an_at_sign(ned_box: NedBox, command: Command) -> None:
+def test_a_login_may_hold_an_at_sign(ned_box: NedBox) -> None:
     ned_box.config.write_text(json.dumps({"mac_ssh_destination": "user@realm@mac.example"}), encoding="utf-8")
-    ned_box.answer_with(f"echo '{command.acknowledgement}'")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (0, command.done)
-    assert ned_box.ssh_arguments_file.read_text(encoding="utf-8").splitlines()[-3:] == ["--", "user@realm@mac.example", command.request]
+    ned_box.answer_with(f"echo '{OPEN_ACKNOWLEDGEMENT}'")
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (0, "opened")
+    assert ned_box.ssh_arguments_file.read_text(encoding="utf-8").splitlines()[-3:] == ["--", "user@realm@mac.example", OPEN_REQUEST]
 
 
-@both_commands
-def test_a_missing_key_is_an_error_and_sends_nothing(ned_box: NedBox, command: Command) -> None:
+def test_a_missing_key_is_an_error_and_sends_nothing(ned_box: NedBox) -> None:
     ned_box.key.rename(ned_box.key.with_name("id_ed25519"))  # ssh would fall back to a key of this name
-    code, result, _ = ned_box.run(command, command.good_argument)
+    code, result, _ = ned_box.run(DOC_URL)
     assert (code, result["output_state"], ned_box.requests_sent()) == (2, "error", [])
 
 
 # How ssh is run (section 1.4)
 
 
-@both_commands
-def test_ssh_gets_the_promised_arguments_and_no_input(ned_box: NedBox, command: Command) -> None:
-    ned_box.run(command, command.good_argument)
+def test_ssh_gets_the_promised_arguments_and_no_input(ned_box: NedBox) -> None:
+    ned_box.run(DOC_URL)
     arguments = ned_box.ssh_arguments_file.read_text(encoding="utf-8").splitlines()
-    assert arguments[-3:] == ["--", DESTINATION, command.request]
+    assert arguments[-3:] == ["--", DESTINATION, OPEN_REQUEST]
     pairs = list(pairwise(arguments))
     for pair in [("-F", "none"), ("-i", str(ned_box.key)), ("-o", "IdentitiesOnly=yes"), ("-o", "BatchMode=yes")]:
         assert pair in pairs
@@ -384,34 +358,30 @@ def test_a_shell_loop_that_reads_links_sends_every_one(ned_box: NedBox) -> None:
     assert ned_box.requests_sent() == [f"open {doc_id}" for doc_id in ids]
 
 
-@both_commands
-def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox, command: Command) -> None:
+def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox) -> None:
     ned_box.answer_with("exec sleep 30")
     started = time.monotonic()
-    code, result, _ = ned_box.run(command, command.good_argument, time_limit=0.5)
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
+    code, result, _ = ned_box.run(DOC_URL, time_limit=0.5)
+    assert (code, result["output_state"]) == (2, "not_opened")
     assert time.monotonic() - started < 20
 
 
-@both_commands
-def test_a_missing_ssh_program_is_not_confirmed(ned_box: NedBox, command: Command) -> None:
-    code, result, _ = ned_box.run(command, command.good_argument, NN_MAC_SSH_PROGRAM=str(ned_box.folder / "no-such-ssh"))
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
+def test_a_missing_ssh_program_is_not_confirmed(ned_box: NedBox) -> None:
+    code, result, _ = ned_box.run(DOC_URL, NN_MAC_SSH_PROGRAM=str(ned_box.folder / "no-such-ssh"))
+    assert (code, result["output_state"]) == (2, "not_opened")
 
 
-@both_commands
-def test_an_unknown_host_key_says_to_compare_its_fingerprint(ned_box: NedBox, command: Command) -> None:
+def test_an_unknown_host_key_says_to_compare_its_fingerprint(ned_box: NedBox) -> None:
     ned_box.answer_with("echo 'Host key verification failed.' >&2; exit 255")
-    code, result, _ = ned_box.run(command, command.good_argument)
-    assert (code, result["output_state"]) == (2, command.not_confirmed)
+    code, result, _ = ned_box.run(DOC_URL)
+    assert (code, result["output_state"]) == (2, "not_opened")
     assert "fingerprint" in " ".join(result["reasons"])
 
 
-@both_commands
-def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox, command: Command) -> None:
+def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox) -> None:
     before = files_under(ned_box.home)
-    for script in (f"echo '{command.acknowledgement}'", "exit 255", f"echo '{REFUSAL_START}no' >&2; exit 2"):
+    for script in (f"echo '{OPEN_ACKNOWLEDGEMENT}'", "exit 255", f"echo '{REFUSAL_START}no' >&2; exit 2"):
         ned_box.answer_with(script)
-        ned_box.run(command, command.good_argument)
-    ned_box.run(command, "no-such")
+        ned_box.run(DOC_URL)
+    ned_box.run("no-such")
     assert files_under(ned_box.home) == before
