@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:38Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -17,7 +17,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#archived` | No longer used, and kept only as a record. Don't follow it, whatever other tags it has. |
 | `#aspirational` | The user approved it, but only some or none of what it describes is running. `one_of` `doc_readiness`. |
 | `build_slice` | One numbered step of a build plan, small enough to build, review and merge by itself. |
-| `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. [PIA\_\_runbook](../../docs/PIA__runbook.md) says which place that is. If it still isn't clear, ask documentation\_expert, the agent that has read our docs. |
+| `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. [pinfo\_\_runbook](../../docs/pinfo__runbook.md) says which place that is. If it still isn't clear, ask documentation\_expert, the agent that has read our docs. |
 | `citation_type` | The first part of an `NN_citation`, naming the kind of source it points to, such as a doc, issue, PR, commit or session. Other kinds are allowed. |
 | `cold_read, __cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. A `__cold_read` file holds the reader's report, and isn't cold-read itself. |
 | `cold_read_tier` | How thorough a cold read is, most thorough first. `ordered_one_of`: full (at least two companies' models), fast (one quick pass), none (this kind of file isn't cold-read). Default: fast. [prose\_review\_\_AA](../../prose_review/prose_review__AA.md), step 2, says which kinds get which. |
@@ -103,7 +103,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each task. |
 | `topic_branch` | A branch made from main for one task. |
 
-## PIA
+## Pinfo system
 
 | **Term** | **Meaning** |
 | --- | --- |
@@ -118,7 +118,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#last_edit` | The date and time of the last edit. |
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
 | `__list` | A list that agents or tools use exactly as written. |
-| `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. |
+| pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#part_of` | The part or parts of NN that a file in the repo belongs to, by the names of their directories, as in `#part_of`: prose\_review. Several are separated by commas. [directory\_structure\_\_AA](../../directory_structure/directory_structure__AA.md) says where a file with several parts goes. Once new\_file\_check asks for this tag, every new file has it, except a test file, a `__tag` file, an export of a Google Doc, and a file whose format an outside tool sets, such as package.json. |
@@ -129,7 +129,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
 | `#unstable` | Changes too often for careful review, like a task list. `one_of` `doc_stability`. |
 
-## prose\_review (part of PIA)
+## prose\_review (part of the Pinfo system)
 
 | **Term** | **Meaning** |
 | --- | --- |

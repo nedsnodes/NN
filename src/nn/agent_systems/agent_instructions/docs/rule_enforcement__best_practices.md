@@ -1,13 +1,13 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/rule\_enforcement\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T08:44Z · #last\_fast\_review: 2026-12-27T07:09Z · `#last_full_review`: pending
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/rule\_enforcement\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T07:09Z · `#last_full_review`: pending
 
-Related: [NN\_principles](../../../common/docs/NN_principles.md) · [PIA\_\_runbook](../../../pinfo/docs/PIA__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md) · changed\_files\_check\_\_HLD (Drive only)
+Related: [NN\_principles](../../../common/docs/NN_principles.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md) · changed\_files\_check\_\_HLD (Drive only)
 
 ---
 
 How to build a check that gets agents to follow a rule: with `NUR` (Notice, Undo, Redo), which corrects a mistake once it has happened, or `PBR` (Parse, Block, Retry), which stops it before it happens. For whoever designs or changes such a check.
 
 - Why `NUR` comes first is in [NN\_principles](../../../common/docs/NN_principles.md), section 7.
-- Whether the rule needs code at all, or a message, a command's --help or a page will do, is in [PIA\_\_runbook](../../../pinfo/docs/PIA__runbook.md), "Get Agents to Follow a Rule".
+- Whether the rule needs code at all, or a message, a command's --help or a page will do, is in [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md), "Get Agents to Follow a Rule".
 - Whether a check is worth its cost is decided by the guard\_worth\_adding\_rule, in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. If no such mistake has happened and you can't show the case that would cause one ([NN\_principles](../../../common/docs/NN_principles.md), section 2), build nothing.
 
 ## 1. Which one to build

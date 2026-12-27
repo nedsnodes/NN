@@ -1,10 +1,10 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T09:33Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
 Runbooks: none yet.
 
-Related: [git\_and\_github\_rules](../../git_and_github/git_and_github_rules.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../../code_review/code_review__AA.md) · [documentation\_\_AA](../../../pinfo/docs_system/documentation__AA.md)
+Related: [git\_and\_github\_rules](../../git_and_github/git_and_github_rules.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../../code_review/code_review__AA.md) · [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md)
 
 ---
 
@@ -167,7 +167,7 @@ Agents keep passwordless sudo, so even the separate user guards against accident
 
 \| Gate script \| None; CI runs ruff check and pytest \| Read-only script (lint, tests) run locally and called by CI. The formatting check runs only locally \| design\_to\_main\_manager \|
 
-\| CI calls the gate script \| ci.yml runs ruff check, NN's pytest, nn\_gdocs's own pytest (in src/nn/tools/gdocs\_tools/nn\_gdocs, with that project's environment) and the docs export gate (nn.PIA.prose\_info.docs\_export --verify-gate). On a pull request, affected\_tests\_run --then-others runs both sets of tests, those that the change can affect first. An agent changes ci.yml only through pull\_request\_workflow\_push. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script \| The user \|
+\| CI calls the gate script \| ci.yml runs ruff check, NN's pytest, nn\_gdocs's own pytest (in src/nn/tools/gdocs\_tools/nn\_gdocs, with that project's environment) and the docs export gate (nn.pinfo.docs\_system.docs\_export --verify-gate). On a pull request, affected\_tests\_run --then-others runs both sets of tests, those that the change can affect first. An agent changes ci.yml only through pull\_request\_workflow\_push. It never checks formatting or line length: ruff format stays a local habit \| ci.yml calls the gate script \| The user \|
 
 \| Rulesets on main \| Two: nn-main-merge-restriction (nn-merge is its bypass actor) and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
 
