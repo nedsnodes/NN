@@ -23,6 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nn.common.prompt_file__common import read_prompt_file
+from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
@@ -30,10 +31,9 @@ LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__pro
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
-# Openings of text that Claude Code, not the user, puts into a user record or the message queue.
+# Openings of text that Claude Code, not the user, puts into a user record or the message queue. SUBAGENT_REPORT_OPENING is one more.
 INJECTED_TEXT_OPENINGS = (
     "<task-notification",
-    "<agent-message",
     "<system-reminder>",
     "<local-command-",
     "<bash-stdout>",
@@ -79,7 +79,7 @@ def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, *, is_
     if text.startswith(("<command-name>", "<command-message>")):
         name, arguments = SLASH_COMMAND_PATTERN.search(text), SLASH_COMMAND_ARGUMENTS_PATTERN.search(text)
         text = f"{name.group(1).strip() if name else ''} {arguments.group(1).strip() if arguments else ''}".strip()
-    if not text or text.endswith(launch_provenance) or (text.startswith(INJECTED_TEXT_OPENINGS) and not is_human):
+    if not text or text.endswith(launch_provenance) or (not is_human and (text.startswith(INJECTED_TEXT_OPENINGS) or SUBAGENT_REPORT_OPENING.match(text))):
         return None
     return Turn("USER", text, timestamp)
 
@@ -124,6 +124,8 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
             turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
+            if origin.get("kind") == "peer" and origin.get("name"):  # also from a subagent's report, which is no turn
+                peer_names[str(origin.get("from"))] = str(origin["name"])
             if turn:
                 dialog.turns.append(turn)
                 delivered = [queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)][:1]
@@ -133,8 +135,6 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     delivered += [queued for queued in queued_since_user_turn if f"\n{queued.text}\n" in f"\n{turn.text}\n"]
                     queued_since_user_turn = []
                 dialog.unread = [queued for queued in dialog.unread if not any(queued is read for read in delivered)]  # two may be equal
-                if origin.get("kind") == "peer" and origin.get("name"):
-                    peer_names[str(origin.get("from"))] = str(origin["name"])
     return dialog
 
 

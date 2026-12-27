@@ -31,7 +31,7 @@ class RuleSet:
 RULE_SETS = (  # they run in this order
     RuleSet(
         "path_rules",
-        "nn.PIA.directory_structure.path_rules.path_rules",
+        "nn.pinfo.directory_structure.path_rules.path_rules",
         "directory_structure_manager",
         frozenset({"hook", "commit", "merge", "check_path"}),
     ),

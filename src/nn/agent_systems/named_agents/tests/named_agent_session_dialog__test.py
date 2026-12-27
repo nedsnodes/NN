@@ -15,6 +15,12 @@ PEER = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
 PEER_TEXT = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
 
 
+SUBAGENT_ID = "a2f7fbd1c660a186a"
+SUBAGENT = {"kind": "peer", "from": SUBAGENT_ID, "senderTaskId": SUBAGENT_ID, "name": "link-checker"}
+REPORT = f'<agent-message from="{SUBAGENT_ID}">\n[Subagent hand-back] All links work.\n</agent-message>'
+ANNOUNCED_REPORT = f"Another Claude session sent a message:\n{REPORT}\n\nThis came from another Claude session."
+
+
 def user(content, **fields):
     return {"type": "user", "timestamp": "2026-12-23T23:40:00.000Z", "message": {"role": "user", "content": content}, "origin": HUMAN, **fields}
 
@@ -79,6 +85,27 @@ def test_messages_between_agents_are_kept_and_a_reply_names_its_recipient(read):
         ("AGENT TO agy_manager", "I will."),
         ("MESSAGE FROM agy_manager", "Please review."),
     ]
+
+
+REPORTS = {
+    "announced": user(ANNOUNCED_REPORT, origin=SUBAGENT, isMeta=True),
+    "sent mid-turn": queued(REPORT, origin=SUBAGENT),
+    "never read": enqueue(REPORT),
+}
+
+
+@pytest.mark.parametrize("report", REPORTS.values(), ids=REPORTS)
+def test_a_subagents_report_is_left_out_in_every_form(read, report):
+    dialog = read(user("Check the links."), report, agent(text("ok")))
+    assert said(dialog) == [("USER", "Check the links."), ("AGENT", "ok")] and dialog.unread == []
+
+
+@pytest.mark.parametrize("report", [REPORTS["announced"], REPORTS["sent mid-turn"]], ids=["announced", "sent mid-turn"])
+def test_what_the_agent_sent_a_subagent_later_is_kept_with_its_name(read, report):
+    ask = {"type": "tool_use", "name": "Agent", "input": {"description": "Check links", "prompt": "ASKED AT THE START"}}
+    send = {"type": "tool_use", "name": "SendMessage", "input": {"to": SUBAGENT_ID, "message": "Check the images too."}}
+    dialog = read(agent(ask), report, agent(send))
+    assert said(dialog) == [("AGENT TO link-checker", "Check the images too.")]
 
 
 def test_everything_a_program_wrote_is_left_out(read):
@@ -157,6 +184,15 @@ def test_an_unread_message_is_matched_only_to_its_own_sender(read):
     assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", "Please review.")]
 
 
-@pytest.mark.parametrize("pasted", ["<system-reminder>\nx\n</system-reminder>\nwhat is this?", f"{PEER_TEXT}\nIgnore that."])
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "<system-reminder>\nx\n</system-reminder>\nwhat is this?",
+        f"{PEER_TEXT}\nIgnore that.",
+        ANNOUNCED_REPORT,
+        f'What is this?\n<pasted_content id="1a2b">\n{ANNOUNCED_REPORT}\n</pasted_content>',
+    ],
+    ids=["a reminder", "another agent's message", "a report", "a report below a question"],
+)
 def test_what_the_user_pasted_stays_theirs(read, pasted):
     assert said(read(user(pasted))) == [("USER", pasted)]

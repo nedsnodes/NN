@@ -1320,12 +1320,16 @@ STAMPED, NAMED = {"type": "user", "timestamp": "2026-12-26T15:59:30.000Z"}, {"ty
 LINK_NAME = f"2026-12-26_0759__some_agent__{OLD_ID}.jsonl"
 
 
+def transcript_lines(records):
+    return "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records)  # without spaces, as Claude Code writes it
+
+
 def write_nn_transcript(box, *records, session_id=OLD_ID, folder="projects/-home-someone-NN-worktrees-some-agent"):
     """Replaces the whole file, as a newer copy from the Mac does."""
     file = box.folder / folder / f"{session_id}.jsonl"
     file.parent.mkdir(parents=True, exist_ok=True)
     new = file.with_suffix(".new")
-    new.write_text("".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records))  # without spaces, as Claude Code writes it
+    new.write_text(transcript_lines(records))
     return new.replace(file)
 
 
@@ -1354,7 +1358,12 @@ LINK_NAMES = {
     "only names that can't be used": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "müller"}], "2026-12-26_0759__unnamed"),
     "a usable name after one that isn't": ([STAMPED, {**NAMED, "agentName": "../a b"}, {**NAMED, "agentName": "Agent-2_b"}], "2026-12-26_0759__Agent-2_b"),
     "both in line 60": ([UNSTAMPED] * 59 + [{**STAMPED, **NAMED}], "2026-12-26_0759__some_agent"),
-    "agentName in line 61": ([STAMPED] + [UNSTAMPED] * 59 + [NAMED], "2026-12-26_0759__unnamed"),
+    "agentName in line 61": ([STAMPED] + [UNSTAMPED] * 59 + [NAMED], "2026-12-26_0759__some_agent"),
+    "agentName in line 205 and another below": (
+        [STAMPED] + [UNSTAMPED] * 203 + [NAMED] + [UNSTAMPED] * 9 + [{**NAMED, "agentName": "later"}],
+        "2026-12-26_0759__some_agent",
+    ),
+    "no agentName in many lines": ([STAMPED] + [UNSTAMPED] * 299, "2026-12-26_0759__unnamed"),
     "the last minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T07:59:59.999Z"}], "2026-12-26_2359__unnamed"),
     "the first minute of a Pacific day": ([{**STAMPED, "timestamp": "2026-12-27T08:00:00.000Z"}], "2026-12-27_0000__unnamed"),
     "summer time": ([{**STAMPED, "timestamp": "2026-07-01T06:59:59.000Z"}], "2026-06-30_2359__unnamed"),
@@ -1374,6 +1383,17 @@ def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_aga
     assert names == [] and output["warnings"] == []
     write_nn_transcript(box, NAMED, STAMPED)
     assert start_again()[0] == [LINK_NAME]
+
+
+@pytest.mark.parametrize("line_of_the_name", [2, 205])
+def test_a_link_called_unnamed_gets_the_name_that_its_transcript_gets_later(box, start_again, line_of_the_name):
+    file = write_nn_transcript(box, STAMPED)
+    assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
+    with file.open("a") as stream:
+        stream.write(transcript_lines([UNSTAMPED] * (line_of_the_name - 2) + [NAMED]))
+    names, output = start_again()
+    assert names == [LINK_NAME] and output["warnings"] == []
+    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
 
 
 NN_FOLDERS = ["-home-someone-NN", "-home-someone-NN-worktrees", "-home-someone-NN-worktrees-x", "-Users-someone-NN", "-Users-someone-NN-worktrees-x"]
@@ -1463,15 +1483,6 @@ def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_
     with files[1 - newer].open("a") as stream:
         stream.write("WRITTEN LATER\n")
     check_link(1 - newer)
-
-
-def test_an_unnamed_link_gets_the_name_that_its_transcript_gets_later(box, start_again):
-    file = write_nn_transcript(box, STAMPED)
-    assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
-    with file.open("a") as stream:
-        stream.write(json.dumps(NAMED, separators=(",", ":")) + "\n")
-    assert start_again()[0] == [LINK_NAME]
-    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
 
 
 def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):

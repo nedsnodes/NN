@@ -75,7 +75,7 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
-from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
+from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
@@ -415,7 +415,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            f"the master is newer, run 'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export' from an NN worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )
