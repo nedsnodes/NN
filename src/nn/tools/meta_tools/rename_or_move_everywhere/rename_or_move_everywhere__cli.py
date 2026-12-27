@@ -22,14 +22,15 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     folders_not_emptied,
     for_the_user,
     leave_exports_for_later,
+    names_that_stay,
     open_pull_requests,
     plan_counts,
     plan_everything,
     plan_fields,
     plan_repo,
     read_job,
+    top_of_checkout,
     undecided,
-    warn_of_chains,
     workflows_in_the_way,
 )
 
@@ -38,6 +39,7 @@ EXIT_CODES = {
     "needs_decisions": 1,
     "nothing_left": 0,
     "names_left": 1,
+    "not_all_searched": 2,
     "applied": 0,
     "partly_applied": 1,
     "refused": 1,
@@ -51,7 +53,7 @@ def _parser() -> argparse.ArgumentParser:
         tool_name=TOOL_NAME,
         prog=TOOL_NAME,
         description="Rename names everywhere: find them in code, docs, agents and this machine, and change the checkout. "
-        "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left and 1 if some are. "
+        "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left, 1 if some are, and 2 if it found none but couldn't read every doc or file. "
         "apply_repo changes and moves the files of the checkout that no export writes, and puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git). "
         "It exits 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",
     )
@@ -92,7 +94,7 @@ def _home(args: argparse.Namespace) -> Path:
 
 def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     docs = json.loads(_read_file(args.docs_file)) if args.docs_file else None
-    plan = plan_everything(args.repo.resolve(), _home(args), job, docs, open_pull_requests)
+    plan = plan_everything(top_of_checkout(args.repo), _home(args), job, docs, open_pull_requests)
     args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
     left = undecided(plan)
     if args.action == PLAN:
@@ -101,8 +103,9 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     else:
         still = [place for place in plan.places if not (place.decided or "").startswith("keep")]
         names = len(plan.moves) + len(plan.machine_moves)
-        state = "names_left" if still or names else "nothing_left"
+        state = "names_left" if still or names else "not_all_searched" if plan.unread else "nothing_left"
         reasons = [f"{len(still)} places and {names} file names still hold an old name"] if state == "names_left" else []
+        reasons += [f"An old name may still be in {what}" for what in plan.unread] if state == "not_all_searched" else []
     return {
         "output_state": state,
         "changed": False,
@@ -116,19 +119,20 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         "collisions": plan.collisions,
         "already_there": plan.already_there,
         "reasons": reasons,
-        "warnings": [f"Not searched: {what}" for what in plan.not_searched],
+        "warnings": [f"Not searched: {what}" for what in [*plan.not_searched, *plan.unread]],
     }
 
 
 def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
-    matcher, plan, repo = NameMatcher(job.renames), Plan(), args.repo.resolve()
+    matcher, plan, repo = NameMatcher(job.renames), Plan(), top_of_checkout(args.repo)
     plan_repo(repo, job, matcher, plan)
     not_emptied = folders_not_emptied(repo, plan) if args.exports_later else []
     later = leave_exports_for_later(repo, job, plan, matcher) if args.exports_later else LaterExports()
-    if refusals := [*plan.collisions, *not_emptied, *workflows_in_the_way(repo, job, plan, matcher)]:
+    if refusals := [*plan.collisions, *not_emptied, *workflows_in_the_way(repo, job, plan, matcher, later.names)]:
         return {"output_state": "refused", "changed": False, "reasons": refusals}
     files = change_repo(repo, job, plan, matcher, groups=(REPO,), later=later)
-    left = [f"{place.path}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
+    open_places = [f"{place.path}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
+    left = [*open_places, *names_that_stay(plan, exports_later=args.exports_later)]
     staged = [path for path in files if path.startswith(WORKFLOWS_STAGED)]
     return {
         "output_state": "partly_applied" if left else "applied",
@@ -137,7 +141,7 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         "files_moved": len(plan.moves),
         "links": later.links,
         "left": left,
-        "reasons": [f"{len(left)} places need a decision; they are under left"] if left else [],
+        "reasons": [f"{len(left)} places need a decision or a person; they are under left"] if left else [],
         "warnings": [
             f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it; if its file name changed, ask nn-leader to delete the old one"
             for path in staged
@@ -154,19 +158,11 @@ def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) 
         parser.error("--exports_later works only with apply_repo")
 
 
-def _run(args: argparse.Namespace) -> dict[str, Any]:
-    job = read_job(_read_file(args.names_file))
-    output = _run_job(args, job)
-    return {**output, "warnings": [*warn_of_chains(job), *output.get("warnings", [])]}
-
-
-def _run_job(args: argparse.Namespace, job: Job) -> dict[str, Any]:
+def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     return _apply_repo(args, job) if args.action == REPO_FILES else _plan_or_check(args, job)
 
 
-def _how_to_go_on(args: argparse.Namespace) -> list[str]:
-    if args.action in (PLAN, CHECK):
-        return []
+def _how_to_go_on() -> list[str]:
     return ["Some files may be changed already: git status shows them, and the same command goes on from there."]
 
 
@@ -174,11 +170,14 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     _check_arguments(parser, args)
+    job = None
     try:
-        output = _run(args)
+        job = read_job(_read_file(args.names_file))
+        output = _run(args, job)
     except Exception as error:  # noqa: BLE001
-        changed = False if args.action in (PLAN, CHECK) else None
-        output = {"output_state": "error", "changed": changed, "reasons": [f"{type(error).__name__}: {error}", *_how_to_go_on(args)], "warnings": []}
+        may_have_changed = job is not None and args.action not in (PLAN, CHECK)
+        reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on() if may_have_changed else [])]
+        output = {"output_state": "error", "changed": None if may_have_changed else False, "reasons": reasons, "warnings": []}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 

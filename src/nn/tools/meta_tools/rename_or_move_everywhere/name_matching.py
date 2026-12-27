@@ -48,6 +48,11 @@ class Hit:
     is_agent: bool = False  # exactly a named agent's old name
 
 
+def _escaped(name: str) -> str:
+    """The name as prose of exported Markdown writes it."""
+    return name.replace("_", r"\_")
+
+
 def _words(name: str) -> tuple[str, ...]:
     return tuple(word.lower() for word in re.split(r"[_ -]+", name))
 
@@ -95,7 +100,7 @@ class NameMatcher:
         longer = f"{before}{plain}{after}"
         inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
-        if any(stands_in_new(text, start, end, rename.old, rename.new) for rename in exact):
+        if any(stands_in_new(text, start, end, spell(rename.old), spell(rename.new)) for rename in exact for spell in (str, _escaped)):
             return None
         if inside and _is_part_of_a_word(plain, before, after, bool(exact)):
             return None
@@ -106,7 +111,7 @@ class NameMatcher:
         as_name = [rename for rename in exact if rename.kind != WORD]
         if as_name and (len(exact) == 1 or _stands_as_a_name(text, start, end, bool(before or after), is_code)):
             new = as_name[0].new
-            return Hit(start, end, match[0], new.replace("_", r"\_") if _escapes_underscores(text, start, end) else new, None, longer)
+            return Hit(start, end, match[0], _escaped(new) if _escapes_underscores(text, start, end) else new, None, longer)
         return Hit(start, end, match[0], next(rename.new for rename in exact if rename.kind == WORD), IN_SENTENCE, longer)
 
 
