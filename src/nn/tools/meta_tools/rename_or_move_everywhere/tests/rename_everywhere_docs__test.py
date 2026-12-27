@@ -253,6 +253,19 @@ def test_undo_deletes_a_suggestion_whose_answer_was_lost(docs: RenameTrial) -> N
     assert docs.contents() == before
 
 
+@pytest.mark.parametrize("now", ["blue_van", "red_car"], ids=["accepted", "rejected"])
+def test_undo_names_a_suggestion_that_somebody_settled_only_once(docs: RenameTrial, now: str) -> None:
+    docs.texts("rules")
+    docs.set_text("rules", f"A rule on {now} and on\nred_car_manager.")  # the first of the two suggestions; the other is rejected
+    settled = docs.contents()
+    result = docs.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert "rules__AA" in str(result["left"])
+    again = docs.run("undo")
+    assert (again["output_state"], again["left"]) == ("undone", [])
+    assert docs.contents() == settled
+
+
 def test_undo_leaves_a_paragraph_until_a_suggestion_in_it_is_settled(docs: RenameTrial) -> None:
     before = docs.contents()["docs"]["third"]
     docs.set_text("third", "The red_car is a red_car here.")
