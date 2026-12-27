@@ -54,7 +54,7 @@ def test_words_that_are_only_partly_there_are_gone(google, run_command) -> None:
 def test_a_place_that_holds_no_text_does_not_count(google, run_command) -> None:
     doc = google.add(google.text(f"{HEADER}Text.\n"))
     _comment(doc)
-    doc.tabs[0].empty_anchors = ["kix.lost"]
+    doc.tabs[0].other_anchors = {"kix.lost": {"startIndex": 1, "endIndex": 1}}
     assert _text_gone(google, run_command) is True
 
 

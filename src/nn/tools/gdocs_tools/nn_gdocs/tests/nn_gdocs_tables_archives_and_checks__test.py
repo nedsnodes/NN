@@ -215,6 +215,17 @@ def _comment_without_a_place(doc) -> None:
     doc.comments[-1] |= {"anchorId": "kix.gone", "plainTextQuote": "four"}
 
 
+def _comment_at_the_row(**place):
+    """A comment of the user's whose range starts in the row by its numbers, but is on none of the row's words."""
+
+    def add(doc) -> None:
+        _comment_without_a_place(doc)
+        start = doc.find("four")[0]
+        doc.tabs[0].other_anchors = {"kix.gone": {"startIndex": start, "endIndex": start, **{name: value(start) for name, value in place.items()}}}
+
+    return add
+
+
 def _suggestion(author: str, key: str, value=("here",)):
     """A suggestion on words of the row. An insertion is then in the text already, as a pending one."""
 
@@ -226,12 +237,22 @@ def _suggestion(author: str, key: str, value=("here",)):
     return add
 
 
-def _deletion_of_the_row(doc) -> None:
-    rows = [i for i, token in enumerate(doc.tokens) if token["kind"] == "row"]
-    start = max(i for i in rows if i < doc.find("four")[0])
-    for token in doc.tokens[start : min(i for i in rows if i > start)]:
+def _deletion_of_the_row(author: str):
+    def add(doc) -> None:
+        rows = [i for i, token in enumerate(doc.tokens) if token["kind"] == "row"]
+        start = max(i for i in rows if i < doc.find("four")[0])
+        for token in doc.tokens[start : min(i for i in rows if i > start)]:
+            token["deleted_by"] = ["here"]
+        doc.add_thread("suggestion", "here", author)
+
+    return add
+
+
+def _deletion_of_the_table(doc) -> None:
+    kinds = [token["kind"] for token in doc.tokens]
+    for token in doc.tokens[kinds.index("table") : kinds.index("table_end") + 1]:
         token["deleted_by"] = ["here"]
-    doc.add_thread("suggestion", "here", AGENT)
+    doc.add_thread("suggestion", "here", USER)
 
 
 def _then(add, *authors: str | None):
@@ -244,6 +265,14 @@ def _then(add, *authors: str | None):
             (*doc.comments, *doc.suggestions)[0]["replies"].append({**who, "content": "Hm", "createTime": "2026-01-02T00:00:00Z", "postId": f"p{number}"})
 
     return add_all
+
+
+def _without_a_thread(add):
+    def add_and_drop(doc) -> None:
+        add(doc)
+        doc.suggestions.clear()
+
+    return add_and_drop
 
 
 def _without_author(add):
@@ -270,14 +299,19 @@ THREADS = {
     "comment_without_author": (_without_author(_comment()), "refused"),
     "reply_without_author": (_then(_comment(author=AGENT), None), "refused"),
     "suggestion_without_author": (_without_author(_suggestion(AGENT, "style_changes", LINK)), "refused"),
+    "suggestion_without_a_thread": (_without_a_thread(_suggestion(AGENT, "style_changes", LINK)), "refused"),
+    "deletion_of_the_row": (_deletion_of_the_row(USER), "refused"),
+    "deletion_of_the_table": (_deletion_of_the_table, "refused"),
     "comment_above": (_comment("above"), "applied"),
     "comment_below": (_comment("five"), "applied"),
     "resolved_comment": (_comment(status="RESOLVED"), "applied"),
     "comment_that_lost_its_place": (_comment_without_a_place, "applied"),
+    "comment_with_an_empty_range_in_the_row": (_comment_at_the_row(), "applied"),
+    "comment_in_the_footer": (_comment_at_the_row(endIndex=lambda start: start + 4, segmentId=lambda _: "kix.footers"), "applied"),
     "agents_comment": (_then(_comment(author=AGENT), AGENT), "applied"),
     "agents_insertion": (_suggestion(AGENT, "inserted_by"), "overlaps_pending_suggestion"),
     "agents_deletion": (_suggestion(AGENT, "deleted_by"), "overlaps_pending_suggestion"),
-    "agents_deletion_of_the_row": (_deletion_of_the_row, "overlaps_pending_suggestion"),
+    "agents_deletion_of_the_row": (_deletion_of_the_row(AGENT), "overlaps_pending_suggestion"),
     "agents_link": (_suggestion(AGENT, "style_changes", LINK), "applied"),
     "agents_format": (_suggestion(AGENT, "style_changes", BOLD), "applied"),
 }
@@ -298,6 +332,15 @@ def test_an_open_thread_of_a_persons_keeps_its_row(google, run_mcp_tool, row_doc
         assert _rows(row_doc) == [["Key", "Value"], ["above", "a"], ["five", ""]]
     else:
         assert row_doc.snapshot() == before and google.writes_received == 0
+
+
+def test_a_row_is_deleted_in_the_tab_that_is_named(google, run_mcp_tool, row_doc) -> None:
+    google.add_tab(row_doc, google.text(HEADER), google.table(["Key", "Value"], ["four", "other words"], ["five", ""]))
+    _comment()(row_doc)  # on the row with the same key, in the first tab
+    first_tab = copy.deepcopy(row_doc.tabs[0].tokens)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[_delete("four")], tab_id="t.second")
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "other words"], out
+    assert row_doc.text(1) == HEADER + "Key\nValue\nfive\n\n" and row_doc.tabs[0].tokens == first_tab
 
 
 def test_without_a_usable_list_of_agents_a_row_with_a_comment_stays(google, run_mcp_tool, row_doc) -> None:
@@ -357,9 +400,20 @@ def test_rows_are_deleted_together_with_other_changes(google, run_mcp_tool, head
     assert header == HEADER or _rows(doc, accepted=False) == ALL_ROWS
 
 
+def test_a_suggested_deletion_and_a_change_in_the_next_row_have_their_own_suggestions(google, run_mcp_tool) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    out = _apply(run_mcp_tool, google, _delete("two"), {"op": "replace", "find": "three", "text": "new"})
+    assert out["output_state"] == "applied", out
+    ids = [change["suggestion_ids"] for change in out["changes"]]
+    for change_ids, words in zip(ids, ("two", "three"), strict=True):
+        assert set(change_ids) == set(doc.tokens[doc.find(words)[0]]["deleted_by"]), (words, ids)
+
+
 IN_THE_ROW = {  # a change of the row, and the table's rows after it
     "table_cell_set": ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}, [["one", "new"]]),
     "replace": ({"op": "replace", "find": "old", "text": "new"}, [["one", "new"]]),
+    "table_cell_set_same_text": ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "old"}, [["one", "old"]]),
+    "replace_same_text": ({"op": "replace", "find": "old", "text": "old"}, [["one", "old"]]),
     "comment": ({"op": "comment", "find": "old", "text": "Why?"}, [["one", "old"]]),
     "table_row_insert": ({"op": "table_row_insert", "find": "old", "cells": ["new", "x"]}, [["one", "old"], ["new", "x"]]),
 }
@@ -386,19 +440,22 @@ def test_a_row_can_be_added_in_the_place_of_a_deleted_one(google, run_mcp_tool, 
     assert out["output_state"] == "applied" and _rows(doc) == [*ALL_ROWS[:2], ["new", "x"], *ALL_ROWS[3:]], out
 
 
+NOTES = "First line.\n\nThe last one."
+
+
 def test_the_cells_of_a_deleted_row_put_it_back_with_its_links(google, run_command, run_mcp_tool, monkeypatch) -> None:
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     page_id = "IdNamed_0123456789-abcdefghijklmnopqrstuvwx"
     google.add(google.text("Text.\n"), doc_id=page_id, title="named__page").drive = {"parents": [google.nn_folder_id]}
     doc = google.add(
-        google.text(HEADER), google.table(["Key", "Site", "Page"], ["above", "", ""], ["four", "SITE", "PAGE"], ["five", "", ""]), google.text("End.\n")
+        google.text(HEADER), google.table(["Page", "Site", "Notes"], ["above", "", ""], ["PAGE", "SITE", NOTES], ["five", "", ""]), google.text("End.\n")
     )
     for words, linked, url in (("SITE", "the site", "https://example.com/"), ("PAGE", "named__page", f"https://docs.google.com/document/d/{page_id}/edit")):
         doc.tokens[slice(*doc.find(words))] = google.text(linked, link=url)
     before, shown = doc.view(), run_command("read", google.doc_id).out["text"]
-    out = _apply(run_mcp_tool, google, _delete("four"))
+    out = _apply(run_mcp_tool, google, _delete("[[named__page]]"))  # the key as read shows it
     cells = out["changes"][0]["cells"]
-    assert out["output_state"] == "applied" and cells == ["four", "[the site](https://example.com/)", "[[named__page]]"], out
+    assert out["output_state"] == "applied" and cells == ["[[named__page]]", "[the site](https://example.com/)", NOTES], out
     assert all(cell in shown for cell in cells) and "named__page" not in doc.view()
     out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
     assert out["output_state"] == "applied" and doc.view() == before, (out, doc.view())
@@ -419,11 +476,14 @@ def test_a_deleted_row_that_someone_puts_back_is_unverified(google, run_mcp_tool
     assert (out["output_state"], out["changes"][0]["status"]) == ("partly_applied", "unverified") and _rows(doc) == ALL_ROWS, out
 
 
-def test_a_deletion_is_applied_when_someone_adds_a_paragraph_above_the_table(google, run_mcp_tool) -> None:
+@pytest.mark.parametrize("is_moved", [False, True], ids=["deleted", "moved_to_another_table"])
+def test_a_deletion_is_applied_when_someone_adds_a_paragraph_above_the_table(google, run_mcp_tool, is_moved) -> None:
     doc = _two_tables(google)
     google.after_write = lambda: doc.someone_inserts("Start.", "Another line.\n")
-    out = _apply(run_mcp_tool, google, _delete("two"))
-    assert (out["output_state"], out["changes"][0]["status"]) == ("applied", "applied") and _rows(doc) == _all_but("two"), out
+    changes = [_delete("two"), {"op": "table_row_insert", "find": "six", "cells": ["two", ""]}]
+    out = _apply(run_mcp_tool, google, *changes[: 2 if is_moved else 1])
+    assert (out["output_state"], out["changes"][0]["status"]) == ("applied", "applied"), out
+    assert _rows(doc) == [*_all_but("two"), *([["two", ""]] if is_moved else [])]
 
 
 # Commands that look things up (section 8).

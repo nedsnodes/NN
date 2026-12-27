@@ -270,7 +270,7 @@ class FakeTab:
     document_style: dict[str, Any] = field(default_factory=lambda: {"documentFormat": {"documentMode": "PAGELESS"}})
     parent: str | None = None  # the ID of the tab that this one is under
     segments: dict[str, str] = field(default_factory=dict)  # the words of its headers, footers and footnotes, by those three names
-    empty_anchors: list[str] = field(default_factory=list)  # comment anchors that Google still lists, with a range that holds nothing
+    other_anchors: dict[str, dict[str, Any]] = field(default_factory=dict)  # the ranges of comments that aren't on any words of tokens, by anchor
 
     def segments_as_json(self) -> dict[str, Any]:
         out = {}
@@ -495,8 +495,8 @@ class FakeDoc:
         for position, token in enumerate(tab.tokens):
             for anchor in token.get("anchors", []):
                 places.setdefault(anchor, []).append(position)
-        ranges = {anchor: (found[0], found[-1] + 1) for anchor, found in places.items()} | dict.fromkeys(tab.empty_anchors, (1, 1))
-        return {anchor: {"anchorId": anchor, "ranges": [{"startIndex": a, "endIndex": b, "tabId": tab.tab_id}]} for anchor, (a, b) in ranges.items()}
+        ranges = {anchor: {"startIndex": found[0], "endIndex": found[-1] + 1} for anchor, found in places.items()} | tab.other_anchors
+        return {anchor: {"anchorId": anchor, "ranges": [{**place, "tabId": tab.tab_id}]} for anchor, place in ranges.items()}
 
     # What Google does with a write.
 
