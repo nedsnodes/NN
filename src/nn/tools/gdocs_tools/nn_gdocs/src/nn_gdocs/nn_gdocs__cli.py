@@ -922,7 +922,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
             'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
-            "1 if any change was refused or the doc kept changing under the write, 2 on error. "
+            "1 if any change was refused, the doc kept changing under the write, or it is no longer at --expected-revision-id (output_state conflict), 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text), '
             '{"op": "insert_before", "find": T, "text": NEW, "ends_list": true?} (end whole lines with a line break), {"op": "append", "text": NEW}, '
@@ -938,6 +938,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
     ca.add_argument("--changes", required=True, help="Path to a JSON file holding the list of changes, or - to read it from stdin.")
+    ca.add_argument(
+        "--expected-revision-id",
+        help="Write nothing unless the doc is still at this revision, so that each occurrence is the one you saw: the doc's revision_id "
+        "in the result of docs_text_find, of read, or of an earlier write with this option; your own write can move the occurrences behind it, also by adding you to the header. For a list with changes to one doc.",
+    )
     ca.add_argument(
         "--mode",
         choices=("auto", "edit", "suggest"),
@@ -1079,7 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
         description=(
             "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out the scratchpad, docs in a folder named archived, comments, "
-            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match. In its hits, occurrence is the number to give "
+            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match; give its revision_id to doc_change_list_apply as --expected-revision-id, so that nothing is written if the doc has changed since. In its hits, occurrence is the number to give "
             "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; start_in_paragraph "
             "tells a whole name from a part of a longer one. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
             "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
@@ -1400,7 +1405,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json(_with_how_to_change(res))
         elif args.command == "doc_change_list_apply":
             changes = _load_json_list(args.changes)
-            out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
+            out = apply_doc_change_list(
+                client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
+            )
             _print_json(out)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
@@ -1544,7 +1551,9 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     except RevisionConflictError as exc:
         msg = _one_line(exc)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "conflict", "reasons": [msg]}, compact=compact)
+        _print_json(
+            {"output_state": "conflict", "changed": False, **({"dry_run": True} if getattr(args, "dry_run", False) else {}), "reasons": [msg]}, compact=compact
+        )
         return 1
     except (
         AmbiguousTextError,
