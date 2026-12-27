@@ -834,18 +834,17 @@ def _items_more_above(loc: _Located, located: list[_Located], items: Collection[
 
 
 def _keeps_item_there(item: ListItem, others: list[_Located], items: Collection[ListItem]) -> bool:
-    """Whether a top-level item of the same list still stands where item starts, once the other changes are made. Then lines right above it can join the list there."""
-    found: ListItem | None = item
-    while found and found.level == 0 and found.list_id == item.list_id:
-        start, end = found.start, found.end
-        taker = next((o for o in others if o.sets_kind_at == start or o.start < end <= o.end), None)
-        if taker is None:
-            return True
-        if taker.start != start or taker.new_text or taker.sets_kind_at is not None:
-            return False
-        # Only deletes whole lines, so the paragraph below them moves up.
-        found = next((o for o in items if o.start == taker.end), None)
-    return False
+    """Whether a top-level item of the same list stands where item starts, once the other changes are made. Then lines right above it can join the list there."""
+    at = item.start
+    # What stands below deleted lines moves up.
+    while gone := next((o for o in others if o.start == at < o.end and o.text_pos is not None and not o.new_text), None):
+        at = gone.end
+    found = next((o for o in items if o.start == at), None)
+    return (
+        found is not None
+        and (found.level, found.list_id) == (0, item.list_id)
+        and not any(o.sets_kind_at == at or o.start < found.end <= o.end for o in others)
+    )
 
 
 def _clash(a: _Located, b: _Located) -> bool:
