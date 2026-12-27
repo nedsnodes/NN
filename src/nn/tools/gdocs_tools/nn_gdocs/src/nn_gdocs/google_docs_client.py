@@ -2152,14 +2152,14 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     tag = (
         "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
         "needs no approval: make it directly, with --mode edit, in a call apart from the others. With the edit commands and doc_change_list_apply, "
-        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. A change to AGENTS always needs the "
-        "user's yes, even PAC. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
+        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. In the doc AGENTS, only suggest "
+        "changes, even PAC, without --mode edit; a suggestion there needs no yes first. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
-        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
+        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question, Deferred or Answered, and never resolve the user's threads. "
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
         f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
     )
