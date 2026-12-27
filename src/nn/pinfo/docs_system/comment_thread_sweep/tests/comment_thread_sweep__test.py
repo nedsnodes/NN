@@ -1,4 +1,4 @@
-"""Tests of comment_thread_sweep against section 4 of docs_system__contract.
+"""Tests of comment_thread_sweep against section 4 of prose_info__contract.
 
 run_gdocs is a fake. The tests of the command use fake nn-gdocs and python programs, and one runs it as a real process.
 """

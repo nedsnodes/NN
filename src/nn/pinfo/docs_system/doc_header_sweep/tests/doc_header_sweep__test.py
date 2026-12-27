@@ -1,4 +1,4 @@
-"""Tests of doc_header_sweep against section 3 of docs_system__contract. runner is a fake Drive that keeps what is written to it."""
+"""Tests of doc_header_sweep against section 3 of prose_info__contract. runner is a fake Drive that keeps what is written to it."""
 
 from __future__ import annotations
 
@@ -600,6 +600,7 @@ def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_r
         ("b__HLD", "tools/docs", "nn-leader", "decide", "tools_manager", ""),
         ("b__HLD", "tools/docs", "pia_manager", "decide", "pia_manager", "its folder says tools_manager"),
         ("b__HLD", "tools/docs", "", "decide", "tools_manager", ""),
+        ("b__HLD", "PIA/naming", "naming_manager", "decide", "pia_manager", "naming_manager is not a live agent"),
         ("b__HLD", "pinfo/naming", "naming_manager", "decide", "", "naming_manager is not a live agent"),
         ("b__AA", "tools", "pia_manager", "decide", "tools_manager", "its folder says tools_manager"),
         ("b__HLD", "common/docs", "pia_manager", "decide", "pia_manager", "its folder says nn-leader"),

@@ -9,7 +9,7 @@ The model only finds problems. Code drops a finding whose quotes aren't in the f
 before, or whose quotes have changed in the live Google Docs, and posts the rest. Without --apply it asks the expert too,
 but posts, sends and records nothing.
 
-The promises are in docs_system__contract, section 11. Output is one JSON object on stdout: output_state "checked" or
+The promises are in prose_info__contract, section 11. Output is one JSON object on stdout: output_state "checked" or
 "current" (exit 0), "busy" (exit 1) or "error" (exit 2).
 """
 

@@ -1,4 +1,4 @@
-"""Tests of documentation_expert_check against sections 8 and 11 of docs_system__contract.
+"""Tests of documentation_expert_check against sections 8 and 11 of prose_info__contract.
 
 git runs for real on a test repo. claude, nn-gdocs and the program that sends messages are fakes, so nothing reaches a model, Google or an agent.
 """

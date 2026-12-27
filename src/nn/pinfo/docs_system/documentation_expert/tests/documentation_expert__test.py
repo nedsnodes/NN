@@ -1,4 +1,4 @@
-"""Tests of documentation_expert_ask and documentation_expert_refresh against sections 6 to 8 of docs_system__contract.
+"""Tests of documentation_expert_ask and documentation_expert_refresh against sections 6 to 8 of prose_info__contract.
 
 git runs for real on a test repo. claude and tmux are fakes that act as section 8 says.
 """
