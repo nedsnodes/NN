@@ -273,15 +273,22 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
 
 
 @pytest.mark.parametrize(
-    ("above", "old", "new", "lines"),
+    ("write", "above", "old", "new", "lines"),
     [
-        ("", "one\ntwo\nthree\nfour\nfive\nsix", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
-        ("", "one\ntwo", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
-        ("```\n", "one\ntwo\nthree", "- x\n```\n- y", ["- x", "```", ("bullet", "y")]),
-        ("", "```\none\ntwo\n```\nfive", "```\n# run\n- x\n```\n- y", ["```", "# run", "- x", "```", ("bullet", "y")]),
-        ("```\n", "one\ntwo", "- x\n# run\n```\n- y", ["- x", "# run", "```", ("bullet", "y")]),
+        (
+            "suggest",
+            "",
+            "one\ntwo\nthree\nfour\nfive\nsix",
+            "```\n# run\n- x\n```\n- y\n# Title",
+            ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")],
+        ),
+        ("edit", "", "one\ntwo", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
+        ("edit", "```\n", "one\ntwo\nthree", "- x\n```\n- y", ["- x", "```", ("bullet", "y")]),
+        ("doc_change_list", "", "```\none\ntwo\n```\nfive", "```\n# run\n- x\n```\n- y", ["```", "# run", "- x", "```", ("bullet", "y")]),
+        ("suggest", "```\n", "one\ntwo", "- x\n# run\n```\n- y", ["- x", "# run", "```", ("bullet", "y")]),
     ],
     ids=["as_many_lines", "more_lines", "as_many_in_an_open_block", "unchanged_fences", "more_in_an_open_block"],
+    indirect=["write"],
 )
 def test_a_replacement_over_several_paragraphs_keeps_marks_as_typed_only_inside_a_code_block(google, write, above, old, new, lines) -> None:
     doc = google.add(google.text(f"Top.\n{above}{old}\nEnd.\n"))
@@ -761,9 +768,42 @@ def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, writ
 
 
 @pytest.mark.parametrize(
+    ("write", "linked", "address", "repeated"),
+    [
+        ("edit", ["Foo ", "bar"], URL, f"[Foo ]({URL})[bar]({URL})then"),
+        ("suggest", ["Foo "], URL, f"[Foo]({URL}) then"),
+        ("doc_change_list", ["Foo"], f"{URL}Foo_(bar)", f"[Foo]({URL}Foo_%28bar%29)then"),
+    ],
+    ids=["one_link_whose_second_part_is_bold", "a_space_at_the_end_of_the_link", "an_address_with_brackets"],
+    indirect=["write"],
+)
+def test_a_line_whose_link_is_repeated_as_a_read_shows_it_is_not_touched(google, write, linked, address, repeated) -> None:
+    link = google.text(linked[0], link=address)
+    link += [token | {"text_style": token["text_style"] | {"bold": True}} for part in linked[1:] for token in google.text(part, link=address)]
+    doc = google.add(google.text("Part\n"), link, google.text("then\nLast\nEnd.\n"))
+    words = "".join(linked) + "then\n"
+    doc.comment_on(words.strip(), "c1", "Ned")
+    before = copy.deepcopy(doc.tokens[slice(*doc.find(words))])
+    write("replace", f"Part\n{words}Last", f"New\n{repeated}\nNew last")
+    assert doc.text(accepted=True) == f"New\n{words}New last\nEnd.\n"
+    assert doc.tokens[slice(*doc.find(words))] == before
+
+
+@pytest.mark.parametrize(("write", "tag"), [("edit", "#suggest"), ("edit", "#edit"), ("doc_change_list", "#suggest")], indirect=["write"])
+def test_nothing_is_written_when_every_line_stays_the_same_and_repeats_its_link(google, write, tag) -> None:
+    header = google.text(f"Owner: x · {tag} · #last_edit: 2026-01-02T03:04Z\n")
+    doc = google.add(
+        header, google.text("Part\nSee "), google.text("Anna", link=URL), google.text(" or Ben\n"), google.text("Last", link=URL), google.text("\nEnd.\n")
+    )
+    before = doc.snapshot()
+    out = write("replace", "Part\nSee Anna or Ben\nLast", f"Part\nSee [Anna]({URL}) or Ben\n[Last]({URL})")
+    assert out["changed"] is False and google.writes_received == 0 and doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize(
     ("write", "line"),
-    [("edit", f"See [Anna]({URL}new) or Ben"), ("suggest", f"See Anna or [Ben]({URL})")],
-    ids=["another_address", "on_other_words_suggested"],
+    [("edit", f"See [Anna]({URL}new) or Ben"), ("suggest", f"See Anna or [Ben]({URL})"), ("edit", f"See [An]({URL})[na]({URL}new) or Ben")],
+    ids=["another_address", "on_other_words_suggested", "two_parts_with_two_addresses"],
     indirect=["write"],
 )
 def test_a_line_with_the_same_words_and_another_link_gets_that_link(google, write, line) -> None:
