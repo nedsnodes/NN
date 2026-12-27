@@ -98,8 +98,6 @@ def trim_doc_read(
     heading through the line before the next heading of the same or a higher
     level.
     """
-    if section is not None and not section.strip():
-        raise ValueError("section must be non-empty.")
     if sum(bool(x) for x in (section is not None, outline_only, tail_chars is not None)) > 1:
         raise ValueError("Use at most one of section, outline_only and tail_chars.")
     if tail_chars is not None and tail_chars <= 0:
@@ -184,6 +182,8 @@ def lines_with_words(text: str, words: Sequence[str], *, section: str | None = N
 
 def _section_of(marked: list[tuple[str, bool]], section: str) -> list[tuple[str, bool]]:
     """The lines of the first section whose heading contains `section`, as _lines_with_headings gives them."""
+    if not section.strip():
+        raise ValueError("section must be non-empty.")
     wanted = short_links_as_words(section).strip().lower()
     for start, (line, is_heading) in enumerate(marked):
         heading = HEADING.match(line) if is_heading else None

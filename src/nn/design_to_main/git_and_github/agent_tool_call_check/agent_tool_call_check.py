@@ -39,7 +39,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 SHFMT_TIME_LIMIT_S = 5
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
