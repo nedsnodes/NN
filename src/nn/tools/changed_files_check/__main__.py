@@ -126,7 +126,8 @@ def build_parser() -> ToolArgumentParser:
     )
     what = command.add_mutually_exclusive_group(required=True)
     what.add_argument("--staged", action="store_true", help="judge what is staged, before the commit. Its findings are logged")
-    what.add_argument("--base", metavar="COMMIT", help="judge what HEAD changes against COMMIT")
+    what.add_argument("--base", metavar="COMMIT", help="judge what HEAD changes against COMMIT, which stands for main")
+    command.add_argument("--warn_if_broken", action="store_true", help="exit 0 instead of 2 if it could not tell, so that a broken check stops no merge")
     command = add(
         "keep_file",
         "Keep a file at a path that breaks a rule, and bring it back there if the check moved it. "
@@ -160,7 +161,8 @@ def main(arguments: list[str] | None = None, folder: Path | None = None, home: P
             output = {"output_state": "counted", "rules": count_rules(home, find_top(folder)), "unreadable_lines": read_log(home)[1]}
     except Exception as error:  # noqa: BLE001 - tool_and_meta_tool_writing__AA, section 3
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    exit_code = print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    return 0 if output["output_state"] == "error" and getattr(given, "warn_if_broken", False) else exit_code
 
 
 if __name__ == "__main__":

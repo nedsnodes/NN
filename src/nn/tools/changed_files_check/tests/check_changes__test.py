@@ -472,3 +472,47 @@ def test_text_that_isnt_utf_8_or_is_larger_than_1_mb_is_not_read(repo: Repo) -> 
     repo.commit()
     for files in (WorktreeFiles(repo.folder), GitFiles(repo.folder, ""), GitFiles(repo.folder, "HEAD")):
         assert [files.read(name) and len(files.read(name)) for name in texts] == [None, 1_000_000, None]
+
+
+@pytest.mark.parametrize("depth", ["2", "3"])
+def test_base_needs_no_origin_main(repo: Repo, check, tmp_path: Path, depth: str) -> None:
+    """GitHub's checkout and the combined test's clone have the last commits of one branch, and no origin/main."""
+    repo.write(f"{TOOLS}/sort-lines.py")
+    repo.write(f"{TOOLS}/docs/sort_lines__HLD.md")
+    repo.commit()
+    repo.git("branch", "combined-test")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "--quiet", "--depth", depth, "--branch", "combined-test", repo.folder.as_uri(), str(clone)], check=True)
+    repo.folder = clone
+    code, output = check("--base", "HEAD^", "--warn_if_broken")
+    assert (code, output["warnings"]) == (1, []) and _found(output) == {(f"{TOOLS}/sort-lines.py", "file_name")}
+
+
+def test_base_takes_the_subtypes_from_the_base_not_from_the_change(repo: Repo, check) -> None:
+    repo.write(GLOSSARY, "| `__test` | A test. |\n| `__words` | Words. |\n")
+    repo.write(f"{TOOLS}/sort_lines__words.json")
+    repo.commit()
+    assert _found(check("--base", "HEAD^")[1]) == {(f"{TOOLS}/sort_lines__words.json", "known_subtype")}
+
+
+def test_base_gives_commands_that_work_in_the_makers_worktree(repo: Repo, check) -> None:
+    repo.write(f"{TOOLS}/sort-lines.py")
+    repo.commit()
+    text = "\n".join(check("--base", "HEAD^")[1]["reasons"])
+    assert "top of your worktree" in text and str(repo.folder) not in text
+    command = f"mkdir -p {text.split('mkdir -p ')[1].splitlines()[0]}"
+    subprocess.run(["bash", "-c", command], cwd=repo.folder, check=True, capture_output=True)
+    assert (repo.folder / TOOLS / "sort_lines.py").exists()
+
+
+def test_a_broken_check_stops_no_merge_if_told_so_but_a_finding_does(repo: Repo, check) -> None:
+    repo.write(f"{TOOLS}/sort-lines.py")
+    repo.commit()
+    assert check("--base", "HEAD^", "--warn_if_broken")[0] == 1
+    repo.git("rm", "--quiet", GLOSSARY)
+    repo.commit()
+    repo.write(f"{TOOLS}/cut-lines.py")
+    repo.commit()
+    code, output = check("--base", "HEAD^", "--warn_if_broken")
+    assert (code, output["output_state"]) == (0, "error") and "NN_glossary" in output["warnings"][0]
+    assert check("--base", "HEAD^")[0] == 2

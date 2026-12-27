@@ -43,18 +43,23 @@ def check_right_path(entry: dict, files: GitFiles) -> dict:
 
 
 def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> tuple[dict, list[dict]]:
-    """The output, and the entries for the log, which left reasons aren't in: no owner would retire that rule. commit "" is Git's index."""
+    """The output, and the entries for the log, which left reasons aren't in: no owner would retire that rule.
+
+    commit "" is Git's index. For a real commit, base stands for main: GitHub's checkout and the combined test's clone have no origin/main.
+    """
     changes = None if not commit and is_unfinished(worktree) else list_changes(worktree, base, commit)
     if changes is None:
         return {"output_state": "passed", "findings": [], "warnings": [], "reasons": []}, []
-    files = GitFiles(worktree, commit)
+    main = base if commit else GitFiles.main
+    files = GitFiles(worktree, commit, main)
+    shown = Path() if commit else worktree  # whoever reads the output of the merge gate has the files in another folder
     caller = "merge" if commit else "commit"
     work = [(rule_set, changes) for rule_set in rule_sets if caller in rule_set.callers]
-    entries, failures = judge(work, files, time.monotonic() + TIME_LIMIT_S, before=GitFiles(worktree, base))
+    entries, failures = judge(work, files, time.monotonic() + TIME_LIMIT_S, before=GitFiles(worktree, base, main))
     entries = [check_right_path(entry, files) for entry in entries]
     if entries and not commit:
         add_ids(entries, worktree)
-    left_reasons = find_left_reasons(changes, files, worktree)
+    left_reasons = find_left_reasons(changes, files, shown)
     warnings = [f"The rules {failure.rule_set.name} didn't judge this change ({failure.cause}). Tell {failure.rule_set.owner}." for failure in failures]
     if work and len(failures) == len(work) and not left_reasons:
         return {"output_state": "error", "findings": [], "warnings": warnings, "reasons": ["No rule set could judge this change."]}, []
@@ -63,8 +68,10 @@ def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleS
         for entry in [*entries, *left_reasons]
         for finding in entry["findings"]
     ]
-    reasons = [*(write_line(entry, worktree) for entry in entries), write_ending(entries)] if entries else []
+    reasons = [*(write_line(entry, shown) for entry in entries), write_ending(entries)] if entries else []
     reasons += [f"- {entry['path']}: {finding['message']}" for entry in left_reasons for finding in entry["findings"]]
+    if reasons and commit:
+        reasons.insert(0, "Run each command below at the top of your worktree, on the branch with these files.")
     return {"output_state": "findings" if findings else "passed", "findings": findings, "warnings": warnings, "reasons": reasons}, entries
 
 
