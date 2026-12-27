@@ -134,7 +134,6 @@ class Edit:
     alike: int = 0
     is_link: bool = False
     new_title_of: str | None = None  # the ID of the doc whose title the new text is; nn-gdocs then makes a link of it, which undo takes off
-    holds_title: bool = False  # or it holds a doc's title, which nn-gdocs links too
     is_unsure: bool = False  # nn-gdocs couldn't check its last write, so it may stand or not
 
     @property
@@ -223,14 +222,7 @@ def edits_of(
         made = [
             (
                 change,
-                Edit(
-                    hit["text"],
-                    change.new,
-                    hit["occurrence"],
-                    is_link=bool(hit["link"]),
-                    new_title_of=ids.get(change.new),
-                    holds_title=any(title in change.new for title in ids),
-                ),
+                Edit(hit["text"], change.new, hit["occurrence"], is_link=bool(hit["link"]), new_title_of=ids.get(change.new)),
             )
             for hit in group
             if (change := planned[paragraph].get(_span(hit))) and not _why_left(hit, change.new, ids) and (hit["text"], hit["occurrence"]) not in refused
@@ -526,7 +518,7 @@ def _is_blocked(edit: dict[str, Any], hit: dict[str, Any], ids: Mapping[str, str
     if not _can_change(hit):
         return True
     if hit["holds_link"] and not hit["link"]:  # a part of it is a link, or it leads to a place in this doc
-        return edit["is_link"] or not edit["holds_title"]
+        return True
     return _keeps_link(edit, hit) and bool(hit["link"]) and edit["old"] in ids and not _leads_to_doc(hit["link"], ids[edit["old"]])
 
 
