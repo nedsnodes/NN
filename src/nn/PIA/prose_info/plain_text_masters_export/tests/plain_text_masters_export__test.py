@@ -283,7 +283,8 @@ def test_a_failed_nn_gdocs_call_is_an_error(setup: Setup, command: str, failure:
     reason = setup.error_with_nothing_written()
     assert "nn-gdocs" in reason and command in reason
     if failure in CAUSES:
-        assert f"nn-gdocs exited 1 for {' '.join(setup.calls[-1][3:])}: {CAUSES[failure]}" in reason
+        call = " ".join(setup.calls[-1][3:5])  # the command and what it reads, without the options
+        assert f"nn-gdocs exited 1 for {call}: {CAUSES[failure]}" in reason
         assert "y" * 400 not in reason and "a warning" not in reason
     if command == "read":
         (path,) = [path for path in FILES if IDS[path] == setup.calls[-1][4]]
