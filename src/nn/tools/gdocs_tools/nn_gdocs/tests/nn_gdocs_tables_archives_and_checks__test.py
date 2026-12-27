@@ -580,11 +580,16 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+        ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
+        ("Owner: x · #self-readable\n", "Page", False, "exempt", 0),
         (HEADER, "Page__cold_read", False, "exempt", 0),
         (HEADER, "Page__candidate__AA", False, "never", 1),
         (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
-    ids=["current", "never", "candidate", "placeholder", "dynamic", "cold_read", "candidate_inside_the_title", "tag_in_the_text"],
+    ids=[
+        *("current", "never", "candidate", "placeholder", "dynamic", "self_readable", "self-readable"),
+        *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
+    ],
 )
 def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
     doc = folder.add(folder.text(header + OLD_TEXT + "\n"), title=title)
@@ -592,6 +597,18 @@ def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title
     _save_cold_read(folder.doc_id if saved else "Another", OLD_TEXT)
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, exit_code), result
+
+
+@pytest.mark.parametrize(
+    ("above_the_line", "below_it", "state"),
+    [("#placeholder", "", "exempt"), ("", "#placeholder", "never")],
+    ids=["above_the_horizontal_line", "below_it"],
+)
+def test_a_tag_under_a_builds_line_counts_only_above_an_early_horizontal_line(folder, run_command, above_the_line, below_it, state) -> None:
+    header = folder.text(f"{HEADER}Builds: some_tool\nStatus of the tool: new. {above_the_line}\n")
+    folder.add(header, folder.horizontal_line(), folder.text(f"Text. {below_it}\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == state
 
 
 @pytest.mark.parametrize("above", [False, True], ids=["after", "above"])
@@ -686,11 +703,14 @@ def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_comm
 
 @pytest.mark.parametrize("parent", [None, "t.0"], ids=["top_tab", "tab_under_another"])
 def test_check_cold_read_counts_the_words_of_every_tab(folder, run_command, parent) -> None:
-    doc = folder.add(folder.text(HEADER + OLD_TEXT + "\n"), title="Page")
+    first = OLD_TEXT * 2  # each tab has more than 30 words
+    doc = folder.add(folder.text(HEADER + first + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
-    _save_cold_read(folder.doc_id, OLD_TEXT)
+    _save_cold_read(folder.doc_id, first)
     folder.add_tab(doc, folder.text(MORE + "\n"), parent=parent)
     assert run_command("check_cold_read", folder.doc_id).state == "changed"
+    _save_cold_read(folder.doc_id, f"{first}\n{MORE}")
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
 
 
 # The cold_read line of read and the commands that change text (section 8, first paragraph).
@@ -750,6 +770,27 @@ def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, sav
     _save_cold_read(google.doc_id if saved else "Another", saved or "")
     line = cold_read_line()
     assert isinstance(line, str) and line if due else line is None, line
+
+
+BUILDS = "Builds: some_tool\n"
+
+
+@pytest.mark.parametrize(
+    ("above", "has_line", "below", "saved", "state", "due"),
+    [
+        (f"{HEADER}{BUILDS}{MORE}\n", True, OLD_TEXT, OLD_TEXT, "current", False),
+        (f"{HEADER}{BUILDS}A line.\n", True, OLD_TEXT + MORE, OLD_TEXT, "changed", True),
+        (f"{HEADER}{BUILDS}{MORE}\n", False, OLD_TEXT, BUILDS + OLD_TEXT, "changed", True),
+        (f"A title\n{MORE}\n", True, OLD_TEXT, "A title\n" + OLD_TEXT, "changed", False),
+    ],
+    ids=["changed_above_the_line", "changed_below_it", "no_horizontal_line", "no_header_line"],
+)
+def test_all_above_an_early_horizontal_line_is_header(folder, run_command, cold_read_line, above, has_line, below, saved, state, due) -> None:
+    doc = folder.add(folder.text(above), folder.horizontal_line() if has_line else [], folder.text(below + "\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, saved)
+    assert run_command("check_cold_read", folder.doc_id).state == state
+    assert bool(cold_read_line()) is due  # a doc without a header line never gets the line
 
 
 @pytest.mark.parametrize(
