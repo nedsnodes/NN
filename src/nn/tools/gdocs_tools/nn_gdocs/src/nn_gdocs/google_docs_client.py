@@ -874,8 +874,8 @@ def build_paragraph_kind_requests(
 ) -> list[dict[str, Any]]:
     """Make the paragraph that starts with target the heading or list item that its new mark says, or normal text without one, and leave its words alone."""
     if list_lines or headings:
-        # New bullets on a numbered item would keep its numbers.
-        old_list = [{"deleteParagraphBullets": {"range": target.to_api_range()}}] if list_lines and place.bulleted else []
+        # New bullets on a numbered item would keep its numbers. On an item with a bullet, this would undo its nesting.
+        old_list = [{"deleteParagraphBullets": {"range": target.to_api_range()}}] if list_lines and place.numbered else []
         return old_list + build_list_paragraph_requests(
             base_index=target.start_index,
             plain_text=plain_text,

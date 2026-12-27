@@ -465,6 +465,7 @@ class ParagraphPlace:
     at_start: bool = False
     at_text_end: bool = False
     bulleted: bool = False
+    numbered: bool = False  # a list item with a number or letter
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     named_style: str = ""  # of the paragraph, such as HEADING_2
@@ -505,6 +506,7 @@ def paragraph_at(
                 at_start=at_start,
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
+                numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
                 named_style=named_style,
@@ -1610,12 +1612,15 @@ _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
     """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    if not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) != 0:
-        return False
+    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
+
+
+def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
+    """Whether a list item has a number or letter at its own nesting level."""
+    level = max(0, int(bullet.get("nestingLevel") or 0))
     list_def = lists_map.get(str(bullet.get("listId") or ""))
-    levels = ((list_def or {}).get("listProperties") or {}).get("nestingLevels") or [] if isinstance(list_def, dict) else []
-    glyph_type = str(levels[0].get("glyphType") or "") if levels and isinstance(levels[0], dict) else ""
-    return glyph_type not in _ORDERED_GLYPH_TYPES
+    levels = (list_def.get("listProperties") or {}).get("nestingLevels") or [] if isinstance(list_def, dict) else []
+    return level < len(levels) and isinstance(levels[level], dict) and str(levels[level].get("glyphType") or "") in _ORDERED_GLYPH_TYPES
 
 
 def _list_item_prefix(
@@ -1634,15 +1639,7 @@ def _list_item_prefix(
     for lvl in [lvl for lvl in level_marker_widths if lvl > level]:
         del level_marker_widths[lvl]
 
-    is_ordered = False
-    list_def = lists_map.get(list_id)
-    if isinstance(list_def, dict):
-        levels = (list_def.get("listProperties") or {}).get("nestingLevels") or []
-        if 0 <= level < len(levels) and isinstance(levels[level], dict):
-            glyph_type = str(levels[level].get("glyphType") or "")
-            is_ordered = glyph_type in _ORDERED_GLYPH_TYPES
-
-    if is_ordered:
+    if _is_numbered(bullet, lists_map):
         key = (list_id, level)
         ordered_counters[key] = ordered_counters.get(key, 0) + 1
         marker = f"{ordered_counters[key]}. "
