@@ -852,7 +852,7 @@ def test_a_dry_run_plans_the_counts_file_and_the_post(tmp_path, capsys, signs, c
     code, result = _run(paths, capsys, "--dry-run")
     planned = "\n".join(result["planned"])
     assert ("root_cause_signs_counts.json" in planned) is counts
-    assert (code, "maintenance_manager" in planned.replace("nn-agents/maintenance_manager", "")) == (int(post), post)
+    assert (code, "post what the signs" in planned) == (int(post), post)
 
 
 def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys):
