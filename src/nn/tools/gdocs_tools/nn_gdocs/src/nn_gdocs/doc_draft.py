@@ -962,7 +962,7 @@ _THREAD_KINDS = (("comments", "commentId", "comment_id"), ("suggestions", "sugge
 
 
 def _comments_that_cannot_be_posted(
-    comments: list[dict[str, Any]], raw: dict[str, Any], lines: Sequence[DraftLine], finder: _ChangeFinder, *, is_changed: bool
+    comments: list[dict[str, Any]], raw: dict[str, Any], lines: Sequence[DraftLine], finder: _ChangeFinder, *, is_changed: bool, is_renumbered: bool
 ) -> list[tuple[str, str]]:
     """Each such comment or reply, with the reason: what a dry run of the changes can't tell."""
     threads = {key: {thread.get(field) for thread in raw.get(kind) or []} for kind, field, key in _THREAD_KINDS}
@@ -979,6 +979,11 @@ def _comments_that_cannot_be_posted(
             found.append((str(comment.get("text")), f"{wrong[0]}. TITLE.threads.json has the IDs."))
         elif is_changed and "occurrence" in comment:
             why = "Someone has changed the doc since the draft was saved, so its occurrence may be another one now. Give words that stand there only once."
+            found.append((words, why))
+        elif is_renumbered and re.search(r"^\d+\. ", words, re.MULTILINE):
+            why = (
+                "Someone has changed the numbered items since the draft was saved, so this number may be another item's now. Give the words without the number."
+            )
             found.append((words, why))
         elif "occurrence" in comment:
             forms = (words, short_links_as_words(words))
@@ -1011,6 +1016,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     if not _keeps_marks_as_typed(base):  # there, an empty line is a part of the file's text
         after = _without_added_blank_lines(before, after)
     typed = after
+    items = [before[n] for n in base.get("numbered", ())]
     before, after = _numbers_as_marks(before, frozenset(base.get("numbered", ())), after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
     busy = RevisionConflictError(
@@ -1041,7 +1047,9 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
         finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
         found = finder.find(merged, typed)
-        for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=before != [line.text for line in lines]):
+        is_changed = before != [line.text for line in lines]
+        is_renumbered = items != [line.shown for line in lines if line.number]
+        for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=is_changed, is_renumbered=is_renumbered):
             found.refuse(line, reason)
         warnings = [
             *names.warnings,
