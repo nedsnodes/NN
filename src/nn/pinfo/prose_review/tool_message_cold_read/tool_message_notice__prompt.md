@@ -1,4 +1,4 @@
-{count} message(s) of your programs misled an AI reader, or left it guessing. The reader saw each message as an agent does, without the code. For each one, look at the code, decide whether to change the message, and record your decision with the command at the end. The right step and the better wording come from a model that saw only part of the code, so they can be mistaken.
+{count} message(s) of your programs misled an AI reader, or left it guessing. The reader saw each message as an agent does, without the code. For each one, look at the code, decide whether to change the message, and record your decision with the command at the end. The right step comes from a model that saw only part of the code, and the better wording from one that saw no code, so both can be mistaken.
 
 {findings}
 
