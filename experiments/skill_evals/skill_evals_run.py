@@ -94,6 +94,11 @@ def git_show(path: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), "show", f"{COMMIT}:{path}"], capture_output=True, text=True, check=True).stdout
 
 
+def run_stamp() -> str:
+    """The time and the process, so that two runs started in the same second don't share a folder."""
+    return f"{time.strftime('%H%M%S')}-{os.getpid()}"
+
+
 def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
     """The pull request's head, a results folder that holds the cases with the head's skills, and the cases of the skills it changes."""
 
@@ -111,9 +116,16 @@ def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
     cases = [case for skill, its_cases in CASES_OF_SKILL.items() if f".agents/skills/{skill}/SKILL.md" in changed for case in its_cases]
     out = STATE / f"pr{number}_{head[:8]}"
     if cases:
-        shutil.copytree(CASES_FOLDER, out / "data", dirs_exist_ok=True)
+        # Another run of this pull request may be reading out/data. So each file is made ready elsewhere, and then replaced in one step.
+        part = out / f"data_part-{os.getpid()}"
+        shutil.copytree(CASES_FOLDER, part)
         for skill in CASES_OF_SKILL:
-            write(out / f"data/out/skills/intact/{skill}/SKILL.md", git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n")
+            write(part / f"out/skills/intact/{skill}/SKILL.md", git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n")
+        for file in [path for path in part.rglob("*") if path.is_file()]:
+            target = out / "data" / file.relative_to(part)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            file.replace(target)
+        shutil.rmtree(part)
     return head, out, cases
 
 
@@ -325,9 +337,7 @@ def cache_nn_gdocs_help(data: Path) -> None:
     folder = data / "help_cache"
     if folder.is_dir():
         return
-    ready, folder = folder, folder.with_name("help_cache_part")
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir()
+    ready, folder = folder, Path(tempfile.mkdtemp(prefix="help_cache_part-", dir=data))
     tool = f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs"
     commands = (
         "read",
@@ -345,7 +355,12 @@ def cache_nn_gdocs_help(data: Path) -> None:
     for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
-    folder.rename(ready)
+    try:
+        folder.rename(ready)
+    except OSError:
+        shutil.rmtree(folder)
+        if not ready.is_dir():  # if it is there, another run made it first
+            raise
 
 
 def check_jail(run: Path, cwd: str) -> None:
@@ -488,7 +503,7 @@ def main() -> int:
                 print(f"{case} {variant} {number}: not started, the ${MAX_TOTAL_USD:.0f} cap is near")
                 return None
             reserved += MAX_RUN_USD
-        run = args.out / f"{case}-{variant}-{time.strftime('%H%M%S')}-{number}"
+        run = args.out / f"{case}-{variant}-{run_stamp()}-{number}"
         try:
             cwd = build_run(run, args.data, case, variant)
             serve_api_only(run, asked := [])
@@ -503,7 +518,7 @@ def main() -> int:
     cases = args.case or list(VARIANTS)
     try:
         for case in ("M3", "C5") if not args.check else cases:
-            probe = args.out / f"check-{case}-{time.strftime('%H%M%S')}"
+            probe = args.out / f"check-{case}-{run_stamp()}"
             cwd = build_run(probe, args.data, case, "intact")
             serve_api_only(probe, [])
             check_jail(probe, cwd)

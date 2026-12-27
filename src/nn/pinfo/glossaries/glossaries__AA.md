@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T08:08Z · #last\_full\_review: 2026-12-26T04:43Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:10Z · #last\_fast\_review: 2026-12-27T20:11Z · #last\_full\_review: 2026-12-26T04:43Z
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -34,7 +34,7 @@ Each NN term has one full definition, in its glossary entry or on another page t
 
 - The Common section, for project-wide terms, comes first.
 - Then one section per subsystem, in alphabetical order, except that a subsystem inside another comes right after its parent, as prose\_review comes after the Pinfo system. A parent and the subsystems inside it count as one subsystem when you choose a section: a term that only they share goes in the parent's section, not in Common. A subsystem with no terms yet has no section.
-- Entries already in [NN\_glossary](./docs/NN_glossary.md) stay in the section they are in, even when another subsystem starts using the term. The rules above for choosing a section are for new entries. Moving an old one would cost the user a review and gain little, because readers find a term by searching.
+- Entries already in [NN\_glossary](./docs/NN_glossary.md) stay in the section they are in, even when another subsystem starts using the term. The rules above for choosing a section are for new entries. Moving an old one would usually gain little, because readers find a term by searching. Exception: move an entry to Common, with its words unchanged, when readers from other subsystems have stumbled over the term. They read only Common and their own section, and don't search for a word that they don't know is an `NN` term.
 - Inside a section, terms are in alphabetical order, ignoring #, $ and \_\_. An entry with several spellings is placed by the first one in its Term cell.
 - [NN\_glossary](./docs/NN_glossary.md) links the companion lists, [tools\_\_list](../../tools/tools__list.md) and [skills\_\_list](../../tools/skills__list.md), in its header.
 

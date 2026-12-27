@@ -1,4 +1,4 @@
-Parent: [directory\_structure\_\_AA](../directory_structure__AA.md) · Exports To: src/nn/pinfo/directory\_structure/docs/path\_rules\_\_HLD.md · Owner: directory\_structure\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:09Z · #last\_fast\_review: 2026-12-27T09:49Z · #last\_full\_review: pending
+Parent: [directory\_structure\_\_AA](../directory_structure__AA.md) · Exports To: src/nn/pinfo/directory\_structure/docs/path\_rules\_\_HLD.md · Owner: directory\_structure\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:20Z · #last\_fast\_review: 2026-12-27T09:49Z · #last\_full\_review: pending
 
 Related: changed\_files\_check\_\_HLD (Drive only) · [naming\_\_AA](../../naming__AA.md) · [NN\_glossary](../../glossaries/docs/NN_glossary.md) · path\_rules\_\_prompt (Drive only)
 
@@ -6,13 +6,13 @@ Related: changed\_files\_check\_\_HLD (Drive only) · [naming\_\_AA](../../namin
 
 # How NN checks the place and name of a new file: the design of path\_rules
 
-For whoever changes, reviews or tests path\_rules. All eight rules are built and run after agents' tool calls, before each commit and before each merge. An agent that got a note about its file doesn't need this page: the note says what to do. Where files go and how they are named, for everybody, is in [directory\_structure\_\_AA](../directory_structure__AA.md) and [naming\_\_AA](../../naming__AA.md).
+For whoever changes, reviews or tests path\_rules. All eight rules are built and run after agents' tool calls, before each commit and before each merge into main. An agent that got a note about its file doesn't need this page: the note says what to do. Where files go and how they are named, for everybody, is in [directory\_structure\_\_AA](../directory_structure__AA.md) and [naming\_\_AA](../../naming__AA.md).
 
 ## 1. The job
 
 A new file in src/nn/ has a path that shows which part of NN it belongs to and what kind of file it is. path\_rules finds the mistakes that code can see in the path alone. It never opens the file. The code is in path\_rules/ in the directory of directory\_structure, and its tests are in path\_rules/tests/.
 
-**What makes it happen:** path\_rules is a rule set of changed\_files\_check, which runs it in a hook after an agent's tool call, and when somebody asks with the command check\_path. Git's pre-commit hook runs it before each commit, but not before a merge commit or while a merge, rebase, cherry-pick or revert is unfinished. GitHub's CI and the combined test before each merge run it on every pull request. changed\_files\_check\_\_HLD (Drive only), sections 3 to 6, says which files each of them looks at, how a file is moved or set aside, and how its maker can keep it with a reason.
+**What makes it happen:** path\_rules is a rule set of changed\_files\_check, which runs it in a hook after an agent's tool call, and when somebody asks with the command check\_path. Git's pre-commit hook runs it before each commit, but not before a merge commit or while a merge, rebase, cherry-pick or revert is unfinished. GitHub's CI and the combined test before each merge into main run it on every pull request. A merge of one branch into another isn't checked. changed\_files\_check\_\_HLD (Drive only), sections 3 to 6, says which files each of them looks at, how a file is moved or set aside, and how its maker can keep it with a reason.
 
 ## 2. Parts
 

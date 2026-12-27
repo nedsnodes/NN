@@ -20,6 +20,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
 - Tool: CI is green on the head.
 - If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
+- The PR's base is main. A stacked PR waits until the PR it is based on has merged and it has been pointed at main, because the tool would merge it into the other PR's branch.
 - If the PR would make the tests on GitHub, the AI reviews or the merge program check less, nn-leader has agreed. Send nn-leader the PR's name and what it stops checking. Any other change to them needs only the usual approvals.
 - If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
 
