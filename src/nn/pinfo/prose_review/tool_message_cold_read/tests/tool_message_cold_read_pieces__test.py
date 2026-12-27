@@ -21,6 +21,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     tool_path,
 )
 
+TOOL_FOLDER = Path(__file__).resolve().parents[1]  # beside the tool's code, where its setup files are
 # Each line of code, with the pieces in it
 CODE = [
     ('print("There was no task")', ["There was no task"]),
@@ -137,7 +138,7 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
 
         def claude(cmd, **kwargs):
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
-            calls.append((setup.kind, context, cmd[cmd.index("--tools") + 1], kwargs["cwd"], list(Path(kwargs["cwd"]).iterdir())))
+            calls.append((setup.kind, context, cmd[cmd.index("--tools") + 1], kwargs["timeout"], kwargs["cwd"], list(Path(kwargs["cwd"]).iterdir())))
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": record["result"], "total_cost_usd": CALL_COST}), "")
 
         return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir, runner=claude)
@@ -145,9 +146,11 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
     monkeypatch.setattr(world, "job_runner", job_runner)
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 1 and [kind for kind, *_ in calls] == [LIST, READ, COMPARE]
-    for _, context, tools, _, in_directory in calls:
+    for kind, context, tools, timeout, _, in_directory in calls:
         assert all(f"NEW-ON-MAIN {name}" in context for name in names) and "ONLY-IN-THE-CLONE" not in context
         assert tools == "" and in_directory == []
+        [setup_file] = TOOL_FOLDER.glob(f"{kind.replace('-', '_')}__*_setup.json")
+        assert timeout == json.loads(setup_file.read_text(encoding="utf-8"))["timeout_s"]
     assert len({directory for *_, directory, _ in calls}) == 3
 
 
