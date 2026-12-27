@@ -17,7 +17,7 @@ Each finding has a kind, and two of the kinds need evidence. Code looks up each 
 - broken_rule: the diff itself breaks an NN rule as it stands, whatever happens later. evidence_quote is the rule's exact words, and evidence_file the file that they are in. A rule that would be broken only if something happens is a failure.
 - missing_test: normal behavior that the PR adds or changes has no test. Name the behavior. A missing test of an error path is a failure.
 - over_engineering, exposed_data (a secret or private data that the diff itself puts in this repository) and git_doc (an out-of-date Git & GitHub doc).
-For the last two points, set evidence_file and evidence_quote to null. Never quote a secret or private data.
+For every kind but failure and broken_rule, set evidence_file and evidence_quote to null. Never quote a secret or private data.
 
 The finding's summary says what goes wrong in that real case. NN is a few trusted agents and one user on two machines, and a failure that a rerun or a one-line repair fixes is cheap.
 
