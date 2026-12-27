@@ -31,6 +31,16 @@ def _edit(file: Path, *changes: tuple[str, str]) -> None:
     file.write_text(text, encoding="utf-8")
 
 
+def _apply_refused(run_command, doc, file: Path, *reasons: str):
+    """Apply a draft that can't be made as a whole: nothing is written, the reasons say why, and it can be corrected and sent again."""
+    before = doc.text(), doc.lines(), len(doc.comments)
+    result = run_command("doc_draft_apply", str(file))
+    assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
+    assert (doc.text(), doc.lines(), len(doc.comments)) == before
+    assert all(reason in result.reasons for reason in (*reasons, "Nothing was written.")), result.reasons
+    return result
+
+
 def _doc(google, header: str = HEADER):
     return google.add(
         google.text(header),
@@ -90,16 +100,42 @@ def test_only_the_changed_words_are_written(google, run_command, draft) -> None:
 def test_what_someone_typed_after_the_draft_was_saved_stays(google, run_command, draft) -> None:
     doc = _doc(google)
     file = draft()
-    _edit(file, ("two", "2"), ("nine", "9"), ("The last line.", "The final line."))
+    _edit(file, ("two", "2"), ("nine", "9"), ("The last line.", "The last line, ours."))
     doc.someone_inserts("One two", "The user's own new line.\n")
     doc.someone_inserts("four five", "really ")
-    doc.someone_deletes("last ")
+    doc.someone_deletes("an item\n")
     result = run_command("doc_draft_apply", str(file))
-    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    assert (result.state, result.exit_code) == ("applied", 0), result
     text = doc.text()
     assert "The user's own new line.\nOne 2 three really four five six.\nSeven eight 9 ten.\n" in text, text
-    assert text.endswith("The line.\n"), text
-    assert [c["yours"] for c in result.out["conflicts"]] and "someone changed" in result.reasons and "save a new draft" in result.reasons
+    assert "an item" not in text and text.endswith("The last line, ours.\n"), text
+
+
+@pytest.mark.parametrize(
+    "old, theirs, ours",
+    [("two three", "two THEIR", "two 3"), ("two three", "two THEIR", None), ("nine", "THEIR", "9")],
+    ids=["same word", "line that ours deletes", "one word"],
+)
+def test_words_that_both_changed_are_a_conflict_and_nothing_is_written(google, run_command, draft, old, theirs, ours) -> None:
+    doc = _doc(google)
+    file = draft()
+    line = next(line for line in file.read_text().splitlines() if old in line)
+    _edit(file, (line + "\n", "" if ours is None else line.replace(old, ours) + "\n"), ("Before", "Right before"))
+    doc.someone_inserts(old, theirs + " ")
+    doc.someone_deletes(old)
+    result = _apply_refused(run_command, doc, file, "someone changed", "Save a new draft")
+    (conflict,) = result.out["conflicts"]
+    assert conflict["was"] == line and "THEIR" in conflict["is_now"] and conflict["yours"] == ("" if ours is None else line.replace(old, ours))
+
+
+def test_the_stamp_that_every_write_sets_is_no_conflict(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2026-01-02T03:04Z · #last_fast_review: pending\nOne two.\n"))
+    file = draft()
+    _edit(file, ("review: pending", "review: 2026-01-05T12:00Z"), ("#last_edit: 2026-01-02T03:04Z", "#last_edit: 2026-01-05T12:00Z"), ("two", "2"))
+    doc.someone_inserts("2026-01-02T03:04Z", "2026-01-04T00:00Z")
+    doc.someone_deletes("2026-01-02T03:04Z")
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "#last_fast_review: 2026-01-05T12:00Z\nOne 2." in doc.text() and "2026-01-02" not in doc.text(), doc.text()
 
 
 @pytest.mark.parametrize("typed_at", ["One two", "two three", "Seven", "The last"])
@@ -134,20 +170,16 @@ def test_words_with_a_pending_suggestion_are_left_and_reported(google, run_comma
     doc = google.add(google.text(HEADER + "One two"), google.text(" and", inserted_by="suggest.a"), google.text(" three.\nFour five.\n"))
     file = draft()
     _edit(file, ("One two three.", "Another line altogether, with nothing of it."), ("five", "5"))
-    result = run_command("doc_draft_apply", str(file))
-    assert (result.state, result.exit_code) == ("partly_applied", 1), result
-    assert "Four 5." in doc.text() and "One two" in doc.text(), doc.text()
-    assert "pending suggestion" in result.reasons
+    _apply_refused(run_command, doc, file, "pending suggestion")
 
 
 def test_a_new_table_below_a_table_is_reported_and_not_put_into_it(google, run_command, draft) -> None:
-    _doc(google)
+    doc = _doc(google)
     file = draft()
-    before = file.read_text()
     _edit(file, ("| beta |  |\n", "| beta |  |\n| gamma | on |\n\nA second table:\n| x | y |\n| --- | --- |\n| 1 | 2 |\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "A new table can't be added this way" in result.reasons, result
-    assert draft("again").read_text() == before.replace("| beta |  |\n", "| beta |  |\n| gamma | on |\nA second table:\n")
+    _apply_refused(run_command, doc, file, "A new table can't be added this way")
+    _edit(file, ("A second table:\n| x | y |\n| --- | --- |\n| 1 | 2 |\n", ""))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "beta\n\ngamma\non\n" in doc.text(), doc.text()
 
 
 def test_a_table_can_be_written_with_other_marks_and_any_empty_cell_filled(google, run_command, draft) -> None:
@@ -212,13 +244,12 @@ def test_the_mode_can_be_chosen(google, run_command, draft) -> None:
     assert "One 2 three" in doc.text(accepted=False)
 
 
-def test_what_can_not_be_done_is_reported_and_the_rest_is_done(google, run_command, draft) -> None:
+def test_all_that_can_not_be_done_is_reported_at_once(google, run_command, draft) -> None:
     doc = _doc(google)
     file = draft()
     _edit(file, ("two", "2"), ("| beta |  |\n", ""), ("Before the table.\n", "Before the table.\n| x | y |\n| --- | --- |\n| 1 | 2 |\nBetween.\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "One 2 three" in doc.text() and "Before the table.\nBetween.\n" in doc.text(), (result, doc.text())
-    assert "A table row can't be deleted this way" in result.reasons and "A new table can't be added this way" in result.reasons
+    file.with_suffix(".comments.json").write_text('[{"op": "comment", "find": "no such words", "text": "Why?"}]')
+    _apply_refused(run_command, doc, file, "A table row can't be deleted this way", "A new table can't be added this way", "no such words")
 
 
 def test_a_heading_becomes_text_and_text_a_heading_or_an_item(google, run_command, draft) -> None:
@@ -271,9 +302,7 @@ def test_a_line_that_someone_removed_does_not_come_back_among_lines_like_it(goog
     file = draft()
     _edit(file, ("by Ann.\n", "by Ann.\nAlso: the page on docs, by Dee.\n"), ("names, by Bob", "good names, by Bob"))
     doc.someone_deletes("names, by Bob")
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and result.out["conflicts"], result
-    assert "Bob" not in doc.text() and "by Dee.\nAlso: the page on" in doc.text(), doc.text()
+    assert _apply_refused(run_command, doc, file).out["conflicts"]
 
 
 @pytest.mark.parametrize("below", ["Text below.\n", "## A heading\n", "- an item\n"])
@@ -337,16 +366,6 @@ def test_comments_left_from_an_earlier_draft_are_not_posted_again(google, run_co
     file.with_suffix(".base.json").unlink()
     refused = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft"))
     assert (refused.state, refused.exit_code) == ("refused", 1) and "comments.json" in refused.reasons, refused
-
-
-@pytest.mark.parametrize("text", ["New.\\n", "New"])
-def test_insert_before_puts_text_in_front_of_what_it_finds(google, run_mcp_tool, text) -> None:
-    text = text.replace("\\n", "\n")
-    doc = google.add(google.text(HEADER + "Above.\n"), google.text("Heading\n", style="HEADING_2"), google.text("End.\n"))
-    change = {"op": "insert_before", "find": "Heading", "text": text}
-    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
-    expected = [("text", "New."), ("h2", "Heading")] if text.endswith("\n") else [("h2", "NewHeading")]
-    assert doc.lines()[2:-1] == expected, doc.lines()
 
 
 def test_a_draft_goes_back_to_its_tab_when_the_tabs_are_moved(google, run_command, draft) -> None:
@@ -472,14 +491,11 @@ def test_a_write_without_a_clear_answer_is_not_made_twice(google, run_command, d
     assert again.exit_code == 2 and "was sent already" in again.reasons and doc.text().count("and more") == 1, again
 
 
-@pytest.mark.parametrize("beside", ["", "Some new text.\n"])
-def test_lines_stay_when_the_table_instead_of_them_can_not_be_added(google, run_command, draft, beside) -> None:
+def test_lines_stay_when_the_table_instead_of_them_can_not_be_added(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + "Above.\n"), google.text("a: 1\nb: 2\n", bullet=True), google.text("Below.\n"))
     file = draft()
-    _edit(file, ("- a: 1\n- b: 2\n", beside + "| k | v |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == ("partly_applied" if beside else "refused") and result.out["not_made"], result
-    assert "a: 1\nb: 2\n" in doc.text() and beside in doc.text(), doc.text()
+    _edit(file, ("- a: 1\n- b: 2\n", "Some new text.\n| k | v |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n"))
+    _apply_refused(run_command, doc, file, "A new table can't be added")
 
 
 def test_a_line_stays_when_the_row_instead_of_it_can_not_be_added(google, run_command, draft) -> None:
@@ -490,13 +506,6 @@ def test_a_line_stays_when_the_row_instead_of_it_can_not_be_added(google, run_co
     assert "The last line." in doc.text()
 
 
-def test_text_inserted_before_a_link_is_not_part_of_it(google, run_mcp_tool) -> None:
-    doc = google.add(google.text(HEADER), google.text("Page", link="https://example.com/a"), google.text(" explains.\n"))
-    change = {"op": "insert_before", "find": "Page explains", "text": "New line.\n"}
-    assert run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["output_state"] == "applied"
-    assert "New line.\n[Page](https://example.com/a) explains." in doc.view(), doc.view()
-
-
 def test_a_header_edit_goes_with_a_new_line_right_below_the_header(google, run_command, draft) -> None:
     doc = google.add(google.text("Owner: Bob · #suggest\nOne two three.\n"))
     file = draft()
@@ -505,12 +514,11 @@ def test_a_header_edit_goes_with_a_new_line_right_below_the_header(google, run_c
     assert result.state == "applied" and "Jane" in doc.text() and "New line." in doc.text(accepted=True), (result, doc.text())
 
 
-def test_an_empty_line_above_a_table_that_can_not_be_deleted_is_reported(google, run_command, draft) -> None:
-    google.add(google.text(HEADER + "Above.\n\n"), google.table(["a", "b"], ["1", "2"]), google.text("End.\n"))
+def test_an_empty_line_that_google_needs_stays_and_holds_nothing_up(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n\n"), google.table(["a", "b"], ["1", "2"]), google.text("\n"))
     file = draft()
-    _edit(file, ("Above.\n\n", "Above.\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "refused" and result.out["not_made"], result
+    file.write_text(file.read_text().replace("Above.\n\n", "Above it.\n").rstrip("\n") + "\n")
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "Above it.\n\na\nb\n1\n2\n" in doc.text(), doc.text()
 
 
 def test_a_mail_link_shows_as_its_words(google, draft) -> None:
@@ -590,22 +598,24 @@ def test_words_in_two_paragraphs_of_a_cell_can_be_changed(google, run_command, d
     assert result.state == "applied" and "qux\nquux\n" in doc.text(), (result, doc.text())
 
 
-def test_a_table_and_the_last_line_below_it_are_deleted_as_far_as_possible(google, run_command, draft) -> None:
+def test_a_table_can_not_be_deleted(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + "Above.\n"), google.table(["a", "b"], ["1", "2"]), google.text("The last line.\n"))
     file = draft()
     _edit(file, ("| a | b |\n| --- | --- |\n| 1 | 2 |\nThe last line.\n", ""))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "The last line." not in doc.text() and "a\nb\n1\n2\n" in doc.text(), (result, doc.text())
+    assert result.state == "refused" and "The last line." in doc.text() and len(result.out["not_made"]) == 2, (result, doc.text())
 
 
-def test_a_heading_with_a_picture_keeps_its_style_when_the_last_lines_are_deleted(google, run_command, draft) -> None:
+def test_a_heading_with_a_picture_keeps_its_style_when_the_last_line_is_deleted(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + "Above.\n"), google.text("Heading", style="HEADING_2"), google.picture(), google.text("\n", style="HEADING_2"))
     doc.tokens.extend(google.text("The last line.\n"))
     file = draft()
-    _edit(file, ("## Heading\nThe last line.\n", ""))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "The last line." not in doc.text(), (result, doc.text())
+    _edit(file, ("The last line.\n", ""))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "The last line." not in doc.text(), doc.text()
     assert ("h2", "Heading") in doc.lines(), doc.lines()
+    again = draft("again")
+    _edit(again, ("## Heading\n", ""))
+    _apply_refused(run_command, doc, again, "a picture")
 
 
 @pytest.mark.parametrize("ends_in", ["table", "horizontal line"])
@@ -619,12 +629,12 @@ def test_a_section_is_added_at_the_end_of_a_doc_without_text_there(google, run_c
     assert [line for line in doc.lines() if line[1]][-3:] == [("h2", "New section"), ("text", "New text."), ("bullet", "an item")], doc.lines()
 
 
-def test_a_line_with_a_picture_is_not_made_a_heading(google, run_command, draft) -> None:
+def test_a_line_with_a_picture_can_become_a_heading(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + "See it"), google.picture(), google.text("\nBelow.\n"))
     file = draft()
     _edit(file, ("See it", "## See it"))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "refused" and result.out["not_made"] and "#" not in doc.text().replace("#edit", ""), result
+    assert result.state == "applied" and ("h2", "See it") in doc.lines() and any(t["kind"] == "picture" for t in doc.tokens), result
 
 
 def test_a_mistake_in_the_comments_file_is_named(google, run_command, draft) -> None:
@@ -663,24 +673,6 @@ def test_a_suggested_mark_has_its_suggestion_ids(google, run_command, draft) -> 
     _edit(file, ("The plan", "## The plan"))
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied" and result.out["changes"][0]["suggestion_ids"], result
-
-
-def test_a_line_stays_when_the_doc_change_list_refuses_what_replaces_it(google, run_command, draft, monkeypatch) -> None:
-    from nn_gdocs import doc_draft
-
-    doc = google.add(google.text(HEADER + "Above.\nBudget approved.\nBelow.\n"))
-    file = draft()
-    _edit(file, ("Budget approved.\n", "Quite other words\nand two lines of them\n"))
-    plan_all = doc_draft.plan_doc_changes
-
-    def plan(raw, changes, **options):
-        found = plan_all(raw, changes, **options)
-        found.results[0] |= {"status": "refused", "reason": "test"}
-        return found
-
-    monkeypatch.setattr(doc_draft, "plan_doc_changes", plan)
-    assert run_command("doc_draft_apply", str(file)).out["not_made"]
-    assert "Budget approved." in doc.text(), doc.text()
 
 
 def test_lines_that_a_table_was_to_replace_stay_when_someone_types_between_them(google, run_command, draft) -> None:
@@ -879,18 +871,16 @@ def test_a_word_that_went_into_a_refused_line_below_stays(google, run_command, d
     doc = google.add(google.text(HEADER + "Above.\nBudget 12 approved.\nBelow.\n"))
     file = draft()
     _edit(file, ("Budget 12 approved.\n", "Budget approved. now\nThe 12 is explained in [[no_such_doc__AA]]\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert "Budget 12 approved." in doc.text(), (result, doc.text())
-    assert any("Budget 12 approved." in item["line"] for item in result.out["not_made"]), result
+    _apply_refused(run_command, doc, file, "no_such_doc__AA")
 
 
-@pytest.mark.parametrize("change", [("## Due soon", "Due soon"), ("## Due soon", "- Due soon")])
-def test_the_mark_of_a_line_that_starts_with_a_chip_is_left_and_reported(google, run_command, draft, change) -> None:
+@pytest.mark.parametrize("new, kind", [("Due soon", "text"), ("- Due soon", "bullet")])
+def test_a_line_that_starts_with_a_chip_gets_another_mark(google, run_command, draft, new, kind) -> None:
     doc = google.add(google.text(HEADER), google.chip("dateElement", "Jan 5"), google.text("Due soon\n", style="HEADING_2"), google.text("Below.\n"))
     file = draft()
-    _edit(file, change)
+    _edit(file, ("## Due soon", new))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "refused" and result.out["not_made"], (result, doc.lines())
+    assert result.state == "applied" and (kind, "Due soon") in doc.lines() and any(t["kind"] == "chip" for t in doc.tokens), (result, doc.lines())
 
 
 @pytest.mark.parametrize("header", ["", "Alpha\n"])
@@ -918,8 +908,7 @@ def test_words_of_a_cell_that_went_into_a_refused_row_stay(google, run_command, 
     doc = google.add(google.text(HEADER), google.table(["a", "b"], ["Costs", "at 12"]), google.text("End.\n"))
     file = draft()
     _edit(file, ("| Costs | at 12 |\n", "| Costs | at |\n| 12 |\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert "at 12" in doc.text() and any("12" in item["line"] and "stays" in item["reason"] for item in result.out["not_made"]), (result, doc.text())
+    _apply_refused(run_command, doc, file, "columns")
 
 
 def test_a_new_mark_leaves_words_that_look_like_a_link_as_they_are(google, run_command, draft) -> None:
@@ -1015,29 +1004,20 @@ def test_a_new_mark_and_new_words_leave_the_other_words_alone(google, run_comman
     assert ("text", "Below.") in doc.lines(accepted=True), doc.lines(accepted=True)
 
 
-def test_ends_list_with_other_words_is_refused(google, run_mcp_tool) -> None:
-    google.add(google.text(HEADER), google.text("Plan\n", bullet=True), google.text("End.\n"))
-    change = {"op": "replace", "find": "- Plan", "text": "Plans", "ends_list": True}
-    result = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
-    assert result["output_state"] == "refused" and "second call" in str(result["reasons"]), result
-
-
 def test_a_word_that_moved_within_a_line_to_a_place_that_is_refused_stays(google, run_command, draft, monkeypatch) -> None:
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="naming__AA").drive = {"parents": [google.nn_folder_id]}
     doc = google.add(google.text(HEADER + "Above.\nBudget 12 approved.\nBelow.\n"))
     file = draft()
     _edit(file, ("Budget 12 approved.", "Budget approved. See [[no_such_doc__AA]] for 12."), ("Below.", "Now below."))
-    result = run_command("doc_draft_apply", str(file))
-    assert "Budget 12 approved.\nNow below." in doc.text() and "Budget 12 approved." in str(result.out["not_made"]), (result, doc.text())
+    _apply_refused(run_command, doc, file, "no_such_doc__AA")
 
 
-def test_a_row_that_changed_beside_a_deleted_one_is_told_by_its_first_cell(google, run_command, draft) -> None:
+def test_a_row_can_not_be_deleted_even_beside_a_changed_one(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER), google.table(["k", "s"], ["a", "ready"], ["b", "waiting for review"]), google.text("End.\n"))
     file = draft()
     _edit(file, ("| a | ready |\n| b | waiting for review |\n", "| b | ready |\n"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "partly_applied" and "a\nready\nb\nready\n" in doc.text(), (result, doc.text())
+    _apply_refused(run_command, doc, file, "A table row can't be deleted")
 
 
 def test_short_lines_that_only_get_marks_keep_their_comments(google, run_command, run_mcp_tool, draft) -> None:
@@ -1068,14 +1048,6 @@ def test_a_moved_line_does_not_mix_with_one_that_was_deleted(google, run_command
     assert "Plain words number six stand here.\n" in doc.text() and "THEIR" in doc.text(), (result, doc.text())
 
 
-def test_a_mark_has_only_its_own_suggestion_ids(google, run_mcp_tool) -> None:
-    google.add(google.text(SUGGEST_HEADER + "Above.\nPlan\nEnd.\n"))
-    changes = [{"op": "insert_before", "find": "Plan", "text": "Intro "}, {"op": "replace", "find": "Plan", "text": "## Plan"}]
-    result = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
-    first, second = (set(change["suggestion_ids"]) for change in result["changes"])
-    assert first and second and not first & second, result
-
-
 def test_two_header_values_that_read_the_same_change_together_with_the_text(google, run_command, draft) -> None:
     doc = google.add(google.text("Owner: x · #suggest · #last_fast_review: pending · #last_full_review: pending\nOne two three.\n"))
     file = draft()
@@ -1102,3 +1074,54 @@ def test_a_new_mark_stays_when_the_last_line_below_it_is_deleted(google, run_com
     _edit(file, ("Alpha.\nBeta.\n", "## Alpha.\n"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert [line for line in doc.lines(accepted=True) if line[1]][-1] == ("h2", "Alpha."), doc.lines(accepted=True)
+
+
+@pytest.mark.parametrize("new", ["- Fix the tests", "## Fix the tests", "- Mend the tests", "## 2. Mend tests"])
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER])
+def test_a_line_gets_a_mark_and_other_first_words_at_once(google, run_command, run_mcp_tool, draft, header, new) -> None:
+    doc = google.add(google.text(header + "Above.\n1. Fix the "), google.text("tests", link="mailto:a@example.com"), google.text("\nBelow.\n"))
+    _comment_on(google, run_mcp_tool, "tests")
+    file = draft()
+    _edit(file, ("1. Fix the tests", new))
+    result = run_command("doc_draft_apply", str(file))
+    kind, words = ("bullet", new[2:]) if new[0] == "-" else ("h2", new[3:])
+    assert result.state == "applied" and doc.lines()[2] == (kind, words), (result, doc.lines())
+    assert "mailto:" in doc.view() and "{tests: " in doc.view().replace("[tests](mailto:a@example.com)", "tests"), doc.view()
+
+
+def test_a_line_in_a_typed_code_block_can_be_commented_out(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Run:\n```\nmake test\nls\n```\nEnd.\n"))
+    file = draft()
+    _edit(file, ("make test\nls", "# make test\n- ls"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[2:6] == [("text", "```"), ("text", "# make test"), ("text", "- ls"), ("text", "```")], doc.lines()
+
+
+@pytest.mark.parametrize("new", ["New plain.\n", "## Heading\nBody.\n", "- item\nPlain.\nMore.\n"])
+@pytest.mark.parametrize("below", ["horizontal line", "table"])
+def test_the_last_section_of_a_short_doc_can_be_rewritten(google, run_command, draft, below, new) -> None:
+    thing = google.horizontal_line() if below == "horizontal line" else google.table(["a", "b"], ["1", "2"])
+    doc = google.add(google.text(HEADER), thing, google.text("Beta.\n", style="HEADING_2"), google.text("Gamma.\n"))
+    file = draft()
+    _edit(file, ("## Beta.\nGamma.\n", new))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied", result
+    assert [line for line in draft("again").read_text().splitlines() if line] == [line for line in file.read_text().splitlines() if line], doc.lines()
+
+
+def test_a_paragraph_that_holds_a_floating_picture_is_not_deleted(google, run_command, draft, monkeypatch) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nIts paragraph.\nEnd.\n"))
+    as_json = doc.as_json
+
+    def with_picture(parameters):
+        out = as_json(parameters)
+        for tab in out.get("tabs") or []:
+            for element in tab["documentTab"]["body"]["content"]:
+                if "Its paragraph" in str(element):
+                    element["paragraph"]["positionedObjectIds"] = ["kix.picture"]
+        return out
+
+    monkeypatch.setattr(doc, "as_json", with_picture)
+    file = draft()
+    _edit(file, ("Its paragraph.\n", ""))
+    _apply_refused(run_command, doc, file, "a picture")

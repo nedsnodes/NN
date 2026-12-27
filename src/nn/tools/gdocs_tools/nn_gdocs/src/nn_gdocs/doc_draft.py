@@ -260,7 +260,8 @@ def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str])
     A line that ours moved is gone from its old place and added elsewhere, so if theirs changed or removed it too, it doesn't fit.
     """
     their, our = line_changes(base, theirs), line_changes(base, ours)
-    moved = {_words(line) for lines in our.added.values() for line in lines if line.strip()}
+    new_lines = [line for lines in our.added.values() for line in lines] + [line for line in our.now.values() if line]
+    moved = {_words(line) for line in new_lines if line.strip()}
     merged: list[str] = []
     conflicts: list[tuple[str, str, str]] = []
     for n in range(len(base) + 1):
@@ -297,7 +298,7 @@ class DraftChanges:
 class _ChangeFinder:
     """Turns new lines for a doc into a doc_change_list, or says which of them can't be made.
 
-    Places are positions in text, the doc's visible text. New text is collected by its place first, because several changes can add some at one place.
+    New text is collected by its doc index first, because several changes can add some at one place.
     """
 
     def __init__(self, raw: dict[str, Any], lines: list[DraftLine], *, is_edit: bool, tab_id: str | None, tab_id_only: bool) -> None:
@@ -308,7 +309,7 @@ class _ChangeFinder:
         self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         self.is_edit = is_edit
         self.lines = lines
-        self.inserts: dict[int, dict[str, Any]] = {}  # position -> the text to add there, and the options of its change
+        self.inserts: dict[int, dict[str, Any]] = {}  # doc index -> the text to add there, and the options of its change
         self.restyled: set[int] = set()  # the numbers of the lines that get another kind
         self.found = DraftChanges()
 
@@ -327,8 +328,8 @@ class _ChangeFinder:
                 at += 1
         for n in sorted(gone):
             self._remove_line(n, gone)
-        for pos, insert in self.inserts.items():
-            self._make_insert(pos, insert)
+        for index, insert in self.inserts.items():
+            self._make_insert(index, insert)
         return self.found
 
     # One line
@@ -341,7 +342,7 @@ class _ChangeFinder:
         if old.newline_at is None:
             return  # the row of dashes below a table's first row
         if not old.text:
-            self._insert(self._position(old.newline_at), new, new)
+            self._insert(old.newline_at, new, new)
             return
         mark = self._mark_of(new, old, is_fenced=is_fenced)
         cut = len(old.mark)
@@ -386,9 +387,9 @@ class _ChangeFinder:
                 parts.append(list(part))
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
-            before = [at for at in old.at[: offsets[a1]] if at != _NO_MARK]
-            if a1 == a2:
-                self._insert(self._position(before[-1]) + 1 if before else self._position(old.start), text, line)
+            if a1 == a2:  # right behind the character before it, or in front of the first one
+                before = next((at for at in reversed(old.at[: offsets[a1]]) if at != _NO_MARK), None)
+                self._insert(old.start if before is None else before + utf16_len(self.text[self._position(before)]), text, line)
                 continue
             words = DraftLine(old.text[offsets[a1] : offsets[a2]], old.at[offsets[a1] : offsets[a2]])
             had_link = any(_LINK_TOKEN_RE.fullmatch(t) for t in tokens[a1:a2])
@@ -418,8 +419,11 @@ class _ChangeFinder:
             return
         text = "\n".join(new)
         newline_at = self.lines[above].newline_at if above >= 0 else None
-        if newline_at is not None and not self._ends_code_block(above):
-            self._insert(self._position(newline_at), "\n" + text, new[0], **({"ends_list": True} if self.lines[above].mark == LIST_MARKER else {}))
+        if newline_at is not None and self._follows_block(above) and above == len(self.lines) - 1:
+            self._insert(newline_at, text, new[0])  # the empty line that Google keeps at the end takes the new text
+            return
+        if newline_at is not None and not self._follows_block(above):
+            self._insert(newline_at, "\n" + text, new[0], **({"ends_list": True} if self.lines[above].mark == LIST_MARKER else {}))
             return
         below = self.lines[place] if place < len(self.lines) else None
         if below is None or below.newline_at is None or not self._starts_with_text(below):
@@ -427,12 +431,12 @@ class _ChangeFinder:
         elif place in gone and not below.holds_more:  # its paragraph takes the last of the new lines, so that no empty one is left
             gone.discard(place)
             if len(new) > 1:
-                self._insert(self._position(below.start), "\n".join(new[:-1]) + "\n", new[0])
+                self._insert(below.start, "\n".join(new[:-1]) + "\n", new[0])
             self._change_line(place, new[-1], is_fenced=fenced[-1])
         elif not below.text and place == len(self.lines) - 1:  # the empty line that ends a doc below a table
-            self._insert(self._position(below.start), text, new[0])
+            self._insert(below.start, text, new[0])
         else:
-            self._insert(self._position(below.start), text + "\n", new[0])
+            self._insert(below.start, text + "\n", new[0])
 
     def _add_rows(self, above: DraftLine, rows: list[str]) -> None:
         cell = next((c for c in above.cells if c.words), None)
@@ -476,13 +480,13 @@ class _ChangeFinder:
             kept -= 1
         if kept < 0 or (newline_at := self.lines[kept].newline_at) is None or self.lines[kept].kind != self.lines[n].kind or kept in self.restyled:
             return False
-        first, last = self._position(newline_at), self._position(self.lines[n].newline_at or 0)
-        return n - 1 == kept and not any(first <= pos <= last for pos in self.inserts)
+        return n - 1 == kept and not any(newline_at <= index <= (self.lines[n].newline_at or 0) for index in self.inserts)
 
-    def _ends_code_block(self, n: int) -> bool:
-        """Whether an empty line holds the edge of one of Google's code blocks, a character that the text leaves out."""
-        pos = self._position(self.lines[n].newline_at or 0)
-        return not self.lines[n].text and pos > 0 and not self._is_unbroken(pos - 1, pos + 1)
+    def _follows_block(self, n: int) -> bool:
+        """Whether an empty line comes right after a table, or holds the edge of one of Google's code blocks, a character that the text leaves out."""
+        index = self.lines[n].newline_at or 0
+        pos = self._position(index)
+        return not self.lines[n].text and not self.lines[n].holds_more and pos > 0 and self._end_before(pos) != index
 
     def _starts_with_text(self, line: DraftLine) -> bool:
         return not line.holds_more or self.place_at(line.start).at_start
@@ -492,9 +496,13 @@ class _ChangeFinder:
     def _position(self, index: int) -> int:
         return bisect.bisect_left(self.starts, index)
 
+    def _end_before(self, pos: int) -> int:
+        """The doc index just behind the character before this one."""
+        return self.starts[pos - 1] + utf16_len(self.text[pos - 1])
+
     def _is_unbroken(self, pos: int, end: int) -> bool:
         """Whether nothing that the text leaves out stands between these characters."""
-        return all(self.starts[n] + utf16_len(self.text[n]) == self.starts[n + 1] for n in range(pos, end - 1))
+        return all(self._end_before(n) == self.starts[n] for n in range(pos + 1, end))
 
     def _unbroken_end(self, pos: int, most: int) -> int:
         """The end of the text from pos on, up to a line break, a picture or the like."""
@@ -503,14 +511,16 @@ class _ChangeFinder:
             end += 1
         return end
 
-    def _insert(self, pos: int, text: str, line: str, **more: Any) -> None:
-        insert = self.inserts.setdefault(pos, {"text": "", "line": line})
+    def _insert(self, index: int, text: str, line: str, **more: Any) -> None:
+        insert = self.inserts.setdefault(index, {"text": "", "line": line})
         insert |= {"text": insert["text"] + text, **more}
 
-    def _make_insert(self, pos: int, insert: dict[str, Any]) -> None:
+    def _make_insert(self, index: int, insert: dict[str, Any]) -> None:
         line, more = insert["line"], {k: v for k, v in insert.items() if k != "line"}
-        start = pos
-        while start > max(0, pos - _ANCHOR_LENGTH) and self.text[start - 1] != "\n" and self._is_unbroken(start - 1, start + 1):
+        start = pos = self._position(index)
+        while (
+            start > max(0, pos - _ANCHOR_LENGTH) and self.text[start - 1] != "\n" and self._end_before(start) == (index if start == pos else self.starts[start])
+        ):
             start -= 1
         if start < pos:
             self._change("insert_after", start, pos, line, **more)
