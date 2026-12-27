@@ -24,7 +24,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-
 _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
 TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
