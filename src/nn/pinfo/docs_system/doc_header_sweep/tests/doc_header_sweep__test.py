@@ -1666,7 +1666,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
-RULE_PLACES = ("pinfo__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
+RULE_PLACES = ("PIA__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
 HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"

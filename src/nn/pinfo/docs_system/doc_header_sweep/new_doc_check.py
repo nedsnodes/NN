@@ -2,7 +2,7 @@
 
 A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
 Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
-The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (pinfo__runbook, "What Is on a Subsystem's Page").
+The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
 Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
@@ -188,7 +188,7 @@ def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told:
             "",
             *lines,
             "",
-            "The rules are in pinfo__runbook, \"What Is on a Subsystem's Page\", and for a doc's folder in directory_structure__AA. If a doc is listed by mistake, tell prose_info_manager.",
+            "The rules are in PIA__runbook, \"What Is on a Subsystem's Page\", and for a doc's folder in directory_structure__AA. If a doc is listed by mistake, tell prose_info_manager.",
         ]
     )
 

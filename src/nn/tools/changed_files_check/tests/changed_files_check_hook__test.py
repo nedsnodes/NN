@@ -427,7 +427,7 @@ def test_calls_at_the_same_moment_move_a_file_once_and_lose_no_count(session: Se
 @needs_proc
 def test_the_hooks_old_path_still_works_for_worktrees_with_old_settings(session: Session) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
-    old_path = SETTINGS.parents[1] / "src/nn/pinfo/directory_structure/new_file_check/new_file_check_hook.py"
+    old_path = SETTINGS.parents[1] / "src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py"
     assert "Moved" in _run_script(session, str(old_path)) and not file.exists()
 
 

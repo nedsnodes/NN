@@ -215,7 +215,8 @@ def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
 def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
     """Changes whenever the shared flags or the reading list change, so a warm session built with others is rebuilt, not forked."""
     # The reading list is written in the config, so an edit to it changes no commit that a refresh would see.
-    parts = [*build_claude_arguments(config, model), *config.corpus_files]
+    # A manifest that moved can't be read in the commit of an older session, so no refresh could compare the two.
+    parts = [*build_claude_arguments(config, model), *config.corpus_files, config.corpus_manifest]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 

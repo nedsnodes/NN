@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from typing import Any
 import pytest
 
 from nn.pinfo.docs_system.documentation_expert import documentation_expert_ask, documentation_expert_refresh
-from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import DocumentationExpertPaths
+from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import DOCUMENTATION_EXPERT_CONFIG, DocumentationExpertPaths
 
 MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\nand it says \u201cwhy\u201d.\n"
@@ -333,6 +334,26 @@ def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[s
     assert words in planned["why"] and words in output["why"]
     (command,) = expert.commands
     assert "--resume" not in command and "# Readme" in expert.prompts[0]
+
+
+@pytest.mark.parametrize("first", ["refresh", "ask"])
+def test_a_manifest_that_moved_rebuilds_once_and_stops_nothing(world: World, monkeypatch: pytest.MonkeyPatch, first: str) -> None:
+    """As when its folder is renamed: the commit that the session has read doesn't hold the manifest's new path."""
+    before = "old/docs_export_manifest.json"
+    (world.repo / before).parent.mkdir()
+    world.git("mv", MANIFEST, before)
+    world.git("commit", "-qm", "x")
+    world.git("push", "-q", "origin", "main")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(documentation_expert_refresh, "DOCUMENTATION_EXPERT_CONFIG", replace(DOCUMENTATION_EXPERT_CONFIG, corpus_manifest=before))
+        assert world.refresh()[1]["output_state"] == "refreshed"
+    (world.repo / before).unlink()
+    commit = world.commit({})
+    code, output = world.refresh() if first == "refresh" else world.ask("q")
+    assert (code, output["output_state"]) == (0, "refreshed" if first == "refresh" else "answered")
+    code, output = world.refresh()
+    assert (code, output["output_state"], output["corpus_commit"]) == (0, "current", commit)
+    assert ["--resume" in command for command in world.commands].count(False) == 2
 
 
 def test_a_model_is_not_remembered_by_a_later_refresh_but_is_used_by_ask(expert: World) -> None:
