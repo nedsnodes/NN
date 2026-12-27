@@ -212,6 +212,22 @@ def test_terms_in_a_doc_change_list_become_green(google, terms, apply, header) -
     assert shown(doc, accepted=False) == (before if header == SUGGEST else expected)
 
 
+# The old lines, and the new ones. A line that stays the same isn't new text.
+SEVERAL_LINES = {
+    "as_many_lines": ("one\nHas tester\nthree", "tester 1\nHas tester\n3 test plan", "{tester} 1\nHas tester\n3 {test plan}"),
+    "another_number_of_lines": ("one\ntwo\nthree", "tester\nnew test plan\nx\ny tester", "{tester}\nnew {test plan}\nx\ny {tester}"),
+}
+
+
+@pytest.mark.parametrize("name", ["edit-replace", "suggest-replace"])
+@pytest.mark.parametrize(("old", "new", "expected"), SEVERAL_LINES.values(), ids=SEVERAL_LINES)
+def test_terms_in_the_new_lines_of_a_replacement_over_several_paragraphs_become_green(google, terms, run_ok, name, old, new, expected) -> None:
+    doc = google.add(google.text(f"Above.\n{old}\nEnd.\n"))
+    out = run_ok(name, "--find", old, "--replace", new)
+    assert shown(doc) == f"Above.\n{expected}\nEnd.\n" and out["warnings"] == [], out
+    assert name == "edit-replace" or shown(doc, accepted=False) == f"Above.\n{old}\nEnd.\n"
+
+
 # Which terms count. A tester in the same text must become green each time.
 
 

@@ -23,10 +23,11 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_park import NAMED_AGENT_PARK_COMMAND
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 
 TOOL_NAME = "check_named_agents_remote_control"
 COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}"
-DEFAULT_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+DEFAULT_CONFIG = nn_agents_config_path()
 DEFAULT_SESSIONS_FOLDER = Path.home() / ".claude" / "sessions"
 INSTRUCTIONS_SUFFIX = "__instructions.md"
 EXIT_CODES = {"all_connected": 0, "not_connected": 1}
@@ -73,7 +74,7 @@ def read_connected_tmux_sessions(sessions_folder: Path, proc: Path) -> set[str]:
 def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc: Path, run: Runner) -> dict[str, Any]:
     if not proc.is_dir():
         raise RuntimeError(f"this check reads {proc}, so run it on ned-box")
-    agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
+    agents = read_nn_agents_config(config)["agents"]
     # An agent has an instructions file here before it is added to the config.
     instructed = {file.name.removesuffix(INSTRUCTIONS_SUFFIX) for file in config.parent.glob(f"*{INSTRUCTIONS_SUFFIX}")}
     running = list_running_named_agents({*agents, *instructed}, run)

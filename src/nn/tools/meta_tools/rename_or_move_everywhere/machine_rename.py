@@ -21,6 +21,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import SESSION_RECORD_FILE_NAME, find_session_record
 from nn.agent_systems.named_agents.named_agent_start import check_named_agent_start_argument
+from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, NameMatcher
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
@@ -46,7 +47,7 @@ UNITS = "~/.config/systemd/user/"
 LINK_MARK = " (link)"  # how plan_machine shows a link's target
 AGENT_RENAMES = ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt"
 WAKE_DAEMON = "nn-named-agent-wake-daemon.service"
-SESSION_SUFFIXES = ("", "-park", "-quiet-park")
+SESSION_SUFFIXES = ("", "-park", "-quiet-park", "-automatic-park")
 
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
 
@@ -237,7 +238,7 @@ def _refuse_if_owner_runs(machine: Machine, file_name: str, job: Job) -> None:
 def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
     """An agent is renamed only while it is parked, with nothing uncommitted."""
     state, worktrees = machine.home / ".local/state/nn-agents", machine.home / "NN-worktrees"
-    config = json.loads(machine.path(AGENTS_CONFIG).read_text(encoding="utf-8"))["agents"]
+    config = read_nn_agents_config(machine.path(AGENTS_CONFIG))["agents"]
     if old in config and new in config:
         raise RenameRefusedError(f"nn-agents.json has both {old} and {new}")
     if old not in config and new not in config:
@@ -307,7 +308,7 @@ def refuse_wrong_undo(machine: Machine, job: Job) -> None:
             raise RenameRefusedError(
                 f"the journal gave the agent {other[0]} another new name than the names file; give undo the names file that the rename had"
             )
-    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and renamed_agents(machine, steps) else {}
+    now = read_nn_agents_config(config)["agents"] if agents and renamed_agents(machine, steps) else {}
     for old, new in agents.items():
         if new in now:
             refuse_unless_parked(machine, new, old)
@@ -516,9 +517,10 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
 
 def _changes_of_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) -> tuple[Path, str, str]:
     """The file or link, its text or target, and what that becomes."""
-    path = machine.path(shown.removesuffix(LINK_MARK))
+    of_file = shown.removesuffix(LINK_MARK)
+    path = machine.path(of_file)
     text = str(path.readlink()) if shown.endswith(LINK_MARK) else path.read_bytes().decode("utf-8")
-    changes, open_hits = changes_in(shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
+    changes, open_hits = changes_in(of_file, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
     if open_hits:
         raise RenameRefusedError(f"{shown}: {open_hits[0].longer_name!r} needs a decision in the names file")
     return path, text, with_changes(text, changes)

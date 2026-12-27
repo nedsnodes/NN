@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 _TOOL_NAME = "plain_text_masters_export"
@@ -59,6 +60,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
     "named_agent_park_next__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next__prompt.md",
     "named_agent_park_next_hand_off__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next_hand_off__prompt.md",
+    "named_agent_context_handoff_hook_automatic_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_automatic_park_waits__prompt.md",
     "named_agent_context_handoff_hook_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_park_waits__prompt.md",
     "user_decision_check__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__prompt.md",
     "user_decision_check_role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md",
@@ -111,7 +113,7 @@ class MastersPaths:
 
     @property
     def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+        return nn_agents_config_path(self.home)
 
     @property
     def nn_gdocs(self) -> Path:
@@ -167,8 +169,8 @@ def write_atomically(path: Path, text: str) -> None:
 
 def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
     try:
-        folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        folder_id = read_nn_agents_config(paths.config)["folder_id"]
+    except (NnAgentsConfigError, KeyError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
     ids = find_master_ids(run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
     staged: dict[str, str] = {}

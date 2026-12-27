@@ -23,8 +23,10 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
-from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import SEEN_KEEP, read_seen
+from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import SEEN_KEEP
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_task_user_questions_check"
@@ -68,8 +70,8 @@ def find_tasks_without_question(tasks: list[AgentTask], user_tasks_text: str) ->
 
 def group_by_recipient(tasks: list[AgentTask], config: Path) -> dict[str, list[AgentTask]]:
     try:
-        agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        agents = read_nn_agents_config(config)["agents"]
+    except (NnAgentsConfigError, KeyError) as error:
         raise ValueError(f"can't read the agents in {config}: {type(error).__name__}: {error}") from error
     by_recipient: dict[str, list[AgentTask]] = {}
     for task in tasks:
@@ -105,9 +107,9 @@ def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runn
     )
     found = find_tasks_without_question(parse_agent_tasks_table(tasks_text), user_tasks_text)
     found_ids = {task.task_id for task in found}
-    told_before = read_seen(told_file, now)  # without the rows told more than SEEN_KEEP ago
+    told_before = read_reported_items(told_file, now, SEEN_KEEP)  # without the rows told more than SEEN_KEEP ago
     due = [task for task in found if task.task_id not in told_before]
-    by_recipient = group_by_recipient(due, home / ".config" / "nn-agents" / "nn-agents.json") if due else {}
+    by_recipient = group_by_recipient(due, nn_agents_config_path(home)) if due else {}
     result: dict[str, Any] = {
         "output_state": "found" if found else "none_found",
         "dry_run": dry_run,

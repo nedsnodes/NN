@@ -19,13 +19,14 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
 
 LATE_AGY_FINDING_ALERT_TOOL_NAME = "late_agy_finding_alert"
 OWNER = "code_review_system_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 GATE_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")  # where the merge gate's account keeps the logs of the review tools
 STATE_FILE = Path.home() / ".local/state/late_agy_finding_alert/done.json"
-AGENTS_FILE = Path.home() / ".config/nn-agents/nn-agents.json"
+AGENTS_FILE = nn_agents_config_path()
 GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
 SERIOUS = ("blocking", "important")
 
@@ -63,8 +64,8 @@ def find_commit(entry: dict) -> str:
 
 def find_recipient(branch: str, agents: dict[str, dict]) -> str:
     """The agent that the branch AGENT/TASK is named for, or OWNER if there is no such agent."""
-    author = branch.partition("/")[0]
-    return LEADER_CONTACT if author == "nn-leader" else author if "/" in branch and author in agents else OWNER
+    author = find_branch_agent(branch, {*agents, "nn-leader"}) or OWNER
+    return LEADER_CONTACT if author == "nn-leader" else author
 
 
 def build_message(commit: dict, findings: list[dict]) -> str:
@@ -88,7 +89,7 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
     for key in waiting.keys() & answers.keys():
         commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
         if findings:
-            recipient = find_recipient(commit["branch"], json.loads(paths.agents_file.read_text(encoding="utf-8"))["agents"])
+            recipient = find_recipient(commit["branch"], read_nn_agents_config(paths.agents_file)["agents"])
             if dry_run:
                 output |= {"output_state": "planned", "changed": True, "sent": [*output["sent"], {"to": recipient, "number": commit["number"]}]}
                 continue
