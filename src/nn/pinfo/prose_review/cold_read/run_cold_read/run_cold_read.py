@@ -112,7 +112,10 @@ GLOSSARY_FILE = REPO_ROOT / "src/nn/pinfo/glossaries/docs/NN_glossary.md"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
-SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?][\"'”’»)\]}]*\s+(?=\S)")
+# A closing quote or bracket after the mark may end only a part of the sentence, as in: ask "why?" until you know; run(now=...) starts it.
+SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?](?:(?<!\.\.\.)[\"'”’»)\]}]+\s+(?![a-z])|\s+)(?=\S)")
+FENCED_BLOCK = r"^[ \t]*(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*?[ \t]*(?P=fence)[`~]*[ \t]*$"
+FENCED_BLOCK_OR_LINE = re.compile(rf"{FENCED_BLOCK}|^(?![ \t]*---[ \t]*$).*\S.*$", re.MULTILINE)
 TABLE_ROW = re.compile(r"^[ \t]*\|.*\|[ \t]*$", re.MULTILINE)
 # What stands before a period that ends no sentence: a list item's number (an exported doc has 1\. for it), or an abbreviation.
 NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
@@ -238,20 +241,16 @@ def visible_text_from_gdocs_read(text: str) -> str:
 
 
 def add_sentence_ids(text: str) -> str:
-    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it. A table row is one sentence."""
-    n, out = 0, []
-    for line in text.splitlines():
-        if not line.strip() or line.strip() == "---":
-            out.append(line)
-            continue
-        ends = [] if TABLE_ROW.fullmatch(line) else SENTENCE_END.finditer(line)
-        starts = [0, *(end.end() for end in ends if not (end[0][0] == "." and NO_SENTENCE_END.search(line[: end.start()])))]
-        tagged = []
-        for start, stop in itertools.pairwise([*starts, len(line)]):
-            n += 1
-            tagged.append(f"[s{n}] {line[start:stop]}")
-        out.append("".join(tagged))
-    return "\n".join(out) + "\n"
+    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it. A table row or a fenced code block is one sentence."""
+    ids = itertools.count(1)
+
+    def tag(match: re.Match) -> str:
+        block, starts = match[0], [0]
+        if not match["fence"] and not TABLE_ROW.fullmatch(block):
+            starts += [end.end() for end in SENTENCE_END.finditer(block) if not (end[0][0] == "." and NO_SENTENCE_END.search(block[: end.start()]))]
+        return "".join(f"[s{next(ids)}] {block[start:stop]}" for start, stop in itertools.pairwise([*starts, len(block)]))
+
+    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(text.splitlines())) + "\n"
 
 
 def clean_anchor(anchor: object) -> str:
@@ -419,6 +418,14 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
     return changes, unplaced
 
 
+def usable_findings(answer: dict) -> list[dict] | None:
+    """The answer's findings, or None unless they are a list of objects that each have a problem in words. build_doc_change_list deals with any anchor."""
+    findings = answer.get("findings")
+    if not isinstance(findings, list):
+        return None
+    return findings if all(isinstance(f, dict) and isinstance(f.get("problem"), str) and f["problem"].strip() for f in findings) else None
+
+
 def build_run_cold_read_parser() -> ToolArgumentParser:
     p = ToolArgumentParser(
         tool_name=RUN_COLD_READ_TOOL_NAME,
@@ -498,7 +505,10 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
     read_at = datetime.now(UTC)
     for reader, record in records.items():
         output_state = record.get("output_state")
-        findings = record["answer"]["findings"] if output_state == "answered" else None
+        findings = usable_findings(record["answer"]) if output_state == "answered" else None
+        why = "; ".join(record.get("reasons") or []) or "it gave no answer"
+        if output_state == "answered" and findings is None:
+            output_state, why = "unparsed_answer", "its answer has no list of findings that each have a problem"
         row = {
             "reader": reader,
             "output_state": output_state,
@@ -517,7 +527,6 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None:
-            why = "; ".join(record.get("reasons") or []) or "it gave no answer"
             reasons.append(
                 f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --doc_change_list_file, "
                 "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_system_manager."
