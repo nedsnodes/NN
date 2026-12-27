@@ -138,8 +138,13 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
-# A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage.
-_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:")
+# A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
+# command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
+_CLI_USAGE_TEXT = re.compile(
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
+    r"|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
+    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
+)
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
@@ -502,6 +507,10 @@ def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, f
             flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
+def _find_cli_usage_error(text: str, command: str) -> re.Match[str] | None:
+    return next((match for match in _CLI_USAGE_TEXT.finditer(text) if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command)), None)
+
+
 def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
@@ -532,7 +541,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         )
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
-        elif match := _CLI_USAGE_TEXT.search(text):
+        elif match := _find_cli_usage_error(text, str(shown_input)):
             flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 180]))
 
 
