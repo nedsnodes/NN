@@ -525,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
-        "to the NN doc with that title, also in text that you write. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
+        "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
@@ -938,7 +938,8 @@ def build_parser() -> argparse.ArgumentParser:
             "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
             "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
-            "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
             "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
             "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "

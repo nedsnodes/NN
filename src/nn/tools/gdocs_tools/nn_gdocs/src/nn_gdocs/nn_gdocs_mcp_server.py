@@ -164,7 +164,8 @@ def gdocs_read(
     A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
     back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
     with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
-    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. code_blocks, given only
+    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. ``<chip: WORDS>`` is a smart chip (a date, person,
+    file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:

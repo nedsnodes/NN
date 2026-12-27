@@ -58,6 +58,7 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
     before = doc.snapshot()
     result = run_command("reply", google.doc_id, "--comment-id", "comment.gone", "--text", "Done")
     assert (result.state, result.exit_code) == ("not_found", 1) and doc.snapshot() == before, result
+    assert "A comment or suggestion that the command names isn't there" in result.reasons, result
 
 
 @pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
@@ -928,8 +929,10 @@ def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when
     result = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "x.md"))
     assert "raised" in result and not (tmp_path / "x.md").exists(), result
     folder = tmp_path / "exports"
-    folder.mkdir()
     monkeypatch.setenv("NN_GDOCS_EXPORT_DIR", str(folder))
+    result = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path="new.md")
+    assert "Omit output_path" in str(result) and not folder.exists(), result
+    folder.mkdir()
     (folder / "old.md").write_text("old")
     assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md"))["output_state"] == "refused"
     run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "outside.md"))
@@ -1096,6 +1099,9 @@ def test_a_doc_that_is_not_there_is_not_found_everywhere(google, run_command, ru
         assert (result.state, result.exit_code) == ("not_found", 1), (argv, result)
         assert "account" in result.reasons, result  # Google doesn't tell a missing doc from one that the account can't open
     assert run_mcp_tool("gdocs_read", doc_id_or_url=missing).get("output_state") == "not_found"
+    google.list_failure = 404
+    result = run_command("list-folder", missing)
+    assert result.state == "not_found" and "didn't find the folder" in result.reasons, result
 
 
 def test_no_sign_in_is_an_error_and_wrong_usage_prints_nothing_to_stdout(google, run_command, capsys, monkeypatch, tmp_path) -> None:

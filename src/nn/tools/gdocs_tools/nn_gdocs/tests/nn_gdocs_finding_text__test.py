@@ -126,6 +126,7 @@ def test_an_occurrence_past_the_last_match_is_not_found(google, run_command, run
     assert (result.state, result.exit_code) == ("not_found", 1), result
     tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=3, **command.tool_arguments)
     assert tool_result.get("output_state") == "not_found", tool_result
+    assert "only 2 times" in result.reasons and "only 2 times" in "\n".join(tool_result["reasons"]), (result, tool_result)
     assert doc.snapshot() == before
 
 
