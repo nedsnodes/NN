@@ -132,16 +132,21 @@ class Machine:
         The journal says which environments were deleted, so that a run after a failed uv sync still builds them.
         """
         old = []
-        is_expected = must_have_one or (worktree / ".venv").exists()
-        if self._is_unfinished(worktree) or (is_expected and self._nn_folder(worktree) != str(worktree / "src" / "nn")):
+        environment = worktree / ".venv"
+        is_expected = must_have_one or environment.exists()
+        is_made_here = self._is_made_here(environment) and self._nn_folder(worktree) == str(worktree / "src" / "nn")
+        if self._is_unfinished(worktree) or (is_expected and not is_made_here):
             old.append(worktree)
         for project in self._projects_inside(worktree):
             environment = project / ".venv"
-            activate = environment / "bin" / "activate"
-            is_new = activate.exists() and f"{environment}'" in activate.read_text(encoding="utf-8")
-            if self._is_unfinished(project) or (environment.is_dir() and not is_new):
+            if self._is_unfinished(project) or (environment.is_dir() and not self._is_made_here(environment)):
                 old.append(project)
         return old
+
+    def _is_made_here(self, environment: Path) -> bool:
+        """Whether the scripts of this environment start Python at its present path."""
+        activate = environment / "bin" / "activate"
+        return activate.exists() and f"{environment}'" in activate.read_text(encoding="utf-8")
 
     def _make_environment(self, project: Path) -> None:
         self.refuse_outside(project)
@@ -474,9 +479,15 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
     after = now if why_kept(AGENTS_CONFIG, job) else json.loads(renamed_config(text, job, matcher))["agents"]
     moved = {Path(move["old"]).name for move in plan.machine_moves if machine.path(move["old"]).parent == machine.home / "NN-worktrees"}
     unnamed = now.keys() - agents.keys()
-    moved_files = {name for name in unnamed for move in plan.machine_moves if belongs_to(Path(move["old"]).name, name, now.keys() - {name})}
-    if others := sorted(((now.keys() - after.keys()) & unnamed) | moved_files):
+    files_of_others = [(name, move) for name in sorted(unnamed) for move in plan.machine_moves if belongs_to(Path(move["old"]).name, name, now.keys() - {name})]
+    renamed = {name for name, move in files_of_others if not belongs_to(Path(move["new"]).name, name, ())}
+    if others := sorted(((now.keys() - after.keys()) & unnamed) | renamed):
         raise RenameRefusedError(f"{others[0]} is a named agent, so list it under names with its own new name and the kind {AGENT}")
+    if files_of_others:
+        name, move = files_of_others[0]
+        raise RenameRefusedError(
+            f"{move['old']} belongs to {name}, which isn't renamed and may be using it; put {move['old']}* under keep, or run again once it is gone"
+        )
     if after.keys() != {agents.get(name, name) for name in now}:
         raise RenameRefusedError(f"with the decisions in the names file, {AGENTS_CONFIG} would not get exactly the new names of the agents")
     for new in agents.values():
@@ -547,7 +558,7 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
         raise RenameRefusedError(f"{EXPORT_CONFIG}: {open_hits[0].longer_name!r} needs a decision in the names file")
     new = with_changes(text, changes)
     config = json.loads(new)
-    exported = set(json.dumps([config.get("doc_export_map"), config.get("redirect_map")]).split('"'))
+    exported = set(json.dumps([config.get("doc_export_map"), config.get("redirect_map")], ensure_ascii=False).split('"'))
     if both := sorted(exported & set(config.get("retired_files") or [])):
         raise RenameRefusedError(f"docs-export.json would both export and delete {', '.join(both)}")
     if twice := [name for name, count in Counter(config["doc_export_map"].values()).items() if count > 1]:

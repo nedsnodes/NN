@@ -241,6 +241,8 @@ def _how_to_go_on(args: argparse.Namespace) -> list[str]:
             "Some files may be changed already: git status shows them, and the same command goes on from there.",
             "If the rename moves the tool's own modules, run it from another checkout with --repo, or undo the changes with git first.",
         ]
+    if not args.journal.exists():
+        return []
     return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
 
 

@@ -175,12 +175,17 @@ def _line_of(text: str, at: int) -> tuple[int, str]:
     return text.count("\n", 0, at) + 1, line[max(0, offset - 160) : offset + 160].strip()
 
 
+def _without_tokens(text: str) -> str:
+    return _TOKEN.sub(lambda token: "*" * len(token[0]), text)
+
+
 def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
     hits = matcher.hits(text, is_code=is_code)
     retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
     leave = [retired.span()] if retired else []
     leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
-    return [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
+    hits = [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
+    return [replace(hit, longer_name=_without_tokens(hit.longer_name)) for hit in hits]
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -254,7 +259,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
         escaped = [replace(decision, find=_escaped(decision.find), new=decision.new and _escaped(decision.new)) for decision in decisions]
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
-    text = _TOKEN.sub(lambda token: "*" * len(token[0]), text)  # none may get into the plan file with the words around a hit
+    text = _without_tokens(text)  # none may get into the plan file with the words around a hit
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
