@@ -196,6 +196,8 @@ def test_the_findings_of_the_readers_that_answered_are_listed_beside_a_lost_answ
     ]
     assert code == 2 and sorted(result["findings"], key=str) == sorted(expected, key=str)
     assert result["cost_usd"] == pytest.approx(0.6)
+    [reason] = result["reasons"]  # it names the terms of the failed batch, and whom to tell if a second run fails too
+    assert set(re.findall(r"filler\d", reason)) == {small["1"]["term"]} and "prose_review_system_manager" in reason
 
 
 def test_without_any_answer_the_exit_is_2(tool):
@@ -239,6 +241,15 @@ def test_a_group_comes_whole(tool, word):
     assert len(briefs) == 2
     for brief in briefs:  # topic is in the first one, and #raw in the second
         assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
+
+
+@pytest.mark.parametrize("used", ["#raw", "#late"], ids=["listed by the group", "naming the group"])
+def test_a_term_that_a_wording_only_uses_does_not_bring_its_group(tool, used):
+    group = {"state": "How far a page is. one_of: #raw, #done.", "#raw": "Nobody has read it yet.", "#done": "Everybody has read it."}
+    group["#late"] = "It should have been read. one_of state."
+    tool.text = glossary(ROWS | group)
+    [brief] = tool.plan(case("topic", f"A page that is {used} now.", new=True))
+    assert tool.rows_in(brief, ROWS | group) == {used}
 
 
 def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
@@ -425,7 +436,6 @@ ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
 @pytest.mark.parametrize(
     "cases",
     [
-        pytest.param([], id="an empty list"),
         pytest.param([case("#live"), case("#live")], id="a term twice"),
         pytest.param([case("cosmetic_change"), case("#cosmetic_change")], id="a term twice, under two names"),
         pytest.param([case("#live") | {"examples": ONLY_COVERED}], id="no example that isn't covered"),
@@ -440,10 +450,11 @@ ONLY_NOT_COVERED = [{"example": "One", "covered": False}]
 )
 def test_cases_that_break_a_rule_reach_no_reader(tool, cases):
     for options in ([], ["--dry_run"]):
-        assert tool.run(*cases, options=options)[0] == 2 and tool.briefs == []
+        code, result = tool.run(case("cold_read"), *cases, options=options)
+        assert code == 2 and tool.briefs == [] and cases[-1]["term"] in " ".join(result["reasons"])
 
 
-@pytest.mark.parametrize("content", [None, "not JSON", '{"term": "#live"}'], ids=["missing", "not JSON", "not a list"])
+@pytest.mark.parametrize("content", [None, "not JSON", '{"term": "#live"}', "[]"], ids=["missing", "not JSON", "not a list", "an empty list"])
 def test_cases_that_cannot_be_read_reach_no_reader(tool, content):
     path = tool.folder / "given.json"
     if content is not None:
