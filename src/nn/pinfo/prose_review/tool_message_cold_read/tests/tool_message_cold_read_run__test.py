@@ -14,6 +14,7 @@ import pytest
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     CALL_COST,
     COMPARE,
+    FIRST_FILES,
     LIST,
     NO_ANSWER,
     READ,
@@ -328,20 +329,26 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
 
 
-@pytest.mark.parametrize("name", ["AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md"])
-def test_without_a_context_file_on_main_no_model_is_called(world, name):
-    world.add(a=1)
-    world.commit({name: None})
-    ran = world.run()
-    assert ran.code == 2 and world.calls == [] and Path(name).name in " ".join(ran["reasons"])
-
-
-@pytest.mark.parametrize(("name", "content"), [("AGENTS.md", None), ("src/nn/pinfo/naming__AA.md", NOT_UTF_8)], ids=["missing", "not UTF-8"])
-def test_a_dry_run_without_a_usable_context_file_on_main_is_an_error(world, name, content):
+@pytest.mark.parametrize(
+    ("name", "content", "options"),
+    [
+        ("AGENTS.md", None, ()),
+        ("src/nn/pinfo/glossaries/docs/NN_glossary.md", None, ()),
+        ("src/nn/pinfo/naming__AA.md", None, ()),
+        ("AGENTS.md", NOT_UTF_8, ()),
+        ("AGENTS.md", None, ("--dry_run",)),
+        ("src/nn/pinfo/naming__AA.md", NOT_UTF_8, ("--dry_run",)),
+    ],
+)
+def test_without_a_usable_context_file_on_main_no_model_is_called(world, name, content, options):
     world.add(a=1)
     world.commit({name: content})
     before = read_tree(world.home)
-    assert world.run("--dry_run").code == 2 and world.calls == [] and read_tree(world.home) == before
+    ran = world.run(*options)
+    assert ran.code == 2 and world.calls == [] and world.notices == [] and Path(name).name in " ".join(ran["reasons"])
+    assert not options or read_tree(world.home) == before
+    world.commit({name: FIRST_FILES[name]})
+    assert world.run()["pieces_read"] == 1 and world.batches() == [texts("a", 1)]
 
 
 @pytest.fixture(scope="module")
@@ -356,6 +363,9 @@ def source_copy(tmp_path_factory):
     ("name", "content", "options"),
     [
         *((f"tool_message_{call}__{kind}", None, ()) for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")),
+        ("tool_message_list__mini_agent_setup.json", b"{not JSON", ()),
+        ("tool_message_read__mini_agent_setup.json", NOT_UTF_8, ()),
+        ("tool_message_compare__prompt.md", NOT_UTF_8, ()),
         ("tool_message_list__mini_agent_setup.json", None, ("--dry_run",)),
         ("tool_message_read__prompt.md", None, ("--dry_run",)),
         ("tool_message_compare__mini_agent_setup.json", b"{not JSON", ("--dry_run",)),
@@ -366,7 +376,7 @@ def test_without_a_usable_setup_or_prompt_file_no_model_is_called(source_copy, w
     world.add(a=1)
     child = (
         "import pathlib, sys; from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
-        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run', *sys.argv[2:]); print(); print(code, len(world.calls))"
+        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run', *sys.argv[2:]); print(); print(code, len(world.calls), len(world.notices))"
     )
     monkeypatch.setenv("PYTHONPATH", str(source_copy))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
@@ -382,11 +392,9 @@ def test_without_a_usable_setup_or_prompt_file_no_model_is_called(source_copy, w
     assert "Traceback" not in done.stderr, done.stderr[-300:]
     shown, _, last = done.stdout.strip().rpartition("\n")
     answer = json.loads(shown)
-    assert last == "2 0" and answer["output_state"] == "error" and answer["reasons"]
-    if content is None:
-        assert name in " ".join(answer["reasons"])
-    if options:
-        assert read_tree(world.home) == before
+    assert last == "2 0 0" and answer["output_state"] == "error" and name in " ".join(answer["reasons"])
+    assert not options or read_tree(world.home) == before
+    assert world.run()["pieces_read"] == 1 and world.batches() == [texts("a", 1)]
 
 
 # Trials and dry runs
