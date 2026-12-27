@@ -106,6 +106,38 @@ def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_too
 
 
 @pytest.mark.parametrize(
+    ("header", "new"),
+    [(HEADER, "NEW"), (SUGGEST_HEADER, "NEW"), (SUGGEST_HEADER, "one two")],
+    ids=["real_change_on_an_edit_doc", "real_change_on_a_suggest_doc", "same_text"],
+)
+def test_a_suggested_link_does_not_stop_a_replacement(google, run_mcp_tool, header, new) -> None:
+    linked = google.text("two", link=URL)
+    for token in linked:  # the link is only suggested
+        token["style_changes"], token["text_style"] = {"suggest.a": token["text_style"]}, {}
+    doc = google.add(google.text(header + "one "), linked, google.text(" three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
+    assert (out["output_state"], out["changes"][0]["status"], out["changed"]) == ("applied", "applied", new == "NEW"), out
+    assert doc.text(accepted=True).endswith(f"\n{new} three.\n"), doc.text(accepted=True)
+    if new == "NEW":
+        kept = "one two" if header == SUGGEST_HEADER else "NEW"
+        assert out["write_mode"] == ("SUGGEST" if header == SUGGEST_HEADER else "EDIT") and doc.text(accepted=False).endswith(f"\n{kept} three.\n"), out
+    assert new == "NEW" or (google.writes_received == 0 and doc.snapshot() == before)
+
+
+@pytest.mark.parametrize("new", ["one two", "NEW"], ids=["same", "real_change"])
+def test_a_direct_edit_across_a_pending_insertion_is_invalid(google, run_command, run_mcp_tool, new) -> None:
+    doc = google.add(google.text(HEADER + "one "), google.text("more ", inserted_by="suggest.a"), google.text("two three.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "invalid"), out
+    assert run_command("edit-replace", google.doc_id, "--find", "one two", "--replace", new).state == "error"
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize(
     ("other", "sets_the_time"),
     [(None, False), ({"find": "Owner: x", "text": "Owner: y"}, False), ({"find": "end", "text": "start"}, True)],
     ids=["alone", "with_a_header_change", "with_a_change_below"],
@@ -198,14 +230,14 @@ def test_an_empty_reply_to_a_suggestion_or_in_a_doc_change_list_is_not_sent(goog
 # Section 4: a full doc.
 
 
-def test_the_message_of_a_full_doc_says_to_move_old_text_out(google, run_command) -> None:
-    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
-    config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"scratchpad_id": google.doc_id}))
-    google.add(google.text("Owner: x · #edit\n"), google.text("x") * 1_050_000, google.text("\n"))
+@pytest.mark.parametrize(("size", "full"), [(1_050_000, True), (900_000, False)])
+def test_an_append_that_google_refuses_says_to_move_old_text_out_only_of_a_full_doc(google, run_command, run_mcp_tool, size, full) -> None:
+    google.add(google.text("Owner: x · #edit\n"), google.text("x") * size, google.text("\n"))
     google.write_failure = "FULL"
     result = run_command("edit-append", google.doc_id, "--text", "NEW")
-    assert result.state == "error" and "move old text to another doc" in result.reasons, result
+    assert (result.state, result.exit_code) == ("error", 2), result
+    for reason in (result.reasons, run_mcp_tool("gdocs_edit_append", doc_id_or_url=google.doc_id, text="NEW")["raised"]):
+        assert ("move old text to another doc" in reason) == full and "may have" not in reason, reason
 
 
 # Section 8: the tag #writers_own_notes, and Google's own code blocks.
