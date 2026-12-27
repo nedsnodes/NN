@@ -153,7 +153,7 @@ def test_marks_stay_as_typed_in_a_paragraph_shared_with_old_text(google, run_ok,
     [
         ("Text.\n", "Text.", "\n```\n# run\n```\n# Title", [("text", "```"), ("text", "# run"), ("text", "```"), ("h1", "Title")]),
         ("```\nuv sync\n```\nEnd.\n", "uv sync", "\n# run", [("text", "# run")]),
-        ("\ue907uv sync\nls\n\ue907\nEnd.\n", "uv sync", "\n# run", [("text", "# run")]),
+        ("\ue907uv sync\nls\n\ue907\nEnd.\n", "uv sync", "\n# run\n- x", [("text", "# run"), ("text", "- x")]),
     ],
     ids=["typed_in_the_new_text", "typed_in_the_doc", "googles_own"],
 )
@@ -163,6 +163,15 @@ def test_marks_stay_as_typed_in_a_code_block(google, run_ok, old, after, new, ad
     run_ok("edit-insert", "--after", after, "--text", new)
     place = next(i for i, (_, words) in enumerate(before) if words.endswith(after)) + 1
     assert doc.lines() == [*before[:place], *added, *before[place:]]
+
+
+@pytest.mark.parametrize(("command", "old", "place"), [("edit-replace", "uv sync", 0), ("suggest-replace", "ls", 1)])
+def test_a_replaced_line_of_googles_own_code_block_keeps_its_marks_as_typed(google, run_ok, command, old, place) -> None:
+    doc = google.add(google.text("\ue907uv sync\nls\n\ue907\nEnd.\n"))
+    lines = doc.lines()
+    run_ok(command, "--find", old, "--replace", "- x\n- y")
+    edge = "\ue907" if place == 0 else ""
+    assert doc.lines() == [*lines[:place], ("text", f"{edge}- x"), ("text", "- y"), *lines[place + 1 :]]
 
 
 MARKED, MADE = "\n# Title\n- one", [("h1", "Title"), ("bullet", "one")]
@@ -180,7 +189,12 @@ MARKED, MADE = "\n# Title\n- one", [("h1", "Title"), ("bullet", "one")]
             MARKED,
             [("text", "\ue907uv"), ("text", "```"), ("text", "ls"), ("text", "\ue907"), ("text", "Text."), *MADE],
         ),
-        ("\ue907uv\nls\n\ue907Text.\n", "Text.", "\n### Sub", [("text", "\ue907uv"), ("text", "ls"), ("text", "\ue907Text."), ("h3", "Sub")]),
+        (
+            "\ue907uv\nls\n\ue907Text.\n",
+            "Text.",
+            "\n### Sub\n- x",
+            [("text", "\ue907uv"), ("text", "ls"), ("text", "\ue907Text."), ("h3", "Sub"), ("bullet", "x")],
+        ),
         ("\ue907uv\nls\n\ue907Text.\n", "ls", "\n# a comment", [("text", "\ue907uv"), ("text", "ls"), ("text", "# a comment"), ("text", "\ue907Text.")]),
     ],
     ids=[

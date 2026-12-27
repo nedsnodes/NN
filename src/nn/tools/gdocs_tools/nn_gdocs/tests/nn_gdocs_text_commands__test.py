@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import re
@@ -361,6 +362,53 @@ def test_only_words_of_one_link_pass_it_on_and_the_words_around_keep_theirs(goog
     assert doc.view() == f"{HEADER}{expected}\n", doc.view()
     if command == "suggest-replace":
         assert doc.view(accepted=False) == before
+        _assert_only_pending(doc, find, new)
+
+
+def _assert_only_pending(doc, old: str, new: str) -> None:
+    """Of the first tab's words, only old is pending deletion and only new is pending insertion, and nothing else has a suggested link or format."""
+    words = [token for token in doc.tokens if token["kind"] == "char"]
+    assert "".join(token["unit"] for token in words if token["deleted_by"]) == old, doc.tokens
+    assert "".join(token["unit"] for token in words if token["inserted_by"]) == new, doc.tokens
+    others = [token for token in words if not token["deleted_by"] and not token["inserted_by"]]
+    assert not [token for token in others if token["style_changes"] or token["paragraph_changes"]], doc.tokens
+
+
+PAGE = URL + "page"
+
+
+def _add_linked(google, header: str):
+    return google.add(google.text(header + "See "), google.text("zebra_crossing page", link=PAGE), google.text(" now.\n"))
+
+
+@pytest.mark.parametrize(
+    ("change", "old", "new", "expected"),
+    [
+        (["suggest-replace", "--find", "zebra_crossing", "--replace", "NEW"], "zebra_crossing", "NEW", f"See [NEW page]({PAGE}) now."),
+        ({"text": "NEW", "find": "page"}, "page", "NEW", f"See [zebra_crossing NEW]({PAGE}) now."),
+        ({"text": "NEW", "find": "crossing pa"}, "crossing pa", "NEW", f"See [zebra_NEWge]({PAGE}) now."),
+        ({"text": "", "find": "zebra_crossing"}, "zebra_crossing", "", f"See [ page]({PAGE}) now."),
+        ({"text": f"[NEW]({URL}other)", "find": "zebra_crossing"}, "zebra_crossing", "NEW", f"See [NEW]({URL}other)[ page]({PAGE}) now."),
+        (
+            ["edit-replace", "--find", "zebra_crossing", "--replace", "NEW", "--no-preserve-link"],
+            *("zebra_crossing", "NEW", f"See NEW[ page]({PAGE}) now."),
+        ),
+        (["suggest-insert", "--after", "zebra_crossing", "--text", " NEW"], "", " NEW", f"See [zebra_crossing]({PAGE}) NEW[ page]({PAGE}) now."),
+        ({"text": "NEW", "find": "See zebra_crossing"}, "See zebra_crossing", "NEW", f"NEW[ page]({PAGE}) now."),
+    ],
+    ids=["first_word", "last_word", "letters_inside", "deletion", "a_link_of_its_own", "link_dropped", "insertion", "only_partly_a_link"],
+)
+def test_a_suggested_change_to_part_of_a_link_leaves_the_rest_as_it_is(google, run_command, run_mcp_tool, change, old, new, expected) -> None:
+    doc = _add_linked(google, SUGGEST_HEADER)
+    before = doc.view()
+    if isinstance(change, list):
+        assert run_command(change[0], google.doc_id, *change[1:]).state == "ok"
+    else:
+        out = _apply(run_mcp_tool, google, {"op": "replace"} | change)
+        assert out["output_state"] == "applied" and out["changes"][0]["suggestion_ids"] == [s["suggestionId"] for s in doc.suggestions], out
+    assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
+    _assert_only_pending(doc, old, new)
+    assert len(run_command("read", google.doc_id).out["suggestion_threads"]) == 1, doc.suggestions
 
 
 def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, run_command) -> None:
@@ -376,6 +424,124 @@ def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) 
     doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
     run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
     assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
+
+
+@pytest.mark.parametrize(
+    ("find", "more", "in_one_write", "expected"),
+    [
+        ("page", " more", True, f"See [zebra_crossing NEW]({PAGE}) more now."),
+        ("page", " more", False, f"See [zebra_crossing NEW]({PAGE}) more now."),
+        ("page", f"[ more]({URL}other)", True, f"See [zebra_crossing NEW]({PAGE})[ more]({URL}other) now."),
+        ("zebra_crossing", " more", True, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
+        ("zebra_crossing", " more", False, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
+        ("crossing", " more", True, f"See [zebra_NEW]({PAGE}) more[ page]({PAGE}) now."),
+    ],
+    ids=["last_word", "last_word_text_pending_before", "last_word_another_link", "first_word", "first_word_text_pending_before", "letters_inside"],
+)
+def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(google, run_command, run_mcp_tool, find, more, in_one_write, expected) -> None:
+    doc = _add_linked(google, SUGGEST_HEADER)
+    before = doc.view()
+    if in_one_write:
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "insert_after", "find": find, "text": more})
+        assert out["output_state"] == "applied", out
+        assert [change["suggestion_ids"] for change in out["changes"]] == [[s["suggestionId"] for s in doc.suggestions]] * 2, (out, doc.suggestions)
+    else:
+        assert run_command("suggest-insert", google.doc_id, "--after", find, "--text", more).state == "ok"
+        assert run_command("suggest-replace", google.doc_id, "--find", find, "--replace", "NEW").state == "ok"
+    assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
+    _assert_only_pending(doc, find, "NEW more")
+    assert len(doc.suggestions) <= (1 if in_one_write else 2), doc.suggestions  # Google may make one of two that touch
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["edit-replace", "--find", "zebra_crossing", "--replace", f"[NEW]({URL}other)"], f"[NEW]({URL}other)[ page]({PAGE})"),
+        (["edit-replace", "--find", "crossing pa", "--replace", f"[NEW]({URL}other)"], f"[zebra_]({PAGE})[NEW]({URL}other)[ge]({PAGE})"),
+        (["edit-insert", "--after", "zebra", "--text", f"[NEW]({URL}other)"], f"[zebra]({PAGE})[NEW]({URL}other)[_crossing page]({PAGE})"),
+    ],
+    ids=["first_word", "letters_inside", "insertion"],
+)
+def test_a_new_link_put_into_a_link_leaves_its_other_words_their_address(google, run_command, argv, expected) -> None:
+    doc = _add_linked(google, HEADER)
+    assert run_command(argv[0], google.doc_id, *argv[1:]).state == "ok"
+    assert doc.view() == f"{HEADER}See {expected} now.\n", doc.view()
+
+
+@pytest.mark.parametrize(
+    ("header", "find", "expected"),
+    [
+        (HEADER, "zebra_crossing", f"See [zebra_crossing]({URL}other)[ page]({PAGE}) now."),
+        (HEADER, "crossing", f"See [zebra_]({PAGE})[crossing]({URL}other)[ page]({PAGE}) now."),
+        (HEADER, "page", f"See [zebra_crossing ]({PAGE})[page]({URL}other) now."),
+        (HEADER, "See zebra", f"[See zebra]({URL}other)[_crossing page]({PAGE}) now."),
+        (SUGGEST_HEADER, "zebra_crossing", f"See [zebra_crossing]({URL}other)[ page]({PAGE}) now."),
+        (SUGGEST_HEADER, "crossing", f"See [zebra_]({PAGE})[crossing]({URL}other)[ page]({PAGE}) now."),
+        (SUGGEST_HEADER, "page now", f"See [zebra_crossing ]({PAGE})[page now]({URL}other)."),
+    ],
+    ids=["first_word", "letters_inside", "last_word", "text_before_too", "suggested_first_word", "suggested_letters_inside", "suggested_text_after_too"],
+)
+def test_edit_link_gives_the_address_to_its_text_alone(google, run_command, header, find, expected) -> None:
+    doc = _add_linked(google, header)
+    before = doc.view()
+    result = run_command("edit-link", google.doc_id, "--text", find, "--url", URL + "other")
+    assert result.state == "ok" and result.out["changed"] is True, result
+    assert doc.view() == f"{header}{expected}\n", doc.view()
+    if header == SUGGEST_HEADER:
+        assert doc.view(accepted=False) == before and len(run_command("read", google.doc_id).out["suggestion_threads"]) == 1
+        assert [i for i, token in enumerate(doc.tokens) if token.get("style_changes")] == list(range(*doc.find(find))), doc.tokens
+
+
+@pytest.mark.parametrize(
+    ("header", "find"),
+    [(TIME_HEADER, "zebra_crossing page"), (TIME_HEADER, "crossing"), (SUGGEST_HEADER, "zebra_crossing page"), (SUGGEST_HEADER, "zebra")],
+    ids=["whole_link", "some_letters", "suggested_whole_link", "suggested_some_letters"],
+)
+def test_edit_link_writes_nothing_when_all_its_text_has_the_address_already(google, run_command, header, find) -> None:
+    doc = _add_linked(google, header)
+    before = doc.snapshot()
+    for options in (["--dry-run"], []):
+        result = run_command("edit-link", google.doc_id, "--text", find, "--url", PAGE, *options)
+        assert result.state == "ok" and result.out["changed"] is False, result
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+def test_edit_link_writes_nothing_when_the_lines_of_its_text_all_have_the_address(google, run_command) -> None:
+    linked = [google.text("One line", link=PAGE), google.text("\n"), google.text("two lines", link=PAGE)]  # a line break can't have a link
+    doc = google.add(google.text(TIME_HEADER), *linked, google.text("\n"))
+    before = doc.snapshot()
+    result = run_command("edit-link", google.doc_id, "--text", "One line\ntwo", "--url", PAGE)
+    assert result.state == "ok" and result.out["changed"] is False, result
+    assert google.writes_received == 0 and doc.snapshot() == before
+
+
+@pytest.mark.parametrize(("header", "find"), [(HEADER, "zebra"), (HEADER, "page"), (SUGGEST_HEADER, "page")], ids=["before", "after", "suggested_after"])
+def test_edit_link_leaves_pending_text_in_the_same_link_as_it_is(google, run_command, header, find) -> None:
+    pending = [google.text(" new", link=PAGE, inserted_by="suggest.a"), google.text(" gone", link=PAGE, deleted_by="suggest.b")]
+    doc = google.add(google.text(header + "See "), google.text("zebra", link=PAGE), *pending, google.text(" page", link=PAGE), google.text(" now.\n"))
+    for name in ("a", "b"):
+        doc.add_thread("suggestion", f"suggest.{name}", "The user")
+    place, before = slice(*doc.find(find)), copy.deepcopy(doc.tokens)
+    assert run_command("edit-link", google.doc_id, "--text", find, "--url", URL + "other").state == "ok"
+    linked = [next(iter(token["style_changes"].values()), token["text_style"]) for token in doc.tokens[place]]
+    assert linked == [{"link": {"url": URL + "other"}}] * len(find), doc.tokens
+    del doc.tokens[place], before[place]
+    assert doc.tokens == before
+
+
+def test_edit_link_writes_when_only_a_part_of_its_text_has_the_address(google, run_command) -> None:
+    doc = _add_linked(google, HEADER)
+    assert run_command("edit-link", google.doc_id, "--text", "See zebra_crossing", "--url", PAGE).out["changed"] is True
+    assert doc.view() == f"{HEADER}[See zebra_crossing page]({PAGE}) now.\n"
+
+
+def test_edit_link_writes_when_the_address_is_only_suggested(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "See this now.\n"))
+    for token in doc.tokens[slice(*doc.find("this"))]:
+        token["style_changes"] = {"suggest.a": {"link": {"url": PAGE}}}
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert run_command("edit-link", google.doc_id, "--text", "this", "--url", PAGE).out["changed"] is True
+    assert doc.view(accepted=False) == f"{HEADER}See [this]({PAGE}) now.\n"
 
 
 def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, run_command) -> None:

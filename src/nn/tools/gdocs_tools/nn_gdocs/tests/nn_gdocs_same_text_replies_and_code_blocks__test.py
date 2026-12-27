@@ -268,6 +268,26 @@ def test_a_line_in_googles_own_code_block_is_not_a_heading(google, run_command, 
     assert "Commands" in outline and "Next" in outline and not any(words in outline for words in ("install", "run", "again")), outline
 
 
+def test_a_heading_that_starts_with_a_code_blocks_closing_edge_is_one(google, run_command, run_mcp_tool) -> None:
+    google.add(
+        google.text("Commands\n", style="HEADING_1"),
+        google.text("\ue907# install\nuv sync\n\ue907"),
+        google.text("Next part\n", style="HEADING_2"),
+        google.text("Done.\n"),
+    )
+
+    def read_both_ways(options: list[str], **arguments: object) -> list[dict]:
+        return [run_command("read", google.doc_id, *options).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **arguments)]
+
+    for out in read_both_ways(["--outline-only"], outline_only=True):
+        outline = json.dumps(out["outline"])
+        assert "Commands" in outline and "Next part" in outline and "install" not in outline, outline
+    for out in read_both_ways(["--section", "next"], section="next"):
+        assert out["text"].strip("\n") == "## Next part\nDone.", out
+    for out in read_both_ways(["--section", "install"], section="install"):
+        assert out["output_state"] == "not_found", out
+
+
 @pytest.fixture(params=["mcp", "plain", "--include-comments", "--include-suggestions", "--include-links"])
 def read_all(request, google, run_command, run_mcp_tool):
     """Read the whole text, as the MCP tool or as the command with one of its options."""
@@ -284,6 +304,17 @@ def test_a_read_says_where_googles_own_code_blocks_are(google, read_all) -> None
     google.add(google.text("Hi 😀\n\ue907# install\nuv\n\ue907\nBye\n\ue907# z\n\ue907\n"))
     out = read_all()
     assert out["text"].rstrip("\n") == "Hi 😀\n# install\nuv\n\nBye\n# z" and out["code_blocks"] == [[5, 18], [23, 26]], out
+
+
+def test_a_code_block_ends_before_the_paragraph_that_starts_with_its_closing_edge(google, read_all) -> None:
+    google.add(
+        google.text("Hi 😀\n\ue907uv\n\ue907"),
+        google.text("Next part\n", style="HEADING_2"),
+        google.text("\ue907ls\n\ue907Plain.\nEnd.\n"),
+    )
+    out = read_all()
+    assert out["text"].rstrip("\n") == "Hi 😀\nuv\n## Next part\nls\nPlain.\nEnd.", out
+    assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv\n", "ls\n"], out
 
 
 def test_the_places_of_code_blocks_allow_for_what_the_read_adds_above_them(google, read_all) -> None:

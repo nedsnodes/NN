@@ -271,6 +271,7 @@ class RenameTrial:
             "PYTHONDONTWRITEBYTECODE": "1",
             "NN_GDOCS_ACCOUNT": "claude",
             **self.variables,
+            "PYTEST_VERSION": "trial",  # program_run_log__common then writes nothing into HOME
         }
         command = [sys.executable, "-m", TOOL, *arguments]
         done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)

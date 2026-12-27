@@ -58,6 +58,9 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
     "named_agent_park__next__prompt": "src/nn/agent_systems/named_agents/named_agent_park__next__prompt.md",
     "named_agent_context_handoff_hook__park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__park_waits__prompt.md",
+    "user_decision_check__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__prompt.md",
+    "user_decision_check__role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__role__prompt.md",
+    "user_decision_check__message__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__message__prompt.md",
     "documentation_expert__system__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__system__prompt.md",
     "documentation_expert__warm__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__warm__prompt.md",
     "documentation_expert__refresh__prompt": "src/nn/PIA/prose_info/documentation_expert/documentation_expert__refresh__prompt.md",
@@ -69,6 +72,8 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_zero_context_reader__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_zero_context_reader__prompt.md",
     "cold_read_about_document__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_about_document__prompt.md",
     "cold_read_linked_docs_hook__prompt": "src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
+    "glossary_definition_check__prompt": "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
+    "glossary_definition_check_reader__prompt": "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md",
     "pull_request_review__agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__agy_brief__prompt.md",
     "pull_request_mini_agent_review__opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__opening__prompt.md",
     "pull_request_mini_agent_review__find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__find__prompt.md",
@@ -83,6 +88,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "test_coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_coder_standing_text__prompt.md",
     "named_agent_standing_text__after_compaction__prompt": "src/nn/agent_systems/named_agents/named_agent_standing_text__after_compaction__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
+    "path_rules__prompt": "src/nn/PIA/directory_structure/path_rules/path_rules__prompt.md",
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
