@@ -3,6 +3,8 @@
 Each agent (e.g. ``agy``, ``claude``, ``codex``) stores its own refreshable
 token file under ``~/.config/nn-gdocs/tokens/<agent>.json`` using a single
 shared Desktop OAuth client at ``~/.config/nn-gdocs/client_secret.json``.
+
+Google's sign-in libraries take long to load, so only a function that signs in or refreshes a token imports them.
 """
 
 from __future__ import annotations
@@ -14,17 +16,18 @@ import sys
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from time import sleep
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import httpx
-from google.auth.exceptions import RefreshError, TransportError
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from oauthlib.oauth2 import OAuth2Error
+
+if TYPE_CHECKING:
+    import google.auth.transport.requests
+    from google.oauth2.credentials import Credentials
 
 try:
     import fcntl
@@ -45,6 +48,7 @@ SCOPES: tuple[str, ...] = (
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _REFRESH_TIMEOUT_S = 10  # for the connection, and again for the answer
 _REFRESH_WAITS_S = (1, 3)
+_EXPIRES_EARLY = timedelta(minutes=3, seconds=45)  # as in Google's library
 _Answer = TypeVar("_Answer")
 _SAFE_ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _ALLOWLISTED_OAUTH_ERRORS: tuple[str, ...] = (
@@ -184,8 +188,43 @@ def _validate_token_fields(raw: dict[str, object], acct: str, path: Path) -> Non
             )
 
 
+@dataclass(frozen=True, repr=False)
+class SavedToken:
+    """An access token from a token file, for as long as it needs no refresh. It has the two attributes of Google's Credentials that nn-gdocs uses."""
+
+    token: str
+    expiry: datetime
+
+    @property
+    def valid(self) -> bool:
+        return datetime.now(UTC) < self.expiry - _EXPIRES_EARLY
+
+
+def _valid_saved_token(raw: dict[str, object]) -> SavedToken | None:
+    """Return the token of a token file, or None if Google's library must refresh it or say what is wrong with the file."""
+    token, expiry = raw.get("token"), raw.get("expiry")
+    if not isinstance(token, str) or not isinstance(expiry, str) or not {"refresh_token", "client_id", "client_secret"} <= raw.keys():
+        return None
+    try:
+        saved = SavedToken(token, datetime.strptime(expiry.rstrip("Z").split(".")[0], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC))
+        return saved if saved.valid else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def Request() -> google.auth.transport.requests.Request:
+    """Return what Google's library sends its requests with."""
+    from google.auth.transport.requests import Request as GoogleRequest
+
+    return GoogleRequest()
+
+
 def login(account: str, *, open_browser: bool = True) -> Path:
     """Run an interactive Desktop OAuth flow and save credentials for ``account``."""
+    from google.auth.exceptions import RefreshError
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from oauthlib.oauth2 import OAuth2Error
+
     safe = _validate_account_name(account)
     secret = client_secret_path()
     if not secret.exists():
@@ -243,8 +282,8 @@ def load_credentials(
     account: str | None = None,
     *,
     force_refresh: bool = False,
-) -> Credentials:
-    """Load and refresh OAuth credentials for the target agent account."""
+) -> Credentials | SavedToken:
+    """Load OAuth credentials for the target agent account, refreshed if their token is no longer valid."""
     acct = resolve_account(account)
     path = token_path(acct)
     if not path.exists():
@@ -259,6 +298,11 @@ def load_credentials(
         if not isinstance(raw, dict):
             raise TypeError(f"Token file for account {acct!r} at {path} must be a JSON object. Re-authenticate with: nn-gdocs auth login {acct}")
         _validate_token_fields(raw, acct, path)
+        if not force_refresh and (saved := _valid_saved_token(raw)):
+            return saved
+
+        from google.auth.exceptions import RefreshError, TransportError
+        from google.oauth2.credentials import Credentials
 
         try:
             creds = Credentials.from_authorized_user_info(raw, scopes=list(SCOPES))
