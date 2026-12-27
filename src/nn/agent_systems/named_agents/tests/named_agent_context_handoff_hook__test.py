@@ -233,20 +233,35 @@ def remind(box_without_git):
     return build
 
 
+def assert_says_that_the_park_goes_on(text, helper):
+    """Returns the sentences, and what comes after the command that cancels the park."""
+    assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
+    assert re.search(r"\bcancel\b", text) and re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
+    sentences = re.split(r"(?<=[.;])\s+", text)
+    assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
+    assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
+    return sentences, text.split(f"={helper}", 1)[1]
+
+
 @pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-park"])
 def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, remind, helper):
     box_without_git.tmux.add(helper)
     text = remind()
-    assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
-    assert re.search(r"\bcancel\b", text) and re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
+    sentences, after_the_cancel = assert_says_that_the_park_goes_on(text, helper)
     assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
-    sentences = re.split(r"(?<=[.;])\s+", text)
-    assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
-    after_the_cancel = text.split(f"={helper}", 1)[1]
     # It names the park and not only the tmux command, and a hand-off stays one.
     assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b[^.]*\b(same|--hand-off)\b", after_the_cancel)
     assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
-    assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
+    assert remind() == text
+
+
+def test_while_an_automatic_park_waits_each_prompt_says_so_and_asks_for_no_note(box_without_git, remind):
+    helper = f"{NAME}-automatic-park"
+    box_without_git.tmux.add(helper)
+    text = remind()
+    _, after_the_cancel = assert_says_that_the_park_goes_on(text, helper)
+    assert re.search(r"\bnamed_agent_park\b", after_the_cancel) and re.search(r"\bwork\b[^.]*\bdone\b", after_the_cancel)
+    assert not re.search(r"\bnotes?\b", text) and "session_handoff_notes" not in text
     assert remind() == text
 
 
