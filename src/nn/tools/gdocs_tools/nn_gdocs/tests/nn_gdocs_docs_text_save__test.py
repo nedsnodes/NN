@@ -29,7 +29,9 @@ def _two_docs(google):
     )
     google.add_tab(first, google.text("In the second tab.\n"))
     first.comment_on("more", "comment.1", "The user")
-    google.add(google.text(HEADER + "Short.\n"), doc_id="1secondDocOfTheFolder", title="second__AA")
+    first.drive = {"parents": [google.nn_folder_id]}
+    second = google.add(google.text(HEADER + "Short.\n"), doc_id="1secondDocOfTheFolder", title="second__AA")
+    second.drive = {"parents": [google.nn_folder_id]}
     return first
 
 
