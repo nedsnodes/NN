@@ -96,6 +96,7 @@ WRONG_NAMES: dict[str, tuple[str, Json, str]] = {
     "new_name_holds_another_old_one": ("apply_repo", {"names": [NAME, GREEN_BUS | {"new": "red_car__bus"}]}, "red_car__bus"),
     "unknown_field": ("plan", {"names": [NAME | {"color": "red"}]}, "color"),
     "unknown_kind": ("check", {"names": [NAME | {"kind": "vehicle"}]}, "vehicle"),
+    "empty_old": ("plan", {"names": [NAME | {"old": ""}]}, "old"),
     "empty_new": ("apply_repo", {"names": [NAME | {"new": ""}]}, "new"),
     "one_name_of_three_kinds": ("apply_repo", {"names": [NAME, NAME | {"kind": "word"}, NAME | {"kind": "agent"}]}, "red_car"),
     "no_names": ("plan", {"names": []}, "names"),
