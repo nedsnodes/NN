@@ -99,8 +99,8 @@ def log_this_run() -> None:
     if program is None:
         return
     name, arguments = program
-    began, process = time.time(), os.getpid()
-    run = f"{int(began * 1000)}-{process}"
+    began = time.time()
+    run = f"{int(began * 1000)}-{os.getpid()}"
     shown = ", ".join(to_json(shown_argument(argument)) for argument in arguments)
     write_line(
         f'"run": "{run}", "program": {to_json(name)}, "arguments": [{shown}], "started_by": {to_json(who_started_it())}, '
@@ -114,8 +114,6 @@ def log_this_run() -> None:
         plain_exit(code)
 
     def log_end() -> None:
-        if os.getpid() != process:  # a fork of the program
-            return
         try:
             if uncaught := getattr(sys, "last_value", None):
                 exit_code = "130" if isinstance(uncaught, KeyboardInterrupt) else "1"
