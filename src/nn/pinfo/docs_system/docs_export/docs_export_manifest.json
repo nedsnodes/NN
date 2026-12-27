@@ -3,10 +3,16 @@
     "NN__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/agent_instructions/agent_instructions__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_instructions/docs/agent_instructions__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md": {
@@ -34,6 +40,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/docs/agent_systems__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md": {
