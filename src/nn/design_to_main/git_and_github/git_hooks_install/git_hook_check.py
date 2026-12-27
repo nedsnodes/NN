@@ -9,6 +9,7 @@ pre-commit and pre-merge-commit refuse a commit:
   - on a detached HEAD in a worktree under ~/NN-worktrees, where the commit would belong to no branch;
   - on a branch that isn't named AGENT/TASK.
 pre-commit then runs ~/NN's changed_files_check on the staged files, and refuses a commit that makes a new mistake about where files go.
+That check itself passes every commit while a merge, rebase, cherry-pick or revert is unfinished.
 pre-push refuses a push that:
   - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way. A force-push isn't checked here: GitHub's
     ruleset nn-all-branches-no-force-push refuses it;
@@ -42,7 +43,7 @@ from pathlib import Path
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
-CHANGED_FILES_CHECK = "src/nn/tools/changed_files_check/__main__.py"
+CHANGED_FILES_CHECK = "nn.tools.changed_files_check"  # started with -m, so that the log of program runs gets its name
 CHANGED_FILES_CHECK_STATES = {0: "passed", 1: "findings"}  # the output_state that goes with each exit code
 CHANGED_FILES_CHECK_LIMIT_S = 5
 # Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
@@ -121,11 +122,10 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
 
 def run_changed_files_check() -> dict:
     """The output of ~/NN's changed_files_check for the staged files. Raises if it couldn't judge them."""
-    shared_checkout = git_path("--git-common-dir").parent
-    python = shared_checkout / ".venv/bin/python"  # its nn is ~/NN's, unless PYTHONPATH names another
+    python = git_path("--git-common-dir").parent / ".venv/bin/python"  # its nn is ~/NN's, unless PYTHONPATH names another
     environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
     done = subprocess.run(
-        [str(python), "-P", str(shared_checkout / CHANGED_FILES_CHECK), "check_changes", "--staged"],
+        [str(python), "-P", "-m", CHANGED_FILES_CHECK, "check_changes", "--staged"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
