@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
+from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import FILLED_IN
 
 DAYS_COUNTED = 7
 MIN_PART_CHARS = 18
@@ -24,7 +25,6 @@ MAX_COMMAND_CHARS = 500
 
 # A sentence's punctuation may stand at a word's ends. --option, ~/folder and #tag are no such words.
 _LETTERS_ONLY = re.compile(r"""[(\["'`]*[^\W\d_]+[)\]"'`.,:;!?…]*""")
-_FILLED_IN = re.compile(r"\{(?:\.\.|\w+)\}")  # {name} too: a constant that the program formats somewhere else
 _JSON_ESCAPE = re.compile(r"\\+(?:u([0-9a-fA-F]{4})|([ntr])|([\"/]))")
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n).*?^\s*\3\s*$", re.DOTALL | re.MULTILINE)
 _QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
@@ -78,7 +78,7 @@ def normalize_text(text: str) -> str:
 
 
 def find_longest_part(piece: str) -> str:
-    return max((normalize_text(part) for part in _FILLED_IN.split(piece)), key=len)
+    return max((normalize_text(part) for part in piece.split(FILLED_IN)), key=len)
 
 
 def can_be_counted(piece: str) -> bool:

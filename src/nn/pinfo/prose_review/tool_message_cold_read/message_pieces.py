@@ -22,6 +22,7 @@ _TEST_FILE = re.compile(r"__test\.py$|^conftest\.py$|_test__common\.py$|__outsid
 _HELP_CALL = re.compile(r"add_argument|add_parser|add_subparsers|add_argument_group|\w*ArgumentParser")
 _REGEX_MARK = re.compile(r"\\[bBdDsSwW]|\(\?[:=!<P]")
 _PERCENT_FIELD = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[sdrfx]")
+_NAMED_FIELD = re.compile(r"\{[A-Za-z_]\w*(?:[.\[][^{}\s]*)?(?:![rsa])?(?::[^{}\s]*)?\}")  # of a template that .format() may fill in somewhere else
 _FORMAT_FIELD = re.compile(r"\{[^{}]*\}")
 
 
@@ -59,7 +60,7 @@ def read_program(path: str, code: str) -> Program:
 
 def count_words(text: str) -> int:
     """How many words that hold a letter stand between spaces; a filled-in value is none."""
-    return sum(any(map(str.isalpha, word)) for word in text.replace(FILLED_IN, " ").split())
+    return sum(any(map(str.isalpha, word)) for word in text.replace(FILLED_IN, "").split())
 
 
 class _PieceFinder:
@@ -106,7 +107,7 @@ def _read_text(node: ast.AST, inner: list[ast.AST]) -> str | None:
     """The text that a string expression makes, with {..} for each filled-in value, or None if it isn't one. inner gets the expressions that
     give those values, because they can hold texts of their own."""
     if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else None
+        return _NAMED_FIELD.sub(FILLED_IN, node.value) if isinstance(node.value, str) else None
     if isinstance(node, ast.JoinedStr):
         parts = []
         for value in node.values:
