@@ -424,6 +424,15 @@ def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) 
     assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
 
 
+def test_a_link_whose_last_word_is_replaced_and_followed_by_new_text_keeps_the_rest_as_it_is(google, run_mcp_tool) -> None:
+    doc = _add_linked(google, SUGGEST_HEADER)
+    before = doc.view()
+    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "page", "text": "NEW"}, {"op": "insert_after", "find": "page", "text": " more"})
+    assert out["output_state"] == "applied", out
+    assert doc.view() == f"{SUGGEST_HEADER}See [zebra_crossing NEW]({PAGE}) more now.\n" and doc.view(accepted=False) == before, doc.view()
+    _assert_only_pending(doc, "page", "NEW more")
+
+
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
