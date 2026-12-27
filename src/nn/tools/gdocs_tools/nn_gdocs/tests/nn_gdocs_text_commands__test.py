@@ -755,8 +755,57 @@ def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     assert "HEADING_1" in headings
 
 
-def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
+LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
+
+
+@pytest.mark.parametrize(
+    ("header", "text", "options"),
+    [
+        (TIME_HEADER, "NEW", {}),
+        (TIME_HEADER, "Status: done\nNEW", {"dry_run": True}),
+        (TIME_HEADER, "Owner: y\nNEW", {"mode": "edit"}),
+        (TIME_HEADER, LATE_HEADER, {"tab_id": "t.second"}),
+        (SUGGEST_HEADER, "NEW", {"mode": "edit"}),
+    ],
+    ids=["ordinary_text", "a_field_that_starts_no_header", "a_header_line_without_a_tag", "a_header_line_below_five_others", "suggest_doc"],
+)
+def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwrite, header, text, options) -> None:
+    old = google.text(f"{header}Old text.\n")
+    if "tab_id" in options:
+        doc = google.add(google.text("First.\n"))
+        google.add_tab(doc, old)
+    else:
+        doc = google.add(old)
+    before = doc.snapshot()
+    out = overwrite(text, "rev-1", **options)
+    assert out.get("output_state") == "refused" and doc.snapshot() == before and google.writes_received == 0, out
+    reasons = "\n".join(out["reasons"])
+    assert all(words in reasons for words in ("horizontal line", "doc_change_list_apply", "header lines")), out
+
+
+@pytest.mark.parametrize(
+    ("header", "text"),
+    [(HEADER, "Owner: y · #raw\nNEW"), (HEADER, LATE_HEADER.removeprefix("One\n")), ("Owner: x\n", "NEW")],
+    ids=["a_new_header", "a_new_header_below_four_lines", "the_old_line_has_no_tag"],
+)
+def test_overwriting_a_whole_tab_needs_a_new_header_only_for_an_old_one(google, overwrite, header, text) -> None:
+    doc = google.add(google.text(f"{header}Old text.\n"))
+    out = overwrite(text, "rev-1")
+    assert out.get("output_state") == "ok" and doc.view() == f"{text}\n", (out, doc.view())
+
+
+def test_overwriting_from_a_file_needs_the_new_header_too(google, run_command, tmp_path) -> None:
     doc = google.add(google.text(HEADER + "Old text.\n"))
+    page = tmp_path / "page.md"
+    for text, state in (("NEW\n", "refused"), ("# Title\nOwner: y · #raw\nNEW\n", "ok")):
+        page.write_text(text)
+        result = run_command("edit-replace-all", google.doc_id, "--from-md", str(page), "--expected-revision-id", "rev-1")
+        assert result.state == state and ("Old" in doc.view()) == (state == "refused"), result
+    assert doc.view() == "Title\nOwner: y · #raw\nNEW\n"
+
+
+def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
+    doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("Old text.\n"))
     doc.revision = 5
     before = doc.snapshot()
     out = overwrite("NEW", "rev-4")
