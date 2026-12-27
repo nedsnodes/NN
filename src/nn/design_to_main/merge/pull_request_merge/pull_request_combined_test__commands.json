@@ -7,7 +7,7 @@
     "commands": [
       ["", "uv run ruff check ."],
       ["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ >/dev/null"],
-      ["", "uv run python -m nn.PIA.prose_info.docs_export --verify-gate"]
+      ["", "uv run python -m nn.pinfo.docs_system.docs_export --verify-gate"]
     ]
   }
 }

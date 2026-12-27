@@ -47,8 +47,8 @@ MAX_FINDINGS_CHARACTERS = 7_000  # Claude Code cuts a note of more than 10,000, 
 STATE_FOLDER = ".local/state/changed_files_check"
 LOG_FILE = ".local/state/NN_logs/tools/changed_files_check/findings.jsonl"
 EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
-    "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json",
-    "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
+    "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json",
+    "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export.py",
 )
 PROCESSES = Path("/proc")
 # What these start doesn't inherit the session's ID, so is_command_running can't see it.

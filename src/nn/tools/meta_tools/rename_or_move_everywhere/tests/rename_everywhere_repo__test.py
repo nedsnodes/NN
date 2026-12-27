@@ -8,7 +8,7 @@ import pytest
 
 from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import NAME, Json, RenameTrial, git, put, snapshot
 
-MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
+MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 PLAIN_TEXT_MASTER = ".agents/skills/merge/SKILL.md"
 MANAGER = {"old": "red_car_manager", "new": "chief", "kind": "name"}
 
