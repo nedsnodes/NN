@@ -397,6 +397,24 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     return len(paths)
 
 
+def folders_not_emptied(repo: Path, plan: Plan) -> list[str]:
+    """The old folders that would still hold something after the moves, such as __pycache__, so that no link could take their place."""
+    moved = {repo / move["old"] for move in plan.moves}
+    emptied = {folder for path in moved for folder in path.parents}
+    renamed = set()
+    for move in plan.moves:
+        old, new = move["old"].split("/")[:-1], move["new"].split("/")[:-1]
+        first = next((at for at, names in enumerate(zip(old, new, strict=True)) if names[0] != names[1]), None)
+        if first is not None:
+            renamed.add("/".join(old[: first + 1]))
+    left = []
+    for folder in sorted(renamed):
+        staying = next((path for path in sorted((repo / folder).rglob("*")) if path not in moved and path not in emptied), None)
+        if staying:
+            left.append(f"{folder} would still hold {staying.relative_to(repo)}, so no link can take its place; move or delete what Git doesn't track there")
+    return left
+
+
 def leave_exports_for_later(repo: Path, plan: Plan) -> dict[str, str]:
     """Let exported files keep their own names, though their folders are renamed; return the links that then keep the old folders' paths alive.
 
