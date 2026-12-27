@@ -671,6 +671,21 @@ def test_a_name_that_is_both_old_and_new_is_an_error(machine: RenameTrial, actio
     assert snapshot(machine.home) == before
 
 
+@pytest.mark.parametrize("path", ["~/.local/bin/tool", "~/.local/bin/tool*"], ids=["plain_path", "pattern"])
+@pytest.mark.parametrize("new", ["my_van", None], ids=["change", "keep"])
+def test_a_decision_with_the_path_of_a_link_decides_its_target(machine: RenameTrial, path: str, new: str | None) -> None:
+    longer_name = f"my_{OLD}_2"
+    link = machine.home / ".local/bin/tool"
+    link.symlink_to(f"/nonexistent/{longer_name}/tool")
+    machine.commit({"notes.txt": "nothing\n", "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": '{"files": {}}'})
+    decision = {"find": longer_name, "new": new, "why": "another tool", "path": path}
+    machine.write_names([AGENT, {"old": "old_helper", "new": "new_helper", "kind": "agent"}], decisions=[decision])
+    machine.run("plan")
+    assert json.loads(machine.plan_file.read_text())["undecided"] == []
+    machine.run("apply_machine")
+    assert str(link.readlink()) == f"/nonexistent/{new or longer_name}/tool"
+
+
 def _undecided_name(trial: RenameTrial) -> str:
     put(trial.home / ".config/nn-agents/notes.txt", f"Take my_{OLD}_2.\n")
     return f"my_{OLD}_2"

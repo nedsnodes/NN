@@ -472,7 +472,8 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
         if shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json":
             continue
         if path.is_symlink():
-            plan.places += places_in(MACHINE, f"{shown} (link)", str(path.readlink()), matcher, job.decisions, is_code=True)
+            found = places_in(MACHINE, shown, str(path.readlink()), matcher, job.decisions, is_code=True)
+            plan.places += [replace(place, path=f"{shown} (link)") for place in found]
             continue
         if is_history or not path.is_file():
             continue
