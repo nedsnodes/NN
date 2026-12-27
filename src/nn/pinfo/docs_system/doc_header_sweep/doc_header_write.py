@@ -8,7 +8,7 @@
     date stays until the text next changes, and a header with no such tag is left alone. A value this tool can't read is left
     too: the doc is listed in waiting and keeps its old record, so the change stays on file.
 
-Drive gives only the last modified time, which a header edit or a comment moves too, so the time can be late by up to the time
+Drive gives only the last modified time, which a header edit, a comment or a value recorded in Drive's file properties moves too, so the time can be late by up to the time
 since the doc's last record, normally the last run. That matters when a review or approval was recorded in between: writing its tag moves Drive's time past it, and
 the doc would look changed since. So an edit in such a gap is dated no later than the review or approval, unless Drive already
 showed the review or approval at that record. An edit the user makes after approving, but before the next run, is therefore
