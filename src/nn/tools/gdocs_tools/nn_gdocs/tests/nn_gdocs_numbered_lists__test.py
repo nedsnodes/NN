@@ -766,6 +766,38 @@ BESIDE_EACH_OTHER = {
         [{"New"}],
         [],
     ),
+    "below_replaced_items_that_leave_the_list": (
+        "suggest",
+        [*THREE, BELOW],
+        [_change("replace", "1. a\n2. b\n3. c", "- a\nPlain"), SECOND],
+        [("bullet", "a"), ("text", "Plain"), ("text", "2. new"), BELOW],
+        [{"a"}],
+        ["2. new"],
+    ),
+    "in_a_new_heading_below_an_item_that_becomes_text": (
+        "edit",
+        [("number", "one"), ("text", "Intro")],
+        [
+            {"op": "paragraph_kind_set", "find": "one", "kind": "normal_text"},
+            {"op": "paragraph_kind_set", "find": "Intro", "kind": "h2"},
+            _change("replace", "Intro", "1. Overview"),
+        ],
+        [("text", "one"), ("h2", "1. Overview")],
+        [],
+        [],
+    ),
+    "in_a_new_heading_below_an_item_that_becomes_text_suggested": (
+        "suggest",
+        [("number", "one"), ("text", "Intro")],
+        [
+            {"op": "paragraph_kind_set", "find": "one", "kind": "normal_text"},
+            {"op": "paragraph_kind_set", "find": "Intro", "kind": "h2"},
+            _change("replace", "Intro", "1. Overview"),
+        ],
+        [("text", "one"), ("h2", "1. Overview")],
+        [],
+        [],
+    ),
     "above_an_item_with_the_number_that_it_gets": (
         "edit",
         [ABOVE, *ONE_TWO],
