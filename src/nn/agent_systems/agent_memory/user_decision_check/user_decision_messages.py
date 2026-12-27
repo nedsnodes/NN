@@ -19,7 +19,8 @@ from nn.agent_systems.named_agents.named_agent_session_record import was_started
 
 # After a shorter message, the user may still be answering the agent's last long one.
 LONG_AGENT_TEXT_CHARACTERS = 400
-SYSTEM_REMINDER_PATTERN = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)+", re.DOTALL)
+NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
 @dataclass(frozen=True)
@@ -40,9 +41,9 @@ class UserMessage:
 
 def read_typed_text(text: str) -> str:
     """What the user typed of a USER turn's text: "" for a subagent's report or an interruption, which Claude Code also records as the user's."""
-    if "</agent-message>" in text or text.startswith("[Request interrupted"):
+    if text.startswith(NOT_TYPED_OPENINGS):
         return ""
-    return SYSTEM_REMINDER_PATTERN.sub("", text).strip()  # the desktop app adds these to what the user types
+    return LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
 
 
 def read_user_messages(transcript: Path) -> list[UserMessage]:

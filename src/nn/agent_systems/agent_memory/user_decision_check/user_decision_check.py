@@ -169,12 +169,13 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
     return warnings
 
 
-def build_brief(instructions: str, messages: list[UserMessage]) -> str:
+def build_brief(instructions: str, tried: AgentTry) -> str:
+    """The instructions and the chat. The agent's name shows whose __instructions page counts."""
     chat = [
         f"=== {number}. AGENT, just before ===\n{'\n\n'.join(message.agent_texts) or '(nothing)'}\n\n=== {number}. USER ===\n{message.text}\n"
-        for number, message in enumerate(messages, 1)
+        for number, message in enumerate(tried.messages, 1)
     ]
-    return f"{instructions}\n\n## The Chat\n\n" + "\n".join(chat)
+    return f"{instructions}\n\n## The Chat\n\nThe agent in this chat is {tried.agent}.\n\n" + "\n".join(chat)
 
 
 def ask_mini_agent(paths: UserDecisionCheckPaths, brief: str, timeout_s: float, run: Runner) -> CheckAnswer:
@@ -289,7 +290,7 @@ class DailyCheck:
         instructions = read_prompt_file(INSTRUCTIONS_PROMPT_FILE)
         timeout_s = read_mini_agent_setup(SETUP_FILE).timeout_s + 60  # mini_agent_start stops claude itself, and then says so
         with ThreadPoolExecutor(MAX_CHECKS_AT_ONCE) as pool:
-            answers = {pool.submit(ask_mini_agent, self.paths, build_brief(instructions, tried.messages), timeout_s, self.run): tried for tried in to_check}
+            answers = {pool.submit(ask_mini_agent, self.paths, build_brief(instructions, tried), timeout_s, self.run): tried for tried in to_check}
             for answer in as_completed(answers):
                 self.finish_check(answers[answer], answer.result())
 
