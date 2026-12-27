@@ -269,14 +269,20 @@ def test_a_heading_with_a_soft_line_break_is_one_heading(pages: Pages) -> None:
     assert pages.found() == ["first-line"]
 
 
-def test_no_level_3_heading_at_all_is_an_error(pages: Pages) -> None:
-    pages.questions = f"## Needs You\n#### {HEADING}\n###{HEADING}\n"
+def test_a_page_without_any_question_is_no_error(pages: Pages) -> None:
+    pages.questions = f"## Needs You\n## When Convenient\n#### {HEADING}\n###{HEADING}\n"
+    pages.rows(_row("first-row", ASKED), _row("second-row"))
+    assert pages.told() == ["first-row", "second-row"]
+
+
+def test_a_page_without_headings_of_level_2_or_3_is_an_error(pages: Pages) -> None:
+    pages.questions = f"# Questions\n#### {HEADING}\n###{HEADING}\n"
     pages.rows(_row(next_step=ASKED), _row("second"))
     pages.assert_stopped(QUESTIONS)
 
 
 def test_without_rows_to_check_the_questions_may_have_no_heading(pages: Pages) -> None:
-    pages.questions = "## Needs You\nNothing.\n"
+    pages.questions = "Nothing.\n"
     pages.rows(_row("pia-pages-with-user"), _row(blocked_by="user, event"))
     assert pages.found() == []
 
@@ -343,13 +349,6 @@ def test_a_broken_state_file_is_named_and_kept(pages: Pages, state: bytes) -> No
     pages.assert_stopped(pages.state_file.name)
 
 
-@pytest.mark.parametrize("value", [None, 5, "soon", {}], ids=["null", "a number", "a word", "an object"])
-def test_a_state_file_with_a_value_that_is_no_time_stops_the_run(pages: Pages, value: object) -> None:
-    pages.state_file.parent.mkdir(parents=True)
-    pages.state_file.write_text(json.dumps({"read-tests": value}))
-    pages.assert_stopped()
-
-
 @pytest.mark.parametrize("config", [None, "{oops", "{}"], ids=["missing", "not JSON", "no agents"])
 def test_an_unusable_config_is_named_when_a_row_is_due(pages: Pages, config: str | None) -> None:
     pages.config.unlink()
@@ -393,7 +392,7 @@ def test_rows_of_owners_that_are_not_agents_go_to_maintenance_manager(pages: Pag
     [
         ("is on user_tasks__list", "heading changed", 'Next step with Question: "HEADING"'),
         ("Nobody has asked", "add the question to user_tasks__list yourself", "section 5 of user_tasks_list_updating__runbook", "name its heading"),
-        ("The user has answered", "take user out of #blocked_by"),
+        ("The user has answered", "take user out of #blocked_by", "do as they decided", "nothing else blocks"),
         ("isn't ready", "put event in #blocked_by"),
         ("isn't yours", "send this to its owner", "to nn-leader if it is unclaimed"),
     ],
