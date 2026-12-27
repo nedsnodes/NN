@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -666,6 +667,22 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]
 
 
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_without_pageless_a_doc_keeps_its_pages(google, run_command, run_mcp_tool, through_mcp) -> None:
+    def run(name: str, *options: str, **arguments) -> dict:
+        if through_mcp:
+            return run_mcp_tool("gdocs_" + name.replace("-", "_"), pageless=False, **arguments)
+        return run_command(name, *options, "--no-pageless").out
+
+    new = google.docs[run("create", "--title", "Fresh", title="Fresh")["document_id"]]
+    assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
+    doc = google.add(google.text(HEADER), google.table(["n" * 16] * 5 + ["Notes"], ["x"] * 5 + ["word " * 60]), google.text("End.\n"))
+    doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
+    assert run("format-tables", google.doc_id, doc_id_or_url=google.doc_id)["changed"] is True
+    widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert 0 < sum(widths) <= 468 and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
+
+
 def test_create_whose_layout_fails_gives_the_new_docs_id(google, run_command) -> None:
     google.after_write = lambda: setattr(google, "write_failure", 403)
     result = run_command("create", "--title", "Fresh")
@@ -900,15 +917,17 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
         assert ("New [text](https://example.com/)." if pending else "Old text.") in markdown and ("More" in markdown) is not pending, markdown
 
 
-def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command) -> None:
+def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command, run_mcp_tool) -> None:
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
-    assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in run_command("read", google.doc_id).out["text"]
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in out["text"], out
 
 
 def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> None:
     """The exact Markdown isn't promised."""
     google.add(
         google.text(HEADER),
+        google.text("A part\n", style="HEADING_2"),
         google.text("one\n", bullet=True),
         google.text("Between.\n"),
         google.text("two\n", bullet="number"),
@@ -916,19 +935,57 @@ def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> N
         google.text("\ue907uv sync\n\ue907\nEnd.\n"),
     )
     markdown = run_command("export", google.doc_id).out["markdown"]
-    for line in (r"[-*] +one", r"\d+\. +two", r"\| *Name *\| *State *\|", r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|", r"\| *three *\| *done *\|", r" *uv sync"):
+    for line in (
+        r"## +A part",
+        r"[-*] +one",
+        r"\d+\. +two",
+        r"\| *Name *\| *State *\|",
+        r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|",
+        r"\| *three *\| *done *\|",
+        r" *uv sync",
+    ):
         assert re.search(rf"^{line} *$", markdown, re.MULTILINE), (line, markdown)
     assert "\ue907" not in markdown
 
 
-def test_export_keeps_typed_marks_as_text(google, run_command) -> None:
+COMMAND = 'ls *_a_*.md <in_put_ && echo "$HOME" #1'
+
+
+def _code(google, words: str) -> list[dict]:
+    return [token | {"text_style": google.code_style} for token in google.text(words)]
+
+
+def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_command, run_mcp_tool) -> None:
+    google.add(
+        google.text(HEADER + "Run "),
+        _code(google, f"{COMMAND} -x"),
+        google.text(" now.\nOr these:\n"),
+        _code(google, f"\ue907{COMMAND} && one\ntwo {COMMAND}\n\ue907"),
+        google.text("\nEnd.\n"),
+        google.table(["Name", "x"], ["CELL", "c"]),
+        google.text("End.\n"),
+    )
+    doc = google.docs[google.doc_id]
+    doc.tokens[slice(*doc.find("CELL"))] = _code(google, f"{COMMAND} | wc")
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
+    for words in (f"{COMMAND} -x", f"{COMMAND} && one", f"two {COMMAND}", f"{COMMAND} \\| wc"):
+        assert words in markdown, (words, markdown)
+    outside_code = re.sub(r"```.*?```|`[^`]*`", "", markdown, flags=re.DOTALL)
+    assert "HOME" not in outside_code and re.search(r"Run +now\.", outside_code), markdown
+
+
+def test_export_keeps_typed_marks_as_text(google, run_command, run_mcp_tool) -> None:
     """Words that look like Markdown or HTML stay words. How they are escaped isn't promised."""
     google.add(google.text(HEADER + "Give <name> here.\n# not a heading\n1. not an item\n"), google.table(["Name", "x"], ["a | b", "c"]), google.text("End.\n"))
     markdown = run_command("export", google.doc_id).out["markdown"]
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
     assert re.search(r"(\\<|&lt;)name", markdown) and "not a heading" in markdown and "not an item" in markdown, markdown
     assert not re.search(r"^ *(# |1\. )", markdown, re.MULTILINE), markdown
     (row,) = [line for line in markdown.splitlines() if re.search(r"\ba\b.*\bb\b.*\bc\b", line)]
     assert len(re.findall(r"(?<!\\)\|", row)) == 3, row
+    as_words = html.unescape(re.sub(r"\\([^\w\s])", r"\1", markdown))
+    assert all(words in as_words for words in ("Give <name> here.", "# not a heading", "1. not an item", "a | b")), markdown
 
 
 @pytest.mark.parametrize(

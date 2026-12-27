@@ -972,7 +972,8 @@ class FakeGoogle:
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
+        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or
+        # suggestions that weren't saved, or an exception for no answer.
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
@@ -1033,6 +1034,8 @@ class FakeGoogle:
     def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
+        if failure == "NOT_SAVED":
+            return httpx.Response(200, json={"replies": [{}], "commentUpdateState": "ALL_FAILED_UNKNOWN_REASON"})
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
