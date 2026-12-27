@@ -149,7 +149,11 @@ def find(google, run_command, run_mcp_tool):
     return run
 
 
-@pytest.mark.parametrize(("name", "through_mcp"), [(name, number % 2 == 1) for number, name in enumerate(FINDING)])
+@pytest.mark.parametrize(
+    ("name", "through_mcp"),
+    [(name, number % 2 == 1) for number, name in enumerate(FINDING)],
+    ids=["edit-replace", "gdocs_suggest_replace", "edit-insert", "gdocs_suggest_insert", "edit-link", "gdocs_comment"],
+)
 def test_a_line_with_its_number_finds_the_real_item(add, find, name, through_mcp) -> None:
     doc = add("Say two.", ("one", "number"), ("two", "number"), ("three", "number"), "End.")
     before = doc.snapshot()
@@ -223,6 +227,38 @@ def test_a_typed_number_and_a_real_one_both_count(google, add, run_command) -> N
     assert result.state == "refused" and re.search(r"\b2\b", result.reasons), result
     assert run_command(*replace, "--occurrence", "2").state == "ok" and doc.text() == HEADER + "2. two\nBetween.\none\nNEW\nEnd.\n"
     assert run_command(*replace).state == "ok" and doc.text() == HEADER + "NEW\nBetween.\none\nNEW\nEnd.\n"
+
+
+# The items of a list of three, replaced by their numbers as read shows them: the command, the text to find, the new text, and the words of the items after it.
+REPLACED_BY_NUMBER = {
+    "one": ("edit-replace", "2. two", "2. two more", ["one", "two more", "three"]),
+    "two_suggested": ("suggest-replace", "1. one\n2. two", "1. one more\n2. two more", ["one more", "two more", "three"]),
+    "two_become_one": ("edit-replace", "2. two\n3. three", "2. three", ["one", "three"]),
+    "two_become_one_suggested": ("suggest-replace", "2. two\n3. three", "2. three", ["one", "three"]),
+}
+
+
+@pytest.mark.parametrize(("command", "find", "new", "words"), REPLACED_BY_NUMBER.values(), ids=REPLACED_BY_NUMBER)
+def test_an_item_replaced_by_its_number_does_not_get_the_number_twice(google, add, run_command, command, find, new, words) -> None:
+    doc = add(("one", "number"), ("two", "number"), ("three", "number"), "End.")
+    before = doc.lines()
+    result = run_command(command, google.doc_id, "--find", find, "--replace", new)
+    assert result.state == "ok" and doc.lines() == [before[0], *(("number", item) for item in words), ("text", "End.")], (result, doc.lines())
+    assert set(doc.lists().values()) == {"kix.numbers"} and doc.lines(accepted=False) == (before if doc.suggestions else doc.lines())
+    assert bool(doc.suggestions) == (command == "suggest-replace")
+
+
+def test_an_item_replaced_by_the_same_number_and_words_does_not_change(google, add, run_command) -> None:
+    doc = add(("one", "number"), ("two", "number"), "End.")
+    before = doc.snapshot()
+    result = run_command("edit-replace", google.doc_id, "--find", "2. two", "--replace", "2. two")
+    assert (result.state, result.out["changed"]) == ("ok", False) and doc.snapshot() == before, result
+
+
+def test_a_typed_number_stays_when_its_line_is_replaced(google, add, run_command) -> None:
+    doc = add("Above.", "2. two", "End.")
+    assert run_command("edit-replace", google.doc_id, "--find", "2. two", "--replace", "2. two more").state == "ok"
+    assert doc.lines()[1:] == [("text", "Above."), ("text", "2. two more"), ("text", "End.")]
 
 
 # export. How the marks around a number look isn't promised.
