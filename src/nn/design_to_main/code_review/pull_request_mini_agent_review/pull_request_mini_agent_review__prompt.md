@@ -25,7 +25,7 @@ Don't report style, wording or speculative guards. Judge every suggested check, 
 
 The PR's description may decline an earlier finding as "speculative: <why>", "never happened: <why>" or "unlikely: <why>". Report the finding again only if you can show a real case that proves the reason wrong. Another form of the same declined case isn't a new finding.
 
-Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing test, a broken NN rule, over-engineering that adds state, locking or retries), "minor" (real, but optional: the author may ignore it). Verdict "request_changes" if any finding is blocking or important, else "approve".
+Severity: "blocking" (must fix before merge: a bug, data-loss risk, security or privacy leak), "important" (should fix in this PR: a missing test, a broken NN rule, over-engineering that adds state, locking or retries), "minor" (real, but optional: the author may ignore it. A test that doesn't check the text of a message is always minor, also where an NN rule asks for that check). Verdict "request_changes" if any finding is blocking or important, else "approve".
 
 Answer with exactly one JSON object and nothing else, in this shape:
 

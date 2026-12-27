@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from nn.common.claude_api_price__common import price_turn
+from nn.common.transcript_read__common import TranscriptRoot
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -14,9 +15,6 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     NEEDS_USER_APPROVAL,
     USER_INTERRUPT,
     WASTED_WAKE,
-    TranscriptRoot,
-    label_transcript,
-    redact,
     run_transcript_sweep_cli,
     strip_heredocs,
     sweep_transcript,
@@ -49,33 +47,6 @@ def _write(path: Path, records, mtime: datetime = NOW) -> Path:
     path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
     os.utime(path, (mtime.timestamp(), mtime.timestamp()))
     return path
-
-
-def test_redact_hides_tokens():
-    assert "ghp_" not in redact("token ghp_" + "a" * 36 + " end")
-    assert "[REDACTED]" in redact("github_pat_" + "b" * 40)
-
-
-@pytest.mark.parametrize(
-    "token",
-    [
-        "ghs_123_" + "a" * 20 + "." + "b" * 20 + "." + "c" * 20,  # a GitHub App's token, with dots
-        "ghp_" + "a" * 20,  # a part of a token, too short for the pre-push hook
-        "ya29.a0" + "b" * 10 + "." + "c" * 20,
-        "1//0" + "d" * 40,
-        "AQ." + "e" * 50,
-        "GOCSPX-" + "f" * 28,
-        "sk-ant-oat01-" + "g" * 40,
-        "sk-" + "h" * 24 + "_" + "i" * 20,
-    ],
-)
-def test_redact_hides_the_whole_of_each_token_shape(token):
-    assert redact(f"run --token={token} now") == "run --token=[REDACTED] now"
-
-
-def test_redact_leaves_ordinary_words():
-    text = "task-abcdefghijklmnopqrstuvwxyz é " + "0" * 40
-    assert redact(text) == text
 
 
 def test_strip_heredocs_keeps_opening_line_drops_body():
@@ -499,17 +470,6 @@ GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_wo
 )
 def test_find_actions_needing_user_approval_nn_tools_workflow_use_outside_its_tool(tmp_path, capsys, command, expected):
     assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is bool(expected)
-
-
-def test_label_transcript_named_agent_and_subagent(tmp_path):
-    root = tmp_path / "projects"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-manager" / "s.jsonl") == "ned-box:tools_manager"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-code-review-manager-2" / "s.jsonl") == "ned-box:code_review_manager_2"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-tools-tester" / "s.jsonl") == "ned-box:tools_tester"
-    assert label_transcript("ned-box", root, root / "-home-u-NN-worktrees-nn-leader-docs-expert" / "s.jsonl") == "ned-box:nn-leader-docs-expert"
-    sub = root / "-Users-el-NN-worktrees-nn-leader" / "s" / "subagents" / "agent-abcdef1234.jsonl"
-    assert label_transcript("mac", root, sub) == "mac:nn-leader subagent abcdef12"
-    assert label_transcript("mac", root, root / "-Users-el-NN" / "s.jsonl") == "mac:NN"
 
 
 def test_sweep_transcript_counts_and_flags(tmp_path):
@@ -1185,3 +1145,13 @@ def test_the_sweep_writes_no_files(tmp_path, capsys):
     before = sorted(tmp_path.rglob("*"))
     _sweep(tmp_path, capsys)
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_the_folder_of_another_project_is_not_swept(tmp_path, capsys):
+    _transcript(tmp_path, "s.jsonl", _command_line("git push --force") + "\n")
+    assert _sweep(tmp_path, capsys)[0] == 1
+    projects = tmp_path / ".claude/projects"
+    path = next(projects.rglob("*.jsonl"))
+    path.parent.rename(projects / f"{str(tmp_path).replace('/', '-')}-NN-notes")
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["transcripts"]) == (0, [])

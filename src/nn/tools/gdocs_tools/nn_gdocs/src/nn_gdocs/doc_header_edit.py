@@ -1,9 +1,9 @@
 """Find a doc's header lines, and decide which changes to them an agent may make directly on a #suggest doc.
 
 On a #suggest doc the text changes only through suggestions the user accepts, but the header (Parent, Index, Owner,
-Exports To, Status, Related and the #tags on those lines) is metadata that agents keep up to date themselves. The
-exception is the #edit or #suggest tag, which only the user changes. So a change is direct only if it lies wholly
-inside one header line, adds no line break, and leaves a doc that still reads as #suggest with the same header lines.
+Exports To, Status, Related, Read to use, Read to change and the #tags on those lines) is metadata that agents keep up
+to date themselves. The exception is the #edit or #suggest tag, which only the user changes. So a change is direct only
+if it lies wholly inside one header line, adds no line break, and leaves a doc that still reads as #suggest with the same header lines.
 Anything this module can't place is treated as text, never as header.
 """
 
@@ -107,8 +107,8 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
-        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n")) if may_have_breaks else []
-        if _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
+        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n"))
+        if (breaks and not may_have_breaks) or _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
             return False
     after = [
         {**el, "paragraph": {**el["paragraph"], "elements": [{"startIndex": el["startIndex"], "textRun": {"content": replaced[id(el)] + "\n"}}]}}
