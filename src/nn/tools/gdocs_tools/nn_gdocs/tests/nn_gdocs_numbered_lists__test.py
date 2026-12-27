@@ -831,7 +831,7 @@ BESIDE_EACH_OTHER = {
         [("text", "Intro."), *ONE_TWO, BELOW],
         [_change("insert_after", "Intro.", "!!!"), _change("replace", "Intro.", "Intro.\n1. x")],
         [("text", "Intro."), ("number", "x!!!"), *ONE_TWO, BELOW],
-        [{"x!!!", "one", "two"}],
+        [{"x!!!"}, {"one", "two"}],
         [],
     ),
     "above_a_new_plain_line": (
