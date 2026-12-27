@@ -129,7 +129,7 @@ def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runn
             write_atomically(told_file, json.dumps(still_told, indent=1))
         except OSError as error:  # after a send, the output must still say who was told
             file_changes = False
-            reasons.append(f"couldn't write {told_file} ({type(error).__name__}: {error}); the next run tells the same rows again")
+            reasons.append(f"couldn't write {told_file} ({type(error).__name__}: {error}), so the next run may tell the same rows again")
     result |= {"changed": bool(told) or file_changes, "told": told}
     return result | ({"output_state": "error", "reasons": reasons} if reasons else {})
 
