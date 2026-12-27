@@ -324,6 +324,7 @@ def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pia_manager(world):
     sent = {recipient: set(re.findall(r"DECIDED: ([\w ]+\.)", text)) for recipient, text in world.sent}
     assert sent == {TRIAL: {"Trial decides."}, OTHER: {"Other decides."}, "pia_manager": {"Leader decides.", "Leader decides more."}}
     assert len(world.sent) == 3 and {"agent": LEADER, "to": "pia_manager", "items": 2} in result["sent"]
+    assert {recipient for recipient, text in world.sent if LEADER in text} == {"pia_manager"}  # it is told whose chat the items come from
     named = {tuple(name for name in (TRIAL, OTHER) if name in brief) for brief in world.briefs if "Leader decides" not in brief}
     assert named == {(TRIAL,), (OTHER,)}
     assert all((TRIAL in brief) is ("Trial decides." in brief) for brief in world.briefs)
@@ -880,3 +881,4 @@ def test_the_command_prints_the_result_and_exits_with_its_code(world, capsys, li
     output = json.loads(capsys.readouterr().out)
     lists = {"would_check"} if options else {"checked", "sent", "skipped"}
     assert {"output_state", "reasons", "warnings", "changed", "cost_usd", *lists} <= output.keys() and EXIT_CODES[output["output_state"]] == code
+    assert output["would_check" if options else "checked"] == ([] if listing_fails else [{"agent": TRIAL, "messages": 1}])
