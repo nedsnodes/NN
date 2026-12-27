@@ -160,10 +160,13 @@ _ALLOWLISTED_API_REASONS: set[str] = {
     "failedPrecondition",
     "exportSizeLimitExceeded",
     "fileNotExportable",
+    "rateLimitExceeded",
     "userRateLimitExceeded",
     "dailyLimitExceeded",
     "storageQuotaExceeded",
 }
+# Drive gives its rate limit as HTTP 403 with one of these reasons. Its limits for a day and for sharing have other reasons.
+_RATE_LIMIT_403_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"})
 
 WriteMode = Literal["EDIT", "SUGGEST"]
 # "AUTO" reads the doc's header tag on the write's own read: #suggest gives SUGGEST, anything else EDIT.
@@ -213,34 +216,38 @@ def doc_url(doc_id: str) -> str:
     return f"https://docs.google.com/document/d/{doc_id}/edit"
 
 
-def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
-    """Build a secret-free API error message using only operation, status code, and allowlisted reason."""
-    status_label: str | None = None
-    reason_label: str | None = None
+def _api_error(resp: httpx.Response) -> dict[str, Any]:
+    """The error object in Google's answer, or an empty dict if the answer holds none."""
     try:
         body = resp.json()
     except ValueError:
-        body = None
-    if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict):
-            raw_status = err.get("status")
-            if isinstance(raw_status, str) and raw_status in _ALLOWLISTED_API_STATUSES:
-                status_label = raw_status
-            for item in err.get("errors") or []:
-                if isinstance(item, dict) and item.get("reason") in _ALLOWLISTED_API_REASONS:
-                    reason_label = str(item["reason"])
-                    break
-            if not reason_label:
-                for detail in err.get("details") or []:
-                    if isinstance(detail, dict) and detail.get("reason") in _ALLOWLISTED_API_REASONS:
-                        reason_label = str(detail["reason"])
-                        break
+        return {}
+    err = body.get("error") if isinstance(body, dict) else None
+    return err if isinstance(err, dict) else {}
+
+
+def _api_error_reason(resp: httpx.Response) -> str | None:
+    """The first allowlisted reason in Google's answer: Drive's own (errors) before the general one (details)."""
+    err = _api_error(resp)
+    for item in [*(err.get("errors") or []), *(err.get("details") or [])]:
+        if isinstance(item, dict) and item.get("reason") in _ALLOWLISTED_API_REASONS:
+            return str(item["reason"])
+    return None
+
+
+def _is_rate_limit(resp: httpx.Response) -> bool:
+    """True when Google refused the request for its rate limit: HTTP 429, or 403 with a reason that says so."""
+    return resp.status_code == 429 or (resp.status_code == 403 and _api_error_reason(resp) in _RATE_LIMIT_403_REASONS)
+
+
+def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
+    """Build a secret-free API error message using only operation, status code, and allowlisted reason."""
     parts = [f"Google API {operation} failed (HTTP {resp.status_code}"]
-    if status_label:
-        parts.append(f", status={status_label}")
-    if reason_label:
-        parts.append(f", reason={reason_label}")
+    status = _api_error(resp).get("status")
+    if isinstance(status, str) and status in _ALLOWLISTED_API_STATUSES:
+        parts.append(f", status={status}")
+    if reason := _api_error_reason(resp):
+        parts.append(f", reason={reason}")
     parts.append(").")
     return "".join(parts)
 
@@ -1938,7 +1945,7 @@ class GoogleDocsClient:
     def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
         """Send one request, and again after a failure that is safe to repeat. Each kind of failure has its own waits, one for each new try.
 
-        Safe for a write too: Google does no part of a request that it refuses for its rate limit (HTTP 429), and without a
+        Safe for a write too: Google does no part of a request that it refuses for its rate limit (HTTP 429 or 403), and without a
         connection nothing was sent. Safe only for a read (GET): no answer, or a broken one. A write may then have been done,
         so only the caller may send it again.
         """
@@ -1956,7 +1963,7 @@ class GoogleDocsClient:
                 if (wait := next(no_connection_waits if isinstance(exc, NO_CONNECTION_ERRORS) else no_answer_waits, None)) is None:
                     raise
             else:
-                if resp.status_code != 429 or (wait := next(rate_limit_waits, None)) is None:
+                if not _is_rate_limit(resp) or (wait := next(rate_limit_waits, None)) is None:
                     return resp
                 wait += random.uniform(0, 2)  # keeps agents that share an account from trying again together
             sleep(wait)

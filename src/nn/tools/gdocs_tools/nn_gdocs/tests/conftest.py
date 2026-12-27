@@ -617,6 +617,8 @@ class FakeDoc:
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
         for token in new:
+            if token["unit"] == "\n":
+                token["text_style"].pop("link", None)
             paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
         tab.tokens[index:index] = new
@@ -668,7 +670,11 @@ class FakeDoc:
             styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new}, suggestion)] if spreading else []
         link_before = _link(tab.tokens[start - 1])
         for token, changed, values, change_id in styled:
-            if token["kind"] != "char" or not changed:
+            if token["kind"] != "char":
+                continue
+            if token["unit"] == "\n":  # a line break can't have a link
+                changed, values = changed - {"link"}, {name: value for name, value in values.items() if name != "link"}
+            if not changed:
                 continue
 
             def restyled(old: dict[str, Any], changed: set[str] = changed, values: dict[str, Any] = values) -> dict[str, Any]:
@@ -683,7 +689,8 @@ class FakeDoc:
             token["text_style"] = restyled(token["text_style"])
             if changed & {"link", "*"}:
                 token["style_changes"] = others
-                if change_id and link_before and not values.get("link"):  # suggested text directly after a link stays a part of it until it is accepted
+                # Suggested text directly after a link is a part of that link until it is accepted.
+                if change_id and link_before and _link(token) != link_before and token["unit"] != "\n":
                     token["style_changes"] = {**others, change_id: token["text_style"]}
                     token["text_style"] = token["text_style"] | {"link": link_before}
             elif pending is not None:
@@ -1031,9 +1038,9 @@ class FakeGoogle:
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
-        # How the next reads and writes fail, one failure for each request, before the settings here count.
-        self.next_read_failures: list[int | type[httpx.TransportError]] = []
-        self.next_write_failures: list[int | type[httpx.TransportError]] = []
+        # How the next reads and writes fail, one failure for each request, before the settings here count. Bytes are the body of an HTTP 403.
+        self.next_read_failures: list[int | bytes | type[httpx.TransportError]] = []
+        self.next_write_failures: list[int | bytes | type[httpx.TransportError]] = []
         self.timeouts: list[dict[str, float | None]] = []  # each request's limits, in seconds
         # The waits before a request is sent again, in seconds. The tests skip them, and call after_wait instead.
         self.waits: list[float] = []
@@ -1104,7 +1111,9 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(failure, request)
 
-    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, bytes):
+            return httpx.Response(403, content=failure)
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if failure == "NOT_SAVED":
