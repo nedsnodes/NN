@@ -132,14 +132,15 @@ def run_changed_files_check() -> dict:
         env=environment,
         timeout=CHANGED_FILES_CHECK_LIMIT_S,
     )
+    causes = [done.stderr.decode(errors="replace").strip().rpartition("\n")[2] or "with nothing on stderr"]
     try:
         output = json.loads(done.stdout)
-        if output["output_state"] == CHANGED_FILES_CHECK_STATES[done.returncode]:
+        if output["output_state"] == CHANGED_FILES_CHECK_STATES.get(done.returncode):
             return output
-    except (ValueError, KeyError, TypeError):  # python exits 1 or 2, without this JSON, when the check can't start or crashes
+        causes += [" ".join(warning.split()) for warning in output["warnings"]]  # if every rule set failed, only these say why
+    except (ValueError, KeyError, TypeError, AttributeError):  # python exits 1 or 2, without this JSON, when the check can't start or crashes
         pass
-    last_line = done.stderr.decode(errors="replace").strip().rpartition("\n")[2]
-    raise RuntimeError(f"exit {done.returncode}, {last_line or 'with nothing on stderr'}")
+    raise RuntimeError(f"exit {done.returncode}, {' '.join(causes).removesuffix('.')}")
 
 
 def changed_files_refusal() -> str | None:
