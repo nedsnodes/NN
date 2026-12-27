@@ -69,6 +69,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.notified_agents import add_calling_agent_after, change_notified_agents
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
@@ -402,6 +403,12 @@ def _time_with_zone(value: str) -> dt.datetime:
     if time is None or time.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
     return time
+
+
+def _non_empty(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1084,6 +1091,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
     )
 
+    # notified_agents_change
+    na = sub.add_parser(
+        "notified_agents_change",
+        help='Change the header entry "Notified of user edits", which names the agents, besides the Owner, that hear what the user decides there.',
+        description='Change the header entry "Notified of user edits: AGENT, AGENT". The agents in it, and the doc\'s Owner, get a message when the user '
+        "has decided on an agent's suggestion in the doc or written a comment there. nn-gdocs adds the calling agent by itself after it made a suggestion "
+        "or asked something, and the entry is removed when nobody waits any more, so you rarely need this. It is always a direct edit of the first "
+        "tab's header and leaves #last_edit as it is. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the "
+        "entry can't be edited directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). notified_agents has the names in the entry afterwards; it is missing after not_found or an error, or if they aren't known.",
+    )
+    na.add_argument("doc", help="Document ID or URL.")
+    na_what = na.add_mutually_exclusive_group(required=True)
+    na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
+    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent, and with the last one the whole entry.")
+    na_what.add_argument("--remove_all", action="store_true", help="Remove the whole entry.")
+    na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
+    na.add_argument("--dry-run", action="store_true", help="Say what the entry would be, and write nothing.")
+
     # rename
     rn = sub.add_parser(
         "rename",
@@ -1338,7 +1364,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 preserve_link=not args.no_preserve_link,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command in ("suggest-insert", "edit-insert"):
             mode = "SUGGEST" if args.command == "suggest-insert" else _edit_write_mode(args.mode)
             res = client.insert_after(
@@ -1350,7 +1376,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "edit-append":
             res = client.append_text(
                 args.doc,
@@ -1359,7 +1385,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "edit-replace-all":
             new_text = args.from_md.read_text(encoding="utf-8") if args.from_md else args.text
             res = client.replace_all(
@@ -1386,7 +1412,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "link_doc_names":
             if args.unattended and args.tab is not None:
                 parser.error("--unattended works on the first tab, so it can't go with --tab.")
@@ -1421,7 +1447,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 assignee=args.assignee,
                 tab_id=args.tab,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res, post=args.text)))
         elif args.command == "reply":
             res = client.reply(
                 args.doc,
@@ -1432,7 +1458,21 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 reopen=args.reopen,
                 assignee=args.assignee,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_output_state(add_calling_agent_after(client, res, post=args.text).model_dump()))
+        elif args.command == "notified_agents_change":
+            named = change_notified_agents(
+                client,
+                args.doc,
+                add=args.add or "",
+                remove=args.remove or "",
+                remove_all=args.remove_all,
+                if_revision_id=args.if_revision_id,
+                dry_run=args.dry_run,
+            )
+            _print_json(named)
+            if named["output_state"] != "ok":
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(named['reasons']))}", file=sys.stderr)
+                return 1
         elif args.command == "docs_text_find":
             report = find_text_in_docs(client, args.text, mode=args.mode)
             _print_json(report)

@@ -108,7 +108,7 @@ def trim_doc_read(
     inline = result.get("suggestions", [])
     trimmed: dict[str, Any] = {
         "output_state": str(result.get("output_state") or "ok"),
-        **{key: result[key] for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read") if key in result},
+        **{key: result[key] for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read", "notified_agents") if key in result},
     }
     trimmed["counts"] = {
         "open_comments": len(open_comments),
