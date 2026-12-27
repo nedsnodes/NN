@@ -2,6 +2,7 @@
 
 Usage (on ned-box):
     uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
+With --sha, run it from a worktree at SHA, without --project ~/NN: this file comes from where it runs, and must fit the tools at SHA.
 
 Plain code drives a real trial agent (a name ending in -trial) through every lifecycle step and judges each
 step only by what it can observe: tmux sessions and their pane PIDs, the trial sessions' transcripts, and the
@@ -736,7 +737,10 @@ def build_named_agent_lifecycle_end_to_end_test_parser() -> argparse.ArgumentPar
     )
     parser.add_argument("--name", default="nn-lifecycle-trial", help="the trial agent's name; must end in -trial (default nn-lifecycle-trial)")
     parser.add_argument("--account", default="nn-claude", help="the trial agent's GitHub account (default nn-claude)")
-    parser.add_argument("--sha", help="the commit to test (default: origin/main)")
+    parser.add_argument(
+        "--sha",
+        help="the commit to test (default: origin/main). Run the command from a worktree at that commit, without --project ~/NN: the test's own code comes from where it runs, and must fit the tools",
+    )
     parser.add_argument("--dry-run", action="store_true", help="run the preflight checks only; start nothing, send nothing, record nothing")
     return parser
 
