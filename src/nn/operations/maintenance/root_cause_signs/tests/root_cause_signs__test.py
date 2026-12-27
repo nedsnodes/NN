@@ -1,0 +1,402 @@
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nn.operations.maintenance.root_cause_signs import root_cause_signs
+from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, run_root_cause_signs_cli
+from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+RECENT = NOW - timedelta(hours=1)
+COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
+
+
+def _record(time, kind, content, number):
+    return {"type": kind, "uuid": f"u{number}", "timestamp": time.isoformat(), "message": {"content": content}}
+
+
+def _said(time, text, number):
+    record = _record(time, "assistant", [{"type": "text", "text": text}], number)
+    record["message"] |= {"id": f"m{number}", "model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 1}}
+    return record
+
+
+def _called(time, tool, tool_input, number):
+    record = _said(time, "", number)
+    record["message"]["content"] = [{"type": "tool_use", "id": f"t{number}", "name": tool, "input": tool_input}]
+    return record
+
+
+def _result(time, text, number, failed):
+    return _record(time, "user", [{"type": "tool_result", "tool_use_id": f"t{number}", "content": text, "is_error": failed}], f"{number}r")
+
+
+def _call(time, text="boom", number=0, failed=True):
+    """A Bash call and its result, which holds the text."""
+    return [_called(time, "Bash", {"command": "true"}, f"{number}c"), _result(time, text, f"{number}c", failed)]
+
+
+def _write(home: Path, records, agent="a", separators=(",", ":")):
+    folder = home / ".claude" / "projects" / f"-{str(home).strip('/').replace('/', '-')}-NN-worktrees-{agent}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (home / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True, exist_ok=True)
+    path = folder / "s.jsonl"
+    path.write_text("".join(json.dumps(record, separators=separators) + "\n" for record in records))
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+
+
+def _run(home, capsys, signs, *argv):
+    paths = SignPaths(home=home, signs_file=write_signs(home / "signs.json", *signs))
+    return _run_paths(paths, capsys, *argv)
+
+
+def _run_paths(paths, capsys, *argv):
+    code = run_root_cause_signs_cli(list(argv), paths=paths, now=NOW)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _hits(home, capsys, **fields):
+    """How many hits a sign with these fields has in the last day."""
+    return _run(home, capsys, [make_sign(**fields)])[1]["hits"].get("boom_sign", 0)
+
+
+# --- what a sign sees ---
+
+
+def test_a_sign_looks_only_in_its_own_kinds(tmp_path, capsys):
+    _write(
+        tmp_path,
+        [
+            *_call(RECENT, "in FAIL", 1),
+            *_call(RECENT, "in OUT", 2, failed=False),
+            _called(RECENT, "Bash", {"command": "echo in RUN"}, 3),
+            _called(RECENT, "Read", {"file_path": "/in RUN"}, 4),
+            _said(RECENT, "in SAY", 5),
+            _record(RECENT, "user", "in USER", 6),
+            _record(RECENT, "user", [{"type": "text", "text": "in USER"}], 7),
+        ],
+    )
+    for kind, count in {"FAIL": 1, "OUT": 1, "RUN": 1, "SAY": 1, "USER": 2}.items():
+        assert _hits(tmp_path, capsys, kinds=[kind], pattern=r"\bin [A-Z]+") == count, kind
+        assert _hits(tmp_path, capsys, kinds=[kind], pattern=f"in {kind}") == count, kind
+    assert _hits(tmp_path, capsys, kinds=["FAIL", "SAY"], pattern=r"\bin [A-Z]+") == 2
+
+
+def test_an_event_is_a_hit_once_if_pattern_is_found_and_but_not_is_not(tmp_path, capsys):
+    texts = ["boom boom", "a boom", "a boom in a drill", "BOOM", "quiet"]
+    _write(tmp_path, [record for number, text in enumerate(texts) for record in _call(RECENT, text, number)])
+    assert _hits(tmp_path, capsys) == 3
+    assert _hits(tmp_path, capsys, but_not="dri[l]+") == 2
+    assert _hits(tmp_path, capsys, pattern="(?i)boom") == 4
+
+
+def test_a_record_copied_into_a_second_transcript_counts_once(tmp_path, capsys):
+    records = [*_call(RECENT, number=1), *_call(RECENT + timedelta(minutes=1), number=2)]
+    records += [_said(RECENT, "boom", 3), _record(RECENT, "user", "boom", 4), _called(RECENT, "Bash", {"command": "boom"}, 5)]
+    _write(tmp_path, records)
+    _write(tmp_path, records, agent="b")
+    assert [_hits(tmp_path, capsys, kinds=[kind]) for kind in ("FAIL", "SAY", "USER", "RUN")] == [2, 1, 1, 1]
+
+
+def test_records_without_a_uuid_each_count(tmp_path, capsys):
+    records = [*_call(RECENT, number=1), *_call(RECENT, number=2), _record(RECENT, "user", "boom", 3), _record(RECENT, "user", "boom", 4)]
+    for record in records:
+        del record["uuid"]
+    _write(tmp_path, records)
+    assert [_hits(tmp_path, capsys, kinds=[kind]) for kind in ("FAIL", "USER")] == [2, 2]
+
+
+@pytest.mark.parametrize("separators", [(", ", ": "), (" , ", " : ")])
+def test_spaces_in_a_transcripts_json_make_no_difference(tmp_path, capsys, separators):
+    records = [*_call(RECENT, number=1), *_call(RECENT, number=2, failed=False), _said(RECENT, "boom", 3), _record(RECENT, "user", "boom", 4)]
+    _write(tmp_path, [*records, _called(RECENT, "Bash", {"command": "boom"}, 5)], separators=separators)
+    for kind in ("FAIL", "OUT", "RUN", "SAY", "USER"):
+        assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind
+
+
+def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
+    texts = ["boom, says root_cause_signs", 'boom {"known_case": 1}', "boom " + "x" * 3500 + " root_cause_signs " + "x" * 1500, "boom, a known_case"]
+    records = [record for n, text in enumerate(texts) for record in _call(RECENT, text, n)]
+    records += [_record(RECENT, "user", text, 100 + n) for n, text in enumerate(texts)] + [_said(RECENT, text, 200 + n) for n, text in enumerate(texts)]
+    _write(tmp_path, records)
+    for kind in ("FAIL", "USER", "SAY"):
+        assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind  # only the last: it lacks the quotes
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_a_result_given_as_a_list_of_texts_is_seen(tmp_path, capsys, failed):
+    _write(tmp_path, _call(RECENT, [{"type": "text", "text": "quiet"}, {"type": "text", "text": "boom"}], failed=failed))
+    assert _hits(tmp_path, capsys, kinds=["FAIL" if failed else "OUT"]) == 1
+
+
+def test_mac_transcripts_are_searched_and_a_copy_there_counts_once(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, number=1))
+    (path,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    mac = tmp_path / ".local/state/nn-agents/mac-transcripts/-Users-u-NN-worktrees-macagent/s.jsonl"
+    mac.parent.mkdir()
+    path.replace(mac)
+    _write(tmp_path, _call(RECENT, number=2))
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert (code, out["hits"]) == (1, {"boom_sign": 2}) and "macagent" in out["entry"]
+    _write(tmp_path, [*_call(RECENT, number=1), *_call(RECENT, number=2)])
+    assert _hits(tmp_path, capsys) == 2
+
+
+def test_a_missing_folder_of_mac_transcripts_stops_nothing(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").rmdir()
+    assert _hits(tmp_path, capsys) == 1
+
+
+def test_a_text_is_seen_on_one_line_with_tokens_hidden(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "boom\nnext ghp_" + "a" * 36))
+    assert _hits(tmp_path, capsys, pattern=r"^boom \\n next") == 1
+    assert _hits(tmp_path, capsys, pattern="ghp_") == 0
+    assert _hits(tmp_path, capsys, pattern=r"next \[REDACTED\]$") == 1
+
+
+def test_the_middle_of_a_long_text_is_seen(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "x" * 50_000 + "boom" + "x" * 50_000))
+    assert _hits(tmp_path, capsys) == 1
+
+
+def test_only_the_last_hours_are_searched_and_an_unusable_line_hides_nothing(tmp_path, capsys):
+    _write(tmp_path, [["not an object"], *_call(NOW - timedelta(hours=23), number=1), *_call(NOW - timedelta(hours=25), number=2)])
+    signs = [make_sign()]
+    assert _run(tmp_path, capsys, signs)[1]["hits"] == {"boom_sign": 1}
+    assert _run(tmp_path, capsys, signs, "--hours", "26")[1]["hits"] == {"boom_sign": 2}
+    code, out = _run(tmp_path, capsys, signs, "--hours", "22")
+    assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
+
+
+# --- a fixed problem ---
+
+
+@pytest.mark.parametrize("zone", ["Z", ""])
+def test_hits_count_from_two_hours_after_the_fix(tmp_path, capsys, zone):
+    fixed = NOW - timedelta(hours=10)
+    signs = [make_sign(fixed=fixed.strftime("%Y-%m-%dT%H:%M:%S") + zone)]
+    late = fixed + timedelta(hours=2)
+    _write(tmp_path, [*_call(fixed - timedelta(hours=1), number=1), *_call(late - timedelta(seconds=1), number=2)])
+    code, out = _run(tmp_path, capsys, signs)
+    assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
+    _write(tmp_path, _call(late, number=3), agent="b")
+    code, out = _run(tmp_path, capsys, signs)
+    assert (code, out["output_state"], out["hits"]) == (1, "found", {"boom_sign": 1})
+
+
+def test_the_entry_gives_the_command_that_judges_each_fixed_sign(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    _, out = _run(tmp_path, capsys, [make_sign(), make_sign("other_sign")])
+    for sign in ("boom_sign", "other_sign"):
+        assert f"nn.operations.maintenance.root_cause_signs --judged {sign}" in out["entry"]
+
+
+def test_the_entry_says_what_is_back_and_shows_the_last_3_hits(tmp_path, capsys):
+    for number, agent in enumerate(("oldest", "second", "third", "newest")):
+        _write(tmp_path, _call(NOW - timedelta(hours=9 - number, minutes=17), number=number), agent=agent)
+    code, out = _run(tmp_path, capsys, [make_sign(), make_sign("quiet_sign", pattern="never seen")])
+    assert (code, out["hits"]) == (1, {"boom_sign": 4})
+    for part in ("boom_sign", "4", "the boiler bursts", "PR 98765", "boiler_manager", "second", "03:43", "third", "04:43", "newest", "05:43"):
+        assert part in out["entry"], part
+    assert not any(part in out["entry"] for part in ("oldest", "02:43", "quiet_sign"))
+
+
+# --- a problem that isn't fixed ---
+
+
+@pytest.mark.parametrize(
+    ("hours", "fix_cost", "found"),
+    [
+        ("168", 15.9, True),  # 7 hits in 7 days: 1 x 1,000 x 0.016 = 16 minutes
+        ("168", 16, False),
+        ("167", 1, False),  # less than 7 days counted
+        ("336", 7.9, True),
+        ("336", 8, False),
+    ],
+)
+def test_the_cost_of_an_unfixed_problem_needs_7_days_and_more_than_its_fix_cost(tmp_path, capsys, hours, fix_cost, found):
+    _write(tmp_path, [record for number in range(7) for record in _call(RECENT, number=number)])
+    signs = [make_sign(fixed=None, fix_cost=fix_cost)]
+    for _ in range(2):  # a search by hand saves nothing, so the second says the same
+        code, out = _run(tmp_path, capsys, signs, "--hours", hours)
+        assert (code, out["output_state"], out["hits"]) == ((1, "found") if found else (0, "nothing_new")) + ({"boom_sign": 7},)
+        assert ("boom_sign" in out.get("entry", "")) == found
+    assert not (tmp_path / COUNTS_FILE).exists()
+
+
+def test_what_stands_beside_a_match_is_not_shown(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "PASSWORD=hunter2 boom PASSWORD=hunter2"))
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert code == 1 and ": boom\n" in out["entry"] and "hunter2" not in out["entry"]
+
+
+@pytest.mark.parametrize("prompt", ["boom", [{"type": "text", "text": "boom"}]])
+def test_a_message_that_waited_for_a_working_agent_hits(tmp_path, capsys, prompt):
+    record = {"type": "attachment", "uuid": "u1", "timestamp": RECENT.isoformat().replace("+00:00", "Z")}
+    _write(tmp_path, [record | {"attachment": {"type": "queued_command", "prompt": prompt}}])
+    assert _hits(tmp_path, capsys, kinds=["USER"]) == 1
+
+
+# --- --check ---
+
+
+def test_check_searches_a_second_around_each_known_case(tmp_path, capsys):
+    case = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    seconds = {"early": -0.9, "late": 0.9, "too_early": -1.1, "too_late": 1.1}
+    _write(tmp_path, [r for n, (name, s) in enumerate(seconds.items()) for r in _call(case + timedelta(seconds=s), f"<{name}>", n)])
+    signs = [make_sign(name, pattern=f"<{name}>") for name in seconds]
+    code, out = _run(tmp_path, capsys, signs, "--check", "all")
+    assert (code, out["output_state"], sorted(out["missed"])) == (1, "sign_missed_its_case", ["too_early", "too_late"])
+    code, out = _run(tmp_path, capsys, signs, "--check", "early")
+    assert (code, out["output_state"], out["missed"]) == (0, "checked", []) and "checked" in out
+    code, out = _run(tmp_path, capsys, signs, "--check", "too_late")
+    assert (code, out["output_state"], out["missed"]) == (1, "sign_missed_its_case", ["too_late"])
+    assert not (tmp_path / COUNTS_FILE).exists()
+
+
+# --- --judged ---
+
+
+def test_right_silences_a_fixed_problem_until_its_fix_time_changes(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    signs = [make_sign(), make_sign("other_sign")]
+    code, out = _run(tmp_path, capsys, signs, "--judged", "boom_sign", "right")
+    assert (code, out["output_state"], out["changed"]) == (0, "recorded", True)
+    code, out = _run(tmp_path, capsys, signs)
+    assert (code, out["hits"]) == (1, {"boom_sign": 1, "other_sign": 1})
+    assert "other_sign" in out["entry"] and "boom_sign" not in out["entry"]
+    code, out = _run(tmp_path, capsys, signs[:1])
+    assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {"boom_sign": 1})
+    code, out = _run(tmp_path, capsys, [make_sign(fixed="2026-12-05T00:00:00Z")])
+    assert code == 1 and "boom_sign" in out["entry"]
+
+
+def test_a_false_alarm_is_only_counted(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    assert _run(tmp_path, capsys, [make_sign()], "--judged", "boom_sign", "false_alarm")[0] == 0
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert code == 1 and "boom_sign" in out["entry"]
+
+
+def test_right_does_not_silence_the_cost_of_an_unfixed_problem(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    signs = [make_sign(fixed=None, fix_cost=1)]
+    assert _run(tmp_path, capsys, signs, "--judged", "boom_sign", "right")[0] == 0
+    assert _run(tmp_path, capsys, signs, "--hours", "168")[0] == 1
+
+
+def test_each_judgment_adds_1(tmp_path, capsys):
+    _write(tmp_path, [])  # no hits and no file of counts yet
+    for judgment in ("right", "false_alarm", "right"):
+        code, out = _run(tmp_path, capsys, [make_sign()], "--judged", "boom_sign", judgment)
+        assert (code, out["changed"]) == (0, True)
+    counts = read_counts(tmp_path)["boom_sign"]
+    assert (counts["right"], counts["false_alarms"], counts["hits"], counts["days"]) == (2, 1, 0, 0)
+
+
+# --- errors ---
+
+
+def _without(field):
+    return {name: value for name, value in make_sign(fixed=None, fix_cost=1).items() if name != field}
+
+
+BAD_SIGNS = [
+    *(_without(field) for field in make_sign() if field != "id"),
+    _without("fix_cost"),
+    make_sign(fixed=None, fix_cost="1"),
+    make_sign(fixed="yesterday"),
+    make_sign(known_case=None),
+    make_sign(kinds="FAIL"),
+    make_sign(kinds=[]),
+    make_sign(kinds=["fail"]),
+    make_sign(pattern="(boom"),
+    make_sign(but_not="[boom"),
+    make_sign(but_not=None),
+    make_sign(owner=7),
+]
+
+
+def _assert_error(result, *named):
+    code, out = result
+    assert (code, out["output_state"]) == (2, "error")
+    for name in named:
+        assert any(name in reason for reason in out["reasons"]), name
+
+
+@pytest.mark.parametrize("sign", BAD_SIGNS)
+def test_a_bad_sign_is_named(tmp_path, capsys, sign):
+    _write(tmp_path, _call(RECENT))
+    _assert_error(_run(tmp_path, capsys, [make_sign("good_sign"), sign]), "signs.json", "boom_sign")
+
+
+@pytest.mark.parametrize("argv", [[], ["--check", "all"], ["--judged", "boom_sign", "right"]])
+def test_an_unusable_file_of_signs_is_named(tmp_path, capsys, argv):
+    _write(tmp_path, _call(RECENT))
+    paths = SignPaths(home=tmp_path, signs_file=tmp_path / "signs.json")
+    _assert_error(_run_paths(paths, capsys, *argv), "signs.json")  # it is missing
+    for text in ("", "[{", json.dumps(make_sign()), json.dumps([make_sign(), make_sign()]), json.dumps([_without("id")]), "[7]"):
+        paths.signs_file.write_text(text)
+        _assert_error(_run_paths(paths, capsys, *argv), "signs.json")
+    assert not (tmp_path / COUNTS_FILE).exists()
+
+
+def test_an_empty_list_and_an_unknown_field_are_fine(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    code, out = _run(tmp_path, capsys, [])
+    assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
+    assert _hits(tmp_path, capsys, colour="red", fix_cost="ignored when fixed") == 1
+
+
+@pytest.mark.parametrize("argv", [[], ["--judged", "boom_sign", "right"]])
+@pytest.mark.parametrize("text", ["", "{oops", "[]", "7"])
+def test_an_unusable_file_of_counts_is_named_and_kept(tmp_path, capsys, argv, text):
+    _write(tmp_path, _call(RECENT))
+    counts = tmp_path / COUNTS_FILE
+    counts.parent.mkdir(parents=True, exist_ok=True)
+    counts.write_text(text)
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "root_cause_signs_counts.json")
+    assert counts.read_text() == text
+
+
+@pytest.mark.parametrize("argv", [["--check", "no_sign"], ["--judged", "no_sign", "right"]])
+def test_a_sign_that_is_not_in_the_file_is_an_error(tmp_path, capsys, argv):
+    _write(tmp_path, _call(RECENT))
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "no_sign")
+    assert not (tmp_path / COUNTS_FILE).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+@pytest.mark.parametrize("argv", [[], ["--check", "all"]])
+def test_a_transcript_that_cannot_be_read_is_an_error(tmp_path, capsys, argv):
+    _write(tmp_path, _call(RECENT))
+    (path,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    path.chmod(0)
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv))
+
+
+@pytest.mark.parametrize("argv", [[], ["--check", "all"]])
+def test_missing_transcripts_are_an_error(tmp_path, capsys, argv):
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv))
+
+
+@pytest.mark.parametrize(
+    "argv", [["--hours", "0"], ["--hours", "-1"], ["--hours", "x"], ["--judged", "boom_sign"], ["--judged", "boom_sign", "maybe"], ["--chec", "all"]]
+)
+def test_usage_errors(tmp_path, capsys, argv):
+    paths = SignPaths(home=tmp_path, signs_file=write_signs(tmp_path / "signs.json", make_sign()))
+    with pytest.raises(SystemExit) as exit_info:
+        run_root_cause_signs_cli(argv, paths=paths, now=NOW)
+    printed = capsys.readouterr()
+    assert exit_info.value.code == 2 and printed.out == "" and "usage" in printed.err
+
+
+def test_the_signs_in_the_repo_can_be_read(tmp_path, capsys):
+    _write(tmp_path, [])
+    signs_file = Path(root_cause_signs.__file__).with_name("root_cause_signs.json")
+    code, out = _run_paths(SignPaths(home=tmp_path, signs_file=signs_file), capsys)
+    assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
