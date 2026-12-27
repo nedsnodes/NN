@@ -1,4 +1,4 @@
-"""Tests of dead_thread_sweep against sections 8 and 10 of prose_info__contract.
+"""Tests of dead_thread_sweep against sections 8 and 10 of docs_system__contract.
 
 nn-gdocs is a fake program that keeps its docs in a file. No test reaches Google or the real copies: run always passes the fake and --copies-dir.
 """

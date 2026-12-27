@@ -1,4 +1,4 @@
-"""Tests of bare_citation_rewrite against section 5 of prose_info__contract. lookup is a fake GitHub that notes each question."""
+"""Tests of bare_citation_rewrite against section 5 of docs_system__contract. lookup is a fake GitHub that notes each question."""
 
 from __future__ import annotations
 

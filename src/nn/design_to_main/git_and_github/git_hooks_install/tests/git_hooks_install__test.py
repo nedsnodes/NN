@@ -15,7 +15,7 @@ from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
-ME, OTHER = "tools_manager", "pia_manager"
+ME, OTHER = "tools_manager", "pinfo_manager"
 SESSION_NAME = "NN_AGENT_NAME"
 MODULE = "nn.design_to_main.git_and_github.git_hooks_install"
 FOLDER = Path(__file__).parents[1]
