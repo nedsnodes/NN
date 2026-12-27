@@ -9,6 +9,7 @@ Each change is one of:
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
+  {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment; the result has its cells)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
 and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
 two when a #suggest doc gets both suggestions and header edits (see apply_doc_changes).
@@ -88,7 +89,18 @@ from nn_gdocs.google_docs_client import (
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
-CHANGE_OPS = ("replace", "insert_after", "insert_before", "paragraph_kind_set", "append", "comment", "reply", "table_row_insert", "table_cell_set")
+CHANGE_OPS = (
+    "replace",
+    "insert_after",
+    "insert_before",
+    "paragraph_kind_set",
+    "append",
+    "comment",
+    "reply",
+    "table_row_insert",
+    "table_row_delete",
+    "table_cell_set",
+)
 _PARAGRAPH_CLIP = 240
 
 
@@ -104,6 +116,7 @@ class _Located:
     old_len: int = 0
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
+    cells: list[str] | None = None  # the texts of the row that a table_row_delete deletes
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     starts_line: bool = False  # a replace of text from the start of a paragraph on, or an insertion there
     next_char: str = ""  # what follows the text that a replace replaces
@@ -311,6 +324,10 @@ def plan_doc_changes(
             if not isinstance(cells, list) or not cells or not all(isinstance(c, str) for c in cells):
                 plan.results.append(_refuse(i, op, "invalid", "cells must be a non-empty list of strings, one per column"))
                 continue
+        elif op == "table_row_delete":
+            if not isinstance(change.get("row_key"), str) or not change["row_key"].strip():
+                plan.results.append(_refuse(i, op, "invalid", "row_key must be a non-empty string"))
+                continue
         elif op == "paragraph_kind_set":
             if change.get("kind") not in PARAGRAPH_KINDS:
                 plan.results.append(_refuse(i, op, "invalid", f"kind must be one of {', '.join(PARAGRAPH_KINDS)}, not {change.get('kind')!r}"))
@@ -365,6 +382,13 @@ def plan_doc_changes(
                     char_starts=char_starts,
                     find_names_at=find_names_at,
                 )
+                if isinstance(found, dict):
+                    plan.results.append(found)
+                    continue
+                loc, span = found, (found.start, found.end)
+            elif op == "table_row_delete":
+                find = change["row_key"]
+                found = _plan_table_row_delete(raw, doc_tab, find, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts)
                 if isinstance(found, dict):
                     plan.results.append(found)
                     continue
@@ -484,7 +508,7 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
         plan.located.append(loc)
-        plan.results.append({"index": i, "op": op, "status": "would_apply"})
+        plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
 
     if appends:  # one append, so several appends keep their order whichever request form the builder picks
         joined = "".join(t for _, t in appends)
@@ -651,6 +675,56 @@ def _find_names_in_cell(find_names: NameFinder, cell: dict[str, Any]) -> NameFin
     return lambda text, links, _in_headings: find_names(text, links, range(text.count("\n") + 1) if is_heading else ())
 
 
+def _reads_as(typed: str, read: str) -> bool:
+    return read.strip() in (typed.strip(), short_links_as_words(typed).strip())
+
+
+def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool) -> list[tuple[dict[str, Any], int]]:
+    """Each table row whose first cell reads key, as its table's element and its number there; 0 is a table's first row."""
+    return [
+        (el, r)
+        for el in body
+        for r, row in enumerate((el.get("table") or {}).get("tableRows") or [])
+        if row.get("tableCells") and _reads_as(key, _cell_text(row["tableCells"][0], is_edit=is_edit)[0])
+    ]
+
+
+def _plan_table_row_delete(
+    raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int]
+) -> _Located | dict[str, Any]:
+    """Plan deleting the one table row whose first cell is key. raw must be read with comments."""
+    op = "table_row_delete"
+    found = _rows_with_key(doc_tab.get("body", {}).get("content", []), key, is_edit=is_edit)
+    hits = [(el, r) for el, r in found if r > 0]
+    if len(hits) > 1:
+        return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
+    if not hits:
+        if found:
+            return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
+        return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
+    [(el, r)] = hits
+    row = el["table"]["tableRows"][r]
+    start, end = row["startIndex"], row["endIndex"]
+    anchors = doc_tab.get("commentAnchors") or {}
+    ranges = lambda comment: (anchors.get(comment.get("anchorId")) or {}).get("ranges") or []
+    in_row = lambda comment: any(_overlaps((start, end), (a.get("startIndex", 0), a.get("endIndex", 0))) for a in ranges(comment))
+    comments = [c["commentId"] for c in raw.get("comments") or [] if c.get("status") == "OPEN" and in_row(c)]
+    if of_people := list(thread_settle_refusals(raw, comment_ids=comments)):
+        reason = f"the row has an open comment that no agent is known to have started ({', '.join(of_people)}), and would take its text away; leave the row until that thread is resolved"
+        return _refuse(i, op, "refused", reason)
+    table_loc = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
+    text_pos = bisect.bisect_left(char_starts, start)
+    return _Located(
+        [i],
+        start,
+        end,
+        [{"deleteTableRow": {"tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": r, "columnIndex": 0}}}],
+        text_pos=text_pos,
+        old_len=bisect.bisect_left(char_starts, end) - text_pos,
+        cells=[_cell_text(cell, is_edit=is_edit)[0].rstrip("\n") for cell in row["tableCells"]],
+    )
+
+
 def _plan_table_cell_set(
     body: list[dict[str, Any]],
     change: dict[str, Any],
@@ -666,30 +740,22 @@ def _plan_table_cell_set(
     op, key, column = "table_cell_set", change.get("row_key"), change.get("column")
     if not isinstance(key, str) or not key.strip() or not isinstance(column, str) or not column.strip():
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
-    same = lambda typed, read: read.strip() in (typed.strip(), short_links_as_words(typed).strip())
-    hits = []
-    for el in body:
-        rows = (el.get("table") or {}).get("tableRows") or []
-        if not rows:
-            continue
-        headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
-        for row in rows[1:]:
-            cells = row.get("tableCells") or []
-            if cells and same(key, _cell_text(cells[0], is_edit=is_edit)[0]):
-                hits.append((headers, cells))
+    hits = [(el["table"]["tableRows"], r) for el, r in _rows_with_key(body, key, is_edit=is_edit) if r > 0]
     if not hits:
         return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
-    headers, cells = hits[0]
-    cols = [k for k, h in enumerate(headers) if same(column.lower(), h.lower())]
+    rows, r = hits[0]
+    headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
+    cells = rows[r]["tableCells"]
+    cols = [k for k, h in enumerate(headers) if _reads_as(column.lower(), h.lower())]
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
     old, starts, ends, old_links = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
     expect = change.get("expect")
-    if expect is not None and (not isinstance(expect, str) or not same(expect, old_body)):
+    if expect is not None and (not isinstance(expect, str) or not _reads_as(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
     nothing_to_write = {"index": i, "op": op, "status": "would_apply"}
@@ -798,6 +864,10 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
+def _needs_comments(changes: list[dict[str, Any]]) -> bool:
+    return any(change.get("op") == "table_row_delete" for change in changes)
+
+
 def _apply_in_one_mode(
     client: GoogleDocsClient,
     doc_id: str,
@@ -817,7 +887,7 @@ def _apply_in_one_mode(
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
     for attempt in (1, 2):
         if raw is None or attempt == 2:
-            raw = client.get_raw_doc(doc_id, include_comments=False)
+            raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
         plan = plan_doc_changes(
             raw,
             changes,
@@ -999,7 +1069,7 @@ def apply_doc_changes(
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
+    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
