@@ -1,3 +1,4 @@
+import itertools
 import json
 import re
 import subprocess
@@ -25,15 +26,20 @@ DELETE_TOPIC = f"gh api -X DELETE repos/{REPO}/git/refs/heads/claude/topic"
 
 @pytest.fixture(autouse=True)
 def combined_tests(monkeypatch, tmp_path):
-    """Every test's combined test passes at once, under its own home; a test can queue other results. Holds each call."""
+    """Every combined test, a group's too, passes at once, under its own home; a test can queue other results. Holds each call."""
     calls = []
-    calls_and_results = {"calls": calls, "results": []}
+    calls_and_results = {"calls": calls, "results": [], "group_calls": [], "group_results": []}
 
     def run(repo, number, head, base, limit_s):
         calls.append((repo, number, head, base))
         return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN)
 
+    def run_group(repo, heads, base, limit_s):
+        calls_and_results["group_calls"].append((repo, list(heads.items()), base, limit_s))
+        return calls_and_results["group_results"].pop(0) if calls_and_results["group_results"] else CombinedTestResult("passed", MAIN)
+
     monkeypatch.setattr(node, "run_pull_request_combined_test", run)
+    monkeypatch.setattr(node, "run_pull_request_group_combined_test", run_group)
     monkeypatch.setenv("HOME", str(tmp_path))
     return calls_and_results
 
@@ -426,10 +432,11 @@ def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(ca
 
 @pytest.mark.parametrize("status", [403, 405, 409])
 def test_a_merge_call_that_github_refused_changed_nothing(capsys, status):
-    gh = FailingMergeGh(GhError(f"gh: Base branch was modified, 502 (HTTP {status})"))
+    gh = FailingMergeGh(GhError(f"gh: Pull Request is not mergeable, 502 (HTTP {status})"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 2 and output["output_state"] == "error" and output["changed"] is False
     assert f"HTTP {status}" in output["reasons"][0]
+    assert sum("PUT" in args for args, _ in gh.calls) == 1
     assert not any("DELETE" in args for args, _ in gh.calls)
 
 
@@ -974,34 +981,35 @@ def test_a_run_that_waited_for_the_lock_goes_on_with_all_of_its_test_time(monkey
 def test_the_wait_for_the_lock_is_counted_from_its_own_start(monkeypatch):
     """Slow answers from GitHub before the wait must not shorten it."""
     set_wait_limit(monkeypatch)
-    second = {}
+    second = {"answers": []}
 
     class SlowGh(FakeGh):
         def __call__(self, args, env):
             if not self.calls:
                 time.sleep(0.3)
             answer = super().__call__(args, env)
-            second["last answer"] = time.monotonic()
+            second["answers"].append(time.monotonic())
             return answer
 
     def start_second(*_args, **_options):
         with monkeypatch.context() as short_wait:
             set_wait_limit(short_wait, wait=0.2)
             second["result"] = merge_pull_request(REPO, 7, "merge-token", gh=SlowGh(pr(), APPROVALS, [check()]))
-            second["gave up"] = time.monotonic()
         return CombinedTestResult("passed", MAIN)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", start_second)
     assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
     assert second["result"].output_state == "blocked" and second["result"].changed is False
-    assert second["gave up"] - second["last answer"] >= 0.2
+    # After the wait, it asks GitHub about the PR once more.
+    assert max(later - earlier for earlier, later in itertools.pairwise(second["answers"])) >= 0.2
 
 
 def test_the_time_limits_are_those_of_the_contract():
-    assert (node.PULL_REQUEST_MERGE_WAIT_LIMIT_S, node.PULL_REQUEST_MERGE_TEST_LIMIT_S) == (1800, 480)
+    assert (node.PULL_REQUEST_MERGE_WAIT_LIMIT_S, node.PULL_REQUEST_MERGE_TEST_LIMIT_S, node.PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S) == (1800, 480, 240)
 
 
 FIELDS = {"output_state", "repo", "number", "reasons", "warnings", "dry_run", "changed", "planned_actions", "merged_sha", "branch_deleted"}
+FIELDS |= {"group", "group_state", "wait_s", "test_s"}
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

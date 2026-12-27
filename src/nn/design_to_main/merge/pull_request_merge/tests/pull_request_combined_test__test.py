@@ -54,6 +54,7 @@ class FakeMachine:
         self.url = f"https://github.com/{repo}.git"
         self.origin, self.report, self.returncode = origin, report, returncode
         self.files, self.spec, self.envs = None, None, []
+        self.contents, self.runs = {}, 0  # of the files that the last test ran on, and how many tests ran
 
     def __call__(self, cmd, **options):
         self.envs.append(options["env"])
@@ -64,6 +65,8 @@ class FakeMachine:
         self.spec = json.loads(cmd[-1])
         with tarfile.open(fileobj=io.BytesIO(options["input"])) as archive:
             self.files = sorted(archive.getnames())
+            self.contents = {member.name: archive.extractfile(member).read().decode() for member in archive if member.isfile()}
+        self.runs += 1
         report = self.report or {"state": "ran", "results": [passed(command) for _, command in self.spec["commands"]]}
         return subprocess.CompletedProcess(cmd, self.returncode, json.dumps(report).encode(), b"sudo: a password is required")
 
@@ -414,3 +417,82 @@ def test_a_program_that_is_missing_or_hangs_means_that_the_test_did_not_run(orig
 def test_a_head_that_github_does_not_serve_yet_is_named_beside_the_one_it_serves(origin):
     result = run(origin, FakeMachine(origin), head="f" * 40)
     assert result.output_state == "not_run" and "f" * 7 in result.reasons[0] and origin.head[:7] in result.reasons[0]
+
+
+def add_pr(origin, number, files, start="main"):
+    """Open PR number on a branch cut from start, with these files, and return its head."""
+    git(origin.folder, "switch", "--quiet", "-c", f"pr-{number}", start)
+    for name, text in files.items():
+        (origin.folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (origin.folder / name).write_text(text)
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", f"pr {number}")
+    head = git(origin.folder, "rev-parse", "HEAD")
+    git(origin.folder, "update-ref", f"refs/pull/{number}/head", head)
+    git(origin.folder, "switch", "--quiet", "main")
+    return head
+
+
+def run_group(machine, heads, limit_s=200):
+    return node.run_pull_request_group_combined_test(REPO, heads, "main", limit_s, runner=machine)
+
+
+def test_a_group_is_tested_once_with_the_files_of_all_its_prs_and_main(origin):
+    """The list of commands comes from the files of all of them together too."""
+    own = {"sync": [["", "uv sync"]], "commands": [["", "uv run pytest --a-new-option"]]}
+    heads = {7: origin.head, 9: add_pr(origin, 9, {"nine.txt": "9\n"}), 8: add_pr(origin, 8, {COMMANDS_IN_REPO: json.dumps({REPO: own})})}
+    machine = FakeMachine(origin)
+    result = run_group(machine, heads)
+    assert (result.output_state, result.base_sha, result.reasons) == ("passed", origin.main, [])
+    assert {"from_main.txt", "from_pr.txt", "nine.txt", "shared.txt", COMMANDS_IN_REPO} <= set(machine.files)
+    assert machine.runs == 1 and {key: machine.spec[key] for key in own} == own
+
+
+def test_two_prs_that_pass_alone_but_conflict_with_each_other_are_a_conflict(origin):
+    eight = add_pr(origin, 8, {"from_pr.txt": "another PR's\n"})
+    for number, head in ((7, origin.head), (8, eight)):
+        assert run_group(FakeMachine(origin), {number: head}).output_state == "passed"
+    machine = FakeMachine(origin)
+    result = run_group(machine, {7: origin.head, 8: eight})
+    assert result.output_state == "conflict" and "from_pr.txt" in " ".join(result.reasons) and machine.runs == 0
+
+
+@pytest.mark.parametrize("cut_from", ["the other PR", "a commit they share"])
+def test_commits_that_two_prs_share_do_not_conflict(origin, cut_from):
+    first = origin.head
+    if cut_from == "a commit they share":
+        first = add_pr(origin, 6, {"six.txt": "6\n"}, start=origin.head)
+    second = add_pr(origin, 8, {"eight.txt": "8\n"}, start=origin.head)
+    machine = FakeMachine(origin)
+    result = run_group(machine, {6: first, 8: second} if cut_from == "a commit they share" else {7: first, 8: second})
+    assert result.output_state == "passed", result.reasons
+    assert machine.contents["from_pr.txt"] == "pr\n" and machine.contents["eight.txt"] == "8\n" and "from_main.txt" in machine.files
+
+
+def test_a_group_is_combined_by_squash_merges_and_not_by_history(origin):
+    """GitHub would refuse the second PR: after the first one's squash merge, both have added the same file, differently."""
+    second = add_pr(origin, 8, {"from_pr.txt": "pr, then changed\n"}, start=origin.head)
+    result = run_group(FakeMachine(origin), {7: origin.head, 8: second})
+    assert result.output_state == "conflict" and "from_pr.txt" in " ".join(result.reasons)
+
+
+@needs_timeout
+def test_prs_that_pass_alone_but_fail_together_fail_as_a_group(origin, tmp_path):
+    together = "if test -f from_pr.txt && test -f eight.txt; then exit 3; fi"
+    (origin.folder / COMMANDS_IN_REPO).parent.mkdir(parents=True)
+    (origin.folder / COMMANDS_IN_REPO).write_text(entry([["", "true"], ["", PYTEST], ["", together]]))
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", "list")
+    eight = add_pr(origin, 8, {"eight.txt": "8\n"})
+    refs, machine = git(origin.folder, "for-each-ref"), StandInMachine(origin, tmp_path)
+    (tmp_path / "fake-uv" / "uv").write_text("#!/bin/sh\n")  # PR 8 alone lacks the file that the usual one looks for
+    for heads, expected in (({7: origin.head}, "passed"), ({8: eight}, "passed"), ({7: origin.head, 8: eight}, "failed")):
+        assert run_group(machine, heads).output_state == expected
+    assert git(origin.folder, "for-each-ref") == refs
+
+
+def test_a_group_with_a_head_that_github_does_not_serve_yet_does_not_run(origin):
+    eight = add_pr(origin, 8, {"eight.txt": "8\n"})
+    machine = FakeMachine(origin)
+    result = run_group(machine, {7: origin.head, 8: "f" * 40})
+    assert result.output_state == "not_run" and "f" * 7 in result.reasons[0] and eight[:7] in result.reasons[0] and machine.runs == 0
