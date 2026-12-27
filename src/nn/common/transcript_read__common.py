@@ -1,0 +1,194 @@
+"""Read the transcripts of NN's Claude sessions: which files there are, and what was said, run and answered in them.
+
+Claude Code writes one JSON object per line and can change the form. What this module knows about it:
+- A message that starts a turn is a line of type "user". One that arrived during a turn is an "attachment" of type "queued_command".
+- origin.kind says who wrote it: "human", "peer" (another agent) or "task-notification". A line without an origin, such as a
+  reminder or a skill's text, was written by a program, except a slash command: the user typed what stands in its <command-args>.
+- named_agent_start's launch text has the origin "human", like the user's own words.
+- An "assistant" line from the model "<synthetic>" is Claude Code's own text, such as an API error.
+- A resumed or forked session copies old lines into a new file, with the same uuid. A subagent has a file of its own.
+- What hooks told the agent is in "attachment" lines. hook_success only repeats their raw output, so it is left out.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
+
+_LAUNCH_TEXT = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
+_APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
+_PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
+_SENDER = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
+_COMMAND = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
+# The hook's shapes, but any of them from 20 characters on: a false alarm costs nothing here, a leak does. The widest sk- comes first.
+_SECRET_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]
+_SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_SECRET_SHAPES) + rb")")
+
+
+class EventKind(StrEnum):
+    USER = "user"  # what the user typed
+    PEER = "peer"  # a message from another agent
+    PROGRAM = "program"  # what a program wrote to the agent: the launch text, a reminder, a skill, a task notification
+    AGENT = "agent"  # what the agent wrote
+    CALL = "call"  # a tool call
+    RESULT = "result"  # the result of a call
+    FAILED = "failed"  # the result of a call that failed or was refused
+    HOOK = "hook"  # what a hook told the agent
+
+
+@dataclass(frozen=True)
+class TranscriptRoot:
+    machine: str
+    path: Path
+    folder_glob: str
+    required: bool = True  # whether a program that finds no such folder can't answer
+
+
+@dataclass(frozen=True)
+class TranscriptEvent:
+    kind: EventKind
+    text: str
+    speaker: str = ""  # of PEER: the agent that sent it; of PROGRAM: named_agent_start, or ""
+    tool: str = ""  # of CALL
+    call_id: str = ""  # of CALL, RESULT, FAILED and HOOK: the same for a call and all that answers it
+
+
+def default_roots(home: Path) -> list[TranscriptRoot]:
+    return [
+        TranscriptRoot("ned-box", home / ".claude" / "projects", f"-{str(home).strip('/').replace('/', '-')}-NN*"),
+        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*", required=False),
+    ]
+
+
+def list_transcripts(roots: list[TranscriptRoot], since: datetime) -> Iterator[tuple[Path, str]]:
+    """Each transcript that was changed since a time, subagents' included, and its label (label_transcript). A missing root that isn't required is
+    skipped."""
+    for root in roots:
+        if root.required and not root.path.is_dir():
+            raise FileNotFoundError(f"transcript folder not found: {root.path}; check the home path, then rerun")
+        for folder in sorted(root.path.glob(root.folder_glob)):
+            for path in sorted(folder.rglob("*.jsonl")):
+                if path.stat().st_mtime >= since.timestamp():
+                    yield path, label_transcript(root.machine, root.path, path)
+
+
+def label_transcript(machine: str, root: Path, path: Path) -> str:
+    """The machine and the worktree, such as ned-box:tools_manager, or ned-box:NN for a session in ~/NN."""
+    folder = path.relative_to(root).parts[0]
+    agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
+    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", agent):
+        agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
+    label = f"{machine}:{agent}"
+    if "subagents" in path.parts:
+        label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
+    return label
+
+
+def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[int, datetime, dict[str, Any]]]:
+    """The records of a transcript from start until before end, each with its line number and time. A line that can't be read is left out: the
+    transcript sweep reports those."""
+    first, last = (time.astimezone(UTC).date() for time in (start, end))
+    days = "|".join(str(first + timedelta(days=n)) for n in range((last - first).days + 1))
+    in_days = re.compile(rf'"timestamp"\s*:\s*"(?:{days})')  # trying this first is cheaper than reading each line's JSON
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for number, line in enumerate(lines, 1):
+            if not in_days.search(line):
+                continue
+            try:
+                record = json.loads(line)
+                when = datetime.fromisoformat(record["timestamp"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            when = when if when.tzinfo else when.replace(tzinfo=UTC)
+            if start <= when < end:
+                yield number, when, record
+
+
+def redact(text: str) -> str:
+    return _SECRET.sub(b"[REDACTED]", text.encode(errors="replace")).decode(errors="replace")
+
+
+def join_text(content: Any) -> str:
+    """The text of a message's or a result's content, which is a string or a list of blocks."""
+    if isinstance(content, list):
+        return "\n".join(str(block["text"]) for block in content if isinstance(block, dict) and block.get("text"))
+    return str(content or "")
+
+
+def list_record_events(record: dict[str, Any]) -> list[TranscriptEvent]:
+    """What one line of a transcript, read as JSON, says: often one event, several for an answer with parallel calls, or none."""
+    attachment = record.get("attachment")
+    if record.get("type") == "attachment" and isinstance(attachment, dict):
+        return _list_attachment_events(attachment)
+    message = record.get("message")
+    if record.get("type") not in ("assistant", "user") or not isinstance(message, dict):
+        return []
+    content = message.get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [b for b in content or [] if isinstance(b, dict)]
+    texts = [block for block in blocks if block.get("type") == "text"]
+    events = []
+    if texts and record["type"] == "user":
+        events.append(_read_incoming(join_text(texts), record.get("origin")))
+    elif texts:
+        kind = EventKind.PROGRAM if message.get("model") == "<synthetic>" else EventKind.AGENT
+        events.append(TranscriptEvent(kind, join_text(texts)))
+    for block in blocks:
+        if block.get("type") == "tool_use":
+            events.append(_read_call(block))
+        elif block.get("type") == "tool_result":
+            kind = EventKind.FAILED if block.get("is_error") else EventKind.RESULT
+            events.append(TranscriptEvent(kind, join_text(block.get("content")), call_id=str(block.get("tool_use_id") or "")))
+    return events
+
+
+def _list_attachment_events(attachment: dict[str, Any]) -> list[TranscriptEvent]:
+    kind = attachment.get("type")
+    if kind == "queued_command":
+        return [_read_incoming(join_text(attachment.get("prompt")), attachment.get("origin"))]
+    call_id = str(attachment.get("toolUseID") or "")
+    if kind == "hook_additional_context":
+        content = attachment.get("content")
+        return [TranscriptEvent(EventKind.HOOK, "\n".join(map(str, content)) if isinstance(content, list) else str(content or ""), call_id=call_id)]
+    if kind == "hook_blocking_error":
+        error = attachment.get("blockingError")
+        return [TranscriptEvent(EventKind.HOOK, str(error.get("blockingError") if isinstance(error, dict) else error), call_id=call_id)]
+    return []
+
+
+def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
+    """What reached the agent from outside, without what the app or Claude Code put around it."""
+    source = origin.get("kind") if isinstance(origin, dict) else None
+    if source is None and (command := _COMMAND.match(text)):
+        source, text = "human", command[1]
+    if source == "human":
+        while reminder := _APP_REMINDER.match(text):  # the app puts these before the user's words
+            text = text[reminder.end() :]
+        if _LAUNCH_TEXT.match(text):
+            return TranscriptEvent(EventKind.PROGRAM, text, speaker="named_agent_start")
+        return TranscriptEvent(EventKind.USER, text)
+    if source == "peer" and not text.startswith("<agent-message"):  # that is a subagent's report
+        if element := _PEER_MESSAGE.search(text):  # Claude Code puts its own notices before and after it
+            text = element[0]
+        sender = _SENDER.match(text)
+        return TranscriptEvent(EventKind.PEER, text, speaker=sender[1] if sender else "another agent")
+    return TranscriptEvent(EventKind.PROGRAM, text)
+
+
+def _read_call(block: dict[str, Any]) -> TranscriptEvent:
+    """The text is the command of a Bash call, the recipient and the message of a SendMessage call, and otherwise the input as JSON."""
+    tool, given = str(block.get("name") or "?"), block.get("input")
+    if tool == "Bash" and isinstance(given, dict):
+        text = str(given.get("command") or "")
+    elif tool == "SendMessage" and isinstance(given, dict):
+        text = f"to {given.get('to')}: {given.get('message')}"
+    else:
+        text = json.dumps(given, ensure_ascii=False)
+    return TranscriptEvent(EventKind.CALL, text, tool=tool, call_id=str(block.get("id") or ""))

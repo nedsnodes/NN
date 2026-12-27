@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.operations.maintenance.transcript_sweep.transcript_sweep import TranscriptRoot, default_roots, label_transcript, redact
+from nn.common.transcript_read__common import EventKind, TranscriptRoot, default_roots, list_record_events, list_transcripts, read_records, redact
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import write_atomically
 
 TOOL_NAME = "root_cause_signs"
@@ -133,36 +133,23 @@ def read_signs(path: Path) -> list[Sign]:
     return signs
 
 
-def flatten_text(content: Any) -> str:
-    """The text of a message or a result on one line, as the patterns see it. It is empty for a text about the signs, such as the digest's entry
-    or the file of signs, because it quotes hits and would hit again each time someone reads it."""
-    if isinstance(content, list):
-        content = "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
-    if any(mark in str(content) for mark in OWN_MARKS):
+def flatten_text(text: str) -> str:
+    """An event's text on one line, as the patterns see it. It is empty for a text about the signs, such as the digest's entry or the file of
+    signs, because it quotes hits and would hit again each time someone reads it."""
+    if any(mark in text for mark in OWN_MARKS):
         return ""
-    text = redact(str(content or ""))
-    return re.sub(r"\s*\n\s*", r" \\n ", text)
+    return re.sub(r"\s*\n\s*", r" \\n ", redact(text))
 
 
 def list_events(record: dict[str, Any]) -> Iterator[tuple[str, str]]:
-    """The kind and the text of each event in one record of a transcript."""
-    waited = record.get("attachment")
-    if isinstance(waited, dict) and waited.get("type") == "queued_command":  # a message that arrived while the agent was working
-        yield "USER", flatten_text(waited.get("prompt"))
-        return
-    message = record.get("message")
-    if record.get("type") not in ("assistant", "user") or not isinstance(message, dict):
-        return
-    content = message.get("content")
-    for part in [{"type": "text", "text": content}] if isinstance(content, str) else content or []:
-        if not isinstance(part, dict):
-            continue
-        if part.get("type") == "text":
-            yield "SAY" if record["type"] == "assistant" else "USER", flatten_text(part.get("text"))
-        elif part.get("type") == "tool_use" and part.get("name") == "Bash" and isinstance(part.get("input"), dict):
-            yield "RUN", flatten_text(part["input"].get("command"))
-        elif part.get("type") == "tool_result":
-            yield "FAIL" if part.get("is_error") else "OUT", flatten_text(part.get("content"))
+    """The kind, as the signs name it, and the text of each event in one record of a transcript."""
+    for event in list_record_events(record):
+        if event.kind in (EventKind.USER, EventKind.PEER, EventKind.PROGRAM, EventKind.AGENT):
+            yield "SAY" if record["type"] == "assistant" else "USER", flatten_text(event.text)
+        elif event.kind in (EventKind.RESULT, EventKind.FAILED):
+            yield "FAIL" if event.kind == EventKind.FAILED else "OUT", flatten_text(event.text)
+        elif event.kind == EventKind.CALL and event.tool == "Bash":
+            yield "RUN", flatten_text(event.text)
 
 
 Window = tuple[datetime, datetime]
@@ -174,46 +161,25 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
     hits = {name: SignHits(sign) for name, (sign, _) in signs.items()}
     if not signs:
         return hits
-    since = min(start for _, (start, _) in signs.values())
-    days = {day for _, window in signs.values() for day in list_days(window)}
-    in_days = re.compile(rf'"timestamp"\s*:\s*"(?:{"|".join(sorted(days))})')
+    since, until = min(start for _, (start, _) in signs.values()), max(end for _, (_, end) in signs.values())
     seen: set[str] = set()
-    for root in roots:
-        if root.required and not root.path.is_dir():
-            raise FileNotFoundError(f"{root.path} is missing, so there is nothing to search")
-        for path in sorted(p for folder in root.path.glob(root.folder_glob) for p in folder.rglob("*.jsonl")):
-            if path.stat().st_mtime < since.timestamp():
+    for path, agent in list_transcripts(roots, since):
+        for _, when, record in read_records(path, since, until):
+            due = [sign for sign, (start, end) in signs.values() if start <= when < end]
+            uuid = record.get("uuid")
+            if not due or uuid in seen:
                 continue
-            agent = label_transcript(root.machine, root.path, path)
-            with path.open(encoding="utf-8", errors="replace") as lines:
-                for line in lines:
-                    if not in_days.search(line):
-                        continue  # cheaper than reading the JSON
-                    try:
-                        record = json.loads(line)
-                        when = parse_utc(record["timestamp"])
-                    except (ValueError, KeyError, TypeError):
-                        continue  # the sweep reports lines that can't be read
-                    due = [sign for sign, (start, end) in signs.values() if start <= when < end]
-                    uuid = record.get("uuid")
-                    if not due or uuid in seen:
-                        continue
-                    if uuid:
-                        seen.add(uuid)
-                    for kind, text in list_events(record):
-                        for sign in due:
-                            if match := sign.matches(kind, text):
-                                found = hits[sign.id]
-                                found.count += 1
-                                # Only the match: what stands beside it can be a password, which has no shape to hide it by.
-                                shown = match.group()[:300]
-                                found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
+            if uuid:
+                seen.add(uuid)
+            for kind, text in list_events(record):
+                for sign in due:
+                    if match := sign.matches(kind, text):
+                        found = hits[sign.id]
+                        found.count += 1
+                        # Only the match: what stands beside it can be a password, which has no shape to hide it by.
+                        shown = match.group()[:300]
+                        found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
     return hits
-
-
-def list_days(window: Window) -> list[str]:
-    start, end = (time.astimezone(UTC).date() for time in window)
-    return [str(start + timedelta(days=n)) for n in range((end - start).days + 1)]
 
 
 def read_counts(path: Path) -> dict[str, dict[str, Any]]:
