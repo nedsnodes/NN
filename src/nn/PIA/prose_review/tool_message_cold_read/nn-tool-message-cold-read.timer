@@ -1,0 +1,9 @@
+[Unit]
+Description=Once a day, have AI readers read the messages that NN's programs give agents
+
+[Timer]
+OnCalendar=*-*-* 02:10:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
