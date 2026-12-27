@@ -530,12 +530,15 @@ def test_only_a_marker_that_holds_the_text_of_a_suggestion_counts(tool, line, su
     assert all(f"{shown}\n" in brief for brief in tool.briefs.values())
 
 
-def test_a_suggestion_in_a_table_with_a_bar_in_its_text_counts(tool):
-    text = "First line.\n| kept | [+SUGGESTED_INS:one \\| two] |\nLast line.\n"
-    tool.read |= {"text": text, "suggestions": [pending("[+SUGGESTED_INS:x]")[0] | {"text": "one | two\n"}]}
-    tool.doc(*BOTH, "--zero-context")
-    for brief in tool.briefs.values():
-        assert "SUGGESTED" not in brief and re.search(r"\| kept \| one \\?\| two \|\n", brief)
+def test_a_bar_in_a_table_cells_own_text_is_shown_and_found_without_its_backslash(tool):
+    """nn-gdocs read writes such a bar as \\|."""
+    text = "Write one \\| two here.\n| three \\| four | [+SUGGESTED_INS:five \\| six] |\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": [pending("[+SUGGESTED_INS:x]")[0] | {"text": "five | six\n"}]}
+    quotes = ["one \\| two", "three | four"]
+    _, result = tool.doc(*BOTH, "--zero-context", records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
+    assert "[s1] Write one \\| two here.\n[s2] | three | four | five | six |\n[s3] Last line." in tool.briefs["fast-clarify"]
+    assert "Write one \\| two here.\n| three | four | five | six |\nLast line." in tool.briefs["defect-hunt"]
+    assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
 
 
 @pytest.mark.parametrize(
@@ -601,6 +604,8 @@ def test_a_table_row_is_one_sentence(tool):
         "|1. Read it.\n|2. Then look.\n|12. then stop.",
         r"|1\. Read it.",
         "|Run run.py and v2.1 now.",
+        "|Run uv run ruff format . before every push. |Then push.",
+        "|Write git add . The rest, git commit ... Then stop.",
     ],
 )
 def test_where_a_sentence_starts(tool, marked):
