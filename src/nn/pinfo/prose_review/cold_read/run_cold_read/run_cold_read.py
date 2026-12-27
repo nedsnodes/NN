@@ -90,19 +90,19 @@ RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
 REPO_ROOT = Path(__file__).resolve().parents[6]
 COLD_READ_DIR = Path(__file__).resolve().parents[1]
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
-COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read__answer_format__prompt.md"
+COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read_answer_format__prompt.md"
 WRITING_GUIDE_READER = "writing-guide"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
 COLD_READ_READERS = {
-    "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__prompt.md",
-    "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__prompt.md",
+    "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify__prompt.md",
+    "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
     WRITING_GUIDE_READER: COLD_READ_WRITING_GUIDE_FILE,
 }
 # --zero-context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
 # so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_system_manager owns both).
 COLD_READ_ZERO_CONTEXT_READERS = {
-    "fast-clarify": COLD_READ_DIR / "cold_read__fast_clarify__zero_context__prompt.md",
-    "defect-hunt": COLD_READ_DIR / "cold_read__defect_hunt__zero_context__prompt.md",
+    "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify_zero_context__prompt.md",
+    "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt_zero_context__prompt.md",
     WRITING_GUIDE_READER: COLD_READ_WRITING_GUIDE_FILE,  # it never has a context pack, so one prompt does for both
 }
 COLD_READ_ZERO_CONTEXT_READER_FILE = COLD_READ_DIR / "cold_read_zero_context_reader__prompt.md"
@@ -199,7 +199,7 @@ def find_header(text: str, before_rule: str | None = None) -> str | None:
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
     """The target's metadata, with each subtype and tag looked up in the glossary's meanings."""
     found = SUBTYPE.search(target.title)
-    # Titles join a kind to a name with __, so try the last part only: cold_read__fast_clarify__prompt is a __prompt.
+    # Titles join a kind to a name with __, so try the last part only: cold_read_fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
     raw = target.text if target.gdocs_text is None else target.gdocs_text
     header = find_header(visible_text_without_suggestions(raw), None if target.before_rule is None else visible_text_without_suggestions(target.before_rule))

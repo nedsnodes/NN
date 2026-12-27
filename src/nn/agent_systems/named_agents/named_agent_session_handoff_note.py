@@ -36,16 +36,16 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
 )
 from nn.common.prompt_file__common import read_prompt_file
 
-RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__resumed__prompt.md")
-CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__crashed_again__prompt.md")
+RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_resumed__prompt.md")
+CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_crashed_again__prompt.md")
 SESSION_HANDOFF_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__prompt.md")
-SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__previous_dialog__prompt.md")
-SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__reopened__prompt.md")
+SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note_previous_dialog__prompt.md")
+SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note_reopened__prompt.md")
 FIRST_PROMPT_MAX_BYTES = 47_999
 # Four such sections fit in it.
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
 NEXT_STEP_CUT_MARK = " (Cut here: read the rest in agent_tasks__list.)"
-SESSION_HANDOFF_NOTE_REPOSITORIES = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
+SESSION_HANDOFF_NOTE_REPOSITORY = "nedsnodes/NN"
 
 
 def add_session_list_line(session_list: Path, event: str, **fields: object) -> None:
@@ -206,12 +206,8 @@ def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Pat
 
 def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, str]) -> str:
     jq = f'.[] | select(.headRefName | startswith("{name}/")) | "- \\(.url) \\(.title) (\\(.headRefName))"'
-    return "".join(
-        run_named_agent_start_context_command(
-            ["gh", "pr", "list", "--repo", repository, "--limit", "200", "--json", "url,title,headRefName", "--jq", jq], run, environment
-        )
-        for repository in SESSION_HANDOFF_NOTE_REPOSITORIES
-    )
+    command = ["gh", "pr", "list", "--repo", SESSION_HANDOFF_NOTE_REPOSITORY, "--limit", "200", "--json", "url,title,headRefName", "--jq", jq]
+    return run_named_agent_start_context_command(command, run, environment)
 
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:

@@ -12,9 +12,10 @@ daemon from serving the same requests: what the state file holds is never read.
 
 Stdout has one JSON object per line for each event: kind "woke", "wake_refused" or "error". The daemon runs until it is
 stopped: exit 130 on Ctrl-C, or 2 on an error, which also alerts a manager unless the config was the problem.
+That alert reaches only a manager that is already running, because nothing but this daemon starts a parked one.
 
 Run via:
-    uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_resume_daemon
+    uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_wake_daemon
 """
 
 from __future__ import annotations
@@ -41,10 +42,10 @@ from nn.agent_systems.named_agents.named_agent_start import (
 from nn.agent_systems.named_agents.named_agent_wake_requests import WakeRequest, open_wake_requests_folder, read_wake_requests, refuse_wake_request
 from nn.agent_systems.named_agents.send_named_agent_alert import start_named_agent_alert
 
-TOOL_NAME = "named_agent_resume_daemon"
-DAEMON_ALERT_SENDER = "named-agent-resume-daemon"
+TOOL_NAME = "named_agent_wake_daemon"
+DAEMON_ALERT_SENDER = "named_agent_wake_daemon"
 DEFAULT_NN_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
-DEFAULT_RESUME_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json"
+DEFAULT_WAKE_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"
 WAKE_REQUESTS_INTERVAL_S = 1.0
 TMUX_TIMEOUT_S = 15
 NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
@@ -54,7 +55,7 @@ CommandRunner = Callable[..., subprocess.CompletedProcess]
 NamedAgentStarter = Callable[[str, str], list[str]]
 
 
-class NamedAgentResumeDaemonError(Exception):
+class NamedAgentWakeDaemonError(Exception):
     """The config, the state file, the wake-requests folder or tmux can't be used."""
 
 
@@ -62,7 +63,7 @@ def _one_line(message: object) -> str:
     return " ".join(str(message).split())
 
 
-def load_named_agent_resume_daemon_config(path: Path) -> dict[str, str]:
+def load_named_agent_wake_daemon_config(path: Path) -> dict[str, str]:
     """Each agent's GitHub account, by the agent's name, from nn-agents.json."""
     try:
         agents = {
@@ -70,9 +71,9 @@ def load_named_agent_resume_daemon_config(path: Path) -> dict[str, str]:
             for name, spec in json.loads(path.read_text(encoding="utf-8"))["agents"].items()
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise NamedAgentResumeDaemonError(f"Can't use config file {path}: {type(exc).__name__}: {exc}") from exc
+        raise NamedAgentWakeDaemonError(f"Can't use config file {path}: {type(exc).__name__}: {exc}") from exc
     if not agents:
-        raise NamedAgentResumeDaemonError(f"Can't use config file {path}: it lists no agents")
+        raise NamedAgentWakeDaemonError(f"Can't use config file {path}: it lists no agents")
     return agents
 
 
@@ -80,7 +81,7 @@ def _tmux_session_exists(session_name: str, run: CommandRunner) -> bool:
     try:
         proc = run(["tmux", "has-session", "-t", f"={session_name}"], capture_output=True, text=True, check=False, timeout=TMUX_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise NamedAgentResumeDaemonError(f"tmux has-session failed for {session_name!r}: {type(exc).__name__}: {exc}") from exc
+        raise NamedAgentWakeDaemonError(f"tmux has-session failed for {session_name!r}: {type(exc).__name__}: {exc}") from exc
     return proc.returncode == 0
 
 
@@ -125,11 +126,11 @@ def _lock_state_file(state_file: Path) -> TextIO:
         if lock is not None:
             lock.close()
         problem = f"another {TOOL_NAME} holds {lock_path}" if isinstance(exc, BlockingIOError) else f"can't write {state_file} or its lock file: {exc}"
-        raise NamedAgentResumeDaemonError(problem) from exc
+        raise NamedAgentWakeDaemonError(problem) from exc
     return lock
 
 
-def run_named_agent_resume_daemon(
+def run_named_agent_wake_daemon(
     *,
     config: dict[str, str],
     start: NamedAgentStarter | None = None,
@@ -140,7 +141,7 @@ def run_named_agent_resume_daemon(
     sleep: Callable[[float], None] = time.sleep,
     wall_time: Callable[[], float] = time.time,
 ) -> NoReturn:
-    """Serve wake requests until something stops it. config is what load_named_agent_resume_daemon_config returns."""
+    """Serve wake requests until something stops it. config is what load_named_agent_wake_daemon_config returns."""
 
     def log(message: str) -> None:
         print(f"{TOOL_NAME}: {_one_line(message)}", file=err, flush=True)
@@ -168,7 +169,7 @@ def run_named_agent_resume_daemon(
             # NAME-park first: until its helper ends NAME, NAME's session is still live.
             if _tmux_session_exists(f"{name}{PARK_SESSION_SUFFIX}", run) or _tmux_session_exists(name, run):
                 return
-        except NamedAgentResumeDaemonError as exc:
+        except NamedAgentWakeDaemonError as exc:
             refuse(request, "tmux_failed", f"{_one_line(exc).rstrip('.')}. Tell agent_systems_manager.")
             return
         if request.file in started_for:
@@ -199,7 +200,7 @@ def run_named_agent_resume_daemon(
         try:
             open_wake_requests_folder(requests_folder)  # after the lock, so its pid is this daemon's
         except OSError as exc:
-            raise NamedAgentResumeDaemonError(f"can't write the folder for wake requests {requests_folder}: {exc}") from exc
+            raise NamedAgentWakeDaemonError(f"can't write the folder for wake requests {requests_folder}: {exc}") from exc
         try:
             while True:
                 try:
@@ -211,7 +212,7 @@ def run_named_agent_resume_daemon(
             (requests_folder / DAEMON_PID_FILE_NAME).unlink(missing_ok=True)
 
 
-def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
+def build_named_agent_wake_daemon_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
         allow_abbrev=False,
@@ -227,32 +228,32 @@ def build_named_agent_resume_daemon_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--state-file",
         type=Path,
-        default=DEFAULT_RESUME_DAEMON_STATE_PATH,
-        help=f"keeps a second daemon with the same file from running; the wake requests are in a folder beside it (default: {DEFAULT_RESUME_DAEMON_STATE_PATH})",
+        default=DEFAULT_WAKE_DAEMON_STATE_PATH,
+        help=f"keeps a second daemon with the same file from running; the wake requests are in a folder beside it (default: {DEFAULT_WAKE_DAEMON_STATE_PATH})",
     )
     return parser
 
 
-def run_named_agent_resume_daemon_cli(
+def run_named_agent_wake_daemon_cli(
     argv: Sequence[str] | None = None,
     *,
     run: CommandRunner = subprocess.run,
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
 ) -> int:
-    args = build_named_agent_resume_daemon_parser().parse_args(argv)
+    args = build_named_agent_wake_daemon_parser().parse_args(argv)
 
     def log(message: str) -> None:
         print(f"{TOOL_NAME}: {_one_line(message)}", file=err, flush=True)
 
     config = None
     try:
-        config = load_named_agent_resume_daemon_config(args.config)
-        run_named_agent_resume_daemon(config=config, run=run, state_file=args.state_file, out=out, err=err)
+        config = load_named_agent_wake_daemon_config(args.config)
+        run_named_agent_wake_daemon(config=config, run=run, state_file=args.state_file, out=out, err=err)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        problem = _one_line(exc if isinstance(exc, NamedAgentResumeDaemonError) else f"unexpected {type(exc).__name__}: {exc}")
+        problem = _one_line(exc if isinstance(exc, NamedAgentWakeDaemonError) else f"unexpected {type(exc).__name__}: {exc}")
         log(problem)
         print(json.dumps({"kind": "error", "output_state": "error", "reasons": [problem]}, ensure_ascii=False), file=out, flush=True)
         if config is not None:
@@ -261,4 +262,4 @@ def run_named_agent_resume_daemon_cli(
 
 
 if __name__ == "__main__":
-    sys.exit(run_named_agent_resume_daemon_cli())
+    sys.exit(run_named_agent_wake_daemon_cli())

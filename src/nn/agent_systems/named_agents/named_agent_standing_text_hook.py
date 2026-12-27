@@ -71,7 +71,10 @@ def describe_current_standing_text(name: str, paths: NamedAgentStartPaths, run: 
         is_unchanged = False
     if is_unchanged:
         return cut_to_hook_limit(f"{warning}Your instructions are unchanged: the ones in your system prompt are current.")
-    output = f"{warning}Your instructions have changed. The text below replaces the instructions in your system prompt; where they differ, follow this one.\n\n{text}"
+    output = (
+        f"{warning}Your instructions have changed: the text below replaces the instructions in your system prompt, so where they differ, follow this one. "
+        f"If your session is reopened later, its system prompt is newer again and counts instead of this text.\n\n{text}"
+    )
     if len(output) <= HOOK_OUTPUT_MAX_CHARACTERS:
         return output
     shared = " and ".join(str(file) for file in find_shared_texts(name, paths.shared_texts))

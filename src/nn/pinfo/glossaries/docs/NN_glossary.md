@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 

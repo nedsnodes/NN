@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_park import build_named_agent_park_parser
-from nn.agent_systems.named_agents.named_agent_resume_daemon import build_named_agent_resume_daemon_parser
+from nn.agent_systems.named_agents.named_agent_wake_daemon import build_named_agent_wake_daemon_parser
 from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle_end_to_end_test import (
     Clock,
     EndToEndTestPaths,
@@ -22,7 +22,7 @@ from nn.test_systems.named_agent_lifecycle_end_to_end_test.named_agent_lifecycle
 )
 
 NAME = "nn-lifecycle-trial"
-DAEMON = f"{NAME}-resume-daemon"
+DAEMON = f"{NAME}-wake-daemon"
 DEFAULT_AGENTS = {NAME: {"github_account": "mac-claude"}}
 
 
@@ -71,7 +71,7 @@ def _another_message(message_file: str) -> str:
 
 
 class FakeLifecycle:
-    """tmux, the trial agent, its park helper and the resume daemon, simulated on a fake clock.
+    """tmux, the trial agent, its park helper and the wake daemon, simulated on a fake clock.
 
     Each fault changes one behaviour, so a test can show the driver catches that failure. A run parks four times
     (late_message, park, hand_off, final_park) and sends two messages (late_message, resume). A fault read with
@@ -737,9 +737,9 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
     (daemon,) = [c for c in world.calls if c[:2] == ["tmux", "new-session"]]
     sends = [c for c in world.calls if _is_send(c)]
     words = shlex.split(daemon[-1])
-    arguments = words[words.index("nn.agent_systems.named_agents.named_agent_resume_daemon") + 1 :]
+    arguments = words[words.index("nn.agent_systems.named_agents.named_agent_wake_daemon") + 1 :]
     arguments = arguments[: next((i for i, word in enumerate(arguments) if ">" in word), None)]  # the shell takes the redirections
-    options = build_named_agent_resume_daemon_parser().parse_args(arguments)
+    options = build_named_agent_wake_daemon_parser().parse_args(arguments)
     assert str(options.config) == str(paths.checkout.parent / "test.json")
     assert sends and {f"{options.state_file}.wake-requests"} == {_requests_folder(send) for send in sends}
 
@@ -877,7 +877,7 @@ WRONG_INPUTS = {
     "another model": lambda p, w: ((p.worktrees_folder / NAME) / ".claude" / "settings.local.json").write_text('{"model": "opus"}', encoding="utf-8"),
     "NN-test isn't a checkout": lambda p, w: (p.checkout / ".git").rmdir(),
     "the park helper's session exists": lambda p, w: w.sessions.update({f"{NAME}-park": 5}),
-    "the resume daemon's session exists": lambda p, w: w.sessions.update({DAEMON: 5}),
+    "the wake daemon's session exists": lambda p, w: w.sessions.update({DAEMON: 5}),
     "named_agent_start can't start it": lambda p, w: w.faults.update(
         override=lambda _w, c: subprocess.CompletedProcess(c, 2, '{"output_state": "error", "reasons": ["x"]}', "") if "--dry-run" in c else None
     ),

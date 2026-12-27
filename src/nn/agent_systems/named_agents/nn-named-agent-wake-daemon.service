@@ -1,0 +1,20 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-named-agent-wake-daemon.service
+# After a merge that changes named_agent_wake_daemon or a module that it imports, and after a change to its config, nn-agents.json:
+# pull ~/NN, then systemctl --user restart nn-named-agent-wake-daemon.service. The starts it makes always run the code in ~/NN.
+[Unit]
+Description=NN named_agent_wake_daemon: starts parked named agents on this machine when a message for them arrives
+
+[Service]
+Type=simple
+WorkingDirectory=%h/NN
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.agent_systems.named_agents.named_agent_wake_daemon
+Restart=on-failure
+RestartSec=30
+# Exit 2 means a bad config or a fatal error: it must stay stopped. It alerts a manager, unless the config was the problem.
+RestartPreventExitStatus=2
+# Stop only the daemon; the agents' tmux sessions it started must keep running.
+KillMode=process
+
+[Install]
+WantedBy=default.target

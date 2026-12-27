@@ -1,4 +1,4 @@
-Parent: [directory\_structure\_\_AA](../directory_structure__AA.md) · Exports To: src/nn/pinfo/directory\_structure/docs/path\_rules\_\_HLD.md · Owner: directory\_structure\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T09:49Z · #last\_full\_review: pending
+Parent: [directory\_structure\_\_AA](../directory_structure__AA.md) · Exports To: src/nn/pinfo/directory\_structure/docs/path\_rules\_\_HLD.md · Owner: directory\_structure\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:20Z · #last\_fast\_review: 2026-12-27T09:49Z · #last\_full\_review: pending
 
 Related: changed\_files\_check\_\_HLD (Drive only) · [naming\_\_AA](../../naming__AA.md) · [NN\_glossary](../../glossaries/docs/NN_glossary.md) · path\_rules\_\_prompt (Drive only)
 
@@ -12,7 +12,7 @@ For whoever changes, reviews or tests path\_rules. All eight rules are built and
 
 A new file in src/nn/ has a path that shows which part of NN it belongs to and what kind of file it is. path\_rules finds the mistakes that code can see in the path alone. It never opens the file. The code is in path\_rules/ in the directory of directory\_structure, and its tests are in path\_rules/tests/.
 
-**What makes it happen:** path\_rules is a rule set of changed\_files\_check, which runs it in a hook after an agent's tool call, and when somebody asks with the command check\_path. Git's pre-commit hook runs it before each commit. changed\_files\_check\_\_HLD (Drive only), sections 3 to 6, says which files each of them looks at, how a file is moved or set aside, and how its maker can keep it with a reason.
+**What makes it happen:** path\_rules is a rule set of changed\_files\_check, which runs it in a hook after an agent's tool call, and when somebody asks with the command check\_path. Git's pre-commit hook runs it before each commit, but not before a merge commit or while a merge, rebase, cherry-pick or revert is unfinished. changed\_files\_check\_\_HLD (Drive only), sections 3 to 6, says which files each of them looks at, how a file is moved or set aside, and how its maker can keep it with a reason.
 
 ## 2. Parts
 
@@ -64,7 +64,7 @@ These are the actions that path\_rules asks for. The hook only tells in some cas
 - **Only new and moved files.** The other way is to judge every changed file. But then whoever fixes one line would have to rename an old file, and change everything that names it. Old names are changed one subsystem at a time ([naming\_\_AA](../../naming__AA.md), section 7).
 - **Subtypes and agents' names come from** [**NN\_glossary**](../../glossaries/docs/NN_glossary.md) **and** [**agents\_roster**](../../../agent_systems/named_agents/agents_roster.md) **on main,** not from a list in the code, which would be a second copy to keep right. So a new subtype has to reach main before the first file that uses it. Until then, the maker uses one underscore, as the message says.
 - **Capitals aren't checked.** snake\_case has none, but [naming\_\_AA](../../naming__AA.md) wants abbreviations in capitals, as in parse\_JSON\_report. Code can't tell an abbreviation from another word, so SortLines.py passes. The reviews had no finding about capitals in a file's name.
-- **Job files keep their hyphens.** The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case. [naming\_\_AA](../../naming__AA.md), section 6, doesn't mention job files yet; a sentence about them is a suggestion there.
+- **Job files keep their hyphens.** The other way is underscores after nn-, as in other names. But systemd's rule for shared settings needs the hyphen after nn-, so these names can't follow the rule for other files in any case. [naming\_\_AA](../../naming__AA.md), section 6, is where this exception belongs.
 - **No rules about what a file imports.** They would find shared code that lacks `__common`, and tests that span several parts of NN; the reviews had 9 such findings. A trial on the same 239 files gave 11 alarms, and at most 2 were right.
 
 ## 6. Not built yet

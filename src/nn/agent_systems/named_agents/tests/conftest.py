@@ -74,7 +74,7 @@ class Machine:
         self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
         self.logins: dict[str, str] = {}  # whose the other tokens are that a test gives the process
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
-        self.open_pull_requests: dict[str, str] = {}  # for each repository, the text that gh pr list prints
+        self.open_pull_requests = ""  # the text that gh pr list prints
         self.commands: list[list[str]] = []
         self.environments: list[dict] = []  # the environment that each of these commands got
         self.unlisted: list[list[str]] = []  # commands that the contract doesn't list, because a tool may survive the exception that they raise
@@ -262,10 +262,10 @@ class Machine:
             return done(command, 0)
         if program == "osascript":  # on a Mac, a park that failed also shows a notification
             return done(command, 0)
-        if command[:4] == ["gh", "pr", "list", "--repo"]:
+        if command[:5] == ["gh", "pr", "list", "--repo", "nedsnodes/NN"]:
             assert command[5:10] == ["--limit", "200", "--json", "url,title,headRefName", "--jq"] and len(command) == 11, command
             assert re.search(rf"(?<![\w-]){self.name}/", command[10]), command  # the filter keeps the pull requests of this agent's branches
-            return done(command, 0, self.open_pull_requests.get(command[4], ""))
+            return done(command, 0, self.open_pull_requests)
         raise AssertionError(f"the contract lists no such command: {command}")
 
     def _tmux(self, arguments):

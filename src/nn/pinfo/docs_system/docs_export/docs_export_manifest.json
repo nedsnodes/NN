@@ -172,10 +172,22 @@
     "src/nn/pinfo/prose_review/tool_message_cold_read/docs/tool_message_cold_read__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/agent_eval_writing__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/docs/end_to_end_test__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/fast_test_runs__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/test_systems/docs/test_systems__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/docs/test_systems__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/test_systems/docs/test_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/test_systems__AA.md": {
@@ -193,11 +205,15 @@
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.5m9sm0t89a2w",
+        "suggest.9yvlud7v35y0",
         "suggest.c08iv6qd49p",
         "suggest.cofjqwxhu06j",
         "suggest.dml736r9qwbi",
+        "suggest.fmkxzcecxw75",
+        "suggest.gktjyfxfuibt",
         "suggest.kl3x8w7spwt7",
-        "suggest.qechqg5qe43j"
+        "suggest.qechqg5qe43j",
+        "suggest.wczrvs25tbn6"
       ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_adoption__HLD.md": {

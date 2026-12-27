@@ -77,7 +77,7 @@ MACHINE_HISTORY = (
     "*.jsonl",
     "*_standing_text.md",
     "agent_renames.txt",
-    "named-agent-resume-daemon-state.json",
+    "named_agent_wake_daemon_state.json",
     "*.pem",
 )
 MACHINE_FILE_MAX_BYTES = 2_000_000

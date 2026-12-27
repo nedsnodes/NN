@@ -58,6 +58,10 @@ def assert_replaces(printed, text):
     assert printed.strip().endswith(text.strip())
     before = printed.strip().removesuffix(text.strip())
     assert re.search(r"\breplaces?\b", before) and re.search(r"\bsystem prompt\b", before)
+    # If the session is reopened later, its system prompt is newer again and counts, not this text. The exact words aren't promised.
+    reopened = before[re.search(r"\breopen(s|ed)?\b", before).start() :]
+    counts = r"\b[^.]*\b(newer|counts?|applies|wins)\b"
+    assert re.search(r"\bsystem prompt" + counts, reopened) and not re.search(r"\b(this|the) text( below)?" + counts, reopened), before
 
 
 def assert_says_unchanged(printed):

@@ -615,12 +615,12 @@ INTRODUCTION, LAST_PART = "THE INTRODUCTION.\n\n", "## More\n\nTHE REST.\n"
 WITH_BOTH_PARTS = INTRODUCTION + START_PART + DURABLE_PART + LAST_PART
 KINDS = {
     "trial_test_manager": "test_manager",
-    "trial_tester": "test_manager",
     "trial_coder": "coder",
     "trial_coder_2": "coder",
     "trial_test_coder": "test_coder",
     "trial_test_coder_2": "test_coder",
     "trial_manager": None,
+    "trial_tester": None,
 }
 
 
@@ -1055,7 +1055,7 @@ def test_claude_gets_no_token_when_ghs_saved_sign_in_is_the_agents_account(box, 
     environment = {"PATH": "/bin", "KEPT": "yes"}
     _, with_token = launch(environment=environment)
     box.saved_sign_in = ACCOUNT
-    box.open_pull_requests = {NN: PULL}
+    box.open_pull_requests = PULL
     command, passed_on = launch(environment={**environment, **given})
     assert with_token.pop("GH_TOKEN") == TOKEN and passed_on == with_token
     assert PULL in command[-1] and not any(TOKEN in part or "github_pat_given" in part for part in command)
@@ -1505,7 +1505,6 @@ def test_without_a_started_session_nothing_is_linked(box, start, case):
 # --- what a new session is told about the last one and about its work
 
 
-NN, NN_GDOCS = "nedsnodes/NN", "nedsnodes/nn-gdocs"
 NOTE = "Parked: the tests are pushed.\n\n- Waiting for the müller review of `a\\_b`\n    - an indented line\n\nNext: read | the | reply."
 LAST_TEXT = "THE LAST TEXT, which is only `half`\n    of the note."
 TASKS_HEADER = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
@@ -1519,7 +1518,6 @@ TASKS = (
     + "| free | UNCLAIMED TITLE | unclaimed | $agent_task_priced | none | 50 | 1 | UNCLAIMED STEP |\n"
 )
 PULL = "https://github.com/nedsnodes/NN/pull/7 PULL IN NN trial/task"
-GDOCS_PULL = "https://github.com/nedsnodes/nn-gdocs/pull/8 PULL IN GDOCS trial/other"
 
 
 def without_times(text):
@@ -1551,7 +1549,7 @@ def write_noted_transcript(box, session_id, note=NOTE, last_text=LAST_TEXT, afte
 def stocked(box):
     """The machine has something for every part of the prompt."""
     box.docs[TASKS_ID] = TASKS.replace("| trial |", f"| {box.name} |")
-    box.open_pull_requests = {NN: PULL + "\n", NN_GDOCS: GDOCS_PULL + "\n"}
+    box.open_pull_requests = PULL + "\n"
     (box.worktree / "untracked_file").write_text("new")
     return box
 
@@ -1667,7 +1665,7 @@ def test_a_new_session_is_told_who_it_is_and_where_its_work_stands(parked, start
     _, text = start_and_read_prompt()
     assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1]
     assert "gh api user" in text and ACCOUNT in text and "auth status" in text
-    assert "untracked_file" in text and PULL in text and GDOCS_PULL in text
+    assert "untracked_file" in text and PULL in text
     for task in ("own-free", "OWN FREE TITLE", "OWN FREE STEP", "own-waiting", "OWN WAITING TITLE", "event", "OWN WAITING STEP", "own-asks", "OWN ASKS STEP"):
         assert task in text
     assert re.search(r"\buser\b.*\bown-free\b", text)  # the blockers of own-asks
@@ -1927,8 +1925,8 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_no_reads(stocked, start
     assert not any(part in text for part in ("gh api user", "auth status", NOTE))
 
 
-def is_pr_list(command, repository=None):
-    return command[:3] == ["gh", "pr", "list"] and repository in (None, command[4])
+def is_pr_list(command):
+    return command[:3] == ["gh", "pr", "list"]
 
 
 def is_git_status(command):
@@ -1946,7 +1944,6 @@ UNREADABLE = {
     "git status hangs": ("untracked_file", lambda box: box.answers.append(answer(is_git_status, **HANGS))),
     "gh pr list fails": (PULL, lambda box: box.answers.append(answer(is_pr_list))),
     "gh pr list hangs": (PULL, lambda box: box.answers.append(answer(is_pr_list, **HANGS))),
-    "gh pr list fails for one repository": (PULL, lambda box: box.answers.append(answer(lambda command: is_pr_list(command, NN)))),
     "task doc can't be read": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read))),
     "task doc hangs": ("OWN FREE TITLE", lambda box: box.answers.append(answer(is_tasks_read, **HANGS))),
     "no task table": ("OWN FREE TITLE", lambda box: box.docs.update({TASKS_ID: "No table here."})),
@@ -1999,7 +1996,7 @@ def make_git_status_long(box):
 
 
 def make_pull_requests_long(box):
-    box.open_pull_requests = {NN: "".join(f"{PULL}{number} {'ø' * 100}\n" for number in range(200))}
+    box.open_pull_requests = "".join(f"{PULL}{number} {'ø' * 100}\n" for number in range(200))
 
 
 def write_rows(box, steps, title="T"):
@@ -2284,7 +2281,7 @@ def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_th
     change(stocked)
     old = start()[1]["session_id"]
     write_noted_transcript(stocked, old)
-    pull_requests, stocked.open_pull_requests = stocked.open_pull_requests, {}  # with an open one, a coder's session would be reopened
+    pull_requests, stocked.open_pull_requests = stocked.open_pull_requests, ""  # with an open one, a coder's session would be reopened
     close(old)
     stocked.open_pull_requests = pull_requests
     _, text = start_and_read_prompt()

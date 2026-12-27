@@ -27,9 +27,9 @@ SHARED_TEXT_FOR_ALL = "named_agent_standing_text__prompt.md"
 SHARED_TEXTS_FOR_KINDS = (
     (re.compile(r".*_test_coder(?:_\d+)?"), "test_coder_standing_text__prompt.md"),
     (re.compile(r".*_coder(?:_\d+)?"), "coder_standing_text__prompt.md"),
-    (re.compile(r".*_(?:test_manager|tester)"), "test_manager_standing_text__prompt.md"),
+    (re.compile(r".*_test_manager"), "test_manager_standing_text__prompt.md"),
 )
-AFTER_COMPACTION_PROMPT_FILE = Path(__file__).with_name("named_agent_standing_text__after_compaction__prompt.md")
+AFTER_COMPACTION_PROMPT_FILE = Path(__file__).with_name("named_agent_standing_text_after_compaction__prompt.md")
 
 
 def find_instructions_part(instructions: str, title: str) -> str | None:

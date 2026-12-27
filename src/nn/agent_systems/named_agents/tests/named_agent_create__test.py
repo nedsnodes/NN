@@ -194,7 +194,18 @@ def test_name_without_roster_row_is_refused_before_any_write(paths, capsys):
     assert world.writes() == []
 
 
-@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"]), ("docs-coder", [])])
+@pytest.mark.parametrize(
+    "name, extra",
+    [
+        ("docs", []),
+        ("Docs-Manager", []),
+        ("docs-manager", ["--trial"]),
+        ("docs-coder", []),
+        ("tools_tester", []),
+        ("code_review_tester_2", []),
+        ("docs-tester", []),
+    ],
+)
 def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, *extra, name=name)
@@ -209,15 +220,12 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
         "code_review_manager_2",
         "documentation_expert",
         "tools_expert_2",
-        "tools_tester",
-        "code_review_tester_2",
         "tools_coder",
         "tools_coder_2",
         "tools_test_coder",
         "tools_test_coder_2",
         "tools_test_manager",
         "docs-expert",
-        "docs-tester",
         "nn-leader",
     ],
 )
