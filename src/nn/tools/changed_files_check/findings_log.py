@@ -50,10 +50,12 @@ def read_log(home: Path) -> tuple[list[dict], int]:
     for text in log_file.read_text(encoding="utf-8", errors="replace").splitlines() if log_file.exists() else []:
         try:
             line = json.loads(text)
-            if "id" in line:
-                lines.append(line)
-        except (ValueError, TypeError):
+        except ValueError:
+            line = None
+        if not isinstance(line, dict):
             unreadable += 1
+        elif "id" in line:
+            lines.append(line)
     return lines, unreadable
 
 

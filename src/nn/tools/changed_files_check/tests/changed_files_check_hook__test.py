@@ -942,7 +942,7 @@ def test_a_line_of_the_log_that_cannot_be_read_stops_no_command(session: Session
     log = session.home / LOG_FILE
     first, second = log.read_bytes().splitlines()
     log.write_bytes(b"\n".join([first, damage.encode().replace(b"\\xe9", b"\xe9"), second]) + b"\n")
-    assert _keep(session, session.worktree / TOOLS / "sort-lines.py") == 0
+    assert _keep(session, session.worktree / TOOLS / "join-lines.py") == 0  # the first: findings are logged by path
     assert run_command(["mark_false_alarm", json.loads(second)["id"]], session.worktree, session.home) == 0
     capsys.readouterr()
     assert run_command(["rule_counts"], session.worktree, session.home) == 0
