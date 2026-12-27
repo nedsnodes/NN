@@ -872,8 +872,8 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             if lost := {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
-                if any(o.kind and _clash(settled_again, o) for o in others):
-                    settled_again = replace(loc, settle_again=None)  # another change sets the kind of its paragraph, so it stays typed
+                if kind_set := next((o for o in others if o.kind and _clash(settled_again, o)), None):  # then it stays typed
+                    settled_again = replace(loc, settle_again=None, settled=None if kind_set.makes_heading else loc.settled)
                 located[n], is_settled = settled_again, False
 
 
