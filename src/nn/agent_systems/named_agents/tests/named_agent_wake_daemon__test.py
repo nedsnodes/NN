@@ -531,12 +531,13 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, mo
     """Ctrl-C comes during the second start."""
     if by_default:  # the wake hook's tests check that it uses the same folder for requests by default
         monkeypatch.setenv("HOME", str(RUN_HOME))
-        config_folder, state_folder = RUN_HOME / ".config/nn-agents", RUN_HOME / ".local/state/nn-agents"
-        for folder in (config_folder, state_folder):
-            folder.mkdir(parents=True)
-            request.addfinalizer(lambda folder=folder: shutil.rmtree(folder))
-        (config_folder / "nn-agents.json").write_text(daemon.box.config.read_text())
-        daemon.requests = state_folder / "named_agent_wake_daemon_state.json.wake-requests"
+        config, state_file = RUN_HOME / ".config/nn-agents/nn-agents.json", RUN_HOME / ".local/state/nn-agents/named_agent_wake_daemon_state.json"
+        daemon.requests = Path(f"{state_file}.wake-requests")
+        for file in (config, state_file):  # other tests use these folders too
+            file.parent.mkdir(parents=True, exist_ok=True)
+            request.addfinalizer(lambda file=file: file.unlink(missing_ok=True))
+        request.addfinalizer(lambda: shutil.rmtree(daemon.requests))
+        config.write_text(daemon.box.config.read_text())
     processes = []
 
     def respond(command):
