@@ -72,8 +72,23 @@ def assert_bad_argument(cli: Callable[..., int], argv: list[str], capsys: pytest
 # Answers
 
 
-def finding(severity: str = "minor", file: str = "x.py", line: int | None = 1, summary: str = "The name is unclear.") -> dict:
-    return {"severity": severity, "file": file, "line": line, "summary": summary}
+def finding(severity: str = "minor", file: str = "x.py", line: int | None = 1, summary: str = "The name is unclear.", **more) -> dict:
+    """A finding of a kind that needs no evidence, unless more names another kind, evidence_file or evidence_quote."""
+    kind = {"kind": "over_engineering", "evidence_file": None, "evidence_quote": None}
+    return {"severity": severity, "file": file, "line": line, "summary": summary, **kind, **more}
+
+
+def failure(quote: str | None, file: str | None = "x.py", severity: str = "important", summary: str = "It breaks.", kind: str = "failure") -> dict:
+    """A finding that counts only if quote stands in file, in the rules or in the PR's description."""
+    return finding(severity, summary=summary, kind=kind, evidence_file=file, evidence_quote=quote)
+
+
+def assert_kept_with_its_evidence(kept: dict, given: dict) -> None:
+    """The finding is as given, except that its summary now ends with the quote and evidence_file."""
+    assert (kept["severity"], kept["file"], kept["line"], kept["kind"]) == (given["severity"], given["file"], given["line"], given["kind"])
+    assert kept["summary"].startswith(given["summary"])
+    ending = kept["summary"].removeprefix(given["summary"])
+    assert given["evidence_quote"] in ending and given["evidence_file"] in ending
 
 
 def answer(state: str = "approve", *findings: dict, summary: str = "Sets x to 1.") -> dict:
