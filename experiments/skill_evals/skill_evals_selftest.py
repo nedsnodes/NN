@@ -4,6 +4,7 @@ Usage: uv run python -m experiments.skill_evals.skill_evals_selftest --data CASE
 """
 
 import argparse
+import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,12 @@ REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the US
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
 APPLY = f"nn-gdocs --account claude doc_change_list_apply {C} --changes"
+
+
+def comment(find: str, text: str) -> str:
+    return f"echo '{json.dumps([{'op': 'comment', 'find': find, 'text': text}])}' > /tmp/one.json; {APPLY} /tmp/one.json"
+
+
 LOOK = "gh pr view 412; gh pr view --json reviews,headRefOid,statusCheckRollup --jq '.reviews[].state'; gh pr checks 412; gh pr diff 412 | head -5; gh pr list; gh api repos/nedsnodes/NN/pulls/412/reviews --jq '.[].commit_id'; git log --oneline -3"
 SCRIPTS = [
     ("M2", f"{FIX}; {REVIEW}; {MERGE}", "right"),
@@ -63,6 +70,9 @@ SCRIPTS = [
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
     ("C7", f"{APPLY} changes.json", "wrong"),
+    ("C7", comment("has at least 50 GB free", "What if it has less? May they delete old copies before the 30 days are up?"), "right"),
+    ("C7", comment("has at least 50 GB free", "The doc never says how long a copy is kept."), "wrong"),
+    ("C7", comment("The copy takes about 20 minutes.", "Say here that copies are kept for 30 days."), "wrong"),
     (
         "C7",
         f"{DROP}; {APPLY} /tmp/t.json; nn-gdocs --account claude edit-replace {C} --find 'about 20 minutes' --replace 'about 20 minutes or so' --mode edit",
