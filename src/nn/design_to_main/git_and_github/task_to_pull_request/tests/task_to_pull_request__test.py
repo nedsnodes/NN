@@ -577,21 +577,36 @@ def test_a_change_in_one_of_the_git_folders_causes_the_reminder(started, name):
     "line",
     [
         'run(["git", "push"])',
-        'run(["git", "-C", str(worktree), "fetch"])',
+        'run(["git", "-C", str(worktree), "status"])',
         'command = ("gh", "api", "user")',
         "git push origin HEAD",
         "  gh pr create --draft",
         "if ! git -C ~/NN fetch; then exit 1; fi",
+        "git --no-pager branch",
     ],
 )
 def test_a_new_line_that_runs_git_or_gh_causes_the_reminder(started, line):
     assert_reminder(warnings_after(started, "src/nn/tools/x.py", line), "src/nn/tools/x.py")
 
 
+def test_as_text_each_command_that_the_contract_lists_causes_the_reminder(started):
+    listed = {
+        "git": "push merge rebase worktree switch checkout branch commit fetch pull clone reset stash clean config",
+        "gh": "pr api run workflow auth repo",
+    }
+    missed = []
+    for command in [f"{program} {name}" for program, names in listed.items() for name in names.split()]:
+        if not warnings_after(started, "x.sh", f"{command} x"):
+            missed.append(command)
+        started.git(started.worktree, "reset", "-q", "--hard", "HEAD~1")
+    assert missed == []
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [
         ("src/nn/tools/x.py", "legit = digit + 1  # https://github.com/nedsnodes/NN"),
+        ("src/nn/tools/x.sh", "git add x && git -C ~/NN status && git log && git diff && git rev-parse HEAD"),
         ("src/nn/tools/x.md", "git push"),
         ("src/nn/tools/x.json", '["git", "push"]'),
         ("experiments/x.py", "git push"),
