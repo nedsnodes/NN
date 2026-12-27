@@ -342,7 +342,7 @@ class _Settler:
             keeps = {n: item for n in run if (item := self._item_whose_words_go(slots[n]))}
             is_typed = any(n not in keeps and self._stays_typed(slots[n]) for n in run)
             others = [n for n in run if n not in keeps]
-            if is_typed and (added := [lines[n] for n in others if slots[n].index is None]):
+            if is_typed and (added := [lines[n] for n in others if not self._stays_typed(slots[n])]):
                 settled.reasons.append(f"{_stay_typed(added)}: the numbered line right above or below in the same text is typed text too.")
             for a, b in _runs(others):
                 if is_typed:
