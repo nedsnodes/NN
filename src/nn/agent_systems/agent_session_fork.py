@@ -37,6 +37,8 @@ Subagent responses are in their own transcripts and are not counted. A fork
 stays cheap only when its cached prefix matches the source's: build the source
 with the same --tools, --system-prompt and --json-schema as its forks (a
 --json-schema adds a tool, so a fork that adds one rewrites the whole context).
+So a fork of a session that was started or resumed with --system-prompt-snapshot=off isn't
+cheap: a coder's or test_coder's, and any session that was resumed after a crash.
 """
 
 from __future__ import annotations
