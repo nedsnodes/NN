@@ -7,21 +7,22 @@ from pathlib import Path
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 GLOSSARY_CALL = ["read", "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA", "--link_addresses"]
+# nn-gdocs gives a line break inside a cell as \x0b.
 ROWS = {
     "__HLD": "Live: how a thing is built.",
     "__contract": "Live: what a thing promises.",
-    "NN_handoff, __handoff": "Live: what the next session needs.",
+    "NN_handoff, __handoff": "Live: what the next\x0bsession needs.",
     "#raw": "Live: nobody has [-SUGGESTED_DEL:ever ]approved [the page](https://example.com/raw)[+SUGGESTED_INS: or read it].",
     "#edit": "Live: change it directly.",
     "#suggest": "Live: only suggest a change.",
-    "NN_deferred, #deferred, __deferred": "Live: left for later.",
+    "NN_deferred,\x0b#deferred\x0b__deferred": "Live: left for later.",
     "#last_edit": "Live: when it was changed.",
     "#last_fast_review": "Live: when it was read.",
     "#live_only": "Live: a tag that the checkout's file doesn't define.",
     "zebra_term": "Live: a term that no document of the tests uses.",
 }
-# What a reader sees until the suggestions are accepted, with only the words of the link
-LIVE_MEANINGS = ROWS | {"#raw": "Live: nobody has ever approved the page."}
+# What a reader sees until the suggestions are accepted, with only the words of the link. How it sees a line break inside a cell isn't promised.
+LIVE_MEANINGS = ROWS | {"#raw": "Live: nobody has ever approved the page.", "NN_handoff, __handoff": "session needs."}
 UNUSED_MEANING = LIVE_MEANINGS["zebra_term"]  # only a reader that gets the whole glossary has it
 PENDING_ROW = ("#pending_tag", "Live: a row that is only a suggestion.")
 
