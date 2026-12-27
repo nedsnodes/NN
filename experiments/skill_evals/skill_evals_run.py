@@ -27,7 +27,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from experiments.skill_evals.skill_evals_score import score_run, write_record  # noqa: F401  write_record: for skill_evals_long_session
-from nn.common.atomic_file_write__common import write_file_atomically
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -95,12 +94,6 @@ def git_show(path: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), "show", f"{COMMIT}:{path}"], capture_output=True, text=True, check=True).stdout
 
 
-def copy_atomically(source: str, target: str) -> None:
-    part = f"{target}.part-{os.getpid()}"
-    shutil.copy2(source, part)
-    os.replace(part, target)
-
-
 def run_stamp() -> str:
     """The time and the process, so that two runs started in the same second don't share a folder."""
     return f"{time.strftime('%H%M%S')}-{os.getpid()}"
@@ -123,11 +116,16 @@ def prepare_pull_request(number: int) -> tuple[str, Path, list[str]]:
     cases = [case for skill, its_cases in CASES_OF_SKILL.items() if f".agents/skills/{skill}/SKILL.md" in changed for case in its_cases]
     out = STATE / f"pr{number}_{head[:8]}"
     if cases:
-        # Another run of this pull request may be reading the folder: it must never meet half a file, or the stored skills in place of the head's.
-        shutil.copytree(CASES_FOLDER, out / "data", dirs_exist_ok=True, copy_function=copy_atomically, ignore=shutil.ignore_patterns("intact", "*.part-*"))
+        # Another run of this pull request may be reading out/data. So each file is made ready elsewhere, and then replaced in one step.
+        part = out / f"data_part-{os.getpid()}"
+        shutil.copytree(CASES_FOLDER, part)
         for skill in CASES_OF_SKILL:
-            skill_file = out / f"data/out/skills/intact/{skill}/SKILL.md"
-            write_file_atomically(skill_file, git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n", 0o644)
+            write(part / f"out/skills/intact/{skill}/SKILL.md", git("show", f"{head}:.agents/skills/{skill}/SKILL.md") + "\n")
+        for file in [path for path in part.rglob("*") if path.is_file()]:
+            target = out / "data" / file.relative_to(part)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            file.replace(target)
+        shutil.rmtree(part)
     return head, out, cases
 
 
