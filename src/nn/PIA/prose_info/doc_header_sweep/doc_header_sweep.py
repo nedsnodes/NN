@@ -62,7 +62,7 @@ COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
-HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
+HEADER_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
