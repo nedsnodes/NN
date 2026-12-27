@@ -37,11 +37,16 @@ class SessionPlan:
     previous_transcript: Path | None = None  # new session only: the session that came before it
     was_parked: bool = False  # resumed session only: it was parked and didn't crash
 
-    def claude_arguments(self) -> list[str]:
-        # Off, because by default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
-        # Off in a new session too, because Claude Code orders the start of the prompt differently with it: a session that was started
-        # without it would lose its whole prompt cache when it is resumed.
-        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}" if self.is_resume else f"--session-id={self.session_id}"]
+    def claude_arguments(self, *, will_be_reopened: bool) -> list[str]:
+        """will_be_reopened: the agent's sessions are resumed after a park, as a coder's are, so this one starts with the options of a resume.
+
+        By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file. With the
+        snapshot off, Claude Code orders the start of the prompt differently: a session that was started without the option would lose
+        its whole prompt cache when it is resumed. But a fork of a session that was started with it can't use the session's cache, so only
+        a session that will probably be resumed starts with it.
+        """
+        session = f"--resume={self.session_id}" if self.is_resume else f"--session-id={self.session_id}"
+        return ["--system-prompt-snapshot=off", session] if self.is_resume or will_be_reopened else [session]
 
     def launch_arguments(self) -> list[str]:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
