@@ -16,9 +16,9 @@ import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 from nn.pinfo.prose_review.tests.live_glossary__common import (
+    DELETED_ROW,
     GLOSSARY_CALL,
     LIVE_MEANINGS,
-    PENDING_ROW,
     UNUSED_MEANING,
     checkout_meanings,
     checkout_texts_in,
@@ -382,15 +382,14 @@ def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_las
     assert result["subtype"] == "__handoff" and result["undefined"] == []
 
 
-def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them_as_accepted(tool):
+def test_the_header_and_its_tags_are_as_if_the_pending_suggestions_were_accepted(tool):
     head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
     tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head, "suggestions": pending(head)}
     _, result = tool.doc("--zero-context")
-    assert "Owner: x" in result["header"] and "#suggest" in result["header"]
-    assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
-    assert result["undefined"] == ["__nonsuch"]
+    assert result["header"] == "Parent: up · Owner: x · Status: #raw · #edit #nonsuch"
+    assert result["undefined"] == ["__nonsuch", "#nonsuch"]
     brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
-    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and LIVE_MEANINGS["#suggest"] in brief
+    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and LIVE_MEANINGS["#edit"] in brief and LIVE_MEANINGS["#suggest"] not in brief
 
 
 # The doc_change_list
@@ -513,7 +512,7 @@ def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, optio
         assert all(meaning in brief for meaning in checkout_meanings()) and "Live: " not in brief
     else:
         assert all(meaning in brief for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(brief) == []
-        assert not [part for part in (*PENDING_ROW, "SUGGESTED", "example.com", "|  |") if part in brief]
+        assert not [part for part in (*DELETED_ROW, "SUGGESTED", "example.com", "|  |") if part in brief]
 
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])

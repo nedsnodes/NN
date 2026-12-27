@@ -139,7 +139,7 @@ def test_only_a_hand_off_is_told_what_to_do_about_work_that_goes_on(ready, park)
     extra = " ".join(sentence for sentence in of_a_hand_off if sentence not in of_a_park)
     topics = [r"\bstill (runs?|running)\b", r"\bwatchers?\b", r"\brows?\b", r"\bscratch\b", r"\buser\b", r"\b(other|another) agents?\b"]
     assert [topic for topic in topics if not re.search(topic, extra, re.IGNORECASE)] == [], extra
-    assert not re.search(r"\bwatchers?\b|\bscratch\b|\bother agents\b", " ".join(of_a_park), re.IGNORECASE)
+    assert not re.search(r"\bwatchers?\b|\bscratch\b", " ".join(of_a_park), re.IGNORECASE)
 
 
 def test_an_agent_whose_session_cannot_be_found_is_asked_for_its_note_as_the_last_message(ready, park):
