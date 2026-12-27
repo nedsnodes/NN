@@ -51,6 +51,8 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     if name in OUTSIDE_NAMES or name.startswith("."):
         return PathProblem(tuple(reasons), None) if reasons else None
     stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
+    if "--" in stem or "___" in stem.replace("-", "_"):  # which underscores were meant to mark a subtype?
+        certain = False
     if extension in UNIT_EXTENSIONS and "-" in stem and not stem.startswith("nn-"):
         reasons.append("the name of a service, timer or plist starts with nn-, so that NN_job.conf applies to it")
         certain = False

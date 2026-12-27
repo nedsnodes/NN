@@ -50,6 +50,7 @@ def test_a_right_path_gets_no_problem(path: str) -> None:
     [
         ("src/nn/tools/sort-lines.py", "src/nn/tools/sort_lines.py"),
         ("src/nn/tools/sort_lines__common__fast__test.py", "src/nn/tools/tests/sort_lines_common_fast__test.py"),
+        ("src/nn/tools/doc_change__list__apply__test.py", "src/nn/tools/tests/doc_change_list_apply__test.py"),
         ("src/nn/tools/sort.v2__test.py", "src/nn/tools/tests/sort.v2__test.py"),
         ("src/nn/tools/sort_lines__test.py", "src/nn/tools/tests/sort_lines__test.py"),
         ("src/nn/tools/sort_lines__outside_dependency_test.py", "src/nn/tools/tests/sort_lines__outside_dependency_test.py"),
@@ -76,6 +77,9 @@ def test_the_right_path_is_named_where_only_one_can_be_right(path: str, right_pa
         ("src/nn/tools/docs/sort_lines__test.py", "tests go in"),
         ("src/nn/tools/sorter/src/sorter/sort_lines__test.py", "tests go in"),
         ("src/nn/tools/sort lines.py", "snake_case"),
+        ("src/nn/tools/sort--test.py", "snake_case"),
+        ("src/nn/tools/sort-__fast__test.py", "snake_case"),
+        ("src/nn/tools/sort____test.py", "double underscore"),
         ("src/nn/tools/sort-lines-2026-12-26.json", "snake_case"),
         ("src/nn/tools/nn-leader-letter.md", "snake_case"),
         ("src/nn/sort-lines/lines.py", "directory names"),
