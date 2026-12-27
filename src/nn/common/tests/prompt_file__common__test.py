@@ -64,6 +64,12 @@ REAL_PROMPT_FILES = {
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
+    REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_notice__prompt.md": {
+        "count": 2,
+        "findings": "## 12ab: src/nn/tools/a.py, line 2",
+        "command": "uv run python -m nn.tools.a",
+        "ids": "12ab 34cd",
+    },
 }
 
 

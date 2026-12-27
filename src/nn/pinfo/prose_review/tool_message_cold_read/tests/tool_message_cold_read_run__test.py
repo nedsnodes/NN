@@ -245,14 +245,14 @@ def test_each_owner_gets_one_notice_with_all_that_it_needs(world):
 
 
 def test_the_record_decision_command_in_the_notice_works(world):
-    """It is run as it stands, with only its placeholders filled in."""
+    """It is run as it stands, with only its placeholders filled in and the brackets of an optional part left out."""
     world.add(a=2)
     world.verdicts = dict.fromkeys(texts("a", 2), "misled")
     world.run()
     [(_, notice)] = world.notices
     [command] = [line for line in notice.splitlines() if MODULE_COMMAND in line]
     start, _, rest = command.partition(MODULE_COMMAND)
-    words = shlex.split(rest)
+    words = shlex.split(rest.replace("[", "").replace("]", ""))
     assert start == "" and words[0] == "record_decision"
     for option, value in {"--decision": "accepted", "--reason": "It is clearer now"}.items():
         words[words.index(option) + 1] = value
