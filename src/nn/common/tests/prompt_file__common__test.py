@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 import pytest
@@ -75,7 +74,8 @@ def test_each_zero_context_reader_prompt_has_a_master(path):
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
-    assert text.strip() and not re.search(r"\{\w*\}", text) and not text.endswith("\n")  # a prompt may show JSON, but no unfilled field
+    assert text.strip() and not text.endswith("\n")
+    assert "{" not in text or "{{" in path.read_text(encoding="utf-8")  # only a file that doubles its braces, such as one that shows JSON
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 

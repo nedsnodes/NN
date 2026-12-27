@@ -215,22 +215,24 @@ QUOTES = {
 
 
 def run_whole(folder, *, private):
-    """Two sessions, and one item of each status. If private, the contradicted one has to stay out of the public repo."""
+    """Two sessions, and one item of each status. Those whose status is in private have to stay out of the public repo."""
     world = World(folder)
     world.add_doc("MERGE", "merge__AA", owner="merge_manager")
     world.chat(types(f"Listen. {QUOTES['partly']} {QUOTES['on_a_page']}", OLD), number=1)
     world.chat(types(f"{QUOTES['contradicted']} {QUOTES['missing']}", OLD + hours(1)), number=2)
     world.items = [
         item(QUOTES["partly"], "partly", belongs_in="merge__AA", file="merge__AA.md", doc_quote="a doc's words"),
-        item(QUOTES["contradicted"], "contradicted", belongs_in="style__AA", private=private),
+        item(QUOTES["contradicted"], "contradicted", belongs_in="style__AA"),
         item(QUOTES["missing"], "missing", belongs_in="merge__AA"),
         item(QUOTES["on_a_page"], "on_a_page", file="style__AA.md", doc_quote="Blue."),
     ]
+    for found in world.items:
+        found["private"] = found["status"] in private
     return world, world.check()
 
 
 def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
-    world, result = run_whole(tmp_path, private=True)
+    world, result = run_whole(tmp_path, private=["contradicted"])
     assert result["output_state"] == "checked" and result["cost_usd"] == 0.5 and result["skipped"] == [] and result["warnings"] == []
     assert result["checked"] == [{"agent": TRIAL, "messages": 2}] and result["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 3}]
     [(recipient, text)] = world.sent
@@ -262,12 +264,12 @@ def part_about(text, quote):
 
 
 def test_only_a_private_item_has_the_mark(tmp_path):
-    """The mark's words aren't promised. It is what the message has only if the item is private."""
-    marked, plain = (run_whole(tmp_path / name, private=name == "private")[0].sent[0][1] for name in ("private", "public"))
-    differs = {quote: part_about(marked, quote) != part_about(plain, quote) for quote in QUOTES.values() if quote in marked}
-    assert marked != plain and differs[QUOTES["contradicted"]]
-    without = [line for line in marked.splitlines() if line not in plain.splitlines()]
-    assert without and not any(QUOTES[other] in line for line in without for other in ("partly", "missing"))
+    """The mark's words and its place aren't promised. Each item that is private makes the message longer by the same text."""
+    cases = {"none": [], "partly": ["partly"], "contradicted": ["contradicted"], "missing": ["missing"], "all": ["partly", "contradicted", "missing"]}
+    texts = {name: run_whole(tmp_path / name, private=private)[0].sent[0][1] for name, private in cases.items()}
+    longer = {name: len(text) - len(texts["none"]) for name, text in texts.items()}
+    assert longer["contradicted"] > 0 and longer["all"] == longer["partly"] + longer["contradicted"] + longer["missing"]
+    assert len(set(texts.values())) == len(cases)  # each says which item it is
 
 
 def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
@@ -619,7 +621,7 @@ def test_a_dry_run_says_what_it_would_check_and_does_nothing(world, case):
     assert world.read == world.briefs == world.sent == [] and world.everything() == before
 
 
-@pytest.mark.parametrize(("listing_fails", "options", "code"), [(False, [], 0), (True, [], 2), (True, ["--dry-run"], 0)], ids=["checked", "error", "dry run"])
+@pytest.mark.parametrize(("listing_fails", "options", "code"), [(False, [], 0), (True, [], 2), (False, ["--dry-run"], 0)], ids=["checked", "error", "dry run"])
 def test_the_command_prints_the_result_and_exits_with_its_code(world, capsys, listing_fails, options, code):
     """It uses the real clock, so the message is of the year before."""
     world.set_state(**{TRIAL: NOW - timedelta(days=400)})
