@@ -45,6 +45,19 @@ def assert_says_how_to_go_on(output, name):
     assert re.search(r"(\bnot|n't|\bnever|\bwithout)\b[^.]*\bend(ing)?\b[^.]*\bturn\b", said), said
 
 
+def assert_says_to_leave_it_to_the_running_helper(output, helper):
+    """The exception: a park or hand-off is already ending the session. The agent does what its reason says, and only fixes whatever else is wrong."""
+    [reason] = [reason.lower() for reason in output["reasons"] if re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", reason)]
+    assert re.search(r"\b(by itself|on its own)\b[^.]*\bturn\b", reason) and re.search(r"(\bnot|n't|\bnever)\b[^.]*\banother\b", reason), reason
+    said = output["next"].lower().split("otherwise")[0]  # what follows is for an agent without such a helper
+    assert re.search(r"\bdo what\b[^.]*\breason\b", said), said
+    again = [part for part in re.split(r"(?<=[.;:])\s+", said) if re.search(r"\bagain\b", part)]
+    assert again and all(re.search(r"(\bnot|n't|\bnever|\binstead of)\b[^.]*\bagain\b", part) for part in again), said
+    if len(output["reasons"]) > 1:
+        first = r"\bfirst fix\b|\bfix\b[^.]*\b(before|then)\b|\bbefore\b[^.]*\bfix\b"  # that reason says to end the turn
+        assert re.search(first, said), said
+
+
 @pytest.fixture
 def park(ready, capsys):
     """Runs the command and returns its exit code and its JSON object."""
@@ -56,7 +69,9 @@ def park(ready, capsys):
         assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons", "warnings"} <= output.keys()
         assert (output["name"], output["hand_off"], output["dry_run"]) == (name, "--hand-off" in options, "--dry-run" in options)
         assert ready.gdocs_commands() == []
-        if code:
+        if code == 1 and f"{name}-park" in ready.tmux:
+            assert_says_to_leave_it_to_the_running_helper(output, f"{name}-park")
+        elif code:
             assert_says_how_to_go_on(output, name)
         return code, output
 
