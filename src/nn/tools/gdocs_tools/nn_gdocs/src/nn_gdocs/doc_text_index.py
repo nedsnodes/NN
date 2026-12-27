@@ -37,7 +37,7 @@ class TextRange:
     link: dict[str, Any] | None = None
     link_url: str | None = None
     link_addresses: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
-    has_link: bool = False  # some of its characters have a link, also one to a heading or a bookmark
+    link_spans: tuple[tuple[int, int, str | None], ...] = ()  # each link in it: UTF-16 start and end from its own start, and the address, None for a heading
     ends_in_link: bool = False
     link_starts_before: bool = False  # the first character's link is also on the character before it
     link_goes_on: bool = False  # the last character's link is also on the character after it
@@ -396,6 +396,11 @@ def _text_range_at(
     first_link = span_objs[0]
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
+    link_spans: list[tuple[int, int, str | None]] = []
+    for link, chars in itertools.groupby(range(found_pos, last_char_idx + 1), key=lambda pos: link_objs[pos]):
+        linked = list(chars)
+        if link is not None:
+            link_spans.append((starts[linked[0]] - starts[found_pos], ends[linked[-1]] - starts[found_pos], link.get("url")))
     return TextRange(
         text=full_text[found_pos : found_pos + length],
         start_index=starts[found_pos],
@@ -406,11 +411,34 @@ def _text_range_at(
         link=uniform_link,
         link_url=uniform_url,
         link_addresses=frozenset((obj or {}).get("url") for ch, obj in zip(full_text[found_pos:], span_objs, strict=False) if ch != "\n"),
-        has_link=any(obj is not None for obj in span_objs),
+        link_spans=tuple(link_spans),
         ends_in_link=link_objs[last_char_idx] is not None,
         link_starts_before=first_link is not None and _link_at(body_content, starts[found_pos] - 1) == first_link,
         link_goes_on=span_objs[-1] is not None and _link_at(body_content, ends[last_char_idx]) == span_objs[-1],
     )
+
+
+def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -> list[str]:
+    """Which of bold and italic new text for ``old`` would take over at ``index``, although not all words of ``old`` have it.
+
+    New text takes the style of the character before it, or at the start of a paragraph of the one after it.
+    """
+    words: list[dict[str, Any]] = []
+    taken: dict[str, Any] = {}
+    for paragraph in _iter_paragraph_elements(body):
+        beside = index - 1 if index > paragraph.get("startIndex", 0) else index
+        for element in paragraph["paragraph"].get("elements") or []:
+            run, start, end = element.get("textRun"), element.get("startIndex", 0), element.get("endIndex", 0)
+            if not run:
+                continue
+            style = run.get("textStyle") or {}
+            if start <= beside < end:
+                taken = style
+            units = str(run.get("content") or "").encode("utf-16-le")
+            inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
+            if inside.strip() and not run.get("suggestedDeletionIds"):
+                words.append(style)
+    return [name for name in ("bold", "italic") if taken.get(name) and not all(style.get(name) for style in words)]
 
 
 def split_at_line_breaks(

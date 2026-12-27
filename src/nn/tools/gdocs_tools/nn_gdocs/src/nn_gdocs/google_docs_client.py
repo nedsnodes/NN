@@ -74,6 +74,7 @@ from nn_gdocs.doc_text_index import (
     split_heading_marks,
     split_list_markers,
     starts_with_header_lines,
+    styles_not_to_take,
     text_around,
     utf16_len,
 )
@@ -743,17 +744,25 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
 
 
 def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: str | None) -> list[dict[str, Any]]:
-    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green.
+    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green."""
+    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
+    styles = [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]
+    return _text_style_requests(base_index, plain_text, styles, "foregroundColor,weightedFontFamily", tab_id)
 
-    A font or color that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
+
+def _text_style_requests(
+    base_index: int, plain_text: str, styles: list[tuple[int, int, dict[str, Any]]], fields: str, tab_id: str | None
+) -> list[dict[str, Any]]:
+    """Set the ``fields`` of each stretch of new text at ``base_index``, given as (start, end, style).
+
+    A text style that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
     #suggest doc it is a second suggestion. So a spare character stands before the line break until the style is set.
     """
     text = plain_text.encode("utf-16-le")
-    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
     requests: list[dict[str, Any]] = []
-    for start, end, style in [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]:
+    for start, end, style in styles:
         rng = _api_range(base_index + start, base_index + end, tab_id)
-        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": fields}}
         if text[2 * end : 2 * end + 2].decode("utf-16-le", "replace") in ("", "\n"):
             location = {"index": base_index + end, **({"tabId": tab_id} if tab_id else {})}
             spare = _api_range(base_index + end, base_index + end + 1, tab_id)
@@ -829,6 +838,7 @@ def build_replace_requests(
     find_names: NameFinder = find_no_names,
     leaves_list: bool = False,
     continues_list: bool = False,
+    clears_styles: Collection[str] = (),
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -840,6 +850,7 @@ def build_replace_requests(
     ``target`` in the doc; without it, ``# `` lines stay as typed. If ``target`` and the new text both have a line break,
     ``Replacement`` splits them first. With ``leaves_list``, the list item that ``target`` is in stops being one in the same
     write, so new lines without a mark are normal text, not more items. ``continues_list``: see ``build_list_paragraph_requests``.
+    ``clears_styles`` names what the new text must not take over from the text beside it, such as bold.
     """
     _validate_not_protected_boundary(target, operation="replace")
     plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
@@ -852,6 +863,10 @@ def build_replace_requests(
     requests: list[dict[str, Any]] = []
     if plain_replacement:
         requests.append({"insertText": {"location": insert_loc, "text": plain_replacement}})
+        if clears_styles:
+            requests += _text_style_requests(
+                target.end_index, plain_replacement, [(0, utf16_len(plain_replacement), {})], ",".join(clears_styles), target.tab_id
+            )
         # Apply link styling before deleteContentRange so inserted indices match in EDIT and SUGGEST modes.
         requests.extend(
             _build_inline_link_style_requests(
@@ -920,7 +935,7 @@ class Replacement:
     tab_id_only: bool
     first: ParagraphPlace  # where target starts
     last: ParagraphPlace  # where it ends
-    place: ParagraphPlace  # last, but with the code fence that is open, and the paragraph that is above, once the old text is gone
+    place: ParagraphPlace  # last, but with the code fence that is open there once the old text is gone
     plain_text: str  # text without its marks and the addresses of its links
     list_lines: frozenset[int]
     headings: dict[int, int]
@@ -962,7 +977,9 @@ class Replacement:
         old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text).split("\n")
         if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
-            return self._replace_in_paragraph(self.target, self.text, self.place, write_mode, only_link=only_link, leaves_list=leaves_list)
+            return self._replace_in_paragraph(
+                self.target, self.text, self.place, write_mode, only_link=only_link, leaves_list=leaves_list, keeps_styles=len(old_lines) == 1
+            )
         _validate_not_protected_boundary(self.target, operation="replace")
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only, skip_suggested_insertions=write_mode == "EDIT")
         fences = [self.first.fence]  # the code fence that is open at each new line
@@ -998,11 +1015,11 @@ class Replacement:
         found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
         for n in reversed(range(len(lines))):
             place = replace(self._place_at(words[n].end_index), fence=fences[n])
-            preserve_link = self.preserve_link or not words[n].has_link
+            preserve_link = self.preserve_link or not words[n].link_spans
             if _line_stays(found[n], typed[n], lines[n], words[n], place, at_start=n > 0 or self.first.at_start, preserve_link=preserve_link):
                 continue
             only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
-            requests += self._replace_in_paragraph(words[n], lines[n], place, write_mode, only_link=only_link)
+            requests += self._replace_in_paragraph(words[n], lines[n], place, write_mode, only_link=only_link, keeps_styles=True)
         return requests
 
     def _place_at(self, index: int) -> ParagraphPlace:
@@ -1020,11 +1037,13 @@ class Replacement:
         leaves_list: bool = False,
         is_above: bool = False,
         continues_list: bool = False,
+        keeps_styles: bool = False,
     ) -> list[dict[str, Any]]:
         """The requests that put ``text`` in the place of ``words``.
 
         With ``only_link`` they are the same words, whose link is taken off, so no name in them becomes one. With ``is_above``, all lines but
-        the last are whole lines above the paragraph.
+        the last are whole lines above the paragraph. Without ``keeps_styles``, the text doesn't take over bold or
+        italic that only some of the old words have.
         """
         return build_replace_requests(
             words,
@@ -1037,6 +1056,7 @@ class Replacement:
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
             leaves_list=leaves_list,
             continues_list=continues_list,
+            clears_styles=() if keeps_styles else styles_not_to_take(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target, words.end_index),
         )["requests"]
 
     def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
@@ -1057,7 +1077,8 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
         return True
     plain, links, list_lines, headings = parse_new_text(line, place, at_start=at_start)
     kind = "bullet" if list_lines else f"h{headings[0]}" if headings else place.kind
-    return preserve_link and plain == words.text and not links and kind == place.kind
+    same_links = tuple((link.utf16_start, link.utf16_end, link.url) for link in links) == words.link_spans or (preserve_link and not links)
+    return plain == words.text and same_links and kind == place.kind
 
 
 def plan_replacement(
@@ -1079,7 +1100,6 @@ def plan_replacement(
     if names and not is_same:
         around = text_around(_tab_body(raw, tab_id, tab_id_only), target.start_index, target.end_index)
         written = names.write_out_short_links(text, replaced=target.text, around=around)
-    place = replace(place, below_nested=first.below_nested)
     plain_text, _, list_lines, headings = parse_new_text(written, place, at_start=first.at_start)
     return Replacement(
         raw=raw,
