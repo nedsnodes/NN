@@ -309,6 +309,68 @@ def test_it_goes_on_from_the_newest_transcript(leader_mac: LeaderMac) -> None:
     assert folder == str(leader_mac.home / "NN")
 
 
+def transcript_line(entrypoint: str | None = None, content: object = "Hello", kind: str = "user") -> dict:
+    line = {"type": kind, "message": {"role": kind, "content": content}}
+    return line if entrypoint is None else {**line, "entrypoint": entrypoint}
+
+
+BEFORE_THE_FIRST_ENTRYPOINT = [{"type": "mode", "mode": "normal"}, {"type": "queue-operation", "operation": "enqueue", "content": "Hello"}]
+HEADLESS_TEXT = '"entrypoint":"sdk-cli" "entrypoint": "sdk-cli"'
+HEADLESS_TOOL_CALL = [{"type": "tool_use", "id": "toolu_1", "name": "Example", "input": {"entrypoint": "sdk-cli"}}]
+HEADLESS = {
+    "on its first line": [transcript_line("sdk-cli")],
+    "after lines without an entrypoint": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("sdk-cli")],
+    "opened by a person later": [transcript_line("sdk-cli"), transcript_line("cli")],
+}
+NOT_HEADLESS = {
+    "in a terminal": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("cli")],
+    "in the desktop app": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("claude-desktop")],
+    "gone on with by a program": [transcript_line("cli"), transcript_line("sdk-cli")],
+    "with the text in a message": [
+        {"type": "queue-operation", "operation": "enqueue", "content": HEADLESS_TEXT},
+        transcript_line("cli", HEADLESS_TEXT),
+    ],
+    "with the field inside a message": [transcript_line("cli", HEADLESS_TOOL_CALL, "assistant")],
+}
+
+
+def add_transcript(leader_mac: LeaderMac, name: str, lines: list[dict], minutes: int) -> Path:
+    """A transcript that was last written MINUTES before noon, in the compact JSON that Claude Code writes."""
+    leader_mac.transcripts.mkdir(parents=True, exist_ok=True)
+    path = leader_mac.transcripts / name
+    path.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines), encoding="utf-8")
+    moment = (NOON - timedelta(minutes=minutes)).timestamp()
+    os.utime(path, (moment, moment))
+    return path
+
+
+@pytest.mark.parametrize("kind", HEADLESS)
+def test_it_passes_over_the_transcript_of_a_session_that_a_program_started(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=30)
+    expected = add_transcript(leader_mac, "b.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    add_transcript(leader_mac, "c.jsonl", HEADLESS[kind], minutes=10)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
+@pytest.mark.parametrize("kind", NOT_HEADLESS)
+def test_it_goes_on_from_a_session_that_a_person_started(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    expected = add_transcript(leader_mac, "b.jsonl", NOT_HEADLESS[kind], minutes=10)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
+def test_with_only_transcripts_of_sessions_that_programs_started_it_starts_fresh(leader_mac: LeaderMac) -> None:
+    for minutes, lines in enumerate(HEADLESS.values(), start=1):
+        add_transcript(leader_mac, f"{minutes}.jsonl", lines, minutes)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--fresh"]
+
+
 @pytest.mark.parametrize("has_transcript", [True, False])
 def test_named_agent_start_accepts_the_command(leader_mac: LeaderMac, has_transcript: bool) -> None:
     transcript = leader_mac.transcripts / "a.jsonl"
