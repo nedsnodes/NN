@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from urllib.parse import quote
 
 import pytest
 
+from nn.pinfo.doc_header__common import DOC_TAGS, is_tag_line
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep__cli import run_doc_header_sweep_cli
 from nn.pinfo.docs_system.docs_export.docs_export import DocsExportError
 
@@ -292,6 +294,45 @@ def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep,
 def test_without_a_line_at_most_8_lines_stand_above_the_header(sweep: Sweep, above: int, found: bool) -> None:
     sweep.drive.add("a__HLD", "x\n\n" * above + page().split("\n")[0] + "\n\nText.\n")
     assert (sweep.run()[0] == 0) is found
+
+
+TAGS = "#live · #suggest"
+SHORT_HEADERS = {  # the doc's text, and which of owner and edit_mode (#suggest) its header has
+    "one line": (f"{TAGS}\n\nText.\n", {"edit_mode"}),
+    "two lines and dated tags": ("#live\n#suggest · #last_edit: 2026-12-20T20:00Z · #last_full_review: pending\n\nText.\n", {"edit_mode"}),
+    "other separators": ("#live, #suggest | #zero_context #stable\n\nText.\n", {"edit_mode"}),
+    "hyphens, marks and a backslash": ("**#live** · `#suggest` · <em>#self-readable</em> · #zero\\_context\n\nText.\n", {"edit_mode"}),
+    "4 lines above": ("x\n\n" * 4 + f"{TAGS}\n\nText.\n", {"edit_mode"}),
+    "5 lines above": ("x\n\n" * 5 + f"{TAGS}\n\nText.\n", set()),
+    "only the first run": (f"#live\n\nText.\n\n{TAGS}\n", set()),
+    "a field on the 9th line": (f"{TAGS}\n\n" + "x\n\n" * 7 + "Owner: tools_manager\n\nText.\n", {"owner"}),
+    "a field on the 10th line": (f"{TAGS}\n\n" + "x\n\n" * 8 + "Owner: tools_manager\n\nText.\n", {"edit_mode"}),
+    "words after the tags": (f"{TAGS} are the tags of a live page.\n\nText.\n", set()),
+    "words before the tags": (f"Use {TAGS}\n\nText.\n", set()),
+    "a tag that isn't one": (f"{TAGS} · #lively\n\nText.\n", set()),
+    "above a field": (f"{TAGS}\nOwner: tools_manager\n\nText.\n", {"owner", "edit_mode"}),
+    "between fields": (f"Owner: tools_manager\n{TAGS}\n{READ_TO_USE}\n\nText.\n", {"owner", "edit_mode"}),
+    "below a field": (f"Owner: tools_manager\n{TAGS}\n\nText.\n", {"owner", "edit_mode"}),
+    "a mention below a field": (f"Owner: tools_manager\nUse {TAGS}\n\nText.\n", {"owner"}),
+}
+
+
+@pytest.mark.parametrize("text, has", SHORT_HEADERS.values(), ids=SHORT_HEADERS.keys())
+def test_lines_of_only_tags_are_a_header_or_part_of_one(sweep: Sweep, text: str, has: set[str]) -> None:
+    sweep.drive.add("a__HLD", text)
+    assert {"owner", "edit_mode"} - set(fields_that_differ(sweep.run()[1])) == has
+
+
+def test_nn_gdocs_has_the_same_doc_tags() -> None:
+    """nn_gdocs is a separate package, which this environment can't import, so its list is read from the file."""
+    path = Path(__file__).parents[4] / "tools/gdocs_tools/nn_gdocs/src/nn_gdocs/doc_text_index.py"
+    lists = [
+        ast.literal_eval(node.value)
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["_DOC_TAGS"]
+    ]
+    assert [sorted(tags) for tags in lists] == [sorted(DOC_TAGS)]
+    assert [line for line in DOC_TAGS if not is_tag_line(line)] == []
 
 
 @pytest.mark.parametrize("around", ["**{}**", "*{}*", "`{}`", "<strong>{}</strong>", "<em>{}</em>"])
@@ -931,6 +972,19 @@ def test_without_a_line_only_text_below_the_header_lines_counts_as_an_edit(sweep
         time = sweep.drive.edit("a__HLD", edited, timedelta(days=days))
         assert sweep.run(*LAST_EDIT)[1]["changed"] is True
         assert sweep.drive.texts["a__HLD"] == edited.replace(before, tag(time))
+
+
+def test_only_text_below_a_short_header_counts_as_an_edit(sweep: Sweep) -> None:
+    doc = "#live · #suggest · #last_edit: 2026-12-20T20:00Z\n\nText.\n"
+    sweep.drive.add("a__HLD", doc)
+    sweep.run(*LAST_EDIT)
+    edited = doc.replace("#live", "#stable · #live").replace("\n\nText", "\n#last_full_review: pending\n\nText")
+    sweep.drive.edit("a__HLD", edited)
+    assert (sweep.run(*LAST_EDIT)[1]["written"], sweep.drive.texts["a__HLD"]) == ([], edited)
+    edited = edited.replace("Text.", "New.")
+    time = sweep.drive.edit("a__HLD", edited, 2 * DAY)
+    assert titles(sweep.run(*LAST_EDIT)[1]["written"]) == ["a__HLD"]
+    assert sweep.drive.texts["a__HLD"] == edited.replace("2026-12-20T20:00Z", tag(time))
 
 
 @pytest.mark.parametrize("new_lines", [READ_TO_USE, READ_TO_CHANGE, f"{READ_TO_USE}\n\n{READ_TO_CHANGE}"])
