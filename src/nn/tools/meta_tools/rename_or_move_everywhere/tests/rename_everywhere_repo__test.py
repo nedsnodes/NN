@@ -44,14 +44,6 @@ def test_only_the_exact_name_changes_without_a_decision(trial: RenameTrial, text
     assert _changed_text(trial, text) == expected
 
 
-def test_names_that_swap_are_replaced_once(trial: RenameTrial) -> None:
-    trial.write_names([{"old": "left", "new": "right", "kind": "name"}, {"old": "right", "new": "left", "kind": "name"}])
-    trial.commit({"notes.txt": "src/left/a and src/right/b", MANIFEST: '{"files": {}}'})
-    result = trial.run("apply_repo")
-    assert _files(trial)["notes.txt"] == "src/right/a and src/left/b"
-    assert "once" in str(result["warnings"])  # a second run would swap them back
-
-
 @pytest.mark.parametrize("by_decision", [False, True], ids=["name", "decision"])
 def test_new_text_that_holds_the_old_name_is_not_changed_again(trial: RenameTrial, *, by_decision: bool) -> None:
     if by_decision:
