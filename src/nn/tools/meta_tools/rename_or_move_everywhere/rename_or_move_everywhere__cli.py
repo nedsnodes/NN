@@ -198,7 +198,8 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     if refusals := [*plan.collisions, *not_emptied, *workflows_in_the_way(repo, job, plan, matcher, later.names)]:
         return {"output_state": "refused", "changed": False, "reasons": refusals}
     files = change_repo(repo, job, plan, matcher, groups=(REPO,), later=later)
-    open_places = [f"{place.path}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
+    new_paths = {move["old"]: move["new"] for move in plan.moves}
+    open_places = [f"{new_paths.get(place.path, place.path)}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
     left = [*open_places, *names_that_stay(plan, exports_later=args.exports_later)]
     staged = [path for path in files if path.startswith(WORKFLOWS_STAGED)]
     return {
@@ -210,7 +211,7 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         "left": left,
         "reasons": [f"{len(left)} places need a decision or a person; they are under left"] if left else [],
         "warnings": [
-            f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it; if its file name changed, ask nn-leader to delete the old one"
+            f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it; only nn-leader renames a workflow, so if its file name changed, ask nn-leader to delete the old file"
             for path in staged
         ],
     }
@@ -224,7 +225,14 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
     except machine_rename.RenameRefusedError as refusal:
         made = len(machine.journal.steps) - before
         state = "partly_applied" if made else "refused"
-        return {"output_state": state, "changed": bool(made), "steps": made, "reasons": [str(refusal)], "warnings": machine.warnings}
+        return {
+            "output_state": state,
+            "changed": bool(made),
+            "steps": made,
+            "by_hand": machine.by_hand,
+            "reasons": [str(refusal)],
+            "warnings": machine.warnings,
+        }
     return {"output_state": "applied", **report, "reasons": [], "warnings": machine.warnings}
 
 
@@ -294,7 +302,10 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
 
 def _how_to_go_on(args: argparse.Namespace) -> list[str]:
     if args.action == REPO_FILES:
-        return ["Some files may be changed already: git status shows them, and the same command goes on from there."]
+        return [
+            "Some files may be changed already: git status shows them, and the same command goes on from there.",
+            "If the rename moves the tool's own modules, run it from another checkout with --repo, or undo the changes with git first.",
+        ]
     return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
 
 

@@ -64,7 +64,7 @@ class NameMatcher:
             self._by_words.setdefault(_words(rename.old), []).append(rename)
         self._exact = {rename.old: [other for other in renames if other.old == rename.old] for rename in renames}
         self.agents = {rename.old: rename.new for rename in renames if rename.kind == AGENT}
-        keys = sorted(self._by_words, key=lambda words: -len("_".join(words)))
+        keys = sorted(self._by_words, key=lambda words: -len("".join(words)))  # red_car also finds redcar, so redcars must come first
         # "__" before a subtype is two joints, so each joint may come twice.
         patterns = [self._pattern_of(key) for key in keys]
         self._keys = keys
@@ -139,7 +139,8 @@ def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> b
     if len(_words(plain)) > 1 or re.search(r"[a-z][A-Z]", plain):
         return False
     letter_before = before[-1:].isalpha() and not (plain[0].isupper() and before[-1].islower())
-    letter_after = after[:1].isalpha() and not (after[0].isupper() and plain[-1].islower())
+    is_acronym_before_word = plain.isupper() and len(plain) > 1 and re.match(r"[A-Z][a-z]", after)  # ABCList
+    letter_after = after[:1].isalpha() and not (after[0].isupper() and plain[-1].islower()) and not is_acronym_before_word
     return letter_before or letter_after or (not is_exact and (before[-1:].isdigit() or after[:1].isdigit()))
 
 
