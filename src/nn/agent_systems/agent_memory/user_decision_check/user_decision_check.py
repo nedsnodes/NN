@@ -232,10 +232,12 @@ def find_quoted_message(item: DecisionItem, messages: list[UserMessage]) -> User
 
 
 def find_doc_owner(docs_folder: Path, belongs_in: str) -> str:
-    """The owner that the header of the doc named in belongs_in gives, or "" if there is none. belongs_in may also name a section."""
-    docs = sorted(docs_folder.glob("*.md"), key=lambda doc: len(doc.stem), reverse=True)
-    named = next((doc for doc in docs if doc.stem in belongs_in), None)
-    return parse_doc_header(remove_suggestion_markers(named.read_text(encoding="utf-8"))).owner if named else ""
+    """The owner that the header of the first doc named in belongs_in gives, or "" if there is none. A section's name may follow, with another doc in it."""
+    named = [doc for doc in docs_folder.glob("*.md") if doc.stem in belongs_in]
+    if not named:
+        return ""
+    first = min(named, key=lambda doc: (belongs_in.index(doc.stem), -len(doc.stem)))  # meta_tools__AA, not the tools__AA in it
+    return parse_doc_header(remove_suggestion_markers(first.read_text(encoding="utf-8"))).owner
 
 
 def format_decision(number: int, item: DecisionItem, message: UserMessage, docs_folder: Path) -> str:
