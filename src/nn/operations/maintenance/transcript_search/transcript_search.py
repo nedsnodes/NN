@@ -27,8 +27,13 @@ SHOWN_BESIDE_MATCH = 100  # characters on each side
 SHOWN_OF_MATCH = 300
 MAX_DAYS = 36_500
 OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
-# A variable that holds a credential, as env prints it. A password has no shape of its own, so redact can't know it.
-CREDENTIAL = re.compile(r"\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)=[\"']?)[^\s\"'$<({]+")
+# A variable that holds a credential. A password has no shape of its own, so redact can't know it. env prints one on each line, without quotes
+# around spaces; elsewhere, the value is quoted or ends at a space.
+_CREDENTIAL_NAME = r"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)="
+CREDENTIAL = re.compile(
+    rf"""^({_CREDENTIAL_NAME})(?!["'$<({{]).+$|\b({_CREDENTIAL_NAME})(?:"[^"$\n]+"|'[^'$\n]+'|[^\s"'$<({{]+)""",
+    re.MULTILINE,
+)
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 
@@ -76,7 +81,7 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
                 own_calls.add(event.call_id)
             if event.kind not in kinds or (event.call_id and event.call_id in own_calls):
                 continue
-            text = CREDENTIAL.sub(r"\1[REDACTED]", redact(event.text))
+            text = CREDENTIAL.sub(lambda found: f"{found[1] or found[2]}[REDACTED]", redact(event.text))
             if match := pattern.search(text):
                 shown = show_match(text, match)
                 hits.append(Hit(when, path, line, number, agent, event.kind, event.speaker or event.tool, shown, str(record.get("uuid") or "")))
