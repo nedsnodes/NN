@@ -24,9 +24,18 @@ LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-re
 IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
 SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
-# Only the value goes: the one unbroken string after the label. The bare word "token" is no label, because decisions use it.
-_MARKS = r"""["'*_`]*"""  # quotation marks and Markdown's marks may stand around the label
-LABELED_SECRET_PATTERN = re.compile(rf"((?:password|passwd|pwd){_MARKS}\s*[:=]{_MARKS}\s*|\bbearer\s+)\S+", re.IGNORECASE)
+# After a label, all goes up to the end of the first string with a letter or digit, so that no marks before a password can save it.
+# The bare word "token" is no label, because decisions use it.
+LABELED_SECRET_PATTERN = re.compile(
+    r"""(
+        (?P<marks>[*_]{0,3})(?:password|passwd|pwd)["'*_`]*\s*[:=](?P=marks)\s*  # the marks: **Password:** VALUE
+        | \bbearer["'*_`]*[:=]?["'*_`]*\s+
+    )
+    (?:(?:```|~~~)[\w+.-]*[ \t]*\n\s*)?  # the line that opens a code block may name a language
+    (?:(?:[^\w\s]|_)+\s+)*
+    \S+""",
+    re.IGNORECASE | re.VERBOSE,
+)
 NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
