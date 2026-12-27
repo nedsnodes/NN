@@ -36,6 +36,7 @@ EXIT_CODES = {
     "nothing_left": 0,
     "names_left": 1,
     "applied": 0,
+    "would_apply": 0,
     "partly_applied": 1,
     "refused": 1,
     "undone": 0,
@@ -126,6 +127,7 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         "pull_requests": [pull_request["number"] for pull_request in plan.pull_requests],
         "for_the_user": for_the_user(job, plan),
         "collisions": plan.collisions,
+        "already_there": plan.already_there,
         "reasons": reasons,
         "warnings": [f"Not searched: {what}" for what in plan.not_searched],
     }
@@ -140,7 +142,7 @@ def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[st
     report = apply(docs, job, scope, dry_run=args.dry_run)
     would_change = bool(report.get("titles") or report.get("folders") or report.get("edits"))
     return {
-        "output_state": "partly_applied" if report["left"] else "applied",
+        "output_state": "partly_applied" if report["left"] else "would_apply" if args.dry_run else "applied",
         "changed": would_change if args.dry_run else len(journal.steps) > before,
         "dry_run": args.dry_run,
         **report,

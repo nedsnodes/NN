@@ -109,7 +109,8 @@ class Plan:
     machine_moves: list[dict[str, str]] = field(default_factory=list)
     kept: Counter[str] = field(default_factory=Counter)
     pull_requests: list[dict[str, Any]] = field(default_factory=list)
-    collisions: list[str] = field(default_factory=list)
+    collisions: list[str] = field(default_factory=list)  # files that a move would overwrite
+    already_there: list[str] = field(default_factory=list)  # where a new name stands before the rename
     not_searched: list[str] = field(default_factory=list)
 
 
@@ -255,7 +256,7 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     for new in sorted({rename.new for rename in job.renames}):
         used = subprocess.run(["git", "-C", str(repo), "grep", "-lwiF", "-e", new], capture_output=True, text=True, check=False).stdout.split()
         if used:
-            plan.collisions.append(f"{new} already stands in {', '.join(used[:5])}")
+            plan.already_there.append(f"{new} already stands in {', '.join(used[:5])}")
 
 
 def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, plan: Plan) -> None:
@@ -381,6 +382,7 @@ def plan_fields(job: Job, plan: Plan) -> dict[str, Any]:
         "machine_moves": plan.machine_moves,
         "pull_requests": plan.pull_requests,
         "collisions": plan.collisions,
+        "already_there": plan.already_there,
         "kept": dict(plan.kept),
         "not_searched": plan.not_searched,
         "undecided": [place.fields() for place in undecided(plan)],

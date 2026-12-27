@@ -60,7 +60,7 @@ class Docs:
     def find(self, texts: Iterable[str], mode: str) -> list[dict[str, Any]]:
         """Every doc that holds one of these texts, in any letter case."""
         wanted = sorted({text.lower(): text for text in texts}.values())
-        found = self.call("docs_text_find", *wanted, "--mode", mode)
+        found = self.call("docs_text_find", "--mode", mode, "--", *wanted)
         if found["output_state"] == "error":
             raise RuntimeError(f"docs_text_find couldn't read every doc: {'; '.join(found['reasons'])[:400]}")
         return found["docs"]
@@ -188,7 +188,10 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
     texts = [text for pair in pairs for text in pair]  # the new ones too, so that undo can tell what stood there before
     report: dict[str, Any] = {"edits": {}, "kept": {}, "left": []}
     jobs = []
+    # The names file knows the docs by their titles from before the rename.
+    old_titles = {step["doc"]: step["before"] for step in docs.journal.steps.values() if step["kind"] == TITLE and step["state"] != "undone"}
     for doc in docs.find(texts, scope.mode):
+        doc["title"] = old_titles.get(doc["document_id"], doc["title"])
         if why := why_kept(doc["title"], job):
             report["kept"][doc["title"]] = f"{why} ({len(doc['hits'])} places)"
             continue
