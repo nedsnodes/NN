@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_memory\_to\_docs\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:15Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_memory\_to\_docs\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [agent\_session\_continuity\_\_HLD](./agent_session_continuity__HLD.md) · [agent\_instructions\_\_AA](../../agent_instructions/agent_instructions__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md) · [AGENTS](../../../../../AGENTS.md)
 
@@ -10,7 +10,7 @@ An agent's memory here means what the program it runs in saves by itself between
 
 ## 1. Where a Rule Goes Instead
 
-- When an agent learns something that should last, it writes it in the doc where a reader would look for it. [PIA\_\_runbook](../../../PIA/docs/PIA__runbook.md), "Put Something in Its Place", says how to find that doc. If the doc is `#suggest`, the agent makes a suggestion, and the rule waits for the user's yes. Until then it stays in the agent's handoff doc, under the lessons not yet in a doc. If the user says no, the agent deletes it there.
+- When an agent learns something that should last, it writes it in the doc where a reader would look for it. [PIA\_\_runbook](../../../PIA/docs/PIA__runbook.md), "Put Something in Its Place", says how to find that doc. If the doc is `#suggest`, the agent makes a suggestion, and the rule waits for the user's yes. Until then the suggestion itself holds the rule, so the agent keeps no copy. If other work waits for the user's answer, the agent adds a row for that to agent\_tasks\_\_list (Drive only).
 - If prose isn't enough, [agent\_instructions\_\_AA](../../agent_instructions/agent_instructions__AA.md) §3 and [agent\_context\_loading\_\_best\_practices](../../agent_instructions/docs/agent_context_loading__best_practices.md) say what is stronger, such as a check in a tool, a hook or a skill.
 - A skill doesn't always load: Claude decides from the skill's description whether it fits the task. If a rule must come up every time, use a hook. Skills and hooks here mean Claude's. For a rule that must also reach Codex or Antigravity every time, use AGENTS.md or a check in the tool itself.
 

@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:08Z · #last\_fast\_review: 2026-12-27T00:29Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_session\_continuity\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-27T00:29Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
 
@@ -25,7 +25,7 @@ Each named agent that named\_agent\_start starts writes a session handoff note (
 3. A job that waits for someone, a merge or a date: a row in agent\_tasks\_\_list (Drive only), added when the wait starts.
 4. Decisions made: the page they belong on.
 5. Open questions for the human: user\_tasks\_\_list (Drive only), with a row in agent\_tasks\_\_list (Drive only) if a job waits for the answer.
-6. Branches, worktrees and pull requests: Git and GitHub. named\_agent\_start reads their state there and puts it in the first prompt. Background watchers and scheduled reminders: the note, with what starts each again.
+6. Branches, worktrees and pull requests: Git and GitHub. named\_agent\_start puts the state of the agent's own worktree and its open pull requests in the first prompt. Work in another worktree, or on a branch without a pull request, needs a line in the note or a row in agent\_tasks\_\_list (Drive only). Background watchers and scheduled reminders: the note, with what starts each again.
 7. Lessons learned: the project doc they belong in.
 8. The old session's transcript: the first prompt names it.
 
@@ -85,7 +85,7 @@ How it was checked, all on 2026-12-26 with Claude Code 2.1.358: "test" is a sess
 What follows from it:
 
 - An agent that only compacts keeps following old instructions. That is the main reason for our restart. A hook that prints the current instructions after each compaction closes the gap; it is tested, and is being built (instructions-by-hook in agent\_tasks\_\_list (Drive only)).
-- An agent's instructions must not go into a file in .claude/rules/ or into CLAUDE.local.md: Claude Code loads both in subagents too, which would then take themselves for the named agent and park it. The system prompt and a SessionStart hook's output don't reach subagents.
+- An agent's instructions must not go into a file in .claude/rules/ or into CLAUDE.local.md: Claude Code loads both in subagents too, which would then take themselves for the named agent and park it. The system prompt and a SessionStart hook's output don't reach a fresh subagent. A fork does have both, because it starts from its parent's whole conversation, so tell it not to park.
 - A compaction is better in one thing: background commands and watchers go on.
 
 What agents forgot: a compaction's summary silently drops single facts, such as a doc's ID, while a restart can bring back an old line of a note that is no longer true. In our transcripts of December 9 to 26, 3 clear mistakes followed the 44 compactions (2 of the 3 came after one and the same compaction), and 1 followed the 204 restarts. Those are too few to compare as rates, and a loss that nobody noticed isn't counted. On questions about their open work, copies of 8 sessions scored 96.3 of 100 after our hand-off and 95.6 after a compaction. Several compactions in one session: nn-leader made 5 mistakes with a lost fact after 16 compactions, too few to say whether it gets worse with each. But 14 times a ruling of the user or a rule that one summary held was missing from the next. So a ruling belongs on its page or in the agent's instructions, not only in the conversation. Reports: losses\_after\_restart\_and\_compaction\_2026-12-26, repeated\_compactions\_2026-12-26 and compaction\_vs\_handoff\_2026-12-26, in \~/.local/state/nn-benchmark-systems on ned-box.

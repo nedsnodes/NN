@@ -1,4 +1,4 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-26T23:29Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T00:28Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-26T23:29Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T01:56Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -51,7 +51,7 @@ Notes:
 | Depends on the target's state (a doc's `#suggest` tag) | Read the state in shared code and pick the right behaviour by default | Structure beats a block, and both routes call it. |
 | A tool that's wrong for every NN job (a connector that competes with NN's own) | Deny the tool or connector | The tool disappears; no tokens, no reminder. |
 | Needed only near one tool | Tool description, plus a refusal message that teaches, in shared code if the tool also has a CLI | Paid only when the tool is loaded or the rule fires. |
-| Needed only in some files | A path-scoped rule where the harness has one (Claude Code paths), a conditional rule (Antigravity trigger: model\_decision) or ancestor-directory AGENTS.md/GEMINI.md. Codex has none of these, so there it goes in the always-on file | Shown only when relevant, except in an always-on file. |
+| Needed only in some files | A hook or a tool's output that shows it when an agent works on such a file. Claude Code has path-scoped rules, but they load only when its Read, Edit or Write tool touches a file, and NN's agents change files almost only through the shell ([agent\_instructions\_\_AA](../agent_instructions__AA.md)). Antigravity: a conditional rule (trigger: model\_decision) or an ancestor-directory AGENTS.md/GEMINI.md. Codex, where no hook or tool fits: the always-on file | Shown only when relevant, except in an always-on file. |
 | Habit with no single call to hook (writing style, or the rule to write "the user" instead of the user's name) | After-the-fact detection; a short always-on line only while slips continue | No pre-call moment exists. |
 | Session-wide orientation | Always-on file, kept lean | Every named agent needs it every turn. |
 
