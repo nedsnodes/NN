@@ -12,8 +12,8 @@ left out), strips Google's Markdown escapes as named_agent_create does, and comp
   "Old — x__instructions"), so neither is compared and --apply leaves that agent's copies alone.
 - orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NAME__instructions doc, so nobody can review it.
 - worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
-  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. A parked
-  agent's worktree that named_agent_start will move to main is left out. A folder that
+  main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. One that
+  its agent's next start will move to main is left out. A folder that
   isn't a git worktree is listed under "unchecked"; a git failure in a real worktree ends the run in error (exit 2),
   keeping every finding.
 
