@@ -138,7 +138,7 @@ def find_path(args):
 
 
 class FakeGh:
-    """newest_commits maps each branch to its newest commit, and deleted lists the branches that were deleted. open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
+    """newest_commits maps each branch to its newest commit. open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
     PRs have a given base."""
 
     def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
@@ -152,7 +152,6 @@ class FakeGh:
             f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
         }
         self.newest_commits = {"claude/topic": HEAD}
-        self.deleted = []
         self.calls = []
         self.envs = []
         self.fail_on = fail_on
@@ -179,7 +178,6 @@ class FakeGh:
         if self.newest_commits.get(branch) != fields["head"]:
             raise GhError("gh: the branch is not at the commit that was given")
         del self.newest_commits[branch]
-        self.deleted.append(branch)
         return json.dumps({"data": {"updateRefs": {"clientMutationId": None}}})
 
     def list_open_prs(self, args):
