@@ -1193,6 +1193,16 @@ def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab
     return sorted(direct + comments) if direct else []
 
 
+def _loses_its_place(raw: dict[str, Any], change: dict[str, Any], removed: list[tuple[int, int]], tab_id: str | None, tab_id_only: bool) -> bool:
+    """Whether suggestions that remove these spans hide the words that a header edit looks for, or end just where it inserts."""
+    found = find_text_range(
+        raw, change["find"], occurrence=change.get("occurrence") or 1, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True
+    )
+    words = (found.start_index, found.end_index)
+    is_before = change["op"] == "insert_before"
+    return any(_overlaps(words, span) or (is_before and span[1] == words[0]) for span in removed)
+
+
 def apply_doc_changes(
     client: GoogleDocsClient,
     doc_id_or_url: str,
@@ -1207,8 +1217,8 @@ def apply_doc_changes(
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
     Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
-    suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
-    when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
+    suggestion can hide a match of a header edit's find text, so a change to a later match (occurrence 2 or more) becomes a
+    suggestion too when others in the list change text, and so does one whose own words another suggestion removes. index_map[i] is change i's position in the caller's own list, so every result and
     message uses the caller's numbering. With expected_revision_id, nothing is
     written unless the doc is still at that revision, and the second write only if it is at the one that the first gave.
     """
@@ -1250,12 +1260,18 @@ def apply_doc_changes(
     direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
     if not direct:
         return with_name_warnings(run(everything, header_only=False, first=True))
-    rest = [i for i in everything if i not in direct]
-    # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
-    first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
-    if any(o.requests and changes[rest[o.indices[0]]]["op"] not in ("comment", "paragraph_kind_set") for o in first_write.located):
-        direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
+    while True:
         rest = [i for i in everything if i not in direct]
+        # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
+        first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
+        writes = [o for o in first_write.located if o.requests and changes[rest[o.indices[0]]]["op"] not in ("comment", "paragraph_kind_set")]
+        removed = [(o.start, o.end) for o in writes if o.start < o.end]
+        still_direct = [
+            i for i in direct if not (writes and (changes[i].get("occurrence") or 1) > 1) and not _loses_its_place(raw, changes[i], removed, tab, tab_id_only)
+        ]
+        if still_direct == direct:
+            break
+        direct = still_direct  # a change that joins the suggestions may remove text too, so look again
     if all(changes[i]["op"] == "comment" for i in direct):
         return with_name_warnings(run(everything, header_only=False, first=True))
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own

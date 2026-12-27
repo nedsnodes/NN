@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 from nn.tools.changed_files_check.__main__ import main
 from nn.tools.changed_files_check.findings_log import get_finding_id, write_lines
 

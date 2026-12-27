@@ -384,6 +384,14 @@ def test_only_what_the_user_typed_counts(world, record):
     assert "I typed this." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
 
 
+@pytest.mark.parametrize("line_above", ["Another Claude session sent a message:\n", ""], ids=["with the line above it", "without it"])
+def test_a_subagents_report_that_the_user_pasted_counts_as_typed(world, line_above):
+    pasted = f"{line_above}{REPORT.replace('NOT TYPED', 'All links work.')}\nAlways check the links like this."
+    world.chat(NOT_TYPED["a subagent's report as another agent's message"], types(pasted, OLD + hours(1)))
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
+    assert pasted in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
 def test_a_message_that_the_session_never_read_counts_as_typed(world):
     world.chat(writes("Working.", OLD), queues("Always use tabs.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
@@ -579,21 +587,21 @@ def test_some_docs_are_left_out(world, check_again):
     world.add_doc("H", "NN Test of a table")
     world.add_doc("I", "trial_manager__instructions")
     world.add_doc("J", "a_plan", folder="temp")
-    world.add_doc("K", "another_plan", folder="temp/PIA/docs")
+    world.add_doc("K", "another_plan", folder="temp/pinfo/docs")
     world.add_doc("L", "how_a_trial_runs__AA")  # its name only holds it
     world.add_doc("M", "[EXP COPY] style__AA")
     assert check_again()[1] == ["E", "L", "STYLE"]
 
 
 def test_archived_docs_are_left_out_and_a_doc_that_moves_there_loses_its_file(world, check_again):
-    world.add_doc("LIVE", "plan__AA", folder="PIA/docs")
-    world.add_doc("OLD", "plan__AA", folder="archived/PIA/docs")  # listed after the live one, whose file it would overwrite
+    world.add_doc("LIVE", "plan__AA", folder="pinfo/docs")
+    world.add_doc("OLD", "plan__AA", folder="archived/pinfo/docs")  # listed after the live one, whose file it would overwrite
     world.add_doc("TOP", "retired__AA", folder="archived")
-    world.add_doc("MOVES", "moves__AA", folder="PIA/docs")
+    world.add_doc("MOVES", "moves__AA", folder="pinfo/docs")
     _, read, seen = check_again()
     assert read == ["LIVE", "MOVES", "STYLE"]
     assert seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"], "moves__AA.md": world.texts["MOVES"]}
-    world.files[-1]["folder"] = "archived/PIA/docs"
+    world.files[-1]["folder"] = "archived/pinfo/docs"
     _, read, seen = check_again()
     assert read == [] and seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"]}
 

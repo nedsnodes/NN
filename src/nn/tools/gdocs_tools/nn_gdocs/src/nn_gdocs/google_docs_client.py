@@ -2283,6 +2283,7 @@ class GoogleDocsClient:
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
             markdown = names.color_terms_in_markdown(names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True)))
+        guide = names.writing_guide()  # before the new doc makes the kept list of titles out of date
         with _titles_change():
             created = self._create_file(metadata, markdown)
 
@@ -2337,6 +2338,8 @@ class GoogleDocsClient:
         }
         if table_warnings:
             result["table_warnings"] = table_warnings
+        if guide:
+            result["writing_guide"] = guide
         return result
 
     def _record_created_doc(self, doc_id: str, title: str) -> None:

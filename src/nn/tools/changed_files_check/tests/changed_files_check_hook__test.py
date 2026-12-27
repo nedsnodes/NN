@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 from nn.tools.changed_files_check import changed_files_check_hook, judging
 from nn.tools.changed_files_check.__main__ import main as run_command
 from nn.tools.changed_files_check.changed_files_check_hook import LOG_FILE, MAX_FINDINGS_IN_NOTE, STATE_FOLDER, main

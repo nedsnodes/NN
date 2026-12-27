@@ -1,0 +1,535 @@
+"""Once a day, have AI readers read the messages that NN's programs give agents, and tell each program's owner which ones mislead.
+
+Usage:
+    uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run [--program PATH ...] [--dry_run]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read record_decision ID [ID ...] --decision accepted|declined|mistaken [--reason TEXT]
+    uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read decisions_report [--days N]
+
+run reads the programs on origin/main, takes the next batches of unread message pieces, and gives each batch to three
+mini-agents in turn: one lists the whole messages and the right next step from the code, one says what it would do after each
+message without the code, and one compares the two. A message that misled its reader goes to the program's owner, and so does
+one that left the reader guessing if agents get it often. With --program it is a trial of those programs, which sends nothing
+and marks nothing as read. The design is tool_message_cold_read__HLD.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
+from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
+    FAILURES_BEFORE_SET_ASIDE,
+    Finding,
+    Records,
+    RecordsFolder,
+    count_decisions,
+    record_decision,
+)
+from nn.pinfo.prose_review.tool_message_cold_read.message_calls import CALLS, MISLED, AskModel, BatchReading, prompt_file, read_batch, setup_file
+from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program, build_batches, is_program, read_program
+from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import DAYS_COUNTED, Sighting, can_be_counted, count_sightings, find_missing_transcripts
+
+TOOL_NAME = "tool_message_cold_read"
+COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
+REPO_ROOT = Path(__file__).resolve().parents[5]
+PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
+DEFAULT_OWNER = "prose_review_system_manager"
+MAX_NEW_BATCHES, MAX_OLD_BATCHES = 10, 3  # a run
+MIN_TIMES_SEEN = 5  # for a guessed finding to be sent
+BATCHES_AT_ONCE = 4
+SYMBOLIC_LINK_MODE = "120000"  # as git ls-tree shows it
+GIT_TIMEOUT_S = 120
+DECISIONS = ("accepted", "declined", "mistaken")
+EXIT_CODES = {"clean": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_listed": 1, "not_found": 1}
+_OWNER = re.compile(r"\bOwner:[\s*`]*([a-z][\w-]*)")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class ColdReadError(Exception):
+    """The command can't go on; the message says why and what to do."""
+
+
+@dataclass(frozen=True)
+class Outside:
+    """What the command works with outside itself, so that tests can replace it."""
+
+    home: Path
+    repo: Path
+    now: Callable[[], datetime]
+    runner: Runner
+    job_runner: Callable[..., dict[str, Any]]
+    send: Callable[[str, str], str | None]
+
+
+# --- origin/main ---
+
+
+@dataclass
+class Main:
+    """The files of one commit of origin/main."""
+
+    outside: Outside
+    commit: str = ""
+    paths: list[str] = field(default_factory=list)
+    programs: dict[str, Program] = field(default_factory=dict)  # by path, in the order of the paths
+    warnings: list[str] = field(default_factory=list)
+
+    def fetch(self) -> None:
+        self._git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        self.commit = self._git("rev-parse", "origin/main").strip()
+        entries = [entry.split("\t", 1) for entry in self._git("ls-tree", "-r", "-z", self.commit, "--", "src/nn").split("\0") if entry]
+        self.paths = sorted(path for kind, path in entries if not kind.startswith(SYMBOLIC_LINK_MODE))  # what a link leads to has its own path
+        for path in filter(is_program, self.paths):
+            try:
+                self.programs[path] = read_program(path, self.read(path))
+            except (SyntaxError, ValueError) as error:
+                self.warnings.append(f"{path} was left out, because Python can't parse it: {error}")
+
+    def read(self, path: str) -> str:
+        return self._git("show", f"{self.commit}:{path}")
+
+    def _git(self, *arguments: str) -> str:
+        command = ["git", "-C", str(self.outside.repo), *arguments]
+        try:
+            done = self.outside.runner(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ColdReadError(f"{' '.join(command)} couldn't run: {error}") from error
+        if done.returncode != 0:
+            raise ColdReadError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
+        return done.stdout
+
+    @property
+    def pieces(self) -> set[str]:
+        return {piece for program in self.programs.values() for piece in program.pieces}
+
+    def find_owner(self, program: str) -> str:
+        """The owner in the header of the nearest __AA page at or above the program's folder, up to src/nn."""
+        for folder in PurePosixPath(program).parents:
+            if folder == PurePosixPath("src"):
+                break
+            pages = [path for path in self.paths if PurePosixPath(path).parent == folder and path.endswith("__AA.md")]
+            if pages:
+                # A folder can hold a second __AA page, such as naming__AA: the folder's own is named after it.
+                page = min(pages, key=lambda path: (not PurePosixPath(path).name.startswith(folder.name), path))
+                header = re.split(r"^---+\s*$", self.read(page).replace("\\", ""), maxsplit=1, flags=re.MULTILINE)[0]
+                match = _OWNER.search(header)
+                return match[1] if match else DEFAULT_OWNER
+        return DEFAULT_OWNER
+
+
+# --- Which batches are next ---
+
+
+@dataclass(frozen=True)
+class Unread:
+    """The pieces on main that a run could take, without those set aside."""
+
+    new: set[str]
+    old: set[str]
+
+
+def find_unread(pieces: set[str], records: Records) -> Unread:
+    old = pieces if records.old_pieces is None else pieces & set(records.old_pieces)
+    left = pieces - set(records.read_pieces) - records.set_aside
+    return Unread(new=left - old, old=left & old)
+
+
+def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict[str, Sighting], now: datetime) -> list[Batch]:
+    def waited_since(program: Program) -> str:
+        return min((records.first_seen.get(piece, now.isoformat()) for piece in program.pieces if piece in unread.new), default="")
+
+    def times_seen(program: Program) -> int:
+        return max((sightings[piece].count for piece in program.pieces if piece in unread.old and piece in sightings), default=0)
+
+    programs = list(main.programs.values())  # by path, which the sorts keep where they find no difference
+    new = build_batches(sorted(programs, key=waited_since), unread.new)
+    old = build_batches(sorted(programs, key=times_seen, reverse=True), unread.old)
+    return new[:MAX_NEW_BATCHES] + old[:MAX_OLD_BATCHES]
+
+
+# --- Reading ---
+
+
+def build_ask(outside: Outside, main: Main) -> AskModel:
+    """Reads every file that the calls need, so that a missing or broken one stops the run before any model runs."""
+    setups = {call: read_mini_agent_setup(setup_file(call)) for call in CALLS}
+    for call in CALLS:
+        read_prompt_file(prompt_file(call), programs="", pieces="", messages="")
+    with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as folder:
+        for name in {name for setup in setups.values() for name in setup.files}:
+            file = Path(folder) / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(main.read(name), encoding="utf-8")
+        packs = {call: build_mini_agent_context_pack(setup, Path(folder)) for call, setup in setups.items()}
+
+    def ask(call: str, brief: str) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as empty:
+            return outside.job_runner(setups[call], packs[call], brief, cwd=Path(empty), pack_dir=outside.home / PACK_FOLDER)
+
+    return ask
+
+
+def list_findings(reading: BatchReading, found_at: str) -> list[Finding]:
+    findings = []
+    for found in reading.findings:
+        key = json.dumps([found_at, reading.batch.programs, found.pieces, found.message.id])
+        findings.append(
+            Finding(
+                id=hashlib.sha256(key.encode()).hexdigest()[:8],
+                found_at=found_at,
+                pieces=list(found.pieces),
+                batch_programs=list(reading.batch.programs),
+                message=found.message.text,
+                shown_when=found.message.shown_when,
+                right_step=found.message.right_step,
+                reader_step=found.step.next_step,
+                reader_guesses=found.step.guesses,
+                verdict=found.judgment.verdict,
+                reason=found.judgment.reason or "",
+                better_wording=found.judgment.better_wording or "",
+            )
+        )
+    return findings
+
+
+def count_times_seen(finding: Finding, sightings: dict[str, Sighting]) -> int:
+    """A message came at most as often as its rarest piece. 0 if none of its pieces can be counted."""
+    return min((sightings[piece].count if piece in sightings else 0 for piece in finding.pieces if can_be_counted(piece)), default=0)
+
+
+def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -> dict[str, Any]:
+    """The finding as the output gives it, with its places on main now."""
+    places = [path for path, program in main.programs.items() if not program.pieces.keys().isdisjoint(finding.pieces)]
+    program = next((path for path in sorted(finding.batch_programs) if path in places), places[0])
+    lines = main.programs[program].pieces
+    return {
+        "id": finding.id,
+        "program": program,
+        "other_programs": [path for path in places if path != program],
+        "line": next(lines[piece] for piece in finding.pieces if piece in lines),
+        "message": finding.message,
+        "shown_when": finding.shown_when,
+        "right_step": finding.right_step,
+        "reader_step": finding.reader_step,
+        "reader_guesses": finding.reader_guesses,
+        "verdict": finding.verdict,
+        "reason": finding.reason,
+        "better_wording": finding.better_wording,
+        "times_seen": count_times_seen(finding, sightings),
+    }
+
+
+# --- Notices ---
+
+
+def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[str, Sighting]) -> list[Finding]:
+    """The waiting findings that are due. Of those that share a piece only one is due, and the others are taken out of the records, like those
+    with a piece that is gone from main."""
+    waiting = [finding for finding in records.findings if finding.sent_at is None]
+    here = [finding for finding in waiting if pieces.issuperset(finding.pieces)]
+    due = [f for f in here if f.verdict == MISLED or f.notice_failed or count_times_seen(f, sightings) >= MIN_TIMES_SEEN]
+    chosen: list[Finding] = []
+    taken: set[str] = set()
+    for finding in sorted(due, key=lambda f: f.verdict != MISLED):
+        if taken.isdisjoint(finding.pieces):
+            chosen.append(finding)
+            taken.update(finding.pieces)
+    kept_ids = {f.id for f in chosen} | {f.id for f in here if f not in due and taken.isdisjoint(f.pieces)}
+    records.findings = [f for f in records.findings if f.sent_at is not None or f.id in kept_ids]
+    return chosen
+
+
+def build_notice(findings: list[dict[str, Any]]) -> str:
+    opening = (
+        f"{len(findings)} message(s) of your programs misled an AI reader, or left it guessing. The reader saw each message as an agent does, without the "
+        "code. For each one, look at the code, decide whether to change the message, and record your decision with the command at the end. The right "
+        "step and the better wording come from a model that saw only part of the code, so they can be mistaken."
+    )
+    parts = [opening]
+    for finding in findings:
+        lines = [f"## {finding['id']}: {finding['program']}, line {finding['line']} ({finding['verdict']})"]
+        if finding["other_programs"]:
+            lines.append(f"- A text of it is also in: {', '.join(finding['other_programs'])}")
+        lines += [
+            f"- Message: {finding['message']}",
+            f"- When an agent gets it: {finding['shown_when']}",
+            f"- How often agents got it in the last {DAYS_COUNTED} days, as far as code can count it: {finding['times_seen']}",
+            f"- Right next step, judged from the code: {finding['right_step']}",
+            f"- What the reader would do: {finding['reader_step']}",
+        ]
+        if finding["reader_guesses"]:
+            lines.append(f"- What the reader had to guess: {finding['reader_guesses']}")
+        lines += [f"- Reason: {finding['reason']}", f"- Better wording: {finding['better_wording']}"]
+        parts.append("\n".join(lines))
+    ids = " ".join(finding["id"] for finding in findings)
+    parts.append(
+        "## Record your decisions\n"
+        "Run this once for each decision, with only the IDs that it holds for:\n"
+        f"{COMMAND} record_decision {ids} --decision DECISION --reason TEXT\n"
+        "- accepted: you have changed the message, or will\n"
+        "- declined: the finding is right, but not worth a change\n"
+        "- mistaken: the finding is wrong\n"
+        "--reason is optional. If a program isn't yours, pass its finding on to the owner."
+    )
+    return "\n\n".join(parts)
+
+
+def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighting], output: dict[str, Any]) -> None:
+    """Send each owner one notice. What was sent goes in the output's findings, and what couldn't be in its reasons."""
+    chosen = folder.change(lambda records: choose_findings_to_send(records, main.pieces, sightings))
+    by_owner: dict[str, list[dict[str, Any]]] = {}
+    for finding in chosen:
+        shown = show_finding(finding, main, sightings)
+        by_owner.setdefault(main.find_owner(shown["program"]), []).append(shown)
+    for owner, findings in by_owner.items():
+        problem = main.outside.send(owner, build_notice(findings))
+        sent_ids = {finding["id"] for finding in findings}
+
+        def note(records: Records, sent_ids: set[str] = sent_ids, problem: str | None = problem) -> None:
+            for finding in records.findings:
+                if finding.id in sent_ids and finding.sent_at is None:
+                    finding.notice_failed = problem is not None
+                    finding.sent_at = None if problem else main.outside.now().isoformat()
+
+        folder.change(note)
+        if problem:
+            output["reasons"].append(f"the notice to {owner} with {len(findings)} finding(s) couldn't be sent: {problem}. The next run sends it again.")
+        else:
+            output["findings"] += findings
+
+
+# --- run ---
+
+
+def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> dict[str, Any]:
+    output: dict[str, Any] = {
+        "output_state": "error",
+        "reasons": [],
+        "warnings": [],
+        "findings": [],
+        "pieces_read": 0,
+        "new_pieces_left": None,
+        "old_pieces_left": None,
+        "cost_usd": 0.0,
+    }
+    folder, started = RecordsFolder(outside.home), outside.now()
+    is_trial = bool(program_paths)
+    with ExitStack() as held:
+        try:
+            if not dry_run:
+                folder.check_writable()
+                if not is_trial and not held.enter_context(hold_lock(folder.run_lock_file)):
+                    output["reasons"].append("another run is still going. Nothing was read or sent. Run this again when that one has ended.")
+                    return output
+            batches = _read_and_send(outside, folder, program_paths, dry_run, started, output)
+        except Exception as error:  # noqa: BLE001 - so that the run's line and its cost are saved
+            output["reasons"].append(describe_error(error))
+            batches = []
+        if output["reasons"]:
+            output["output_state"] = "error"
+        elif dry_run:
+            return {
+                "output_state": "planned",
+                "dry_run": True,
+                "changed": bool(batches),
+                "warnings": output["warnings"],
+                "batches": [{"programs": list(batch.programs), "pieces": len(batch.pieces)} for batch in batches],
+            }
+        else:
+            output["output_state"] = "findings_listed" if output["findings"] else "clean"
+        output["cost_usd"] = round(output["cost_usd"], 4)
+        if not dry_run:
+            counts = {key: output[key] for key in ("output_state", "pieces_read", "new_pieces_left", "old_pieces_left", "cost_usd")}
+            try:
+                folder.add_run({"at": started.isoformat(), "trial": is_trial, **counts, "batches": len(batches), "findings": len(output["findings"])})
+            except OSError as error:
+                output["output_state"] = "error"
+                output["reasons"].append(f"the run's line couldn't be saved in {folder.runs_file}: {error}")
+    return output
+
+
+def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[str], dry_run: bool, started: datetime, output: dict[str, Any]) -> list[Batch]:
+    """Do the run's work and note it in the output as it goes; return the batches that it took, or that a dry run would take."""
+    is_trial, is_real = bool(program_paths), not program_paths and not dry_run
+    main = Main(outside, warnings=output["warnings"])
+    main.fetch()
+    chosen = [path.removeprefix("./") for path in program_paths]
+    if unknown := [path for path in chosen if path not in main.programs]:
+        raise ColdReadError(f"not a program that can be read on origin/main: {', '.join(unknown)}. Give the path of a Python file from the top of the repo.")
+    pieces = main.pieces
+    records = folder.change(lambda records: note_pieces_on_main(records, pieces, started)) if is_real else folder.read()
+    unread = find_unread(pieces, records)
+    selected = [program for path, program in main.programs.items() if path in chosen]
+    wanted = {piece for program in selected for piece in program.pieces} if is_trial else unread.new | unread.old
+    waiting = set() if is_trial else {piece for finding in records.findings if finding.sent_at is None for piece in finding.pieces}
+    output["warnings"] += find_missing_transcripts(outside.home)
+    sightings = count_sightings(wanted | waiting, outside.home, started)
+    batches = build_batches(selected, wanted) if is_trial else choose_batches(main, records, unread, sightings, started)
+    if dry_run:
+        return batches
+
+    ask = build_ask(outside, main)
+    readings = []
+    trial_findings: list[Finding] = []
+    with ThreadPoolExecutor(max_workers=BATCHES_AT_ONCE) as pool:
+        for future in as_completed([pool.submit(read_batch, batch, main.programs, sightings, ask) for batch in batches]):
+            reading = future.result()
+            readings.append(reading)
+            output["cost_usd"] += reading.cost_usd
+            if reading.problem:
+                programs = ", ".join(reading.batch.programs)
+                output["reasons"].append(f"a batch of {len(reading.batch.pieces)} pieces of {programs} wasn't read: {reading.problem}")
+                continue
+            output["pieces_read"] += len(reading.batch.pieces)
+            findings = list_findings(reading, started.isoformat())
+            if is_trial:
+                trial_findings += findings
+            else:
+                folder.change(lambda records, reading=reading, findings=findings: note_batch_read(records, reading.batch, findings))
+    if is_trial:
+        shown = [show_finding(finding, main, sightings) for finding in trial_findings]
+        output["findings"] = sorted(shown, key=lambda f: (f["verdict"] != MISLED, f["program"], f["line"]))
+    else:
+        failed = [reading.batch for reading in readings if reading.problem]
+        if failed and any(reading.model_answered for reading in readings):  # an outage of the model says nothing about the pieces
+            folder.change(lambda records: note_failures(records, failed))
+        send_findings(main, folder, sightings, output)
+    records = folder.read()
+    left = find_unread(pieces, records)
+    output["new_pieces_left"], output["old_pieces_left"] = len(left.new), len(left.old)
+    if set_aside := records.set_aside & pieces:
+        output["warnings"].append(
+            f"{len(set_aside)} piece(s) are set aside, because their batches failed {FAILURES_BEFORE_SET_ASIDE} times. Only a trial of their program reads them."
+        )
+    return batches
+
+
+def note_pieces_on_main(records: Records, pieces: set[str], now: datetime) -> Records:
+    if records.old_pieces is None:
+        records.old_pieces = sorted(pieces)
+    unread_new = pieces - set(records.old_pieces) - set(records.read_pieces)
+    records.first_seen = {piece: records.first_seen.get(piece, now.isoformat()) for piece in sorted(unread_new)}
+    return records
+
+
+def note_batch_read(records: Records, batch: Batch, findings: list[Finding]) -> None:
+    records.read_pieces += batch.pieces
+    records.findings += findings
+    for piece in batch.pieces:
+        records.failures.pop(piece, None)
+        records.first_seen.pop(piece, None)
+
+
+def note_failures(records: Records, batches: list[Batch]) -> None:
+    for batch in batches:
+        for piece in batch.pieces:
+            records.failures[piece] = records.failures.get(piece, 0) + 1
+
+
+# --- The command ---
+
+
+def describe_error(error: Exception) -> str:
+    return str(error) if isinstance(error, ColdReadError) else f"{type(error).__name__}: {error}"
+
+
+def read_days(text: str) -> int:
+    days = int(text)
+    if days < 1:
+        raise ValueError
+    return days
+
+
+def build_parser() -> ToolArgumentParser:
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
+        prog=COMMAND,
+        description="Have AI readers read the messages that NN's programs give agents, and tell the programs' owners which ones mislead.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser(
+        "run",
+        help="read the unread messages that are next, and send the findings",
+        description="Exit 0 if the run sent no finding, 1 if it sent at least one (a trial: found one), 2 if anything failed. Reads the unread messages that "
+        "are next, and sends the findings to the programs' owners.",
+    )
+    run.add_argument(
+        "--program", action="append", default=[], metavar="PATH", help="a trial of this program, from the top of the repo: send and save nothing. Repeatable"
+    )
+    run.add_argument("--dry_run", action="store_true", help="list the batches that a run would take; run no model, write and send nothing")
+    decide = commands.add_parser(
+        "record_decision",
+        help="record what you decided about findings",
+        description="Exit 0 if the decision is recorded, 1 if an ID is unknown (then nothing is saved), 2 on an error.",
+    )
+    decide.add_argument("ids", nargs="+", metavar="ID", help="the finding's ID, from the notice")
+    decide.add_argument(
+        "--decision",
+        required=True,
+        choices=DECISIONS,
+        help="accepted: the message is or will be changed; declined: the finding is right, but not worth a change; mistaken: the finding is wrong",
+    )
+    decide.add_argument("--reason", metavar="TEXT", help="why, in a sentence")
+    report = commands.add_parser(
+        "decisions_report",
+        help="count the findings by decision",
+        description="Exit 0 with the number of findings that were sent in the last days, by decision, and the model cost of that time, or 2 on an error.",
+    )
+    report.add_argument("--days", type=read_days, default=28, metavar="N", help="how many days back, at least 1 (default 28)")
+    return parser
+
+
+def send_notice(owner: str, text: str) -> str | None:
+    return run_send_named_agent_message(TOOL_NAME, owner, text, subprocess.run).problem
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    home: Path | None = None,
+    repo: Path = REPO_ROOT,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    runner: Runner = subprocess.run,
+    job_runner: Callable[..., dict[str, Any]] = run_mini_agent_job,
+    send: Callable[[str, str], str | None] = send_notice,
+) -> int:
+    args = build_parser().parse_args(argv)
+    outside = Outside(home or Path.home(), repo, now, runner, job_runner, send)
+    folder = RecordsFolder(outside.home)
+    try:
+        if args.command == "run":
+            output = run_cold_read(outside, args.program, args.dry_run)
+        elif args.command == "record_decision":
+            unknown = record_decision(folder, args.ids, args.decision, args.reason, now())
+            if unknown:
+                reason = f"unknown finding IDs: {', '.join(unknown)}. Nothing was saved. Copy the IDs from the notice, and run this again with all of them."
+                output = {"output_state": "not_found", "unknown_ids": unknown, "reasons": [reason]}
+            else:
+                output = {"output_state": "recorded"}
+        else:
+            output = {"output_state": "reported", **count_decisions(folder, DECISIONS, args.days, now())}
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        output = {"output_state": "error", "reasons": [describe_error(error)]}
+    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+
+
+if __name__ == "__main__":
+    print(f"{TOOL_NAME}: run it as: {COMMAND}", file=sys.stderr)
+    sys.exit(2)
