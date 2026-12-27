@@ -39,17 +39,18 @@ class Glossary:
         return {name.lower(): row.meaning for row in self.rows for name in row.names}
 
 
-def read_glossary(tool_name: str, *, account: str, nn_gdocs: Path, runner: Runner) -> Glossary:
-    """tool_name starts the line on stderr that says why the live read failed."""
+def read_glossary(tool_name: str, *, account: str, nn_gdocs: Path, runner: Runner, warnings: list[str]) -> Glossary:
+    """If the live read fails, a line on stderr, which starts with tool_name, says so, and the same warning is added to warnings, for the tool's JSON."""
     try:
         return _read_live_glossary(account, nn_gdocs, runner)
     except (NnGdocsError, GlossaryReadError) as error:
         file = REPO_ROOT / GLOSSARY_FILE
-        print(
-            f"{tool_name}: can't read NN_glossary live from its Google Doc: {error}. This run uses {file} instead, which can be some days older. "
-            "Before you fix a finding about a term, look the term up in the Google Doc.",
-            file=sys.stderr,
+        warning = (
+            f"can't read NN_glossary live from its Google Doc: {error}. This run uses {file} instead, which can be some days older. "
+            "Before you fix a finding about a term, look the term up in the Google Doc."
         )
+        print(f"{tool_name}: {warning}", file=sys.stderr)
+        warnings.append(warning)
     try:
         text = file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:

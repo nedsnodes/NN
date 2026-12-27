@@ -257,7 +257,7 @@ def read_text(source: str, stdin: TextIO) -> str:
         raise ValueError(f"can't read {'stdin' if source == '-' else source}: {error}. Give a text file in UTF-8.") from error
 
 
-def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Runner, job_runner: JobRunner) -> dict[str, Any]:
+def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]) -> dict[str, Any]:
     started = time.monotonic()
     text = read_text(args.file, stdin)
     if not text.strip():
@@ -271,7 +271,7 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: 
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
     output = {"title": title, "model": setup.model, "changed_paragraphs": len(change.changed), "places": len(places), "readers": len(shares)}
     if shares:
-        pack = build_glossary_pack(setup, read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner))
+        pack = build_glossary_pack(setup, read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings))
     if args.dry_run:
         return {"output_state": "clean", "dry_run": True, **output}
 
@@ -301,7 +301,7 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: 
     }
     if shares and (warning := write_log(output, [part for parts in shown for part in parts], home)):
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
-        output["warnings"] = [warning]
+        warnings.append(warning)
     return output
 
 
@@ -343,10 +343,13 @@ def main(
     args = parser.parse_args(argv)
     if args.file == args.old_file == "-":
         parser.error("--file and --old_file can't both be -, because there is only one stdin")
+    warnings: list[str] = []
     try:
-        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner)
+        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner, warnings=warnings)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [str(error) if isinstance(error, ValueError) else f"unexpected {type(error).__name__}: {error}"]}
+    if warnings:
+        output["warnings"] = warnings
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 

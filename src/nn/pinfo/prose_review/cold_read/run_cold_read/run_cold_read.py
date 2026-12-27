@@ -22,7 +22,7 @@ in the title means, its header line, and what each tag in that line means, both 
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
 By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, without its pending
-suggestions. If that read fails, the run uses the file in this checkout, and stderr says so (glossary_read__common.py).
+suggestions. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
 --zero-context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as NN_glossary itself.
@@ -448,11 +448,13 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     return p
 
 
-def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, snapshots_dir: Path) -> dict:
+def _run(
+    args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, snapshots_dir: Path, warnings: list[str]
+) -> dict:
+    glossary = read_glossary(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, runner=runner, warnings=warnings)
     setup = read_mini_agent_setup(COLD_READ_SETUP_FILE)
     if args.model:
         setup = replace(setup, model=args.model)
-    glossary = read_glossary(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, runner=runner)
     no_context_pack = build_cold_read_zero_context_pack()
     pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
@@ -584,12 +586,15 @@ def run_cold_read_cli(
         parser.error("--title is for --file; a Google Doc's own title is used")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
+    warnings: list[str] = []
     try:
-        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir)
+        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir, warnings=warnings)
     except (RunColdReadError, GlossaryReadError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+    if warnings:
+        result["warnings"] = warnings
     return print_tool_output(RUN_COLD_READ_TOOL_NAME, result, RUN_COLD_READ_EXIT_CODES)
 
 
