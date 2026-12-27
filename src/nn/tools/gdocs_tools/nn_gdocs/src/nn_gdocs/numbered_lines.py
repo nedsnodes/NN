@@ -115,7 +115,7 @@ class SettledText:
     items_beside: list[tuple[ListItem, bool]] = field(
         default_factory=list
     )  # whose list new lines join, which works only while they stay items, and whether each is above
-    items_filled: set[int] = field(default_factory=set)  # the starts of those that a line gives new words, though the text to find didn't show their number
+    items_filled: set[int] = field(default_factory=set)  # the starts of those that a line gives new words
 
     def warnings(self, others: Iterable[SettledText] = (), gone: Iterable[ListItem] = (), shown: Mapping[int, int] | None = None) -> list[str]:
         """Which lines stay as typed or get another number. others are the other new texts of the same write, and gone the items that it takes away.
@@ -380,8 +380,7 @@ class _Settler:
                 marks |= {n: mark for n in range(a, b + 1) if mark}
             for n, item in keeps.items():
                 marks[n] = _ITEM
-                if not slots[n].is_item:
-                    settled.items_filled.add(item.start)
+                settled.items_filled.add(item.start)
                 # A line behind the item's first words breaks it in two, and the rest of the old words follow the line.
                 is_new = not (slots[n].is_item or self._place_at(slots[n].index or 0).at_start)
                 settled.counted.append(_CountedLine(n, lines[n], item.list_id, is_new, (item.number or 0) + is_new, place_of(n) if is_new else (item.start, 0)))
