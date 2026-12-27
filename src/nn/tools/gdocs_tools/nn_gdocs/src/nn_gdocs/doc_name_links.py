@@ -72,7 +72,7 @@ class NamesFound:
 
     links: list[InlineLinkSpan] = field(default_factory=list)
     green: list[tuple[int, int]] = field(default_factory=list)  # UTF-16 ranges
-    clears_font: bool = False  # the text would take the font of a green term, and must not
+    clears_font: bool = False  # the text would take the font of a green term or of code, and must not
 
     def __bool__(self) -> bool:
         return bool(self.links or self.green or self.clears_font)
@@ -344,7 +344,7 @@ class DocNameLinker:
         if not SHORT_LINK_RE.search(text):
             return text
         code = _code_spans(text, around)
-        in_code_font = around.is_code and not self._takes_green(around)
+        in_code_font = around.is_code and not self.takes_green(around)
 
         def as_link(match: re.Match[str]) -> str:
             title = _without_backslashes(match[1]) if markdown else match[1]
@@ -386,7 +386,7 @@ class DocNameLinker:
         """The NameFinder for text whose names stay plain, because its link is being taken off; its terms are still green."""
         return functools.partial(self._find_names, around, links_names=False)
 
-    def _takes_green(self, around: TextAround) -> bool:
+    def takes_green(self, around: TextAround) -> bool:
         """Whether text there would take the font of a green term, rather than of code, which has the same one."""
         if not around.green_run:  # an empty paragraph, such as a new cell below a green one, shows no term to tell
             return around.green_run is not None and bool(self._terms)
@@ -394,12 +394,12 @@ class DocNameLinker:
 
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
-        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self._takes_green(around))
+        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self.takes_green(around))
 
     def _find_names(
         self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], in_headings: Collection[int], *, links_names: bool = True
     ) -> NamesFound:
-        takes_green = self._takes_green(around)
+        takes_green = self.takes_green(around)
         if around.is_code and not takes_green:
             return NamesFound()
         code = _code_spans(text, around)
@@ -424,7 +424,7 @@ class DocNameLinker:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
         terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
-        return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green)
+        return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green or around.drops_font)
 
     @staticmethod
     def _lines_without_color(text: str, around: TextAround, in_headings: Collection[int]) -> Iterator[tuple[int, int]]:

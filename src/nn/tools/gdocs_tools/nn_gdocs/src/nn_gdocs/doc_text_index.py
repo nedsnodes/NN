@@ -451,8 +451,19 @@ def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -
 
     See ``styles_taken_at``.
     """
+    words = _word_styles(body, old)
+    return [name for name in styles_taken_at(body, index) if not all(style.get(name) for style in words)]
+
+
+def has_code_font(body: list[dict[str, Any]], old: TextRange) -> bool:
+    """Whether ``old`` has words, all of them in a monospaced font."""
+    words = _word_styles(body, old)
+    return bool(words) and all(_is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily")) for style in words)
+
+
+def _word_styles(body: list[dict[str, Any]], old: TextRange) -> list[dict[str, Any]]:
+    """The text style of each run of ``old`` that isn't only whitespace or pending deletion."""
     words: list[dict[str, Any]] = []
-    taken = styles_taken_at(body, index)
     for paragraph in _iter_paragraph_elements(body):
         for element in paragraph["paragraph"].get("elements") or []:
             run, start = element.get("textRun"), element.get("startIndex", 0)
@@ -463,7 +474,7 @@ def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -
             inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
             if inside.strip() and not run.get("suggestedDeletionIds"):
                 words.append(style)
-    return [name for name in taken if not all(style.get(name) for style in words)]
+    return words
 
 
 def styles_taken_at(body: list[dict[str, Any]], index: int) -> list[str]:
@@ -719,6 +730,7 @@ class TextAround:
         None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side; empty in an empty paragraph
     )
     replaces_green_run: bool = False  # it takes the place of exactly that run, which has text
+    drops_font: bool = False  # it would take a font from there that it must not have
     in_header: bool = False  # it starts in one of the doc's header lines
     is_whole_text: bool = False  # it is the whole text of the doc or tab, which may hold header lines of its own
 

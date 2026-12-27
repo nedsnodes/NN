@@ -67,6 +67,7 @@ from nn_gdocs.doc_text_index import (
     fence_after,
     find_header_last_edit_range,
     find_text_range,
+    has_code_font,
     is_item_with_mark,
     loses_header_lines,
     paragraph_at,
@@ -1118,6 +1119,57 @@ class Replacement:
     def is_marked(self) -> bool:
         return bool(self.marked_lines)
 
+    @functools.cached_property
+    def code_font(self) -> Literal["kept", "dropped"] | None:
+        """What the new text does with the font of whole paragraphs of code that it replaces. None if it takes no such font, or if nobody has to know.
+
+        A line that becomes a list item or a heading, when none of the paragraphs was one, shows that the text is no code: it drops the font.
+        Any other text keeps it, but another number of lines can be a longer example as well as prose, so the caller is told.
+        """
+        first, last = self.first, self.last
+        if self.is_same or not self.plain_text.strip() or first.fence or first.in_code_block or last.in_code_block:
+            return None
+        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+        is_whole_start = first.at_start or (first.at_text_end and not words[0].text)
+        is_whole_end = last.at_text_end or (last.at_start and not words[-1].text)
+        lines = self.plain_text.split("\n")
+        # The paragraphs whose font new lines take: see build_requests.
+        landings = words if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
+        if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings)):
+            return None
+        places = [self._place_at(w.start_index) for w in words if w.text]
+        items = self.list_lines | self.numbers.items | self.numbers.new_lists
+        if (items and not any(p.bulleted for p in places)) or (self.headings and not any(p.in_heading for p in places)):
+            return "dropped"
+        fence, is_all_fenced = None, True
+        for line in lines:
+            was_open, fence = fence, fence_after(line, fence)
+            is_all_fenced &= bool(was_open or fence or not line.strip())
+        return "kept" if len(lines) != len(words) and not is_all_fenced else None
+
+    def _is_code(self, words: TextRange) -> bool:
+        body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
+        is_term = self.names is not None and self.names.takes_green(text_around(body, words.start_index, words.end_index))  # it has the font of code
+        return has_code_font(body, words) and not is_term
+
+    @property
+    def font_warning(self) -> str:
+        if not self.code_font:
+            return ""
+        start = next(line for line in self.plain_text.split("\n") if line.strip())
+        start = f"{start[:40]}..." if len(start) > 40 else start
+        if self.code_font == "kept":
+            return (
+                f"The new text that starts with {start!r} has the code font of the lines that it replaced. If it is code, do nothing. Otherwise give it the "
+                "ordinary font with one doc_change_list_apply of two changes: a replace of these lines, with the line break above them, by an empty text; "
+                "and an insert_after the last words above them that have the ordinary font, whose text is a line break and the new lines."
+            )
+        return (
+            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
+            "a heading. If it is no code, do nothing. If it is code, put a line with ``` above and below it: then - and # stay as typed there. "
+            "Text that is sent that way in the first place also keeps the font."
+        )
+
     @property
     def restyles_last_paragraph(self) -> bool:
         """Whether the last line becomes normal text, off its list.
@@ -1346,8 +1398,14 @@ class Replacement:
     def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
         if not self.names:
             return find_no_names
-        around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
+        around = self._around(start, end, fence)
         return self.names.without_links_at(around) if only_link else self.names.at(around)
+
+    def _around(self, start: int, end: int, fence: str | None) -> TextAround:
+        """What new text for that range lands in. Text that drops the font of code there counts as ordinary text."""
+        around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
+        drops_font = self.code_font == "dropped" and around.is_code and self.names is not None and not self.names.takes_green(around)
+        return replace(around, is_code=False, drops_font=True) if drops_font else around
 
 
 def _index_after(requests: Iterable[dict[str, Any]], index: int, write_mode: WriteMode) -> int:
@@ -1426,17 +1484,13 @@ def plan_replacement(
     settled = settle_replacement(raw, target, found, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
     text = settled.text
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
-    written = text
-    if names and not is_same:
-        around = text_around(_tab_body(raw, tab_id, tab_id_only), target.start_index, target.end_index)
-        written = names.write_out_short_links(text, replaced=target.text, around=around)
-    plain_text, _, list_lines, headings, numbers = parse_new_text(written, place, at_start=first.at_start)
-    return Replacement(
+    plain_text, _, list_lines, headings, numbers = parse_new_text(text, place, at_start=first.at_start)
+    planned = Replacement(
         raw=raw,
         target=target,
         find=find,
         typed_text=text,
-        text=written,
+        text=text,
         is_same=is_same,
         preserve_link=preserve_link,
         names=names,
@@ -1451,6 +1505,11 @@ def plan_replacement(
         numbers=numbers,
         settled=settled,
     )
+    if not names or is_same:
+        return planned
+    around = planned._around(target.start_index, target.end_index, first.fence)
+    written = names.write_out_short_links(text, replaced=target.text, around=around)
+    return replace(planned, text=written, plain_text=parse_new_text(written, place, at_start=first.at_start).plain) if written != text else planned
 
 
 def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: int, tab_id: str | None = None) -> list[dict[str, Any]]:
@@ -3138,7 +3197,7 @@ class GoogleDocsClient:
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         requests = replacement.build_requests(write_mode)
-        warnings = [*names.warnings, *replacement.number_warnings(write_mode)]
+        warnings = [*names.warnings, *replacement.number_warnings(write_mode), *filter(None, [replacement.font_warning])]
         if not requests:
             return WriteResult(
                 changed=False,

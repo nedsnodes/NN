@@ -145,6 +145,7 @@ class _Located:
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
+    font_warning: str = ""  # what became of the code font of the lines that a replace replaces
     settled: SettledText | None = None  # its numbered lines
     settle_again: Callable[[frozenset[int]], _Located] | None = (
         None  # the same change, with numbered lines that don't join a list at the items that start there
@@ -821,6 +822,7 @@ def _locate_replacement(
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
+    loc.font_warning = planned.font_warning if reqs else ""
     if planned.settled.items_beside or planned.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
@@ -1402,7 +1404,7 @@ def _apply_in_one_mode(
     if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    warnings += plan.number_warnings(numbers_now)
+    warnings += [*plan.number_warnings(numbers_now), *(loc.font_warning for loc in plan.located if loc.font_warning)]
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)
     return {
