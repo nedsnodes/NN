@@ -232,7 +232,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
     for h in back:
         lines.append(f"- {h.sign.id}: {h.count} hits since its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}.")
         lines += [f"    {example}" for _, example in h.examples]
-        lines.append(f"    uv run python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
+        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:

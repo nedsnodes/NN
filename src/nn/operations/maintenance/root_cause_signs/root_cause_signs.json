@@ -100,9 +100,10 @@
     "owner": "identity_and_security_manager",
     "fixed": "2026-12-26T17:03:00Z",
     "kinds": [
-      "RUN"
+      "FAIL",
+      "OUT"
     ],
-    "pattern": "(env|printenv) *\\| *grep (?!(?:(?!;|&&| \\\\n ).)*(-[a-zA-Z]*[cq][a-zA-Z]*\\b|cut -d ?['\\\"]?=['\\\"]? -f ?1(?![0-9,-])|s/=\\.\\*/))(?:(?!;|&&| \\\\n ).)*(GH_|GITHUB_)",
+    "pattern": "\\b(GH|GITHUB)_\\w*=[\\\"']?\\[REDACTED\\]|^(Exit code \\d+ \\\\n )?\\[REDACTED\\]$",
     "but_not": "",
     "known_case": "2026-12-10T00:35:32"
   },
@@ -170,7 +171,7 @@
     "kinds": [
       "FAIL"
     ],
-    "pattern": "named_agent_park: not_ready_to_park: commits not on origin",
+    "pattern": "named_agent_park: not_ready_to_park: .*commits not on origin",
     "but_not": "",
     "known_case": "2026-12-25T00:56:05",
     "fix_cost": 5
