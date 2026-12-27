@@ -310,12 +310,20 @@ def change_notified_agents(
             has_changed, failure = True, exc
         if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
             gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
-            client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
-            _log({"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone, "outcome": "done"}, client.account)
+            entry = {"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone}
+            try:
+                client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
+            except RuntimeError as exc:
+                _log({**entry, "outcome": "unconfirmed" if isinstance(exc, WriteUnconfirmedError) else "failed"}, client.account)
+                raise RuntimeError(
+                    f"{', '.join(gone)} may be gone from the list although the doc may have changed during the removal, and couldn't be put back ({exc}). "
+                    f"Add each again, which changes nothing if it is there: nn-gdocs --account {client.account} notified_agents_change {done['document_id']} --add AGENT"
+                ) from exc
+            _log({**entry, "outcome": "done"}, client.account)
             if failure:
                 why = f"{type(failure).__name__}: {' '.join(str(failure).split())}"
                 raise RuntimeError(f"The names are in Drive again, because the doc couldn't be read after their removal ({why}). Try again later.") from failure
-            restored = {"notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
+            restored = {"changed": bool(done["header_changes"]), "notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
             return {**done, **restored, "output_state": "conflict", "reasons": ["the doc changed during the removal, so the names are in Drive again"]}
     if done["output_state"] == "ok":
         names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]

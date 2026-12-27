@@ -659,6 +659,24 @@ def test_names_come_back_when_the_doc_may_have_changed_during_their_removal(goog
     assert _noted(doc)[TWO] == OLD_TIME
 
 
+def test_names_that_come_back_all_in_drive_leave_nothing_changed(google, run, add_page) -> None:
+    doc = _note(add_page(_header()), TWO)
+    google.after_write = lambda: doc.someone_inserts("The end", "More. ") if google.writes_received == 1 else None
+    result = run([CHANGE, "--remove_all", "--if_revision_id", doc.revision_id])
+    assert (result.state, result.out["changed"], _noted(doc)) == ("conflict", False, {TWO: OLD_TIME}), result
+
+
+def test_names_that_can_not_be_put_back_are_named_with_the_way_to_add_them(google, run, add_page) -> None:
+    doc = _note(add_page(_header()), TWO)
+
+    def after_write() -> None:
+        google.read_failure = google.write_failure = 503
+
+    google.after_write = after_write
+    result = run([CHANGE, "--remove_all", "--if_revision_id", doc.revision_id])
+    assert (result.state, result.exit_code) == ("error", 2) and TWO in result.reasons and "--add" in result.reasons, result
+
+
 @pytest.mark.parametrize("argv", [["read"], SUGGEST, ASK], ids=["read", "suggestion", "question"])
 def test_the_revision_of_a_result_fits_the_next_change(run, add_page, act_as, argv) -> None:
     doc = add_page(_header(ONE))
