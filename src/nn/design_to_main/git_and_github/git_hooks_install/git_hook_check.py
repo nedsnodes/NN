@@ -147,7 +147,7 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
         if not is_own:
             return (
                 f"the branch {branch} belongs to {agent}, and {caller}. Only a branch's own agent pushes to it.\n"
-                f"Send {agent} the change with SendMessage, or push it to your own branch: "
+                f"Send {agent} the change, as the call-agent skill says, or push it to your own branch: "
                 f"git push {remote} {local_sha}:refs/heads/{agent_name or 'AGENT'}/TASK"
             )
     return None
