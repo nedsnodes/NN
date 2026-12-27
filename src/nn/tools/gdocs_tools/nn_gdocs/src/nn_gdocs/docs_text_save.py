@@ -89,7 +89,7 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
     reasons = [f"couldn't read {doc['title']} ({doc['document_id']}), so its text isn't in {file}: {doc['why']}" for doc in failed]
     if failed:
         reasons.append(
-            f"Run it again once: nn-gdocs --account {client.account} docs_text_save {shlex.quote(str(file))}. If a doc still fails, read that one yourself."
+            f"Run it again once: nn-gdocs --account {client.account} docs_text_save {shlex.quote(str(file))}. After a rate limit (HTTP 429), wait 20 seconds first, then 40 seconds and a last time. If a doc still fails, report that it wasn't read."
         )
     return {
         "output_state": "partly_saved" if failed else "saved",

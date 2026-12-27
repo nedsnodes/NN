@@ -40,21 +40,21 @@ If only the title of a Google Doc changes, and nothing exports the doc or reads 
 2. `TOOL plan names.json --docs_file docs.json --plan_file plan.json`. Exit 1 means that places are undecided. They are under undecided in plan.json: decide each in names.json, and plan again.
 3. In plan.json, look at the places whose context has the new name too, or says "renamed", "formerly" or "wrong". Some of them need the old name: the tool would turn "red_car became blue_van" into "blue_van became blue_van". Give only those a decision with new null, and plan again.
 4. Search for what the tool can't see, and change it by hand on the branch of part 3: names that code builds from parts (`git grep -nE '__\{|\}__'` finds many), and programs that read a file by its old path from an old commit or from saved state. Text that is only suggested in a doc isn't searched either: `GDOCS docs_text_find` finds it in a doc that holds the name in its normal text too.
-5. pull_requests in what `plan` prints are open pull requests that change the same files. Tell their owners. Later, merge main into your branch only if it conflicts.
-6. In two cases, stop here and message meta_tools_manager, with the path of plan.json. It does the rename with you, because the order of the steps then depends on the exports, the parked agents and the Mac. Case 1: you rename a named agent, or machine_moves in what `plan` prints isn't 0, or its counts have machine or machine_name. Case 2: under moves in plan.json is a page that is exported from a Google Doc (its path is in src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json). Prompts and skills aren't in that list, and need no stop.
+5. pull_requests in what `plan` prints are open pull requests that change the same files. Tell their owners. Later, merge main into your branch only if it conflicts or needs something from main.
+6. In three cases, stop here and message meta_tools_manager, with the path of plan.json. It does the rename with you, because the order of the steps then depends on the exports, the parked agents, the Mac and the user. Case 1: you rename a named agent, or machine_moves in what `plan` prints isn't 0, or its counts have machine or machine_name. Case 2: under moves in plan.json is a page that is exported from a Google Doc (its path is in src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json). Prompts and skills aren't in that list, and need no stop. Case 3: a name in names.json has the kind github_app, because the user must rename the app on GitHub at the right moment.
 
 ## 3. Change the code
 
 If plan.json has no moves, and no places in the repo except in exported files, skip this part.
 
-1. On a new branch, `TOOL apply_repo names.json` changes and moves the files. Repo files that are exported from Google Docs keep their text until the next export.
+1. On a new branch, `TOOL apply_repo names.json` changes and moves the files. Repo files that are exported from Google Docs keep their text until the next export. If it puts a workflow into .github/workflows-staged/, section 1 of git_and_github_rules (src/nn/design_to_main/git_and_github/git_and_github_rules.md) says how that goes live.
 2. Run all tests: `uv run python -m nn.test_systems.affected_tests_run --then-others -- --tb=no -rN --disable-warnings`. Then get the pull request reviewed and merged with the merge skill.
 
 ## 4. Change the docs, right after the merge, if there is one
 
 Files and doc titles don't match until this is done, and the export of prompts and skills refuses to run.
 
-1. Repeat steps 1 and 2 of part 2, because docs change all the time. If a doc in the plan has open comments by the user, read them first: a comment that is attached to exactly the old name comes loose when the name changes, so add a reply that says which words it was about.
+1. Repeat steps 1 and 2 of part 2, because docs change all the time. If a doc in the plan has open comments by the user, read them first: a comment that is attached to exactly the old name comes loose when the name changes, and Google Docs may then close it. So ask what is still open in it again, in a new comment on words that stay, and name the words that it was about.
 2. Run each of these with --dry-run first and read what it would do, then without it. NN_FOLDER_ID is folder_id in ~/.config/nn-agents/nn-agents.json.
    - `TOOL apply_titles names.json --docs all --folder NN_FOLDER_ID --account ACCOUNT --journal journal_docs.jsonl`
    - `TOOL apply_text names.json --docs all --account ACCOUNT --journal journal_docs.jsonl`
