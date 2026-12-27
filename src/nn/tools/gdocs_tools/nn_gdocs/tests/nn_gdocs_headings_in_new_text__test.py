@@ -1060,6 +1060,11 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
             [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, _set("h2", "z")],
             [("text", "x"), ("text", "m"), ("bullet", "n"), ("h2", "z w"), ("text", "v")],
         ),
+        (
+            [*ACROSS_A_HEADING[:2], ("h2", "z w"), ("text", "v")],
+            [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, {"op": "replace", "find": "z w\nv", "text": "- Z"}],
+            [("text", "x"), ("text", "m"), ("bullet", "n"), ("bullet", "Z")],
+        ),
     ],
     ids=[
         "text",
@@ -1073,6 +1078,7 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
         "item_to_text",
         "item_to_heading",
         "above_a_new_heading",
+        "above_paragraphs_that_become_one_item",
     ],
 )
 def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, changes, expected) -> None:
