@@ -1,6 +1,6 @@
 """Export the plain-text masters of NN's mini-agent prompts, skills and tool instructions from Google Docs into a repo.
 
-Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
+Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (agent_instructions__AA, section 5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
 So the file is the doc's text below the rule plus a final newline, byte for byte.
