@@ -718,4 +718,5 @@ def test_the_result_for_two_docs_says_which_write_may_have_landed(google, run_co
     applied, unclear = result.out["docs"]
     assert (result.state, applied["output_state"], applied["changed"], unclear["output_state"]) == ("error", "applied", True, "error"), result
     assert unclear["document_id"] == second.doc_id, result
-    assert re.search(r"\b(may|might|could) have\b", json.dumps(unclear)) and re.search(r"\bread\b", json.dumps(unclear)), result
+    assert re.search(r"\b(may|might|could) have\b", json.dumps(unclear)) and re.search(r"\bread\b", json.dumps(unclear), re.IGNORECASE), result
+    assert second.doc_id in result.reasons, result
