@@ -58,6 +58,7 @@ from nn.common.external_tool_wrapper__common import (
     read_external_tool_output,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 MINI_AGENT_START_TOOL_NAME = "mini_agent_start"
 MINI_AGENT_START_MODULE = "nn.agent_systems.mini_agents.mini_agent_start"
@@ -71,7 +72,6 @@ MINI_AGENT_TMUX_TIMEOUT_S = 30
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
 # Not used here: run_cold_read imports it.
 NN_GDOCS_DEFAULT_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-MINI_AGENT_SCRUBBED_ENV_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})
 # A mini-agent only reads (NN Mini-Agent__hld): claude's tools that run commands, write, or reach the web are refused.
 CLAUDE_READ_ONLY_TOOL_NAMES = frozenset({"Read", "Grep", "Glob"})
 # Never readable by a mini-agent, on top of --restricted keeping file tools in its cwd: credentials and keys (the merge
@@ -219,7 +219,7 @@ def build_mini_agent_context_pack(setup: MiniAgentSetup, base_dir: Path) -> Mini
 
 def build_mini_agent_env(environ: dict[str, str]) -> dict[str, str]:
     """The caller's environment minus GitHub tokens: a mini-agent reads; it never acts on GitHub as its caller."""
-    return {k: v for k, v in environ.items() if k not in MINI_AGENT_SCRUBBED_ENV_NAMES}
+    return {k: v for k, v in environ.items() if k not in GITHUB_CREDENTIAL_VARIABLES}
 
 
 def build_claude_command(setup: MiniAgentSetup, pack_file: Path) -> list[str]:

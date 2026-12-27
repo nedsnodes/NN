@@ -56,6 +56,28 @@ def test_redact_hides_tokens():
     assert "[REDACTED]" in redact("github_pat_" + "b" * 40)
 
 
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ghs_123_" + "a" * 20 + "." + "b" * 20 + "." + "c" * 20,  # a GitHub App's token, with dots
+        "ghp_" + "a" * 20,  # a part of a token, too short for the pre-push hook
+        "ya29.a0" + "b" * 10 + "." + "c" * 20,
+        "1//0" + "d" * 40,
+        "AQ." + "e" * 50,
+        "GOCSPX-" + "f" * 28,
+        "sk-ant-oat01-" + "g" * 40,
+        "sk-" + "h" * 24 + "_" + "i" * 20,
+    ],
+)
+def test_redact_hides_the_whole_of_each_token_shape(token):
+    assert redact(f"run --token={token} now") == "run --token=[REDACTED] now"
+
+
+def test_redact_leaves_ordinary_words():
+    text = "task-abcdefghijklmnopqrstuvwxyz é " + "0" * 40
+    assert redact(text) == text
+
+
 def test_strip_heredocs_keeps_opening_line_drops_body():
     command = "python3 - <<'EOF' | tail\nimport json\n'trashed': True\nEOF\necho done"
     assert strip_heredocs(command) == "python3 - <<EOF | tail\necho done"
