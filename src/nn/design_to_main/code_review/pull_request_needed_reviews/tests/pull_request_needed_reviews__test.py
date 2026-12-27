@@ -445,6 +445,7 @@ AGY_ASKS_AND_CODEX_APPROVES = {
     "repeated request": ([posted("agy", NO, OLD)], {"agy": NO}),
     "first request, already on the head": ([posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
     "repeated request, already on the head": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
+    "first request, and claude fails": ([], {"agy": NO, "claude": FAILS}),
     "repeated request, and codex approves after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], {}),
 }
 
@@ -454,7 +455,7 @@ def test_a_request_by_agy_alone_stays_open_and_the_author_settles_it(run, case):
     reviews, does = AGY_ASKS_AND_CODEX_APPROVES[case]
     code, result, _ = run(*reviews, **does)
     assert (code, result["output_state"]) == (1, NO) and not says(result, "nn-leader")
-    assert_says(result, "decline", "push nothing", "codex has approved", "merge")
+    assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
 
 
 @pytest.mark.parametrize(("agy_works", "in_turn"), [(AFTER_CODEX, ("codex", "agy")), (AT_ONCE, ("agy", "codex"))], ids=["codex first", "agy first"])
