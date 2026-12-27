@@ -93,8 +93,8 @@ def change_notified_agents(
 def _add_calling_agent(client: GoogleDocsClient, doc_id: str, after: str | None) -> tuple[str | None, str | None]:
     """Add the agent that NN_AGENT_NAME names, and return the doc's new revision ID if that was written, and a warning if it couldn't be.
 
-    after is the revision of the caller's own write. If the doc has changed since then, the agent is added all the same, but no revision ID is
-    returned: the new one would hide that change from the caller.
+    after is the revision of the caller's own write. If the doc has changed since then, the agent is added all the same, but after is returned:
+    the new revision ID would hide that change from the caller.
     """
     name = os.environ.get("NN_AGENT_NAME", "").strip()
     if not name:
@@ -110,7 +110,7 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str, after: str | None)
         if is_behind:
             done = change_notified_agents(client, doc_id, add=name)
         if done["output_state"] == "ok":
-            return done["revision_id"] if done["changed"] and not is_behind else None, None
+            return (after if is_behind else done["revision_id"]) if done["changed"] else None, None
         why = "; ".join(done["reasons"])
     except Exception as exc:  # noqa: BLE001 - the command's own write has landed, and its result must reach the caller
         why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"

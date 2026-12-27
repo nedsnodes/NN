@@ -46,7 +46,7 @@ def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     """Where each of these texts stands, as (start, end), in any letter case, overlaps included."""
     plain = _plain_spaces(text)
     lower = plain.lower()  # most texts stand in few docs, and this look costs far less than the search
-    likely = [w for w in map(_plain_spaces, wanted) if w.lower() in lower]
+    likely = [w for w in map(_plain_spaces, wanted) if not w.isascii() or w.lower() in lower]  # a capital Σ has two small forms
     return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
