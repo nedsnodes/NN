@@ -1082,6 +1082,36 @@ def test_all_above_an_early_horizontal_line_is_header(folder, run_command, cold_
     assert bool(cold_read_line()) is due  # a doc without a header line never gets the line
 
 
+def _five_lines(folder):
+    return folder.text("".join(f"Line {number}.\n" for number in range(5)))
+
+
+# A horizontal line is early only within the first five lines that have text, with no heading or table before it (section 3).
+NOT_EARLY = {
+    "after_a_heading": lambda folder: folder.text("A heading\n", style="HEADING_1"),
+    "after_a_table": lambda folder: folder.table(["a", "b"]) + folder.text("\n"),
+    "after_the_fifth_line": _five_lines,
+}
+
+
+@pytest.mark.parametrize("between", NOT_EARLY.values(), ids=NOT_EARLY)
+def test_a_horizontal_line_that_is_not_early_ends_no_header(folder, run_command, cold_read_line, between) -> None:
+    before = between(folder)
+    doc = folder.add(folder.text(HEADER), before, folder.text(MORE + "\n"), folder.horizontal_line(), folder.text(OLD_TEXT + "\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    words = "".join(token["unit"] for token in before if token["kind"] == "char")
+    _save_cold_read(folder.doc_id, words + OLD_TEXT)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
+
+
+@pytest.mark.parametrize("between", NOT_EARLY.values(), ids=NOT_EARLY)
+def test_a_tag_above_a_horizontal_line_that_is_not_early_exempts_no_doc(folder, run_command, between) -> None:
+    doc = folder.add(folder.text(HEADER), between(folder), folder.text("Status of the tool: #placeholder\n"), folder.horizontal_line(), folder.text("Text.\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "never"
+
+
 @pytest.mark.parametrize(
     ("record", "name"),
     [(None, "read"), ("not JSON", "edit-replace"), ("not JSON", "gdocs_doc_change_list_apply")],

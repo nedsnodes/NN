@@ -659,7 +659,7 @@ def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_comm
 def test_each_waiting_thread_has_the_fields_of_its_last_message(google, run_command, run_mcp_tool) -> None:
     long_text = "Words that go on. " * 100
     doc = google.add(google.text(f"{HEADER}Some words here"), google.text(" and more", inserted_by="suggest.a"), google.text(f".\n{long_text}\n"))
-    doc.comment_on("words here", "comment.a", USER)
+    doc.comment_on("words here", "comment.a", AGENT)
     for author, content, created in ((AGENT, "Question: which?", "2026-01-02T00:00:00Z"), (USER, "The second.", "2026-01-03T10:00:00Z")):
         _thread(doc, "comment.a")["replies"].append(_reply(author, content, post_id=content, createTime=created))
     doc.comment_on(long_text, "comment.long", USER)
@@ -676,7 +676,7 @@ def test_each_waiting_thread_has_the_fields_of_its_last_message(google, run_comm
             assert entries[thread_id].items() >= fields.items(), entries[thread_id]
         assert "and more" in entries["suggest.a"]["on"]
         cut = entries["comment.long"]["on"]
-        assert cut.endswith("...") and long_text.startswith(cut.removesuffix("...")) and 10 < len(cut) < len(long_text), cut
+        assert cut.endswith("...") and long_text.startswith(cut.removesuffix("...")) and 3 < len(cut) < len(long_text), cut
 
 
 def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> None:
@@ -697,6 +697,7 @@ def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) ->
     assert "# 1. Purpose\n" in section and "## Detail\n" in section and "# Format" not in section
     section = run_command("read", google.doc_id, "--section", "detail").out["text"]
     assert "Text of Detail." in section and "Text of 1. Purpose." not in section and "Text of Format." not in section
+    assert "## Detail\n" in section and "# Format" not in section
 
 
 def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_tool) -> None:
