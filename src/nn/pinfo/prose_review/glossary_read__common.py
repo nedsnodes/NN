@@ -1,6 +1,6 @@
 """NN_glossary as cold readers get it: live from its Google Doc, or from the file in this checkout if that read fails.
 
-Its pending suggestions don't count until they are accepted. glossary_definition_check does the opposite: it tests the suggested wordings too.
+Its text is as if every pending suggestion were accepted, because agents follow each page with its suggestions in it (docs_system__AA, section 4).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, build_mini_agent_context_pack
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, parse_glossary_rows, show_link_words
-from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 GLOSSARY_DOC_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
 GLOSSARY_FILE = "src/nn/pinfo/glossaries/docs/NN_glossary.md"  # in the checkout; the setup files of the readers name it so
@@ -64,8 +64,7 @@ def _read_live_glossary(account: str, nn_gdocs: Path, runner: Runner) -> Glossar
     text = run_nn_gdocs(command, account=account, nn_gdocs=nn_gdocs, timeout_s=LIVE_READ_TIMEOUT_S, run=runner).get("text")
     if not isinstance(text, str):
         raise GlossaryReadError("nn-gdocs read gave no text")
-    lines = show_link_words(remove_suggestion_markers(text)).split("\n")  # not splitlines(), which would also split a cell at a line break in it
-    text = "\n".join(line for line in lines if not line.startswith("|  |"))  # a row that is only suggested has lost its names
+    text = show_link_words(accept_suggestions(text))
     rows = parse_glossary_rows(text)
     if not rows:
         raise GlossaryReadError("no line of its text is a term's row, so look whether its tables have changed")
