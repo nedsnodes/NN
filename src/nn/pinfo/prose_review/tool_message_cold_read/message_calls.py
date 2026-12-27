@@ -61,7 +61,7 @@ class Judgment:
 
 @dataclass(frozen=True)
 class MessageFinding:
-    pieces: tuple[str, ...]  # their texts, in the message's order
+    pieces: tuple[str, ...]  # their texts
     message: ListedMessage
     step: ReaderStep
     judgment: Judgment
