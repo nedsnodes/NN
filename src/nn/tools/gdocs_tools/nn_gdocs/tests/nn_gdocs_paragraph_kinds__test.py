@@ -277,9 +277,55 @@ def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google,
     assert result.out["changed"] is True and _statuses(result) == ["unverified"], result
 
 
+@pytest.mark.parametrize("anchor", [{"op": "insert_before", "find": "Page"}, {"op": "insert_after", "find": "Above.\n"}], ids=["before", "after"])
 @pytest.mark.parametrize("text", ["New.\n", "New "])
-def test_insert_before_puts_text_in_front_of_a_link_and_not_into_it(google, apply, text) -> None:
+def test_text_put_in_front_of_a_link_does_not_go_into_it(google, apply, anchor, text) -> None:
     doc = _doc(google, google.text("Page", link="https://example.com/a"), google.text(" explains.\n"))
-    assert apply({"op": "insert_before", "find": "Page", "text": text}).state == "applied"
+    assert apply({**anchor, "text": text}).state == "applied"
     assert f"Above.\n{text}Page explains.\n" in doc.text()
     assert "".join(t["unit"] for t in doc.tabs[0].tokens if t["kind"] == "char" and "link" in t["text_style"]) == "Page"
+
+
+@pytest.mark.parametrize(
+    "words, other",
+    [
+        ("1.\tPlan\n", {"op": "replace", "find": "1.", "text": ""}),
+        ("1. Plan\n", {"op": "replace", "find": "1. ", "text": "\t"}),
+        ("Plan\n", {"op": "insert_before", "find": "Plan", "text": "New.\n\t"}),
+    ],
+    ids=["number off", "tab in place of a number", "tab in front"],
+)
+def test_a_new_bullet_beside_a_change_that_puts_a_tab_at_its_start_overlaps(google, apply, words, other) -> None:
+    doc = _doc(google, google.text(words))
+    result = apply(other, _set("Plan", "bullet"))
+    assert _statuses(result) == ["applied", "overlaps_other_change"] and "\tPlan" in doc.text(), result
+
+
+def test_a_number_and_its_tab_go_while_the_line_becomes_a_bullet(google, apply) -> None:
+    doc = _doc(google, google.text("1.\tPlan\n"))
+    assert apply({"op": "replace", "find": "1.\t", "text": ""}, _set("Plan", "bullet")).state == "applied"
+    assert doc.lines()[2] == ("bullet", "Plan")
+
+
+def test_a_line_break_behind_a_chip_in_front_of_the_text_found_overlaps(google, apply) -> None:
+    _doc(google, google.chip("dateElement", "Jan 5"), google.text(" is due.\n"))
+    result = apply(_set("due", "h2"), {"op": "insert_before", "find": " is due", "text": " or later\n"})
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_ends_list_that_is_not_true_or_false_is_invalid(google, apply) -> None:
+    _doc(google, google.text("one\n", bullet=True))
+    result = apply({"op": "insert_after", "find": "one", "text": "\nNew.", "ends_list": "true"})
+    assert _statuses(result) == ["invalid"] and "ends_list" in result.out["changes"][0]["reason"], result
+
+
+def test_an_append_fills_an_empty_last_item(google, apply) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n"), google.text("one\n", bullet=True), google.text("\n", bullet=True))
+    assert apply({"op": "append", "text": "New.\n"}).state == "applied"
+    assert doc.lines()[2:] == [("bullet", "one"), ("bullet", "New."), ("text", "")], doc.lines()
+
+
+def test_a_numbered_match_in_the_header_is_edited_directly_beside_a_new_kind(google, apply) -> None:
+    doc = google.add(google.text("Owner: ann, ann \u00b7 #suggest\n\n---\n\nSome words.\n"))
+    result = apply({"op": "replace", "find": "ann", "text": "bob", "occurrence": 2}, _set("Some", "h2"))
+    assert result.state == "applied" and "ann, bob" in doc.text(accepted=False), (result, doc.text(accepted=False))
