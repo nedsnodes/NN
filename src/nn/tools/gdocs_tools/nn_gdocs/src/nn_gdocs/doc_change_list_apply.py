@@ -826,7 +826,7 @@ def _locate_replacement(
         loc.sets_kind_at = first.paragraph_start
         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
     last_line = planned.plain_text.count("\n")
-    if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings):
+    if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings or planned.restyles_last_paragraph):
         loc.sets_last_kind_at = last.paragraph_start
     return loc
 
@@ -871,7 +871,10 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             beside = loc.settled.items_beside if loc.settled and loc.settle_again else []
             if lost := {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}:
                 without[n] = without.get(n, frozenset()) | lost
-                located[n], is_settled = loc.settle_again(without[n]) if loc.settle_again else loc, False
+                settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
+                if any(o.kind and _clash(settled_again, o) for o in others):
+                    settled_again = replace(loc, settle_again=None)  # another change sets the kind of its paragraph, so it stays typed
+                located[n], is_settled = settled_again, False
 
 
 def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: Collection[ListItem], full_text: str, *, is_above: bool) -> bool:

@@ -1204,6 +1204,8 @@ class Replacement:
         old_lines, new_lines = self.target.text.count("\n") + 1, self.plain_text.count("\n") + 1
         gone = items_taken(items, self.target.start_index, self.target.end_index, old_lines=old_lines, new_lines=new_lines)
         kinds = self.list_lines | self.headings.keys()
+        if self.restyles_last_paragraph:
+            kinds |= {new_lines - 1}
         if not kinds:
             changed = set()
         elif old_lines == new_lines:
