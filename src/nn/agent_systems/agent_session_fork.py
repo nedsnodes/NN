@@ -44,7 +44,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import secrets
 import shutil
 import subprocess
@@ -56,6 +55,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
+from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
 from nn.common.claude_api_price__common import price_turn
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -78,8 +78,8 @@ class AgentSessionForkPaths:
     forks_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "forks")
 
     def project_dir(self, folder: Path) -> Path:
-        """Claude Code's transcript folder for a working folder: the absolute path with every character but letters and digits made '-'."""
-        return self.claude_projects / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+        """Claude Code's transcript folder for a working folder."""
+        return find_claude_project_folder(self.claude_projects, folder)
 
 
 class AgentSessionForkError(Exception):
@@ -87,11 +87,12 @@ class AgentSessionForkError(Exception):
 
 
 def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Path:
-    folder = paths.project_dir(paths.worktrees_folder / name)
-    transcripts = sorted(folder.glob("*.jsonl"), key=lambda path: path.stat().st_mtime) if folder.is_dir() else []
-    if not transcripts:
+    worktree = paths.worktrees_folder / name
+    transcript = find_newest_session_transcript(paths.claude_projects, worktree)
+    if transcript is None:
+        folder = paths.project_dir(worktree)
         raise AgentSessionForkError(f"no transcripts in {folder}: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead.")
-    return transcripts[-1]
+    return transcript
 
 
 def measure_transcript_context_tokens(transcript: Path) -> int:
