@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -53,9 +54,11 @@ def run_nn_gdocs(
     nn_gdocs: the program's path; None finds it with find_nn_gdocs.
     timeout_s: when Google's quota runs out, nn-gdocs waits 5, 15 and 25 seconds, each up to 2 longer, for each request
     before it gives up. So with a limit under 60 seconds, the error can be this limit instead of the quota.
+    An error names the arguments only up to the first option: an option can hold a temporary path, and a caller that
+    reports each problem once needs the same text when the same call fails again.
     """
     command = [str(nn_gdocs or find_nn_gdocs()), *(["--account", account] if account else []), *arguments]
-    shown = " ".join(arguments)[:NN_GDOCS_SHOWN_ARGUMENTS_MAX_CHARS]
+    shown = " ".join(takewhile(lambda argument: not argument.startswith("-"), arguments))[:NN_GDOCS_SHOWN_ARGUMENTS_MAX_CHARS]
     try:
         done = run(command, capture_output=True, text=True, timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired as error:
