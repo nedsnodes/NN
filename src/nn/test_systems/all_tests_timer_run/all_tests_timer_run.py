@@ -182,11 +182,11 @@ def report_break(checkout: Path, sha: str | None, tests: set[str], reason: str, 
             output["warnings"].append(f"GitHub didn't say which branch was merged as {sha}: {error}")
         author = branch.partition("/")[0] if "/" in branch else ""
         values |= {"sha": sha, "branch": branch or "an unknown branch", "title": git(checkout, run, "log", "-1", "--format=%s", sha), "author": author}
-        if author and send(author, MERGE_REPORT.format(who=AUTHOR_ACTS.format(**values), **values), run, output):
+        if author not in ("", ALL_TESTS_OWNER) and send(author, MERGE_REPORT.format(who=AUTHOR_ACTS.format(**values), **values), run, output):
             sent.append(author)
-        who = AUTHOR_ACTS if sent else OWNER_ASKS_AUTHOR if author else OWNER_ACTS
+        who = AUTHOR_ACTS if sent or author == ALL_TESTS_OWNER else OWNER_ASKS_AUTHOR if author else OWNER_ACTS
         text = MERGE_REPORT.format(who=who.format(**values), **values)
-    if ALL_TESTS_OWNER not in sent and send(ALL_TESTS_OWNER, text, run, output):
+    if send(ALL_TESTS_OWNER, text, run, output):
         sent.append(ALL_TESTS_OWNER)
     if not sent:
         raise AllTestsTimerError(f"nobody has the report on these failing tests: {', '.join(sorted(tests)[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}")
