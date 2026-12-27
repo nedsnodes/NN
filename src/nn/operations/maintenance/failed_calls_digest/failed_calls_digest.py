@@ -41,7 +41,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
+from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -384,6 +384,7 @@ JobRunner = Callable[..., dict]
 @dataclass
 class DigestPaths:
     home: Path = field(default_factory=Path.home)
+    signs_file: Path = SIGNS_FILE
 
     @property
     def state_folder(self) -> Path:
@@ -472,7 +473,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
     unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
     try:
-        signs_entry, result["sign_hits"] = search_and_count(SignPaths(home=paths.home), now, hours, dry_run)
+        signs_entry, result["sign_hits"] = search_and_count(SignPaths(paths.home, paths.signs_file), now, hours, dry_run)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
         signs_entry = f"The search for signs of solved root causes failed (maintenance_manager: find out why): {type(error).__name__}: {error}"
         result["warnings"].append(signs_entry)

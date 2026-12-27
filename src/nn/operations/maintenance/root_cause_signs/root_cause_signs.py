@@ -89,11 +89,24 @@ def parse_utc(text: str) -> datetime:
     return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
+def read_JSON_file(path: Path, shape: type, what_to_do: str) -> Any:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON ({error}); {what_to_do}") from error
+    if not isinstance(data, shape):
+        raise TypeError(f"{path} must hold a JSON {'list' if shape is list else 'object'}; {what_to_do}")
+    return data
+
+
 def read_signs(path: Path) -> list[Sign]:
     signs = []
-    for item in json.loads(path.read_text(encoding="utf-8")):
-        name = item.get("id", "a sign without an id")
+    for number, item in enumerate(read_JSON_file(path, list, "correct it"), start=1):
+        name = item.get("id", f"sign {number}") if isinstance(item, dict) else f"sign {number}"
         try:
+            for key in ("id", "problem", "report", "owner", "pattern", "but_not", "known_case"):
+                if not isinstance(item[key], str):
+                    raise TypeError(f"{key} must be text")
             kinds = frozenset(item["kinds"])
             if not kinds or kinds - KINDS:
                 raise ValueError(f"kinds must be some of {sorted(KINDS)}, got {sorted(kinds)}")
@@ -152,6 +165,8 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
     """Each sign's hits in its own window, in one pass over the transcripts. A fork or a resumed session copies old records into a new
     file, so each record counts once."""
     hits = {name: SignHits(sign) for name, (sign, _) in signs.items()}
+    if not signs:
+        return hits
     since = min(start for _, (start, _) in signs.values())
     days = {f'"timestamp":"{day}' for _, window in signs.values() for day in list_days(window)}
     seen: set[str] = set()
@@ -196,12 +211,7 @@ def write_atomically(path: Path, text: str) -> None:
 
 
 def read_counts(path: Path) -> dict[str, dict[str, Any]]:
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); delete it to start the counts again") from error
+    return read_JSON_file(path, dict, "delete it to start the counts again") if path.exists() else {}
 
 
 def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]]) -> str:
