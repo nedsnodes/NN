@@ -1842,6 +1842,7 @@ A_CALL = says([{"type": "tool_use", "name": "Bash", "input": {"command": "GONE"}
 A_SENT_MESSAGE = says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy_manager", "message": "GONE"}}])
 A_THOUGHT = says([{"type": "thinking", "thinking": "GONE"}])  # with end_turn, like the answer that follows it
 A_LOGIN = {**types("<command-message>login</command-message>\n<command-name>/login</command-name>\n<command-args></command-args>"), "origin": None}
+AN_INTERRUPTION = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
 A_REMARK = {"type": "user", "message": {"role": "user", "content": "Stop hook feedback:\nGONE"}, "isMeta": True}
 A_REPORT = {
     "type": "user",
@@ -1879,6 +1880,12 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
     "a last message that was never read": [
         types("KEPT 1 Go."), writes("KEPT 2 I started."), hears("GONE"), writes("GONE"), hears("GONE"), writes("KEPT 3 The tests pass."),
         is_never_read("KEPT 4 Merge it."),
+    ],
+    "the user's only message was never read": [
+        hears("GONE"), writes("KEPT 1 Shall I merge it?"), hears("GONE"), writes("KEPT 2 The tests pass."), is_never_read("KEPT 3 Merge it."),
+    ],
+    "the user interrupts the agent": [
+        types("KEPT 1 Clean up."), works("KEPT 2 I delete the logs."), A_CALL, AN_INTERRUPTION, types("KEPT 3 No, keep them."), writes("KEPT 4 They stay."),
     ],
     "the session ends in the middle of a turn": [types("KEPT 1 Go."), works("GONE"), works("KEPT 2 I push it now."), A_CALL],
     "an answer after a thought": [types("KEPT 1 Go."), A_THOUGHT, writes("KEPT 2 Done.")],
