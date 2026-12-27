@@ -194,6 +194,8 @@ def build_known_key(command: str, kind: str, stable: str) -> str:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
         return f"{command} | {stable.split(':', 1)[0]}"
+    if kind == OTHER:  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
+        stable = stable.split(": error: ", 1)[-1]
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
 
 
