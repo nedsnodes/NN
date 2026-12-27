@@ -4,6 +4,10 @@ Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defin
 
 ---
 
+## What NN is for
+
+`NN`'s goal is to be the first harness for both code and prose: agents, tools and rules for planning, writing, testing, reviewing and maintaining both. The emphasis is on self-improvement: with code and prose in one harness, `NN` can improve the prompts, docs and rules that agents work by, and not only its code. This should pay off over the next 1000 days and about 100,000 pull requests. That is the scale to design for, not a number to reach. Section 10 says which work comes first.
+
 ## 1. Be impossible to misunderstand
 
 Being possible to understand isn't enough. Your context is temporary: people, other agents and you yourself will read what you write later, without it.

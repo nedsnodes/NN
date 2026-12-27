@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/design\_to\_main/design\_to\_main\_\_AA.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:59Z · #last\_fast\_review: 2026-12-26T11:50Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/design\_to\_main/design\_to\_main\_\_AA.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:00Z · #last\_fast\_review: 2026-12-26T11:50Z · #last\_full\_review: 2026-12-25T23:51Z
 
 ---
 
@@ -13,7 +13,7 @@ The merge tools are pull\_request\_merge, which checks a pull request and merges
 | **Doc** | **What it covers** |
 | --- | --- |
 | [merge\_\_HLD](./merge/docs/merge__HLD.md) | How merging works and why: the states of a pull request, the merge gate, and the GitHub accounts that approve and merge |
-| design\_to\_main\_\_HLD (Drive only) (Drive only) | Who reads what, who may object, and who decides, between a design and main. A proposal until the user approves it |
+| [design\_to\_main\_\_HLD](./docs/design_to_main__HLD.md) | Who reads what, who may object, and who decides, between a design and main |
 | design\_to\_main\_\_contract (Drive only) | Everything the merge tools promise, for their callers and the agents that test them |
 | [git\_and\_github\_\_AA](./git_and_github/git_and_github__AA.md) | An overview of how we use Git and GitHub, and who owns what. For the rules to follow, read [git\_and\_github\_rules](./git_and_github/git_and_github_rules.md) |
 | design\_to\_main\_risky\_cases\_\_list (Drive only) | The cases most likely to go wrong in the merge tools. The tester reads it only after working out its own cases |

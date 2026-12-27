@@ -1,6 +1,6 @@
 Parent: [pinfo\_\_AA](../pinfo__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T23:07Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
+Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T19:37Z · #last\_fast\_review: 2026-12-26T23:07Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
 
 Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md) · [path\_rules\_\_HLD](./docs/path_rules__HLD.md)
 

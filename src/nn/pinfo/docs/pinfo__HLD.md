@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_HLD.md · Owner: pinfo\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_HLD.md · Owner: pinfo\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T19:40Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -35,7 +35,7 @@ A close relative of this loop has been tried, and it is a warning. [One study](h
 
 ## Judges
 
-A judge looks for one kind of problem. Code has many, such as compilers, tests and reviewers, and each catches what the others can't. Prose needs the same: one or more for each level. Where a check is mechanical, such as finding a broken link, the judge is code. Where it takes judgment, it is a `mini_agent` with one prompt. Each reader in a cold read is a judge of this kind.
+A judge looks for one kind of problem. Code has many, such as compilers, tests and reviewers, and each catches what the others can't. Prose needs the same: one or more for each level. Where a check is mechanical, such as finding a broken link, the judge is code. Where it takes judgment, it is a `mini_agent` with one prompt. Each reader in a cold read is a judge of this kind. Reviewing docs is completely separate from reviewing code, because its tests and its judgment are very different.
 
 | **Level** | **What its judges ask** | **What NN has** | **What is missing** |
 | --- | --- | --- | --- |

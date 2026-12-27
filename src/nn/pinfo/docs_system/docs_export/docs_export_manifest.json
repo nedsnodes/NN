@@ -70,7 +70,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.is5uy2d2qp0o"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": []
@@ -84,6 +86,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/design_to_main__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/docs/design_to_main__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
