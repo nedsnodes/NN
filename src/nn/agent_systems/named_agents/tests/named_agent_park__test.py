@@ -23,7 +23,7 @@ from nn.agent_systems.named_agents.named_agent_start import main as start_main
 NAME, ACCOUNT = "trial", "test-account"
 ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
-QUIET, PARK, CANCELLED = f"{NAME}-quiet-park", f"{NAME}-park", f"{NAME}-cancelled-park"
+QUIET, AUTOMATIC, PARK, CANCELLED = (f"{NAME}-{kind}park" for kind in ("quiet-", "automatic-", "", "cancelled-"))
 EPOCH = 1_800_000_000  # wall_time when the test's clock says 0
 
 
@@ -151,13 +151,13 @@ def test_an_agent_whose_session_cannot_be_found_is_asked_for_its_note_as_the_las
     assert "session_handoff_notes" not in output["next"] and re.search(r"\blast message\b", output["next"])
 
 
-@pytest.mark.parametrize(("options", "output_state"), [([], "parking"), (["--hand-off"], "handing_off")])
-def test_a_dry_run_changes_nothing_and_leaves_an_earlier_helper(ready, park, options, output_state):
-    ready.tmux.add(QUIET)
+@pytest.mark.parametrize(("options", "output_state", "earlier"), [([], "parking", QUIET), (["--hand-off"], "handing_off", AUTOMATIC)])
+def test_a_dry_run_changes_nothing_and_leaves_an_earlier_helper(ready, park, options, output_state, earlier):
+    ready.tmux.add(earlier)
     before = state(ready)
     code, output = park(*options, "--dry-run")
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (0, output_state, True, []) and "next" not in output
-    assert ready.started() == [] and ready.tmux == {NAME, QUIET} and state(ready) == before
+    assert ready.started() == [] and ready.tmux == {NAME, earlier} and state(ready) == before
 
 
 @pytest.mark.parametrize(
@@ -442,6 +442,7 @@ def test_the_helper_gets_what_the_park_was_given(ready, park, monkeypatch, optio
     [(arguments, given)] = calls
     assert arguments == (NAME, ACCOUNT) and given["paths"].config == other
     assert (given["hand_off"], given["quiet_wait_s"]) == (bool(options), quiet_wait_s) and not {"cursor", "docs_account"} & given.keys()
+    assert not given.get("automatic")
     [line] = ready.park_log.read_text().splitlines()
     assert line.endswith("A STEP")
 
@@ -449,16 +450,20 @@ def test_the_helper_gets_what_the_park_was_given(ready, park, monkeypatch, optio
 # --- parking again
 
 
+@pytest.mark.parametrize("earlier", [QUIET, AUTOMATIC])
 @pytest.mark.parametrize(("options", "helper"), [([], QUIET), (["--hand-off"], PARK)])
-def test_parking_again_replaces_a_helper_that_still_waits(ready, park, options, helper):
-    ready.tmux.add(QUIET)
+def test_parking_again_replaces_a_helper_that_still_waits(ready, park, options, helper, earlier):
+    ready.tmux.add(earlier)
     assert park(*options)[0] == 0
     assert ready.tmux == {NAME, helper} and helpers(ready) == [helper]
 
 
-@pytest.mark.parametrize(("change", "code"), [(lambda box: box.token.unlink(), 1), (lambda box: box.config.unlink(), 2)])
-def test_a_refused_second_park_ends_the_first_one_too(ready, park, change, code):
-    ready.tmux.add(QUIET)
+@pytest.mark.parametrize(
+    ("change", "code", "earlier"),
+    [(lambda box: box.token.unlink(), 1, QUIET), (lambda box: box.config.unlink(), 2, QUIET), (lambda box: box.token.unlink(), 1, AUTOMATIC)],
+)
+def test_a_refused_second_park_ends_the_first_one_too(ready, park, change, code, earlier):
+    ready.tmux.add(earlier)
     change(ready)
     result, output = park()
     assert (result, output["changed"]) == (code, False) and ready.tmux == {NAME}
@@ -467,10 +472,10 @@ def test_a_refused_second_park_ends_the_first_one_too(ready, park, change, code)
 # --- the helper
 
 
-def run_to_its_end(box, hand_off, quiet_wait_s, log):
+def run_to_its_end(box, hand_off, quiet_wait_s, log, **options):
     code = run_named_agent_park_helper(
         box.name, ACCOUNT, hand_off=hand_off, paths=box.park_paths, quiet_wait_s=quiet_wait_s, run=box.run, sleep=box.sleep,
-        wall_time=lambda: EPOCH + box.now, log=log,
+        wall_time=lambda: EPOCH + box.now, log=log, **options,
     )  # fmt: skip
     assert hand_off or box.gdocs_commands() == []  # the start after a hand-off exports the instructions
     return code
@@ -1151,3 +1156,168 @@ def test_the_pull_requests_count_as_they_are_at_the_end_of_the_session(ready, cl
         ready.at(35, lambda: setattr(ready, "open_pull_requests", ""))
     assert (close_session(quiet_wait_s=60), ready.alerts) == (0, []) and ready.name not in ready.tmux
     assert record_after(ready) == (PARKED_RECORD if opened else None)
+
+
+# --- the automatic park of a coder's reopened session
+
+REOPENED_RECORD = {"session_id": OLD_ID, "resumed_at": 1_000.0}  # what named_agent_start leaves
+
+
+@pytest.fixture
+def automatic(ready):
+    """Runs the helper that named_agent_start starts with a reopened session, to its end. Returns its exit code."""
+    names = [f"{ready.name}-{kind}park" for kind in ("automatic-", "", "cancelled-")]
+    ready.write_record(**REOPENED_RECORD)
+    write_entries(ready, WITH_ROOM)
+    ready.killed_at, ready.renames = None, []  # ready.renames: (when, the helper's new name)
+
+    def watch(command):
+        assert ready.record.exists()  # it never deletes the record, not even for a moment
+        if command[:2] == ["tmux", "rename-session"]:
+            assert command[3][1:] in ready.tmux and command[4] in names, command
+            ready.renames.append((ready.now, command[4].removeprefix(f"{ready.name}-")))
+        if command == ["tmux", "kill-session", "-t", f"={ready.name}"]:
+            ready.killed_at = ready.now
+
+    ready.answers.append(watch)
+
+    def run_helper(quiet_wait_s=60):
+        ready.tmux.add(names[0])
+        return run_to_its_end(ready, False, quiet_wait_s, lambda line: None, automatic=True)
+
+    return run_helper
+
+
+def assert_parked_by_itself(box, code, quiet_since, quiet_wait_s=60):
+    """After a whole quiet wait and 20 seconds more. The next start reopens the session again."""
+    assert (code, box.alerts, box.messages) == (0, [], []) and box.name not in box.tmux and record_after(box) == PARKED_RECORD
+    renamed_at, name = box.renames[-1]
+    assert name == "park" and quiet_since + quiet_wait_s <= renamed_at <= quiet_since + quiet_wait_s + 5
+    assert 20 <= box.killed_at - renamed_at <= 25
+    [line] = box.session_list()
+    assert_end_line(line, "parked")
+
+
+def assert_goes_on(box):
+    """The session that was reopened still runs, and nothing says that it parked."""
+    assert box.killed_at is None and box.name in box.tmux and record_after(box) == REOPENED_RECORD and box.session_list() == []
+
+
+def assert_goes_on_with_a_message(box, code):
+    """Returns the message. It comes after the rename, so that the hook doesn't say at that message that the park goes on."""
+    assert (code, box.alerts) == (0, []) and box.renames[-1][1] == "cancelled-park"
+    assert_goes_on(box)
+    [(message, sessions)] = box.messages
+    assert {session for session in sessions if session.endswith("-park")} == {f"{box.name}-cancelled-park"}
+    return message
+
+
+STILL_WORKS = {  # the times when it isn't quiet, with the status that Claude Code gives after each, and when quiet begins
+    "a first turn of 5,000 seconds": ([(0, 5_000, "idle")], 5_000),
+    "a monitor that runs on after the first turn": ([(0, 50, "shell"), (4_000, 4_000, "idle")], 4_000),
+    "a later turn": ([(0, 50, "idle"), (80, 90, "idle")], 90),
+    "a later turn that leaves a monitor": ([(0, 50, "idle"), (80, 90, "shell"), (300, 300, "idle")], 300),
+}
+
+
+@A_CODER
+@pytest.mark.parametrize(("turns", "quiet_since"), STILL_WORKS.values(), ids=STILL_WORKS)
+def test_an_automatic_park_waits_until_nothing_runs_in_the_session_any_more(ready, automatic, turns, quiet_since):
+    for start, end, then in turns:
+        busy(ready, start, end, then=then)
+    assert_parked_by_itself(ready, automatic(), quiet_since)
+    assert len(ready.renames) == 1
+
+
+@A_CODER
+def test_a_new_turn_in_the_last_20_seconds_gives_an_automatic_park_its_name_and_its_whole_wait_again(ready, automatic):
+    busy(ready, 0, 5)
+    ends = new_turn_after_the_first_rename(ready, 10)
+    code = automatic()
+    assert_parked_by_itself(ready, code, ends[0])
+    assert [name for _, name in ready.renames] == ["park", "automatic-park", "park"]
+
+
+@A_CODER
+def test_the_wait_of_an_automatic_park_begins_only_when_the_session_is_live(ready, automatic):
+    ready.end_session()
+    ready.tmux.add(CODER)  # Claude Code is still starting
+    ready.at(700, lambda: ready.start_session(sessionId=OLD_ID))
+    assert_parked_by_itself(ready, automatic(quiet_wait_s=600), 700, 600)
+
+
+@A_CODER
+@pytest.mark.parametrize(
+    ("left_behind", "entry"),
+    [("an uncommitted change", WITH_ROOM), ("a commit that isn't on origin", WITH_ROOM), ("an uncommitted change", FULL)],
+    ids=["an uncommitted change", "an unpushed commit", "an uncommitted change and 300,000 tokens"],
+)
+def test_an_automatic_park_checks_the_worktree_even_after_the_first_turn_alone(ready, automatic, park, left_behind, entry):
+    write_entries(ready, entry)
+    busy(ready, 0, 5)
+    ready.at(3, lambda: LEFT_BEHIND[left_behind][0](ready))
+    message = assert_goes_on_with_a_message(ready, automatic())
+    assert re.search(r"\bpark again\b|\bnamed_agent_park\b", message), message
+    code, output = park()
+    assert code == 1 and output["reasons"] and all(reason in message for reason in output["reasons"])
+
+
+GONE_AT = {"the first turn": 3, "the wait": 30, "the last 20 seconds": 75}
+
+
+@A_CODER
+@pytest.mark.parametrize("moment", GONE_AT.values(), ids=GONE_AT)
+def test_a_session_that_ends_before_an_automatic_park_closes_it_counts_as_crashed(ready, automatic, capsys, moment):
+    busy(ready, 0, 5)
+    ready.events = [event for event in ready.events if event[0] < moment]
+    ready.at(moment, ready.end_session)
+    before = ready.record.read_bytes()
+    automatic()
+    assert [name for _, name in ready.renames] == (["park"] if moment == GONE_AT["the last 20 seconds"] else [])
+    assert ready.killed_at is None and ready.messages == [] and ready.record.read_bytes() == before and ready.session_list() == []
+    assert start_main([CODER, ACCOUNT], ready.start_paths, run=ready.run) == 0
+    assert json.loads(capsys.readouterr().out)["resumed"] is True and helpers(ready) == [CODER]  # after a crash there is no automatic park
+
+
+@A_CODER
+@pytest.mark.parametrize(
+    "change", [lambda box: None, open_pull_request, lambda box: box.answers.append(fail(is_pull_request_list))], ids=["room", "a job", "gh fails"]
+)
+def test_an_automatic_park_closes_a_session_that_can_be_reopened(ready, automatic, change, request):
+    write_entries(ready, WITH_ROOM if "room" in request.node.callspec.id else FULL)
+    change(ready)
+    busy(ready, 0, 5)
+    assert_parked_by_itself(ready, automatic(), 5)
+
+
+def merge_at(moment):
+    """The coder's pull request is open until then."""
+    return lambda box: (write_entries(box, FULL), open_pull_request(box), box.at(moment, lambda: setattr(box, "open_pull_requests", "")))
+
+
+NEEDS_A_NOTE = {  # why Close would delete the session record
+    "300,000 tokens": lambda box: write_entries(box, FULL),
+    "300,000 tokens only since the reopening": lambda box: box.at(3, lambda: write_entries(box, WITH_ROOM, FULL)),
+    "no transcript": lambda box: box.transcript.unlink(),
+    "no assistant entry": lambda box: write_entries(box, USER),
+    "merged during the wait": merge_at(30),
+    "merged in the last 20 seconds": merge_at(75),
+}
+
+
+@A_CODER
+@pytest.mark.parametrize("case", NEEDS_A_NOTE)
+def test_an_automatic_park_leaves_a_session_that_would_not_be_reopened_and_asks_it_to_park(ready, automatic, case):
+    busy(ready, 0, 5)
+    NEEDS_A_NOTE[case](ready)
+    assert "named_agent_park" in assert_goes_on_with_a_message(ready, automatic())
+    assert [name for _, name in ready.renames] == (["park"] if "last" in case else []) + ["cancelled-park"]
+
+
+@A_CODER
+def test_an_automatic_park_that_cannot_ask_the_agent_to_park_leaves_it_running_and_alerts(ready, automatic):
+    write_entries(ready, FULL)
+    busy(ready, 0, 5)
+    ready.answers.append(fail(lambda command: "nn.agent_systems.named_agents.send_named_agent_message" in command))
+    assert automatic() == 2 and len(ready.alerts) == 1
+    assert_goes_on(ready)

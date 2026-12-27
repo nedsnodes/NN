@@ -233,12 +233,17 @@ def remind(box_without_git):
     return build
 
 
+def cancels(text, helper):
+    """Whether the text gives the tmux command that ends this helper."""
+    return re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
+
+
 @pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-park"])
 def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, remind, helper):
     box_without_git.tmux.add(helper)
     text = remind()
     assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
-    assert re.search(r"\bcancel\b", text) and re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
+    assert re.search(r"\bcancel\b", text) and cancels(text, helper)
     assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
     sentences = re.split(r"(?<=[.;])\s+", text)
     assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
@@ -248,6 +253,31 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
     assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
     assert remind() == text
+
+
+NOT = r"(\bnot|n't|\bnever|\bno|\bwithout)\b[^.;]*"
+AN_AUTOMATIC_PARK = {  # what one sentence of the text must hold, each as patterns that all fit it
+    "it parks by itself": [r"\bparks?\b", r"\b(by itself|on its own)\b"],
+    "end the turn": [r"\bend\b[^.;]*\bturn\b"],
+    "don't run the command": [NOT + r"\bnamed_agent_park\b"],
+    "write no note": [NOT + r"\bnote\b"],
+    "what the park waits for": [r"\bwaits?\b", r"\bbackground commands?\b", r"\bsubagents?\b"],
+    "don't cancel it for that": [NOT + r"\bcancel\b"],
+    "stop a command that never ends": [r"\bstop\b", r"\bnever ends?\b|\b(doesn't|won't|does not) end\b|\bwatchers?\b"],
+    "cancel it for a timer": [r"\bcancel\b", r"\b(only|if|when)\b", r"\btimers?\b", r"\bwake-?ups?\b"],
+    "a reminder to hand off goes first": [r"\bhand(ing)?[ -]off\b", r"\bdo what\b|\bfollow\b|\bdo that\b|\bfirst\b"],
+}
+
+
+def test_while_an_automatic_park_waits_the_agent_just_ends_its_turn_and_cancels_only_for_a_timer(box_without_git, remind):
+    helper = f"{NAME}-automatic-park"
+    box_without_git.tmux.add(helper)
+    text = remind()
+    sentences = re.split(r"(?<=\.)\s+", text)
+    missing = [rule for rule, patterns in AN_AUTOMATIC_PARK.items() if not any(all(re.search(each, part) for each in patterns) for part in sentences)]
+    assert missing == [], text
+    assert cancels(text, helper) and re.search(r"\bnamed_agent_park\b[^.]*\bwork\b", text.split(f"={helper}", 1)[1]), text  # after a cancel
+    assert "session_handoff_notes" not in text and remind() == text
 
 
 def fails(**result):

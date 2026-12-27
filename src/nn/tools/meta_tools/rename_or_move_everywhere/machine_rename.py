@@ -46,7 +46,7 @@ UNITS = "~/.config/systemd/user/"
 LINK_MARK = " (link)"  # how plan_machine shows a link's target
 AGENT_RENAMES = ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt"
 WAKE_DAEMON = "nn-named-agent-wake-daemon.service"
-SESSION_SUFFIXES = ("", "-park", "-quiet-park")
+SESSION_SUFFIXES = ("", "-park", "-quiet-park", "-automatic-park")
 
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
 
