@@ -303,6 +303,25 @@ def test_the_mark_of_a_real_chip_makes_only_its_change_in_a_list_invalid(google,
 
 
 @each_command
+def test_a_match_with_a_real_chip_in_its_middle_is_an_error_that_shows_the_chip(google, run_command, run_mcp_tool, command) -> None:
+    doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\n"))
+    before, looking = doc.snapshot(), _finding(command, "Due , then")
+    result = run_command(*looking.argv(google.doc_id))
+    assert (result.state, result.exit_code) == ("error", 2) and CHIP in result.reasons, result
+    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
+    assert CHIP in out.get("raised", "") and doc.snapshot() == before and google.writes_received == 0, out
+
+
+@pytest.mark.parametrize("change", [{"op": "replace", "text": "NEW"}, {"op": "comment", "text": "Why?"}], ids=lambda change: change["op"])
+def test_a_match_with_a_real_chip_in_its_middle_makes_only_its_change_in_a_list_invalid(google, run_mcp_tool, change) -> None:
+    doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\nEnd.\n"))
+    changes = [change | {"find": "Due , then"}, {"op": "replace", "find": "End", "text": "Fin"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [entry["status"] for entry in out["changes"]] == ["invalid", "applied"] and CHIP in out["changes"][0]["reason"], out
+    assert doc.text_with_chips() == HEADER + "Due ⟨Jan 5⟩, then.\nFin.\n" and not doc.comments
+
+
+@each_command
 def test_a_typed_mark_is_found_as_text_and_a_real_chip_does_not_count(google, run_command, command) -> None:
     doc = google.add(google.text(HEADER + "Real "), google.chip("dateElement", "Jan 5"), google.text(f", typed {CHIP}.\n"))
     looking = _finding(command, CHIP)
