@@ -34,7 +34,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
-from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
+from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
@@ -477,7 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
@@ -522,7 +522,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
-        "to the NN doc with that title, also in text that you write. Exit 0 if read, 1 if doc or tab not found, 2 on error.",
+        "to the NN doc with that title, also in text that you write. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
+        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -535,6 +536,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--link_addresses",
         action="store_true",
         help="Give every link's address, also of a link to an NN doc by its title, which otherwise reads as [[TITLE]]. For programs that need the addresses.",
+    )
+    rd.add_argument(
+        "--lines_with",
+        metavar="WORDS",
+        action="append",
+        help="Print only the lines that hold WORDS (any case), as plain text: each below its heading, a table's row also below the table's first row. "
+        "Give it again for other WORDS: a line needs only one of them. With --section, only that section is searched.",
     )
     trim = rd.add_argument_group(
         "trimmed read",
@@ -932,6 +940,8 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
             '{"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
+            'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. In table cells and code blocks both stay '
+            "as typed, and so does # in a doc whose title ends in __prompt or __instructions. For a paragraph that is there already, use paragraph_kind_set. "
             "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
@@ -1280,6 +1290,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "docs_text_find" and not all(map(is_text_to_find, args.text)):
         parser.error("a TEXT must hold more than spaces, and no line break.")
 
+    if args.command == "read" and args.lines_with:
+        if not all(words.strip() for words in args.lines_with):
+            parser.error("--lines_with needs WORDS that aren't empty.")
+        if args.tail_chars is not None or any((args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
+            parser.error("--lines_with goes only with --section, --tab and --link_addresses.")
+
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
@@ -1297,7 +1313,16 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
             short_links = not (args.link_addresses or args.include_links)
-            result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links))
+            result = client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links)
+            if args.lines_with:
+                lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
+                if not lines:
+                    in_section = f"section {args.section!r} of " if args.section else ""
+                    words = " or ".join(map(repr, args.lines_with))
+                    raise TargetNotFoundError(f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}.")
+                print("\n".join(lines))
+                return 0
+            result = add_threads_awaiting_agent(result)
             trim_args = {
                 "include_comments": args.include_comments,
                 "include_suggestions": args.include_suggestions,
@@ -1541,20 +1566,21 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     # Let argparse SystemExit (--help -> 0, usage errors -> 2 with empty stdout) pass through.
     args = parser.parse_args(argv)
     compact = args.command in {"entry-post", "human-edits-watch"}
+
+    def fail(state: str, exc: Exception, exit_code: int, **more: bool) -> int:
+        msg = _one_line(exc)
+        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
+        if not getattr(args, "lines_with", None):  # that read's stdout holds only lines of the doc
+            _print_json({"output_state": state, **more, "reasons": [msg]}, compact=compact)
+        return exit_code
+
     try:
         return _dispatch(args, parser)
     except (TargetNotFoundError, ApiNotFoundError) as exc:
-        msg = _one_line(exc)
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "not_found", "reasons": [msg]}, compact=compact)
-        return 1
+        return fail("not_found", exc, 1)
     except RevisionConflictError as exc:
-        msg = _one_line(exc)
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json(
-            {"output_state": "conflict", "changed": False, **({"dry_run": True} if getattr(args, "dry_run", False) else {}), "reasons": [msg]}, compact=compact
-        )
-        return 1
+        dry_run = {"dry_run": True} if getattr(args, "dry_run", False) else {}
+        return fail("conflict", exc, 1, changed=False, **dry_run)
     except (
         AmbiguousTextError,
         SoleEditorRefusedError,
@@ -1565,15 +1591,9 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
         ThreadSettleRefusedError,
         ExportTargetExistsError,
     ) as exc:
-        msg = _one_line(exc)
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "refused", "reasons": [msg]}, compact=compact)
-        return 1
+        return fail("refused", exc, 1)
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
-        msg = _one_line(exc)
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "error", "reasons": [msg]}, compact=compact)
-        return 2
+        return fail("error", exc, 2)
 
 
 if __name__ == "__main__":

@@ -1960,17 +1960,21 @@ def render_accepted_markdown(
 
 
 def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
-    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
+    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order.
+
+    A closing edge at the start of a paragraph ends the block there: the text behind it, such as a heading, is outside.
+    """
     edge_starts: list[int] = []
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
         lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
-        runs = [e.get("textRun") or {} for e in (element.get("paragraph") or {}).get("elements") or []]
-        for _ in range(sum(str(run.get("content") or "").count(CODE_BLOCK_EDGE) for run in runs)):
+        text = "".join(str((e.get("textRun") or {}).get("content") or "") for e in (element.get("paragraph") or {}).get("elements") or [])
+        starts_with_edge = text.count(CODE_BLOCK_EDGE) == 1 and text.startswith(CODE_BLOCK_EDGE)
+        for _ in range(text.count(CODE_BLOCK_EDGE)):
             edge_starts.append(offset)
-            edge_ends.append(end)
+            edge_ends.append(offset if starts_with_edge else end)
         if lines:
             offset = end + 1
     return list(zip(edge_starts[::2], edge_ends[1::2], strict=False))
