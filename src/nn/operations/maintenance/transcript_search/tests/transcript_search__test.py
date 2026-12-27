@@ -409,10 +409,11 @@ def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name
     [
         ('export DB_PASSWORD="hunter2 and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
         ("export DB_PASSWORD='hunter2 and more' && boom", "export DB_PASSWORD=[REDACTED] && boom"),
+        ('export DB_PASSWORD="hunter2 \\" and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
         ("env DB_PASSWORD=hunter2 boom", "env DB_PASSWORD=[REDACTED] boom"),
         ('env GH_TOKEN="$(cat token_file)" boom', 'env GH_TOKEN="$(cat token_file)" boom'),
     ],
-    ids=["double quotes", "single quotes", "no quotes", "worked out"],
+    ids=["double quotes", "single quotes", "a quote inside", "no quotes", "worked out"],
 )
 def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, command: str, shown: str) -> None:
     transcripts.write(_call("Bash", {"command": command}))
