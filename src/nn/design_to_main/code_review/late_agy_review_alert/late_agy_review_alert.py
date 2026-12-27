@@ -34,6 +34,7 @@ https://github.com/{repo}/pull/{number}
 
 Judge each finding by code_review__runbook, step 5.
 - If the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
+  If you decline all of them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
 Nobody waits for an answer."""
 

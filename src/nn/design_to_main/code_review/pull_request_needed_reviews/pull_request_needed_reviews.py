@@ -293,7 +293,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
     if state.open_requests:
         steps = [
             (
-                f"{note}Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). "
+                f"{note}Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
                 "Push (an empty commit if you declined everything), then run this command again."
             )
         ]
@@ -304,10 +304,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
                 steps.append(
                     f"But if only findings of {name} that you declined before are left, push nothing and run this command again: {decider} then decides."
                 )
-            elif name == "agy" and codex_approves:
+            elif name == "agy" and state.repeats(name) and codex_approves:
                 if state.open_requests == ["agy"]:
                     steps.append(
-                        "But if you decline every finding of agy, push nothing: codex has approved this commit, and that settles them. "
+                        "But if only findings of agy that you declined before are left, push nothing: codex has approved this commit with your reasons "
+                        "in the description, and that settles them. "
                         "Merge with the merge skill once Claude has approved it too and CI is green."
                     )
             elif state.repeats(name):
