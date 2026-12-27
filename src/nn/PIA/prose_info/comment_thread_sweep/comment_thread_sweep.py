@@ -27,7 +27,8 @@ Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, whic
 status or last reply no longer fits (it doesn't look for later edits of other posts), posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
 
 The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
-``--tell_decisions`` does the same for the user's decisions on agents' suggestions (decided_suggestions.py).
+``--tell_decisions`` tells the owners, and the agents that a doc's header names under "Notified of user edits", what the user decided on agents'
+suggestions and what they wrote (user_edits_tell.py), and removes that header entry when no agent waits any more (notified_agents_remove.py).
 
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
@@ -51,12 +52,20 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, find_nn_gdocs, run_nn_gdocs
-from nn.PIA.prose_info.comment_thread_sweep.decided_suggestions import find_decided_suggestions, tell_owners_of_decisions
+from nn.PIA.prose_info.comment_thread_sweep.notified_agents_remove import (
+    ASKS_RE,
+    SweepError,
+    has_open_item_by_agent,
+    remove_finished_entries,
+    update_idle_since,
+)
 from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import build_question_on_gone_text, find_unanswered_threads, tell_owners_of_unanswered_threads
+from nn.PIA.prose_info.comment_thread_sweep.user_edits_tell import find_user_edits, read_told, tell_user_edits
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
 DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
 DEFAULT_DECISIONS_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("decisions_told.json")
+DEFAULT_NOTIFIED_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("notified_idle_since.json")
 DEFAULT_MIN_AGE_HOURS = 48.0
 DEFAULT_MAX_CLOSE = 20
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
@@ -69,15 +78,10 @@ ASKS_ON_GONE_TEXT = "last_post_asks_something"
 _RESOLVE_MODULE = "nn_gdocs.comment_thread_sweep_resolve"
 
 _STATUS_PREFIX_RE = re.compile(r"^(Done|Suggested)(?:\b|[:.\-—\s])")
-_ASKS_RE = re.compile(r"\s*Question\b|.*\?", re.DOTALL)
 _SUGGESTION_ID_RE = re.compile(r"\bsuggest\.[A-Za-z0-9_-]+\b")
 _PROSE_SUGGESTION_RE = re.compile(r"\bsuggest(?:ed|ion|ions)\b", re.IGNORECASE)
 
 GdocsRunner = Callable[[list[str]], Any]
-
-
-class SweepError(Exception):
-    """Configuration, CLI, or nn-gdocs execution error (exit 2)."""
 
 
 class SweepNotFoundError(Exception):
@@ -144,7 +148,7 @@ def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRun
         try:
             return run_nn_gdocs(args, account=account, nn_gdocs=nn_gdocs_bin)
         except NnGdocsError as exc:
-            raise SweepError(str(exc)) from exc
+            raise SweepError(str(exc), nn_gdocs_exit_code=exc.exit_code) from exc
 
     return _run
 
@@ -232,7 +236,7 @@ def _why_open_on_gone_text(comment: dict[str, Any], config: SweepConfig) -> str 
         _author_user_id(post) not in config.agent_user_ids and post.get("updateTime") and datetime.fromisoformat(post["updateTime"]) > written for post in posts
     ):
         return "edited_after_the_last_post"
-    return ASKS_ON_GONE_TEXT if _ASKS_RE.match(str(last.get("content") or "")) else None
+    return ASKS_ON_GONE_TEXT if ASKS_RE.match(str(last.get("content") or "")) else None
 
 
 def _evaluate_thread_on_gone_text(doc_id: str, doc_title: str, comment: dict[str, Any], config: SweepConfig, now: datetime) -> tuple[str, dict[str, Any]]:
@@ -484,6 +488,23 @@ def _sorted_open_comments(doc: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+def examine_user_edits(doc: dict[str, Any], doc_id: str, doc_title: str, config: SweepConfig, now: datetime) -> tuple[dict | None, dict | None]:
+    """What the user decided and wrote in a doc, or None; and, if its header has the entry Notified of user edits, whether an agent still waits, or None."""
+    _, pending = _index_doc_suggestions(doc)
+    user_edits = find_user_edits(doc, doc_id, doc_title, config.human_user_ids, config.agent_user_ids, pending, now)
+    notified_agents = doc.get("notified_agents") or []
+    if not notified_agents:
+        return user_edits, None
+    return user_edits, {
+        "doc_id": doc_id,
+        "doc_title": doc_title,
+        "notified_agents": notified_agents,
+        "has_open_item": has_open_item_by_agent(doc, config.agent_user_ids),
+        "has_pending_item": has_open_item_by_agent(doc, config.agent_user_ids, pending),
+        "user_edits": user_edits,
+    }
+
+
 def sweep_comment_threads(
     *,
     config: SweepConfig,
@@ -526,6 +547,7 @@ def sweep_comment_threads(
     unanswered: list[dict[str, str]] = []
     questions_on_gone_text: list[dict[str, str]] = []
     decided_suggestions: list[dict[str, Any]] = []
+    docs_with_entry: list[dict[str, Any]] = []
 
     for doc_id, doc_title in docs_to_scan:
         if _is_skipped_doc(doc_id, doc_title, config):
@@ -545,8 +567,9 @@ def sweep_comment_threads(
         docs_scanned += 1
         unanswered += find_unanswered_threads(doc, doc_id, effective_title, config.human_user_ids, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
-        decided = find_decided_suggestions(doc, doc_id, effective_title, config.human_user_ids, config.agent_user_ids, pending_inline, run_now)
-        decided_suggestions += [decided] if decided else []
+        user_edits, entry = examine_user_edits(doc, doc_id, effective_title, config, run_now)
+        decided_suggestions += [user_edits] if user_edits else []
+        docs_with_entry += [entry] if entry else []
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
                 doc_id=doc_id,
@@ -616,12 +639,15 @@ def sweep_comment_threads(
             "unanswered": len(unanswered),
             "questions_on_gone_text": len(questions_on_gone_text),
             "decided_suggestions": sum(len(doc["decisions"]) for doc in decided_suggestions),
+            "new_comments": sum(len(doc["new_comments"]) for doc in decided_suggestions),
         },
         "unanswered": unanswered,
         "questions_on_gone_text": questions_on_gone_text,
         "told": [],
         "decided_suggestions": decided_suggestions,
         "decisions_told": [],
+        "docs_with_entry": docs_with_entry,
+        "entries_removed": [],
         "candidates": candidates,
         "capped_candidates": capped_candidates,
         "closed": closed,
@@ -704,14 +730,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tell_decisions",
         action="store_true",
-        help="Message the owner of each doc once about the agents' suggestions in it that the user accepted or rejected in the last 2 days. "
+        help="Message the owner of each doc, and the agents that its header names under Notified of user edits, once about the agents' suggestions "
+        "in it that the user accepted or rejected and about the user's new comments, both of the last 2 days. Then remove that header entry "
+        "if no agent waits any more. "
         "Without --apply, only list who would be told.",
     )
     parser.add_argument(
         "--decisions_state",
         type=Path,
         default=DEFAULT_DECISIONS_STATE_PATH,
-        help=f"With --tell_decisions: the JSON file that remembers which decisions were reported (default: {DEFAULT_DECISIONS_STATE_PATH}).",
+        help=f"With --tell_decisions: the JSON file that remembers who was told what (default: {DEFAULT_DECISIONS_STATE_PATH}).",
+    )
+    parser.add_argument(
+        "--notified_state",
+        type=Path,
+        default=DEFAULT_NOTIFIED_STATE_PATH,
+        help="With --tell_decisions and without --doc: the JSON file that remembers since when no agent has waited in each doc with that header entry "
+        f"(default: {DEFAULT_NOTIFIED_STATE_PATH}).",
     )
     parser.add_argument(
         "--agents_config",
@@ -738,6 +773,7 @@ def run_comment_thread_sweep_cli(
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
     decisions_told: list[dict[str, Any]] = []
+    entries_removed: list[dict[str, Any]] = []
     try:
         run_time = now()
         config = load_sweep_config(args.config, folder_override=args.folder)
@@ -756,16 +792,31 @@ def run_comment_thread_sweep_cli(
         agents_config = args.agents_config or WakePaths().config
         problems: list[str] = []
         if args.tell_decisions:
-            problems = tell_owners_of_decisions(
+            problems = tell_user_edits(
                 result["decided_suggestions"], agents_config, args.decisions_state, run_time, run_message, decisions_told, dry_run=dry_run
             )
             result["decisions_told"] = decisions_told
+            idle_since = {}
+            if not args.doc_ids:
+                unread = [error["doc_id"] for error in result["errors"]]
+                idle_since = update_idle_since(args.notified_state, result["docs_with_entry"], unread, run_time, dry_run=dry_run)
+            problems += remove_finished_entries(
+                result["docs_with_entry"],
+                idle_since,
+                run_time,
+                runner,
+                lambda: read_told(args.decisions_state),
+                lambda doc, doc_id, title: examine_user_edits(doc, doc_id, title, config, run_time),
+                entries_removed,
+                dry_run=dry_run,
+            )
+            result["entries_removed"] = entries_removed
         if args.tell_owners:
             result["told"], more_problems = tell_owners_of_unanswered_threads(
                 result["unanswered"] + result["questions_on_gone_text"], agents_config, args.unanswered_state, run_time, run_message, dry_run=dry_run
             )
             problems += more_problems
-        result["changed"] = result["changed"] or bool(result["told"]) or bool(result["decisions_told"])
+        result["changed"] = result["changed"] or bool(result["told"]) or bool(result["decisions_told"]) or bool(result["entries_removed"])
         if problems:
             result["errors"] += [{"error": problem} for problem in problems]
             result["counts"]["errors"] = len(result["errors"])
@@ -785,10 +836,11 @@ def run_comment_thread_sweep_cli(
         error_payload: dict[str, Any] = {
             "output_state": "error",
             "dry_run": dry_run,
-            "changed": bool(closed_so_far or decisions_told),
+            "changed": bool(closed_so_far or decisions_told or entries_removed),
             "reasons": [one_line],
             "closed": closed_so_far,
             "decisions_told": decisions_told,
+            "entries_removed": entries_removed,
         }
         print(json.dumps(error_payload, indent=2, ensure_ascii=False))
         return 2
