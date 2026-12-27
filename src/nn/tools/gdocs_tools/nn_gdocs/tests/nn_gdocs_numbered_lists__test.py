@@ -801,6 +801,22 @@ BESIDE_EACH_OTHER = {
         [{"a", "plain", "new"}],
         ["2. new", "item 3"],
     ),
+    "in_front_of_an_item_that_becomes_a_heading": (
+        "suggest",
+        ONE_TWO,
+        [{"op": "paragraph_kind_set", "find": "two", "kind": "h2"}, _change("insert_before", "two", "2. new ")],
+        [ONE_TWO[0], ("h2", "2. new two")],
+        [{"one"}],
+        [],
+    ),
+    "below_a_typed_number": (
+        "edit",
+        [("text", "1. old"), BELOW],
+        [_change("replace", "1. old", "1. old\n2. new")],
+        [("text", "1. old"), ("text", "2. new"), BELOW],
+        [],
+        ["2. new"],
+    ),
     "below_a_new_bullet": (
         "edit",
         [ABOVE, ("text", "Alpha")],
@@ -904,10 +920,15 @@ def test_a_numbered_line_with_a_line_break_in_place_of_three_paragraphs_is_an_it
     _assert_lines(doc, [("number", "one"), ("text", ""), BELOW], before)
 
 
-def test_a_numbered_line_put_into_the_middle_of_an_item_is_the_next_item(make, change) -> None:
+@pytest.mark.parametrize(
+    ("op", "find", "new", "words"),
+    [("insert_after", "foo", "\n2. new ", ["foo", "new  bar"]), ("replace", "bar", "1. mid\n2. new", ["foo 1. mid", "new"])],
+    ids=["insert", "replace"],
+)
+def test_a_numbered_line_put_into_the_middle_of_an_item_is_the_next_item(make, change, op, find, new, words) -> None:
     doc = make(("number", "foo bar"), BELOW)
-    assert change("insert_after", "foo", "\n2. new ") == ""
-    _assert_lines(doc, [("number", "foo"), ("number", "new  bar"), BELOW])
+    assert change(op, find, new) == ""
+    _assert_lines(doc, [*(("number", item) for item in words), BELOW])
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
