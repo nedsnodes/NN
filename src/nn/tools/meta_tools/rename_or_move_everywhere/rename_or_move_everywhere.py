@@ -232,10 +232,19 @@ def repo_group(path: str, exported: set[str]) -> str:
     return AGENTS_MD if path == AGENTS_MD else EXPORTED if path in exported else REPO
 
 
-def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
-    files = _git(repo, "ls-files", "-z").split("\0")[:-1]
+def exported_files(repo: Path, files: Sequence[str]) -> tuple[set[str], str | None]:
+    """The files that an export writes, and the path of the docs export's manifest."""
     manifest = next((path for path in files if path.endswith(f"/{MANIFEST}")), None)
-    exported = {*PLAIN_TEXT_MASTERS.values(), *(json.loads((repo / manifest).read_text())["files"] if manifest else {})}
+    return {*PLAIN_TEXT_MASTERS.values(), *(json.loads((repo / manifest).read_text(encoding="utf-8"))["files"] if manifest else {})}, manifest
+
+
+def tracked_files(repo: Path) -> list[str]:
+    return _git(repo, "ls-files", "-z").split("\0")[:-1]
+
+
+def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
+    files = tracked_files(repo)
+    exported, manifest = exported_files(repo, files)
     names = set(files)
     for path in files:
         new_path = _new_path(path, matcher)
@@ -360,6 +369,29 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
                 break
             folder.rmdir()
     return len(paths)
+
+
+def leave_exports_for_later(repo: Path, plan: Plan) -> dict[str, str]:
+    """Let exported files keep their own names, though their folders are renamed; return the links that then keep the old folders' paths alive.
+
+    A later pull request exports them with their new text and names. Until then old and new relative links both work.
+    """
+    exported, manifest = exported_files(repo, tracked_files(repo))
+    links = {}
+    for move in plan.moves:
+        old, new = move["old"].split("/"), move["new"].split("/")
+        if move["old"] in exported:
+            move["new"] = "/".join([*new[:-1], old[-1]])
+        for at, (old_name, new_name) in enumerate(zip(old[:-1], new[:-1], strict=True)):
+            if old_name != new_name:
+                links["/".join([*new[:at], old_name])] = new_name
+    if manifest:
+        text = (repo / manifest).read_text(encoding="utf-8")
+        for move in plan.moves:
+            text = text.replace(f'"{move["old"]}"', f'"{move["new"]}"')
+        (repo / manifest).write_text(text, encoding="utf-8")
+    plan.moves = [move for move in plan.moves if move["old"] != move["new"]]
+    return links
 
 
 def plan_everything(repo: Path, home: Path, job: Job, docs: list[dict[str, Any]] | None, pull_requests: Callable[[Path], list[dict[str, Any]]]) -> Plan:
