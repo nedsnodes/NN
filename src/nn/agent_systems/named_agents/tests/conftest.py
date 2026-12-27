@@ -72,6 +72,7 @@ class Machine:
         self.files = [{"id": "OTHER", "name": "other__instructions"}, {"id": INSTRUCTIONS_ID, "name": f"{name}__instructions"}]
         self.login = ACCOUNT  # whose token GitHub says it is
         self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
+        self.logins: dict[str, str] = {}  # whose the other tokens are that a test gives the process
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
         self.open_pull_requests: dict[str, str] = {}  # for each repository, the text that gh pr list prints
         self.commands: list[list[str]] = []
@@ -242,8 +243,9 @@ class Machine:
             return done(command, *self._tmux(command[1:]))
         if command[:3] == ["gh", "api", "user"]:
             token = options["env"].get("GH_TOKEN")
-            assert token == TOKEN or (token is None and self.saved_sign_in)
-            return done(command, 0, json.dumps({"login": self.login if token else self.saved_sign_in, "id": 42}))
+            login = {TOKEN: self.login, None: self.saved_sign_in, **self.logins}.get(token)
+            assert login, "nobody has signed in"
+            return done(command, 0, json.dumps({"login": login, "id": 42}))
         if command == ["gh", "config", "get", "--host", "github.com", "user"]:
             assert not GITHUB_TOKEN_VARIABLES & set(options["env"])  # gh could answer from one of them
             return done(command, 0, self.saved_sign_in + "\n") if self.saved_sign_in else done(command, 1)

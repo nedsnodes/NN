@@ -2257,9 +2257,10 @@ OLD_TEXTS = pytest.mark.parametrize("has_old_texts", [False, True], ids=["no old
 
 @pytest.fixture
 def opened(stocked, monkeypatch):
-    """stocked, in a process that is no Claude Code session and has no GitHub token, whatever runs the tests. One earlier session, with a note."""
+    """stocked, in a process that is no Claude Code session and has only gh's saved sign-in, whatever runs the tests. One earlier session, with a note."""
     for variable in ("CLAUDE_CODE_SESSION_ID", "NN_GITHUB_APP", *GITHUB_TOKEN_VARIABLES):
         monkeypatch.delenv(variable, raising=False)
+    stocked.saved_sign_in = ACCOUNT
     stocked.transcript = write_project_transcript(stocked, OLD_ID)
     stocked.first_prompt = stocked.start_paths.state_folder / f"{stocked.name}_first_prompt.md"
     stocked.dialog = stocked.start_paths.state_folder / f"{stocked.name}_previous_dialog.md"
@@ -2319,18 +2320,42 @@ def test_first_prompt_only_writes_two_files_and_changes_nothing_that_a_start_cha
 
 
 @pytest.mark.parametrize("saved_sign_in", [ACCOUNT, "someone-else", None])
-def test_first_prompt_only_signs_in_on_github_as_a_started_session_does(opened, start, monkeypatch, saved_sign_in):
+def test_first_prompt_only_looks_up_pull_requests_with_the_sign_in_of_a_started_session(opened, start, monkeypatch, saved_sign_in):
     for variable, token in GIVEN_TOKENS.items():
         monkeypatch.setenv(variable, token)
+    opened.logins = {GIVEN_TOKENS["GH_TOKEN"]: "someone-else"}
     opened.saved_sign_in = saved_sign_in
     code, output, _ = start(FIRST_PROMPT_ONLY)
-    readers = [(command, given) for command, given in zip(opened.commands, opened.environments) if command[:3] == ["gh", "api", "user"] or is_pr_list(command)]
-    assert code == 0 and {command[1] for command, _ in readers} == {"api", "pr"}
-    for command, given in readers:
+    environments = [given for command, given in zip(opened.commands, opened.environments) if is_pr_list(command)]
+    assert code == 0 and environments
+    for given in environments:
         tokens = {variable: given[variable] for variable in GITHUB_TOKEN_VARIABLES & set(given)}
-        assert tokens == ({} if saved_sign_in == ACCOUNT else {"GH_TOKEN": TOKEN}), command
+        assert tokens == ({} if saved_sign_in == ACCOUNT else {"GH_TOKEN": TOKEN})
     text = opened.first_prompt.read_text()
     assert PULL in text and "github_pat" not in text + opened.dialog.read_text() + json.dumps([output, opened.commands])
+
+
+@pytest.mark.parametrize(
+    ("token_is_of", "saved_sign_in", "is_told"),
+    [(ACCOUNT, "someone-else", False), ("someone-else", ACCOUNT, True), (None, "someone-else", True)],
+    ids=["a token of the account", "a token of another account", "a saved sign-in of another account"],
+)
+def test_first_prompt_only_says_when_the_process_is_signed_in_as_another_account(opened, start, monkeypatch, token_is_of, saved_sign_in, is_told):
+    start(FIRST_PROMPT_ONLY)
+    healthy = opened.first_prompt.read_text()
+    opened.saved_sign_in, token = saved_sign_in, "github_pat_of_the_process" if token_is_of else None
+    if token:
+        opened.logins = {token: token_is_of}
+        monkeypatch.setenv("GH_TOKEN", token)
+    before = len(opened.commands)
+    code, output, _ = start(FIRST_PROMPT_ONLY)
+    new = zip(opened.commands[before:], opened.environments[before:])
+    assert code == 0 and {given.get("GH_TOKEN") for command, given in new if command[:3] == ["gh", "api", "user"]} == {token}
+    text = opened.first_prompt.read_text()
+    told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines())
+    advice = ("someone-else", ACCOUNT, "gh", "git push", "token")
+    assert all(re.search(rf"\b{word}\b", told) for word in advice) if is_told else not re.search(r"\bgit push\b|\btoken\b", told), told
+    assert "github_pat" not in text + opened.dialog.read_text() + json.dumps([output, opened.commands])
 
 
 def test_first_prompt_only_writes_what_a_real_start_tells_claude(opened, start, start_and_read_prompt):
@@ -2387,16 +2412,17 @@ def test_first_prompt_only_ignores_tmux_sessions_whose_names_only_begin_with_the
 
 @OLD_TEXTS
 @pytest.mark.parametrize("is_running", [False, True], ids=["not running", "running"])
-def test_a_dry_run_of_first_prompt_only_reports_the_same_and_writes_nothing(opened, start, has_old_texts, is_running):
+def test_a_dry_run_of_first_prompt_only_reports_what_a_real_run_would_do_and_writes_nothing(opened, start, has_old_texts, is_running):
     if has_old_texts:
         write_old_texts(opened)
     if is_running:
         opened.tmux.add(NAME)
     before = everything_else(opened), opened.files_and_contents()
     code, output, _ = start(FIRST_PROMPT_ONLY, "--dry-run")
-    assert (everything_else(opened), opened.files_and_contents()) == before and output["changed"] is False
+    assert (everything_else(opened), opened.files_and_contents()) == before and output["changed"] is not is_running
+    assert is_running or all(file.name in json.dumps(output["planned_actions"]) for file in (opened.first_prompt, opened.dialog))
     real_code, real_output, _ = start(FIRST_PROMPT_ONLY)
-    same = lambda fields: {key: value for key, value in fields.items() if key not in ("changed", "dry_run")}
+    same = lambda fields: {key: value for key, value in fields.items() if key not in ("dry_run", "planned_actions")}
     assert code == real_code and same(output) == same(real_output)
 
 
