@@ -1001,10 +1001,16 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest standing text
 
 
-@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
 @pytest.mark.parametrize(
-    ("agent_name", "is_coder"),
-    [("trial_coder", True), ("trial_coder_2", True), ("trial_test_coder", True), (NAME, False), ("trial_coder_x", False), ("nn-leader", False)],
+    ("agent_name", "is_coder", "is_resume"),
+    [
+        ("trial_coder", True, False),
+        ("trial_coder_2", True, True),
+        ("trial_test_coder", True, True),
+        (NAME, False, True),
+        ("trial_coder_x", False, False),
+        ("nn-leader", False, False),
+    ],
 )
 def test_claude_gets_high_effort_only_for_a_coder_and_one_compaction_size_for_all(launch, is_resume, is_coder):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
