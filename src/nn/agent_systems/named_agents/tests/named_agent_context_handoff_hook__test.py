@@ -264,7 +264,7 @@ AN_AUTOMATIC_PARK = {  # what one sentence of the text must hold, each as patter
     "what the park waits for": [r"\bwaits?\b", r"\bbackground commands?\b", r"\bsubagents?\b"],
     "don't cancel it for that": [NOT + r"\bcancel\b"],
     "stop a command that never ends": [r"\bstop\b", r"\bnever ends?\b|\b(doesn't|won't|does not) end\b|\bwatchers?\b"],
-    "cancel it only for a timer": [r"\bcancel\b", r"\bonly\b", r"\btimers?\b", r"\bwake-?ups?\b"],
+    "cancel it for a timer": [r"\bcancel\b", r"\b(only|if|when)\b", r"\btimers?\b", r"\bwake-?ups?\b"],
     "a reminder to hand off goes first": [r"\bhand(ing)?[ -]off\b", r"\bdo what\b|\bfollow\b|\bdo that\b|\bfirst\b"],
 }
 

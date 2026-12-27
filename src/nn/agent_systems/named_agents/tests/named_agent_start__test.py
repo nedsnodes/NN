@@ -2280,8 +2280,9 @@ def test_a_reopened_session_is_told_whether_it_parks_by_itself(box, start_and_re
     cancels = re.search(rf"tmux kill-session -t (['\"]?)={CODER}-automatic-park\1(?![\w-])", text)
     if is_due:
         assert parks_by_itself and cancels and not_to_run_it, text
-        before = r"\b(before|instead of|over|overrides?|replaces?)\b"  # the standing text tells every agent to run the command
-        goes_first = [part for part in re.split(r"(?<=\.)\s+", text) if re.search(before, part) and re.search(r"\bstanding text\b|\bsystem prompt\b", part)]
+        before = r"\b(even (if|though)|whatever|before|instead of|over|overrides?|replaces?)\b"  # the standing text tells every agent to run the command
+        standing_text = r"\b(standing text|system prompt|instructions)\b"
+        goes_first = [part for part in re.split(r"(?<=\.)\s+", text) if re.search(rf"{before}[^.;]*{standing_text}", part)]
         assert goes_first and all(part in not_to_run_it + goes_first or re.search(r"\bcancel", part) for part in about_the_command), text  # only after a cancel
         assert re.search(r"\bcancel\b[^.]*\btimer\b|\btimer\b[^.]*\bcancel\b", text), text
     else:

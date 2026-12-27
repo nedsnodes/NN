@@ -42,7 +42,10 @@ REAL_PROMPT_FILES = {
     },
     named_agent_standing_text.AFTER_COMPACTION_PROMPT_FILE: {"instructions": "/x/trial-manager__instructions.md"},
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager", "note": "/x/note.md"},
-    named_agent_context_handoff_hook.PARK_WAITS_FILE: {"helper": "trial-manager-quiet-park", "note_step": "correct your note."},
+    named_agent_context_handoff_hook.PARK_WAITS_FILE: {"helper": "trial-manager-quiet-park", "note": "/x/note.md"},
+    named_agent_context_handoff_hook.PARK_WAITS_FILE.with_name("named_agent_context_handoff_hook_automatic_park_waits__prompt.md"): {
+        "helper": "trial-coder-automatic-park"
+    },
     named_agent_park.NEXT_PROMPT_FILE: {
         "note_step": "write your note.",
         "park_or_hand_off": "park",
