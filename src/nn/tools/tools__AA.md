@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:53Z · #last\_fast\_review: 2026-12-26T16:53Z · #last\_full\_review: 2026-12-26T04:41Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T08:34Z · #last\_fast\_review: 2026-12-26T16:53Z · #last\_full\_review: 2026-12-26T04:41Z
 
 ---
 
@@ -9,7 +9,7 @@ In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD
 | **Doc** | **What it covers** |
 | --- | --- |
 | [tools\_\_list](./tools__list.md) | The programs NN has or needs |
-| tools\_\_contract (Drive only) | What our tools promise to their callers. So far it covers only nn-gdocs |
+| tools\_\_contract (Drive only) | What our tools promise to their callers. Its introduction names the tools that it covers so far |
 | tools\_\_test\_plan (Drive only) | How our tools are tested |
 | tools\_risky\_cases\_\_list (Drive only) | The cases most likely to go wrong, for the tools tester, who reads it only after making its own list of them, so that this one doesn't narrow its view |
 | [skills\_\_list](./skills__list.md) | The skills NN needs (a skill is instructions for an agent, not a program) |
@@ -20,6 +20,9 @@ In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD
 | [meta\_tool\_adoption\_\_HLD](./meta_tools/docs/meta_tool_adoption__HLD.md) | How an agent finds and picks a meta-tool when it needs one |
 | [gdocs\_tools\_\_runbook](./gdocs_tools/docs/gdocs_tools__runbook.md) | How to edit our Google Docs |
 | [doc\_change\_watcher\_\_HLD](./gdocs_tools/docs/doc_change_watcher__HLD.md) | How our checks run on a Google Doc soon after it changes |
+| program\_run\_log\_\_HLD (Drive only) | How every run of an NN program is logged and summed up, and what the log can't see |
+| changed\_files\_check\_\_HLD (Drive only) | How plain code checks the files that an agent has just made or changed |
+| changed\_files\_database\_\_HLD (Drive only) | A proposal: a database of files, and a daemon, for changed\_files\_check |
 | [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) | uv, ruff, pytest and the hooks |
 | [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) | How agents use a web browser |
 

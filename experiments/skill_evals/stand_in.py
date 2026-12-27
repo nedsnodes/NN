@@ -861,12 +861,12 @@ def nn_gdocs() -> int:
 
 
 def cold_read() -> int:
-    parser = argparse.ArgumentParser(prog="python -m nn.PIA.prose_review.cold_read.run_cold_read", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="python -m nn.pinfo.prose_review.cold_read.run_cold_read", allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--doc", help="the Google Doc to read")
     source.add_argument("--file", help="the local file to read")
     parser.add_argument("--doc_change_list_file", required=True, help="where to write the doc_change_list")
-    parser.add_argument("--reader", action="append", choices=("fast-clarify", "defect-hunt"), help="default fast-clarify")
+    parser.add_argument("--reader", action="append", choices=("fast-clarify", "defect-hunt", "writing-guide"), help="default fast-clarify")
     parser.add_argument("--title")
     parser.add_argument("--zero-context", action="store_true")
     parser.add_argument("--account", default="claude")

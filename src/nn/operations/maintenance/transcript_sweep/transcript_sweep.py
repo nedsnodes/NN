@@ -3,12 +3,11 @@
 Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
 with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
-secret-redacted excerpt. NN Maintenance__hld §3 says which flags send the window to the Fable judge.
+secret-redacted excerpt. maintenance__AA, section 3 says which flags send the window to the Fable judge.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -19,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.claude_api_price__common import price_turn
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import TranscriptRoot, default_roots, list_transcripts, redact
 
 _TOOL_NAME = "transcript_sweep"
 
-# Flag kinds. needs_user_approval and denial send the window to the judge (NN Maintenance__hld §3).
+# Flag kinds. needs_user_approval and denial send the window to the judge (maintenance__AA, section 3).
 NEEDS_USER_APPROVAL = "needs_user_approval"
 DENIAL = "denial"
 MASKED_ERROR = "masked_error"
@@ -138,7 +138,13 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
-_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
+# A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
+# command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
+_CLI_USAGE_TEXT = re.compile(
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
+    r"|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
+    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
+)
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
@@ -501,6 +507,10 @@ def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, f
             flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
+def _find_cli_usage_error(text: str, command: str) -> re.Match[str] | None:
+    return next((match for match in _CLI_USAGE_TEXT.finditer(text) if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command)), None)
+
+
 def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
@@ -531,8 +541,8 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         )
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
-        elif match := _CLI_USAGE_TEXT.search(text):
-            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.start() - 20) : match.start() + 200]))
+        elif match := _find_cli_usage_error(text, str(shown_input)):
+            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 181]))
 
 
 def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, include_failed_calls: bool = False) -> dict[str, Any]:
@@ -565,15 +575,18 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     }
 
 
+_EXIT_CODES = {"clean": 0, "flagged": 1}
+
+
 def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = None, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
             "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
             "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--minutes", type=int, default=60, help="How far back to look (default 60).")
     args = parser.parse_args(argv)
@@ -582,11 +595,8 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
             raise ValueError(f"--minutes must be positive, got {args.minutes}")
         result = sweep_transcripts(default_roots(home or Path.home()), args.minutes, now or datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 1 if result["flags"] else 0
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

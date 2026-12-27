@@ -7,7 +7,6 @@ ned-box packs the files, and the Mac only saves the .tar.zst packs. No pack is e
 - Old logs, which don't change: each item of their folders becomes one pack, once.
 """
 
-import argparse
 import json
 import os
 import shlex
@@ -19,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser
+
 _TOOL_NAME = "ned_box_records_fetch"
 NED_BOX = "ned-box"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
@@ -29,7 +30,8 @@ CHANGING_FOLDERS: dict[str, tuple[str, ...]] = {
     ".codex/sessions": (),
     ".gemini/antigravity-cli/brain": (),
     ".gemini/antigravity-cli/conversations": (),
-    ".local/state/NN_logs": (),
+    # Hard links to the sessions of .claude/projects, and of the Mac, which has its own.
+    ".local/state/NN_logs": ("agent_systems/session_records",),
     # Temporary files, what the Mac sent, and sign-in files, which can be made again.
     ".local/state/nn-agents": ("claude_tmp", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
 }
@@ -153,13 +155,13 @@ def run_ned_box_records_fetch_cli(
     now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     platform: Callable[[], str] = lambda: sys.platform,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog=f"uv run python -m nn.operations.maintenance.{_TOOL_NAME}",
         description=(
             f"Save what is new in {NED_BOX}'s durable records in the Mac's ~/NN_records_from_ned-box, as .tar.zst packs. "
             "Without --apply, only list what is new. Exit 0 if everything new was saved, 2 if not."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--apply", action="store_true", help="save the packs")
     args = parser.parse_args(argv)

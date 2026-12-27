@@ -20,7 +20,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
 - Tool: CI is green on the head.
 - If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
-- If the PR changes one of the rules that prose_review__AA (src/nn/PIA/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA, section 10.2 (in Google Drive), and read the result.
+- If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
 
 ## Get the approvals
 

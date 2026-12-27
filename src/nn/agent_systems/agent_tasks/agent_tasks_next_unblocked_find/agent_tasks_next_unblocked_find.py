@@ -1,12 +1,12 @@
-"""Find the open, unblocked NN Agent Tasks, best NN_savings-to-NN_cost ratio first (NN Agent Tasks__hld §2, §4).
+"""Find the open, unblocked tasks in agent_tasks__list, best NN_savings-to-NN_cost ratio first (agent_tasks__HLD §2, §4).
 
-Plain code, no model. It reads the NN Agent Tasks Drive doc with `nn-gdocs read`, parses its one task
+Plain code, no model. It reads the Drive doc agent_tasks__list with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
 $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, or no longer in the table,
 because the rows of finished tasks are deleted; a warning names such an ID; the reserved blocker
 IDs user, meaning "waits on the user's answer", and event, meaning "waits on what the row's next step names",
 always block), optionally only those of
-one --owner, or only those --pickable-by one named agent may take (NN Agent Tasks__hld §4: its
+one --owner, or only those --pickable-by one named agent may take (agent_tasks__HLD §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
 another owner's task stays blocked. Order: priced tasks by NN_savings/NN_cost ratio descending, ties broken by
@@ -19,8 +19,8 @@ stands before them.
 
 from __future__ import annotations
 
-import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,13 +29,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"
 _SUBPROCESS_TIMEOUT_S = 120.0
+_EXIT_CODES = {"found": 0, "none": 1}
 
-AGENT_TASKS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+AGENT_TASKS_CONFIG_PATH = nn_agents_config_path()
 AGENT_TASKS_CONFIG_KEY = "agent_tasks_id"
 AGENT_TASK_STATES = (
     "agent_task_proposed",
@@ -49,17 +52,21 @@ AGENT_TASK_STATES = (
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", *AGENT_TASK_CLOSED_STATES)  # done: a small job that only waited has no price
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
-# Reserved #blocked_by IDs (NN Agent Tasks__hld §2), which always block and are never task IDs: "waits on the user's answer",
+# Reserved #blocked_by IDs (agent_tasks__HLD §2), which always block and are never task IDs: "waits on the user's answer",
 # and "waits on something else outside the table, such as another agent, a merge or a date".
 AGENT_TASK_RESERVED_BLOCKERS = ("user", "event")
-# "The benefit far exceeds the cost" (NN Agent Tasks__hld §3), as the bar an unclaimed row must clear to be taken unasked.
+# "The benefit far exceeds the cost" (agent_tasks__HLD §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "nn_savings", "nn_cost", "next step")
 
 _TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _PRICE_RE = re.compile(r"^(?P<about>about\s+)?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
+_CELL_END_RE = re.compile(r"(?<!\\)\|")  # nn-gdocs read writes a | that is part of a cell as \|
 _NO_BLOCKERS = ("", "none", "-", "—")
+
+PARK_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park"
+NEVER_PARKS = "nn-leader"
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -70,7 +77,7 @@ class AgentTasksError(Exception):
 
 @dataclass(frozen=True)
 class AgentTask:
-    """One row of the NN Agent Tasks table."""
+    """One row of the table in agent_tasks__list."""
 
     task_id: str
     title: str
@@ -87,6 +94,15 @@ class AgentTask:
         if self.nn_savings is None or self.nn_cost is None:
             return None
         return self.nn_savings / self.nn_cost
+
+
+@dataclass(frozen=True)
+class AgentTasksTable:
+    """The rows that break no rule, and an error for each that does."""
+
+    tasks: list[AgentTask]
+    errors: list[str]
+    bad_ids: frozenset[str]
 
 
 @dataclass
@@ -117,7 +133,7 @@ def _split_table_row(line: str) -> list[str]:
     inner = line.strip()
     inner = inner.removeprefix("|")
     inner = inner.removesuffix("|")
-    return [cell.strip() for cell in inner.split("|")]
+    return [cell.strip().replace(r"\|", "|") for cell in _CELL_END_RE.split(inner)]
 
 
 def _unlink(cell: str) -> str:
@@ -139,7 +155,7 @@ def _parse_price(cell: str, task_id: str, column: str) -> tuple[float, bool] | N
 def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     if len(cells) != len(AGENT_TASKS_TABLE_HEADER):
         raise AgentTasksError(
-            f"Line {line_number} of the NN Agent Tasks table has {len(cells)} cells, not {len(AGENT_TASKS_TABLE_HEADER)}. "
+            f"Line {line_number} of agent_tasks__list, which begins with {_unlink(cells[0])!r}, has {len(cells)} cells, not {len(AGENT_TASKS_TABLE_HEADER)}. "
             "Fix that row in the doc (a stray | or a missing cell), then run this tool again."
         )
     raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_savings, raw_cost, next_step = cells
@@ -189,38 +205,54 @@ def _read_column_names(line: str) -> tuple[str, ...]:
     return tuple(_unlink(cell).lower() for cell in _split_table_row(line))
 
 
-def parse_agent_tasks_table(text: str) -> list[AgentTask]:
-    """Parse the one task table in the doc text from `nn-gdocs read`; raise AgentTasksError if it is missing or malformed."""
-    base_text = remove_suggestion_markers(text)
-    lines = base_text.splitlines()
+def read_agent_tasks_table(text: str) -> AgentTasksTable:
+    """Read the one task table in the doc text from `nn-gdocs read`; raise AgentTasksError only if there is no such table."""
+    lines = remove_suggestion_markers(text).split("\n")  # not splitlines(): a soft line break in a cell doesn't end the row
     header_index = next(
         (i for i, line in enumerate(lines) if line.lstrip().startswith("|") and _read_column_names(line) == AGENT_TASKS_TABLE_HEADER),
         None,
     )
     if header_index is None:
         raise AgentTasksError(
-            "No task table found in NN Agent Tasks: no table has the header row "
+            "No task table found in agent_tasks__list: no table has the header row "
             f"| {' | '.join(AGENT_TASKS_TABLE_HEADER)} | (case ignored). Restore that header row in the doc, then run this tool again."
         )
     tasks: list[AgentTask] = []
+    errors: list[str] = []
+    bad_ids: set[str] = set()
     for offset, line in enumerate(lines[header_index + 1 :], start=header_index + 2):
         if not line.lstrip().startswith("|"):
             break
         cells = _split_table_row(line)
         if all(set(cell) <= {"-", ":", " "} for cell in cells):
             continue  # the separator row, or an empty row
-        tasks.append(_parse_agent_task_row(cells, offset))
+        try:
+            tasks.append(_parse_agent_task_row(cells, offset))
+        except AgentTasksError as error:
+            errors.append(str(error))
+            bad_ids.add(_unlink(cells[0]))
     ids = [task.task_id for task in tasks]
     duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
     if duplicates:
-        raise AgentTasksError(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
+        errors.append(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
+        bad_ids.update(duplicates)
     for reserved in AGENT_TASK_RESERVED_BLOCKERS:
         if reserved in ids:
-            raise AgentTasksError(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
+            errors.append(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
+            bad_ids.add(reserved)
     for task in tasks:
         if task.task_id in task.blocked_by:
-            raise AgentTasksError(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
-    return tasks
+            errors.append(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
+            bad_ids.add(task.task_id)
+    return AgentTasksTable([task for task in tasks if task.task_id not in bad_ids], errors, frozenset(bad_ids))
+
+
+def parse_agent_tasks_table(text: str) -> list[AgentTask]:
+    """Every row of the task table; raise AgentTasksError if it is missing or a row breaks a rule."""
+    table = read_agent_tasks_table(text)
+    if table.errors:
+        raise AgentTasksError(table.errors[0])
+    return table.tasks
 
 
 def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
@@ -232,13 +264,19 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
     return round(task.ratio, 9) >= AGENT_TASK_PICK_MIN_RATIO  # rounded, because 0.35 / 0.07 is just under 5 in floating point
 
 
-def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask]) -> list[str]:
-    """What task still waits on: its reserved blockers, and its blockers that are open tasks in the table."""
-    return [b for b in task.blocked_by if b in AGENT_TASK_RESERVED_BLOCKERS or (b in by_id and by_id[b].state not in AGENT_TASK_CLOSED_STATES)]
+def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask], bad_ids: frozenset[str] = frozenset()) -> list[str]:
+    """What task still waits on: its reserved blockers, its blockers that are open tasks in the table, and those whose row is bad."""
+    always_block = {*AGENT_TASK_RESERVED_BLOCKERS, *bad_ids}
+    return [b for b in task.blocked_by if b in always_block or (b in by_id and by_id[b].state not in AGENT_TASK_CLOSED_STATES)]
 
 
-def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None) -> AgentTasksFindResult:
-    """Return the open, unblocked tasks (of one owner, or that one agent may take, if given), best ratio first."""
+def find_agent_tasks_next_unblocked(
+    tasks: list[AgentTask], owner: str | None = None, pickable_by: str | None = None, github_account: str | None = None
+) -> AgentTasksFindResult:
+    """Return the open, unblocked tasks (of one owner, or that one agent may take, if given), best ratio first.
+
+    github_account: that of pickable_by, for the command that parks it.
+    """
     if owner is not None and pickable_by is not None:
         raise AgentTasksError("give --owner or --pickable-by, not both")
     by_id = {task.task_id: task for task in tasks}
@@ -285,36 +323,46 @@ def find_agent_tasks_next_unblocked(tasks: list[AgentTask], owner: str | None = 
             )
     if not result.tasks:
         whose = f"owner {owner}" if owner else f"{pickable_by} to take" if pickable_by else "any owner"
+        park = "end your turn." if pickable_by == NEVER_PARKS else f"park: {PARK_COMMAND} {pickable_by} {github_account or 'GITHUB-ACCOUNT'}"
         blocked = [t for t in candidates if open_blockers[t.task_id]]
         if blocked:
             detail = "; ".join(f"{t.task_id} waits on {', '.join(open_blockers[t.task_id])}" for t in blocked)
-            result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.")
+            next_move = f" Clear a blocker that is your own job; otherwise {park}" if pickable_by else ""
+            result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.{next_move}")
         else:
-            next_move = "Park, or propose a task there." if pickable_by else "Pick an unclaimed task or propose one there."
-            result.reasons.append(f"No open task for {whose} in NN Agent Tasks. {next_move}")
+            next_move = f"Propose a task there, or {park}" if pickable_by else "Pick an unclaimed task or propose one there."
+            result.reasons.append(f"No open task for {whose} in agent_tasks__list. {next_move}")
     return result
 
 
 def read_agent_tasks_doc_id(config_path: Path) -> str:
-    """Return the NN Agent Tasks doc ID from the nn-agents config file."""
+    """Return the ID of the doc agent_tasks__list from the nn-agents config file."""
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise AgentTasksError(f'{config_path} does not exist. Create it with {{"{AGENT_TASKS_CONFIG_KEY}": "DOC-ID"}}, or pass --doc-id DOC-ID.') from error
-    except json.JSONDecodeError as error:
-        raise AgentTasksError(f"{config_path} is not valid JSON ({error}). Fix the file; other NN tools read it too.") from error
-    doc_id = config.get(AGENT_TASKS_CONFIG_KEY) if isinstance(config, dict) else None
+        doc_id = read_nn_agents_config(config_path).get(AGENT_TASKS_CONFIG_KEY)
+    except NnAgentsConfigError as error:
+        raise AgentTasksError(
+            f'{error}. Correct the file, which other NN tools read too and whose key "{AGENT_TASKS_CONFIG_KEY}" is needed here, or pass --doc-id DOC-ID.'
+        ) from error
     if not isinstance(doc_id, str) or not doc_id.strip():
         raise AgentTasksError(
-            f'{config_path} has no "{AGENT_TASKS_CONFIG_KEY}" key. Add the NN Agent Tasks doc ID under that key '
+            f'{config_path} has no "{AGENT_TASKS_CONFIG_KEY}" key. Add the ID of agent_tasks__list under that key '
             "(find the doc in the NN Drive folder), or pass --doc-id DOC-ID."
         )
     return doc_id.strip()
 
 
-def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str | None, run: Runner) -> str:
+def read_github_account(config_path: Path, name: str) -> str | None:
+    """The GitHub account of the named agent, or None if the config doesn't give one: only a message needs it."""
+    try:
+        account = read_nn_agents_config(config_path)["agents"][name]["github_account"]
+    except (NnAgentsConfigError, KeyError, TypeError):
+        return None
+    return account if isinstance(account, str) else None
+
+
+def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str, run: Runner) -> str:
     """Read the doc's text with `nn-gdocs read`; raise AgentTasksError if the read fails."""
-    command = [nn_gdocs_bin, *(["--account", account] if account else []), "read", doc_id, "--link_addresses"]
+    command = [nn_gdocs_bin, "--account", account, "read", doc_id, "--link_addresses"]
     try:
         completed = run(command)
     except (OSError, subprocess.SubprocessError) as error:
@@ -339,11 +387,12 @@ def _run_subprocess(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=False, capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _build_parser() -> ToolArgumentParser:
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find",
         description=(
-            "List the open, unblocked tasks in NN Agent Tasks, best NN_savings-to-NN_cost ratio first. "
+            "List the open, unblocked tasks in agent_tasks__list, best NN_savings-to-NN_cost ratio first. "
             "Exit 0 if at least one was found, 1 if none, 2 if it could not tell."
         ),
     )
@@ -354,9 +403,13 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help=f"Only tasks this named agent may take unasked: its own, plus unclaimed ones at $agent_task_priced or later with ratio >= {AGENT_TASK_PICK_MIN_RATIO:g}.",
     )
-    parser.add_argument("--doc-id", default=None, help=f"NN Agent Tasks doc ID; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
+    parser.add_argument("--doc-id", default=None, help=f"ID of the doc agent_tasks__list; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
     parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
-    parser.add_argument("--account", default=None, help="nn-gdocs account to read with, e.g. claude (required unless NN_GDOCS_ACCOUNT is set).")
+    parser.add_argument(
+        "--account",
+        default=os.environ.get("NN_GDOCS_ACCOUNT") or "claude",
+        help="nn-gdocs account to read with (default: NN_GDOCS_ACCOUNT if it is set, otherwise claude).",
+    )
     parser.add_argument("--nn-gdocs-bin", default=None, help="Path to the nn-gdocs CLI (default: NN_GDOCS_BIN, the nn-gdocs venv, or PATH).")
     return parser
 
@@ -366,14 +419,13 @@ def run_agent_tasks_next_unblocked_find_cli(argv: list[str] | None = None, run: 
     try:
         doc_id = args.doc_id or read_agent_tasks_doc_id(args.config)
         text = read_agent_tasks_doc_text(doc_id, resolve_nn_gdocs_bin(args.nn_gdocs_bin), args.account, run)
-        result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), owner=args.owner, pickable_by=args.pickable_by)
+        github_account = read_github_account(args.config, args.pickable_by) if args.pickable_by else None
+        result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), args.owner, args.pickable_by, github_account)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         one_line = " ".join(str(error).split()) or type(error).__name__
-        print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "owner": args.owner, "tasks": [], "reasons": [one_line], "warnings": []}, indent=2, ensure_ascii=False))
-        return 2
-    print(json.dumps(result.to_json(), indent=2, ensure_ascii=False))
-    return 0 if result.output_state == "found" else 1
+        output = {"output_state": "error", "owner": args.owner, "tasks": [], "reasons": [one_line], "warnings": []}
+        return print_tool_output(_TOOL_NAME, output, _EXIT_CODES)
+    return print_tool_output(_TOOL_NAME, result.to_json(), _EXIT_CODES)
 
 
 if __name__ == "__main__":

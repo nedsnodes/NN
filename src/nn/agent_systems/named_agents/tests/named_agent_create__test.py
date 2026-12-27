@@ -76,6 +76,8 @@ class FakeWorld:
         if command[:2] == ["tmux", "new-session"]:
             self.session_running = True
             return ok()
+        if command[:3] == ["tmux", "kill-session", "-t"] and command[3].endswith(("-quiet-park", "-automatic-park")):
+            return subprocess.CompletedProcess(command, 1, "", "can't find session")  # a start ends a helper that still waits, and there is none
         raise AssertionError(f"unexpected command {command}")
 
     def writes(self):
@@ -135,8 +137,8 @@ def leave_an_earlier_session(paths, name):
     transcript = paths.claude_projects_folder / "project" / f"{OLD_SESSION}.jsonl"
     transcript.parent.mkdir(parents=True, exist_ok=True)
     transcript.write_text("{}\n")
-    paths.state_folder.mkdir(exist_ok=True)
-    record, session_list = paths.state_folder / f"{name}-session.json", paths.state_folder / f"{name}_sessions.jsonl"
+    record, session_list = (paths.state_folder / name / file for file in ("session_record.json", "session_list.jsonl"))
+    record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"session_id": OLD_SESSION, "resumed_at": None}))
     line = {"event": "start", "at": "2026-12-08T16:00:00-08:00", "session_id": OLD_SESSION, "resumed": False, "previous_session_id": None}
     session_list.write_text(json.dumps(line) + "\n")
@@ -194,7 +196,18 @@ def test_name_without_roster_row_is_refused_before_any_write(paths, capsys):
     assert world.writes() == []
 
 
-@pytest.mark.parametrize("name, extra", [("docs", []), ("Docs-Manager", []), ("docs-manager", ["--trial"]), ("docs-coder", [])])
+@pytest.mark.parametrize(
+    "name, extra",
+    [
+        ("docs", []),
+        ("Docs-Manager", []),
+        ("docs-manager", ["--trial"]),
+        ("docs-coder", []),
+        ("tools_tester", []),
+        ("code_review_tester_2", []),
+        ("docs-tester", []),
+    ],
+)
 def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
     world = FakeWorld(paths)
     code, output = run_main(capsys, paths, world, *extra, name=name)
@@ -209,15 +222,12 @@ def test_bad_names_are_refused_before_any_command(paths, capsys, name, extra):
         "code_review_manager_2",
         "documentation_expert",
         "tools_expert_2",
-        "tools_tester",
-        "code_review_tester_2",
         "tools_coder",
         "tools_coder_2",
         "tools_test_coder",
         "tools_test_coder_2",
         "tools_test_manager",
         "docs-expert",
-        "docs-tester",
         "nn-leader",
     ],
 )

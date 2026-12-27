@@ -3,13 +3,13 @@
 Usage (the timer runs it every 15 minutes; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.end_to_end_test_timer_run [--dry-run]
 
-A suite is due when either holds (test_systems__AA, section 6):
+A suite is due when either holds (test_systems__HLD, sections 4 and 5):
   - origin/main's newest SHA hasn't been attempted, and the commits since the last attempted SHA change a path
     the suite watches (for the lifecycle suite: src/nn/agent_systems/named_agents/ and the end_to_end_test files in src/nn/test_systems/).
     Exported docs don't count: of the Markdown files there, only prompts change what an agent does;
   - the suite's last run started 7 or more days ago (catches outside changes, such as a claude update).
 A SHA is attempted once, whatever its outcome, so a broken merge can't repeat a paid run every 15 minutes; the
-weekly run or a run by hand tries again. The suite itself records results and alerts nn-leader; this job only
+weekly run or a run by hand tries again. The suite itself records results and alerts maintenance_manager; this job only
 picks the SHA and keeps its own state in ~/.local/state/nn-tests/end_to_end_test_timer.json.
 
 Output is one JSON object on stdout. output_state: "not_due" (nothing to do), "due" (--dry-run only: a suite

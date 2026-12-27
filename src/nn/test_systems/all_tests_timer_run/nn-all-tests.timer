@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 15 minutes, check whether a run of all unit tests on main is due
+
+[Timer]
+# Not from 03:00 to 04:00: the nightly backup is fetched then, and other nightly jobs start.
+OnCalendar=*-*-* 00..02,04..23:00/15
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

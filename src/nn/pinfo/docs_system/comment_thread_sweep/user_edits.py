@@ -24,8 +24,9 @@ from pathlib import Path
 from textwrap import indent
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import LEADER_CONTACT, SENDER, find_recipient, read_owner
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name
 
@@ -165,7 +166,7 @@ def tell_user_edits(
     dry_run: bool,
 ) -> list[str]:
     """Return what went wrong. reported gets what each recipient was told about each doc, or in a dry run would be, with its name in to, as soon as it is done."""
-    agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
+    agents = read_nn_agents_config(agents_config)["agents"]
     state = read_told(state_path)  # a damaged file stops the run, even if there is nothing to tell
     if dry_run:
         for doc in docs:

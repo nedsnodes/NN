@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-outside-dependency-tests.timer to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-outside-dependency-tests.timer
 [Unit]
-Description=NN outside_dependency_tests: check the outside programs and APIs NN relies on (NN Test Systems__hld §5)
+Description=NN outside_dependency_tests: check the outside programs and APIs NN relies on (test_systems__HLD, section 3)
 # For a run that crashes or times out before it can report. No SuccessExitStatus=1: a broken import exits 1 too.
 OnFailure=nn-job-failure-alert@%N.service
 # When both jobs run at once, such as at a boot after a missed day, wait for the codex update, so that the new codex is tested.

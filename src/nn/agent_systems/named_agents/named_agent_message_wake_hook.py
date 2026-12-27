@@ -10,7 +10,7 @@ agents, the hook makes sure that NAME can receive:
   1. NAME can receive once no NAME-park session exists and a Claude Code session named NAME accepts connections on its
      messaging socket. NAME-park matters because named_agent_park ends NAME's session while it is still live, so a
      message sent then would be lost. If NAME can receive, the send goes ahead at once.
-  2. Otherwise the hook writes a request file, which named_agent_resume_daemon looks for every second. The daemon starts
+  2. Otherwise the hook writes a request file, which named_agent_wake_daemon looks for every second. The daemon starts
      NAME, or writes a reply file saying why it can't. The hook waits for either, then withdraws the request.
   3. If the daemon refuses, isn't running, or NAME can't receive within WAKE_DEADLINE_S, the hook denies the send and
      says why. It must decide before the settings' timeout, because Claude Code lets a send go when its hook times out.
@@ -89,17 +89,15 @@ class WakeResult:
     refusal: str | None = None
 
 
-def wake_requests_folder(resume_daemon_state_file: Path) -> Path:
+def wake_requests_folder(wake_daemon_state_file: Path) -> Path:
     """Beside the daemon's state file, so a test's daemon with its own state file never serves the real daemon's requests."""
-    return resume_daemon_state_file.with_name(resume_daemon_state_file.name + ".wake-requests")
+    return wake_daemon_state_file.with_name(wake_daemon_state_file.name + ".wake-requests")
 
 
 @dataclass(frozen=True)
 class WakePaths:
     config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
-    requests: Path = field(
-        default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named-agent-resume-daemon-state.json")
-    )
+    requests: Path = field(default_factory=lambda: wake_requests_folder(Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"))
     sessions: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")
 
 
@@ -182,8 +180,8 @@ def wake_named_agent(
         return WakeResult(session)
     if not is_daemon_running(paths.requests):
         return WakeResult(
-            refusal=f"{name} isn't running, or is parking, and named_agent_resume_daemon, which would start it, isn't running on ned-box. "
-            "Tell nn-leader. To see why, run on ned-box: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user status nn-named-agent-resume-daemon. "
+            refusal=f"{name} isn't running, or is parking, and named_agent_wake_daemon, which would start it, isn't running on ned-box. "
+            "Tell nn-leader. To see why, run on ned-box: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user status nn-named-agent-wake-daemon. "
             "Send again once it runs."
         )
     deadline = clock() + WAKE_DEADLINE_S
@@ -220,7 +218,7 @@ def read_config(path: Path) -> dict:
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}  # a machine with no named agents; named_agent_resume_daemon reports a broken config
+        return {}  # a machine with no named agents; named_agent_wake_daemon reports a broken config, but only when it starts
     return config if isinstance(config, dict) else {}
 
 

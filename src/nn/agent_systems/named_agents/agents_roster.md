@@ -2,7 +2,7 @@
 
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -15,7 +15,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 - Where possible, agents use their name as their display and messaging name. Claude agents use their name as their **remote control name**.
 - Currently we have these types of named agents, indicated by a suffix: one -leader, \<name\>\_manager, \<name\>\_expert, \<name\>\_coder, \<name\>\_test\_manager and \<name\>\_test\_coder. managers interact with users, and are responsible for the code, prose and data in their areas of responsibility, writing the design and the contract, and also the code where there is no coder yet, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their subsystem, to answer other agents’ questions about them. Coders write a subsystem’s code, test managers decide what to test, and test coders write the tests (coders\_and\_test\_managers\_\_HLD (Drive only)). Every named agent on ned-box closes when its work is done and starts again when it is needed, because an open agent takes about a gigabyte of memory. nn-leader stays open.
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
-- Each named agent on ned-box ends its session with a session handoff note, which its next session gets at the start ([agent\_session\_continuity\_\_HLD](../agent_memory/docs/agent_session_continuity__HLD.md)). Only nn-leader still keeps a handoff doc instead.
+- Each named agent ends its session with a session handoff note, which its next session gets at the start ([agent\_session\_continuity\_\_HLD](../agent_memory/docs/agent_session_continuity__HLD.md)).
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a \_N suffix. (e.g., code\_review\_system\_manager\_2).
 - As NN expands we will add more subsystems each with their own named agents.
 - The obsolete NedsNodes used a database and code to manage agents. NN will need this too. Agents will need to able create named agents, exit them when they are not needed (to free up memory), resume them when they are needed again.
@@ -31,7 +31,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `claude-manager` | Claude specific tools and systems | not yet |
 | `code_review_system_manager` | NN code review subsystem. Own the code-reviewer agents Instructions: NN code\_review\_system\_manager\_\_instructions. | yes |
 | `codex-manager` | Codex specific tools and systems | not yet |
-| `prose_info_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pia\_manager. Instructions: prose\_info\_manager\_\_instructions (Drive only). | yes |
+| `docs_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pinfo\_manager. Instructions: docs\_manager\_\_instructions (Drive only). | yes |
 | `efficiency_manager` | What our agents cost in tokens, time and CPU, and how to lower it (efficiency\_\_AA). | yes |
 | `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` | not yet |
 | `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac | not yet |
@@ -45,7 +45,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `tools_manager` | NN tool subsystem, internal NN tools and wrappers/MCP for external tools. Instructions: tools\_manager\_\_instructions (Drive only). | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
 | `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
-| `pia_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
+| `pinfo_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
 | `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
 | `design_to_main_manager` | Taking a design to an implementation on main: branches, pull requests, checks and merging (design\_to\_main\_\_AA). Replaces the planned merge-manager. | yes |
 | `operations_manager` | Keeping NN running (operations\_\_AA). Setup, maintenance and efficiency have their own managers. | yes |
@@ -64,7 +64,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `code_review_system_test_manager` | Decides what to test in code\_review, from code\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `git_and_github_test_manager` | Decides what to test in git\_and\_github, from git\_and\_github\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `maintenance_test_manager` | Decides what to test in maintenance, from maintenance\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
-| `prose_info_test_manager` | Decides what to test in the prose\_info subsystem, from prose\_info\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `docs_test_manager` | Decides what to test in the docs\_system subsystem, from docs\_system\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `prose_review_system_test_manager` | Decides what to test in prose\_review, from prose\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `test_systems_test_manager` | Decides what to test in test\_systems, from test\_systems\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `tools_test_manager` | Decides what to test in tools, from tools\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
@@ -73,3 +73,5 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
 | `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |
 | `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |
+| `prose_review_system_test_coder` | Writes all the tests of prose\_review, from its contract and test plan. Reads the design too, but never the code. Works for prose\_review\_system\_test\_manager. | yes |
+| `prose_review_system_coder` | Writes all the code of prose\_review except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for prose\_review\_system\_manager. | yes |

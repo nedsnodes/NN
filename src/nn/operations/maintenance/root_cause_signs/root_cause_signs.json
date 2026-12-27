@@ -264,7 +264,7 @@
     "id": "ask_docs_exit_1",
     "problem": "documentation_expert_ask exits 1 when it has passed a question on, so a successful hand-off comes back as a failed call.",
     "report": "failed_calls_digest",
-    "owner": "prose_info_manager",
+    "owner": "docs_manager",
     "fixed": null,
     "kinds": [
       "FAIL"

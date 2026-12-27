@@ -13,7 +13,7 @@ The subsystem has two commands and the functions behind them:
 | `ab_benchmark_run` | Runs the same tasks under several variants (harness, model, settings) and records tokens, context, cost and quality |
 | `efficiency_report` | Ranks the variants in a file of recorded runs |
 
-A harness (`agent_binary` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)) is the program that runs a model: `claude-code` (program `claude`), `codex` or `agy`.
+A harness (`agent_binary` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)) is the program that runs a model: `claude-code` (program `claude`), `codex` or `agy`.
 
 ## 1. Rules for Both Commands
 

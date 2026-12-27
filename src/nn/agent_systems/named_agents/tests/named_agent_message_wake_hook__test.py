@@ -1,4 +1,4 @@
-"""Tests of the SendMessage hook, alone and against the resume daemon's side of the request files."""
+"""Tests of the SendMessage hook, alone and against the wake daemon's side of the request files."""
 
 import io
 import itertools
@@ -41,7 +41,7 @@ class Sender:
         self.paths = WakePaths(config=box.config, requests=self.requests, sessions=box.sessions_folder)
 
     def run_daemon(self, pid=None) -> None:
-        self.requests.mkdir()
+        self.requests.mkdir(parents=True)
         (self.requests / "daemon.pid").write_text(str(pid or os.getpid()))
 
     def decide(self, to=NAME, message="hi", mode="default", run=None, **options):
@@ -124,9 +124,10 @@ def test_with_bypass_permissions_the_message_goes_to_the_sessions_socket(sender,
     assert sender.decide(to, mode="bypassPermissions") == {"updatedInput": {"to": f"uds:{socket_path}", "message": "hi", "summary": "s"}}
 
 
-def test_a_message_goes_through_while_the_agent_waits_to_park(sender):
+@pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-automatic-park"])
+def test_a_message_goes_through_while_the_agent_waits_to_park(sender, helper):
     sender.box.start_session()
-    sender.box.tmux.add(f"{NAME}-quiet-park")
+    sender.box.tmux.add(helper)
     assert sender.decide() is None
 
 
@@ -141,7 +142,10 @@ def test_without_a_running_daemon_the_send_is_denied(sender, pid, is_starting):
     if pid is not None:
         sender.requests.mkdir()
         (sender.requests / "daemon.pid").write_text(pid)
-    assert_denied(sender.decide())
+    decision = sender.decide()
+    assert_denied(decision)
+    reason = decision["permissionDecisionReason"]  # it names the daemon, and says whom to tell and when to send again
+    assert "named_agent_wake_daemon" in reason and re.search(r"\b[Tt]ell (nn-leader|\w+_manager)\b", reason) and re.search(r"\bagain\b", reason)
     result = sender.wake()
     assert result.refusal and sender.box.now < 1
 
@@ -365,9 +369,18 @@ def test_the_request_names_the_sender_given_or_the_last_folder_of_cwd(sender, op
     assert set(names) == {name}
 
 
-@pytest.mark.parametrize(("options", "name"), [([], "unknown"), (["--sender", "a_timer"], "a_timer")])
-def test_the_request_of_wake_names_the_sender_given_or_unknown(sender, command, monkeypatch, options, name):
+@pytest.mark.parametrize(
+    ("options", "name", "by_default"),
+    [([], "unknown", False), (["--sender", "a_timer"], "a_timer", False), ([], "unknown", True)],
+    ids=["no sender", "a sender", "the default config and folder"],
+)
+def test_wake_puts_a_request_with_the_senders_name_in_the_daemons_folder(sender, command, capsys, monkeypatch, options, name, by_default):
     """The command has no fake for tmux, so a tmux on PATH plays the daemon: it keeps each request and refuses it."""
+    if by_default:  # the daemon's tests check that it uses the same folder by default
+        sender.requests = Path.home() / ".local/state/nn-agents/named_agent_wake_daemon_state.json.wake-requests"
+        config = Path.home() / ".config/nn-agents/nn-agents.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(sender.box.config.read_text())
     sender.run_daemon()
     programs, seen = sender.box.folder / "programs", sender.box.folder / "seen.json"
     programs.mkdir()
@@ -383,7 +396,7 @@ exit 1
     )
     (programs / "tmux").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
-    code, out = command("--wake", NAME, *options)
+    code, out = (main(["--wake", NAME]), capsys.readouterr().out) if by_default else command("--wake", NAME, *options)
     assert (code, json.loads(out)["output_state"]) == (1, "refused") and json.loads(seen.read_text())["sender"] == name
 
 

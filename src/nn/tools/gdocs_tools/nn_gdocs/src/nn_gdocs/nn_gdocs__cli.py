@@ -34,8 +34,10 @@ from nn_gdocs.coordination_doc_entry_post import (
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
+from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
+from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -60,6 +62,7 @@ from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
+    HeaderLossRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -411,8 +414,27 @@ def _non_empty(value: str) -> str:
     return value.strip()
 
 
+class StoreOnce(argparse.Action):
+    """Keep an option's one value, and refuse the option when it is given twice: argparse would silently keep only the last value."""
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        given = f"{self.dest} was given"
+        if option_string and hasattr(namespace, given):
+            raise argparse.ArgumentError(self, "given twice, but it takes one value; run the command once for each value")
+        setattr(namespace, given, True)
+        setattr(namespace, self.dest, values)
+
+
+class NnGdocsParser(argparse.ArgumentParser):
+    """argparse makes each subcommand's parser of this class too, so StoreOnce holds for every option that takes one value."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.register("action", None, StoreOnce)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = NnGdocsParser(
         prog="nn-gdocs",
         description=(
             "Shared Google Docs CLI with native Suggested Edits and anchored comments. "
@@ -469,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     status_p.add_argument(
         "--account",
         "-a",
-        default=argparse.SUPPRESS,
+        dest="account_to_check",
         help="Optional single account handle to check (defaults to all saved accounts).",
     )
 
@@ -477,7 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
@@ -522,7 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
-        "to the NN doc with that title, also in text that you write. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
+        "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
@@ -774,7 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Create a new Google Doc in a shared folder.",
         description="Create a new Google Doc. writing_guide in the result, if there, links the guide for that kind of page. Exit 0 if created, 1 if the folder or the --beside doc was not found, 2 on error.",
     )
-    cr.add_argument("--title", required=True, help="Document title.")
+    cr_title = cr.add_mutually_exclusive_group(required=True)
+    cr_title.add_argument("title", nargs="?", metavar="TITLE", help="Document title.")
+    cr_title.add_argument("--title", dest="title_option", metavar="TITLE", help="The same as TITLE without the option.")
     cr_place = cr.add_mutually_exclusive_group()
     cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
     cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
@@ -876,7 +900,8 @@ def build_parser() -> argparse.ArgumentParser:
         "edit-replace-all",
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
-            "Replace body below the first horizontal rule (or the whole tab, header included, if it has none) in one live edit. "
+            "Replace body below the first horizontal rule in one live edit. Without such a rule it replaces the whole tab. It is refused if that "
+            "tab has header lines (Parent:, Index: or Owner: with a #tag, and those below), unless the new text starts with such lines too. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -912,6 +937,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
     )
 
+    # doc_draft_save, doc_draft_apply
+    ds = sub.add_parser(
+        "doc_draft_save",
+        help="Save a doc's text as a Markdown file to edit; doc_draft_apply then makes your changes in the doc.",
+        description=(
+            "Write a doc's text to TITLE.md in DIR, for you to edit with any file tool, and its open comments and suggestions to TITLE.threads.json. "
+            "The text leaves pending suggestions out. Then run doc_draft_apply. Exit 0 if saved, 1 if the doc isn't found or the file is already there, 2 on error."
+        ),
+    )
+    ds.add_argument("doc", help="Document ID or URL.")
+    ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
+    ds.add_argument("--tab", help="Optional tab ID or title.")
+    ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
+    da = sub.add_parser(
+        "doc_draft_apply",
+        help="Find what you changed in a draft from doc_draft_save, and make those changes in the doc.",
+        description=(
+            "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag: all of them, or nothing if any can't be made. "
+            "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
+            "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
+            "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
+            "A numbered item shows its number, but only Google counts, so the numbers can stay as they are. A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
+            "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
+            "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
+            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
+            "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
+            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt or __instructions. "
+            "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
+            "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
+        ),
+    )
+    da.add_argument("draft", type=Path, help="The TITLE.md that doc_draft_save wrote.")
+    da.add_argument("--mode", choices=("auto", "edit", "suggest"), default="auto", help="As in doc_change_list_apply.")
+    da.add_argument("--dry-run", action="store_true", help="Say what would be done, and write nothing.")
+
     # doc_change_list_apply
     ca = sub.add_parser(
         "doc_change_list_apply",
@@ -937,7 +998,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
-    ca.add_argument("--changes", required=True, help="Path to a JSON file holding the list of changes, or - to read it from stdin.")
+    ca_file = ca.add_mutually_exclusive_group(required=True)
+    ca_file.add_argument(
+        "file",
+        nargs="?",
+        metavar="FILE",
+        help="Path to a JSON file holding the list of changes, or - to read it from stdin. A single argument is the doc: then give the file with --changes.",
+    )
+    ca_file.add_argument("--changes", metavar="FILE", help="The same as FILE without the option.")
     ca.add_argument(
         "--expected-revision-id",
         help="Write nothing unless the doc is still at this revision, so that each occurrence is the one you saw: the doc's revision_id "
@@ -1093,6 +1161,20 @@ def build_parser() -> argparse.ArgumentParser:
     tf.add_argument(
         "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
     )
+
+    # docs_text_save
+    ts = sub.add_parser(
+        "docs_text_save",
+        help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
+        description=(
+            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
+            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
+            "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
+            "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
+            "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
+        ),
+    )
+    ts.add_argument("file", type=Path, metavar="FILE", help="The JSON file to write. Its folder must be there.")
 
     # notified_agents_change
     na = sub.add_parser(
@@ -1266,7 +1348,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 _print_json(_with_output_state(client.whoami()))
             return 0
         if args.auth_cmd == "status":
-            return _run_auth_status(args.account)
+            if args.account and args.account_to_check:
+                parser.error("argument --account/-a: given twice, but it takes one value; run the command once for each value")
+            return _run_auth_status(args.account_to_check or args.account)
 
     if args.command == "watch":
         return _run_watch(args)
@@ -1289,8 +1373,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files = client.list_folder(folder)
-            _print_json({"output_state": "ok", "folder_id": folder, "files": files})
+            files, paths = client.list_folder_tree(folder)
+            _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
             if not folder:
@@ -1361,7 +1445,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json(
                 _with_output_state(
                     client.create_doc(
-                        args.title,
+                        args.title_option if args.title is None else args.title,
                         folder_id_or_url=None if args.beside is not None else _default_folder(args.folder),
                         beside_doc_id_or_url=args.beside,
                         markdown=md,
@@ -1415,11 +1499,19 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_how_to_change(res))
         elif args.command == "doc_change_list_apply":
-            changes = _load_json_list(args.changes)
+            changes = _load_json_list(args.file if args.changes is None else args.changes)
             out = apply_doc_change_list(
                 client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
             )
             _print_json(out)
+            return {"applied": 0, "error": 2}.get(out["output_state"], 1)
+        elif args.command == "doc_draft_save":
+            _print_json(save_draft(client, args.doc, folder=args.dir, tab_id=args.tab, with_text=args.with_text))
+        elif args.command == "doc_draft_apply":
+            out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
+            _print_json(out)
+            if out["output_state"] != "applied":
+                print(f"{_TOOL_NAME}: {out['output_state']}: {_one_line('; '.join(out['reasons'] or out['warnings']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "edit-link":
             res = client.link_text(
@@ -1496,6 +1588,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if report["reasons"]:
                 print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
             return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
+        elif args.command == "docs_text_save":
+            report = save_docs_text(client, args.file)
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
+            return 0 if report["output_state"] == "saved" else 1
         elif args.command == "rename":
             if args.changes is not None:
                 if args.doc or args.title is not None or args.expect_title is not None:
@@ -1568,6 +1666,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     except (
         AmbiguousTextError,
         SoleEditorRefusedError,
+        HeaderLossRefusedError,
         RenameRefusedError,
         SuggestionAcceptRefusedError,
         SuggestTagRefusedError,

@@ -18,7 +18,6 @@ line to failed-calls-digest.jsonl in the same folder.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import subprocess
@@ -39,6 +38,9 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
@@ -78,10 +80,15 @@ _NEWLINE = " ⏎ "
 _LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would reformat|ruff\b.*\berror")
 _TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
 _CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,160}): error: ([^⏎]{0,160})")
+# The same with the usage's own lines, of which argparse indents all but the first.
+_USAGE_AND_ERROR = re.compile(r"\busage: [^⏎]*(?:⏎ {2}[^⏎]*)*⏎ ([\w./ -]{0,160}: error: [^⏎]{0,160})")
 _TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been modified)|No such tool available|Unknown tool")
 _STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
-_TIMEOUT = re.compile(r"timed out|TimeoutExpired|Command timed out")
+# The second part is how NN's own tools say it.
+_TIMEOUT = re.compile(
+    r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b"
+)
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
@@ -167,14 +174,21 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         return LINT, ""
     if _TEST.search(error):
         return TEST, ""
-    if match := _CLI_USAGE.search(error):
-        return CLI_USAGE, normalize(f"{match.group(1).strip()}: error: {match.group(2)}")
+    if match := _USAGE_AND_ERROR.search(error):
+        return CLI_USAGE, normalize(match.group(1))
+    # Without a usage line, only a whole name marks a usage error: print_tool_output starts the line of any other error with "TOOL: error: ".
+    tool_error = _CLI_USAGE.search(error)
+    stable = normalize(f"{tool_error.group(1).strip()}: error: {tool_error.group(2)}") if tool_error else ""
+    if tool_error and not re.fullmatch(r"\w+", tool_error.group(1).strip()):
+        return CLI_USAGE, stable
     lasts = list(_TRACEBACK_LAST.finditer(error)) if "Traceback" in error or "Error:" in error else []
     if lasts:
         last = lasts[-1]
         return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
     if _TIMEOUT.search(error):
         return TIMEOUT, "timed out"
+    if tool_error:
+        return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
@@ -188,6 +202,8 @@ def build_known_key(command: str, kind: str, stable: str) -> str:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
         return f"{command} | {stable.split(':', 1)[0]}"
+    if kind == OTHER:  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
+        stable = stable.split(": error: ", 1)[-1]
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
 
 
@@ -406,27 +422,6 @@ class DigestPaths:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
-def read_known(path: Path, now: datetime) -> dict[str, str]:
-    """Known keys of the repeats already posted, and when, without those older than KNOWN_KEEP."""
-    if not path.exists():
-        return {}
-    start_fresh = f"delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)"
-    try:
-        known = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
-    if not isinstance(known, dict):
-        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
-    return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
-
-
-def write_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    Path(tmp.name).replace(path)
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
@@ -438,7 +433,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     failures = build_failures(sweep["failed_calls"])
     counts = summarize_counts(failures)
     groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS])
-    known = read_known(paths.known_file, now)
+    known = read_reported_items(paths.known_file, now, KNOWN_KEEP)
     result: dict[str, Any] = {
         "dry_run": dry_run,
         "window": sweep["window"],
@@ -499,13 +494,13 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             if outcome.problem:
                 result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
         else:
-            write_atomically(paths.unsent_file, text)
+            write_file_atomically(paths.unsent_file, text, 0o600)
             reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
             result.update({"output_state": "error", "reasons": [reason]})
         # Known even if the send failed: the unsent file now holds these repeats and files, so a later run must not list them again.
         known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
         known.update({skipped_lines_key(s): stamp for s in new_skipped})
-        write_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False))
+        write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {
@@ -516,7 +511,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     return result
 
 
-_EXIT_CODES = {"nothing_new": 0, "posted": 1, "error": 2}
+_EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 
 def run_failed_calls_digest_cli(
@@ -526,7 +521,8 @@ def run_failed_calls_digest_cli(
     run: Runner = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
@@ -536,7 +532,6 @@ def run_failed_calls_digest_cli(
             "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
             "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
     parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
@@ -546,13 +541,8 @@ def run_failed_calls_digest_cli(
             raise ValueError(f"--hours must be positive, got {args.hours}")
         result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {'; '.join(result['reasons'])}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return _EXIT_CODES[result["output_state"]]
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

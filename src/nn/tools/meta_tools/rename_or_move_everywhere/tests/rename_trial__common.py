@@ -5,13 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
+import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import GOOGLE_DOC
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import GOOGLE_DOC, NnGdocsAnswers
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.warm_module__common import WarmModule
 
 Json = dict[str, Any]
 
@@ -21,10 +23,14 @@ TOOL = "nn.tools.meta_tools.rename_or_move_everywhere"
 NAME = {"old": "red_car", "new": "blue_van", "kind": "name"}
 AGENT = {"old": "red_car_manager", "new": "blue_van_manager", "kind": "agent"}
 
+# The shell fakes start no other program where they needn't, because the tests call them thousands of times.
 FAKE_TMUX = """#!/bin/sh
 echo "tmux $*" >> "{calls}"
 [ "$1" = has-session ] || exit 1
-grep -qxF -- "${{3#=}}" "{sessions}"
+while read -r session; do
+  if [ "$session" = "${{3#=}}" ]; then exit 0; fi
+done < "{sessions}"
+exit 1
 """
 FAKE_SYSTEMCTL = """#!/bin/sh
 echo "systemctl $*" >> "{calls}"
@@ -37,9 +43,9 @@ cat "{pull_requests}"
 FAKE_UV = """#!/bin/sh
 echo "uv $* in $PWD" >> "{calls}"
 if [ -e "{on_uv}" ]; then . "{on_uv}"; fi
-mkdir -p .venv/bin
+[ -d .venv/bin ] || mkdir -p .venv/bin
 printf '#!/bin/sh\\nPYTHONPATH="%s/src" exec "{python}" "$@"\\n' "$PWD" > .venv/bin/python
-chmod +x .venv/bin/python
+[ -x .venv/bin/python ] || chmod +x .venv/bin/python
 echo "VIRTUAL_ENV='$PWD/.venv'" > .venv/bin/activate
 """
 
@@ -73,11 +79,22 @@ def snapshot(*folders: Path) -> dict[str, str]:
     return found
 
 
+@cache
+def _environment() -> dict[str, tuple[str, int]]:
+    """The files that the fake uv sync makes in a project's .venv, with PROJECT for the project's folder, and their modes."""
+    with tempfile.TemporaryDirectory() as made:
+        folder = str(Path(made).resolve())
+        script = FAKE_UV.format(calls="/dev/null", on_uv="/dev/null", python=sys.executable)
+        subprocess.run(["/bin/sh", "-c", script, "uv", "sync"], cwd=folder, check=True)
+        files = [path for path in (Path(folder) / ".venv").rglob("*") if path.is_file()]
+        return {str(path.relative_to(Path(folder) / ".venv")): (path.read_text().replace(folder, "PROJECT"), path.stat().st_mode) for path in files}
+
+
 class RenameTrial:
     """One trial: self.home and self.repo are changed by the tool, and self.docs says what the Google Docs hold."""
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    def __init__(self, folder: Path, tool: WarmModule, nn_gdocs: NnGdocsAnswers) -> None:
+        self.folder, self.tool = folder, tool
         self.home, self.repo, self.real_home = folder / "home", folder / "repo", folder / "real_home"
         self.names_file, self.journal = folder / "names.json", folder / "journal"
         self.plan_file, self.docs_file = folder / "plan.json", folder / "docs.json"
@@ -99,12 +116,11 @@ class RenameTrial:
             "on_systemctl": self.on_systemctl,
             "python": sys.executable,
         }
-        fake = Path(__file__).with_name("fake_nn_gdocs__common.py")
-        command = shlex.join([sys.executable, str(fake), str(self.docs_state), str(self.journal)])
         fakes = {"tmux": FAKE_TMUX, "systemctl": FAKE_SYSTEMCTL, "gh": FAKE_GH, "uv": FAKE_UV}
-        texts = {name: text.format(**paths) for name, text in fakes.items()} | {"nn-gdocs": f'#!/bin/sh\nexec {command} "$@"\n'}
+        texts = {name: text.format(**paths) for name, text in fakes.items()}
         for name, text in texts.items():
             put(self.programs / name, text).chmod(0o755)
+        nn_gdocs.write_program(self.programs / "nn-gdocs", self.docs_state, self.journal)
         self.write_names([NAME])
         self.save_docs(
             {
@@ -232,7 +248,8 @@ class RenameTrial:
         git(self.home / "NN", "worktree", "add", "--detach", str(worktree))
         put(worktree / ".claude/settings.local.json", {"folder": str(worktree)})
         for project in (worktree, worktree / "projects/used"):
-            subprocess.run([str(self.programs / "uv"), "sync"], cwd=project, check=True)
+            for file, (text, mode) in _environment().items():
+                put(project / ".venv" / file, text.replace("PROJECT", str(project))).chmod(mode)
         return worktree
 
     @property
@@ -260,7 +277,8 @@ class RenameTrial:
             used += ["--home", str(self.home)]
         return self.raw_command(action, str(self.names_file), *used, home=self.real_home if home_option else self.home)
 
-    def raw_command(self, *arguments: str, home: Path, stdin: str = "") -> subprocess.CompletedProcess[str]:
+    def raw_command(self, *arguments: str, home: Path, stdin: str = "", new_python: bool = False) -> subprocess.CompletedProcess[str]:
+        """Run the tool with these arguments. With new_python, Python starts anew, as it does for a user, which takes 0.12 seconds longer."""
         environment = {
             "PATH": f"{self.programs}:/usr/bin:/bin",
             "HOME": str(home),
@@ -273,9 +291,12 @@ class RenameTrial:
             **self.variables,
             "PYTEST_VERSION": "trial",  # program_run_log__common then writes nothing into HOME
         }
-        command = [sys.executable, "-m", TOOL, *arguments]
         before = snapshot(self.real_home)
-        done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
+        if new_python:
+            command = [sys.executable, "-m", TOOL, *arguments]
+            done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
+        else:
+            done = self.tool.run(list(arguments), folder=self.repo, environment=environment, stdin=stdin)
         assert snapshot(self.real_home) == before, "the tool wrote to HOME although --home names another folder"
         return done
 

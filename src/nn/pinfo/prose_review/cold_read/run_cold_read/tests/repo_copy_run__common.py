@@ -1,0 +1,95 @@
+"""Runs run_cold_read from a copy of the repo, in a process of its own, with fakes for nn-gdocs and the claude program.
+
+A test calls run_on_copy. The process runs main, which imports the tool from the copy.
+"""
+
+import functools
+import json
+import os
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
+
+MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
+GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
+
+
+@dataclass
+class CopyRun:
+    code: int
+    result: dict
+    calls: list  # One for each start of claude: reader, context and input.
+    nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs, or "glossary" for the read of NN_glossary.
+
+    @property
+    def started(self):
+        return sorted(call["reader"] for call in self.calls)
+
+    @property
+    def rows(self):
+        return {row["reader"]: row for row in self.result["readers"]}
+
+
+def run_on_copy(root, home, *argv, read=None, answers=None):
+    """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding."""
+    calls_file = home / "calls.json"
+    case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    done = subprocess.run([sys.executable, "-m", MODULE], input=json.dumps(case), check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    assert done.stdout and "Traceback" not in done.stderr, f"no result: {done.stderr.splitlines()[-1:]}"
+    result = json.loads(done.stdout)
+    assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[done.returncode]
+    return CopyRun(done.returncode, result, *json.loads(calls_file.read_text(encoding="utf-8")))
+
+
+def main():
+    from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
+    from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
+
+    tool_file = Path(sys.modules[run_cold_read_cli.__module__].__file__).resolve()
+    assert tool_file.is_relative_to(Path.cwd().resolve()), "the tool isn't the copy's"
+    case = json.load(sys.stdin)
+    home, calls, nn_gdocs_calls, lock = Path(case["home"]), [], [], threading.Lock()
+
+    def nn_gdocs(cmd, **kwargs):
+        if cmd[3:] == GLOSSARY_CALL:
+            nn_gdocs_calls.append("glossary")
+            return nn_gdocs_result(cmd, live_glossary())
+        nn_gdocs_calls.append(cmd[3])
+        read = case["read"]
+        check = {"output_state": "never", "doc_id": read["document_id"], "revision_id": read["revision_id"], "text": read["text"]}
+        return nn_gdocs_result(cmd, check if "check_cold_read" in cmd else read)
+
+    def claude(cmd, **kwargs):
+        context = ""
+        if "--system-prompt-file" in cmd:
+            context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
+        given = kwargs["input"]
+        reader = "fast-clarify" if "[s1]" in given else "writing-guide" if GUIDE_MARK in context + given else "defect-hunt"
+        with lock:
+            calls.append({"reader": reader, "context": context, "input": given})
+        findings = case["answers"].get(reader, [])
+        if findings is None:
+            return subprocess.CompletedProcess(cmd, 1, "", "it broke\n")
+        reply = json.dumps({"output_state": "answered", "findings": findings})
+        return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
+
+    code = run_cold_read_cli(
+        case["argv"],
+        runner=nn_gdocs,
+        job_runner=functools.partial(run_mini_agent_job, runner=claude),
+        nn_gdocs_bin=Path("/fake/nn-gdocs"),
+        pack_dir=home / "packs",
+        snapshots_dir=home / "snapshots",
+    )
+    Path(case["calls_file"]).write_text(json.dumps([calls, nn_gdocs_calls]), encoding="utf-8")
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

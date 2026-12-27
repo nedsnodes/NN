@@ -6,19 +6,19 @@ Only __init__.py, conftest.py and directories go directly in src/nn/, because ev
 
 ## directory_name
 
-A directory in its path has a hyphen, a space or a double underscore. NN's directory names in src/nn/ are snake_case: Python can't import from a directory with a hyphen or a space, and a double underscore marks the subtype of a file, which a directory doesn't have. If an outside tool needs the name, or the directory was there before your task, leave it and tell the owner of the rules. Otherwise rename it, and change whatever names it.
+A directory in its path has a hyphen, a space or a double underscore. NN's directory names in src/nn/ are snake_case: Python can't import from a directory with a hyphen or a space, and a double underscore marks the subtype of a file, which a directory doesn't have. If an outside tool needs the name, keep it with keep_file and tell directory_structure_manager. Otherwise rename it, and change whatever names it.
 
 ## job_file_name
 
-The file name of a systemd service or timer, or of a launchd plist, starts with nn-, as in nn-doc-change-watcher.service, so that NN's jobs are easy to tell from the computer's own. After nn-, hyphens are fine.
+The file name of a systemd service or timer, or of a launchd plist, starts with nn-, as in nn-doc-change-watcher.service, because systemd gives the settings that every NN job needs, such as its PATH, only to services whose names start with nn-, and because NN's timers are stopped by that prefix before ned-box is restarted. A plist gets the same form of name. After nn-, hyphens are fine.
 
 ## file_name
 
-File names in src/nn/ are snake_case, without hyphens or spaces, so that each name is written in one way everywhere and Python can import it. Exceptions are names that a language or an outside tool requires, and the nn- names of services, timers and plists. If this name is required, keep it and tell the owner of the rules, who adds it to the exceptions.
+File names in src/nn/ are snake_case, without hyphens or spaces, so that each name is written in one way everywhere and Python can import it. Exceptions are names that a language or an outside tool requires, the nn- names of services, timers and plists, and the hyphen in an agent's name, such as nn-leader. If this name is required, keep it with keep_file and tell directory_structure_manager, who adds it to the exceptions.
 
 ## known_subtype
 
-Inside a file name, a double underscore comes only before a subtype that NN_glossary defines, such as __test or __prompt, because the subtype tells readers and tools what kind of file it is. Between the other words, use one underscore: sort_lines_judge__prompt.md. If the file really needs a new subtype, use one underscore for now, and ask pia_manager to add the subtype.
+Inside a file name, a double underscore comes only before a subtype that NN_glossary defines, such as __test or __prompt, because the subtype tells readers and tools what kind of file it is. Between the other words, use one underscore: sort_lines_judge__prompt.md. If the file really needs a new subtype, use one underscore for now, and ask pinfo_manager to add the subtype.
 
 ## tests_folder
 

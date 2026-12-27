@@ -7,7 +7,9 @@ import pytest
 
 from nn.operations.maintenance.root_cause_signs import root_cause_signs
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, run_root_cause_signs_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
+from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 RECENT = NOW - timedelta(hours=1)
@@ -55,7 +57,7 @@ def _run(home, capsys, signs, *argv):
 
 def _run_paths(paths, capsys, *argv):
     code = run_root_cause_signs_cli(list(argv), paths=paths, now=NOW)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("root_cause_signs", code, *capsys.readouterr())
 
 
 def _hits(home, capsys, **fields):
@@ -130,6 +132,25 @@ def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
     _write(tmp_path, records)
     for kind in ("FAIL", "USER", "SAY"):
         assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind  # only the last: it lacks the quotes
+
+
+def test_an_event_quoted_in_an_answer_of_transcript_search_counts_once(tmp_path, capsys):
+    event = _call(RECENT, "the boom of today", 1)
+    _write(tmp_path, event)
+    assert run_transcript_search_cli(["boom"], home=tmp_path, now=NOW) == 0
+    answer = capsys.readouterr().out
+    assert "the boom of today" in answer
+    search = [_called(RECENT, "Bash", {"command": "transcript_search boom"}, 2), _result(RECENT, answer, 2, failed=False)]
+    _write(tmp_path, [*event, *search])
+    assert _hits(tmp_path, capsys, kinds=["FAIL", "OUT"]) == 1
+
+
+@pytest.mark.parametrize(("decision", "kind"), [("deny", "FAIL"), ("abort", "FAIL"), ("accept", "OUT")])
+def test_a_refused_call_is_a_failed_call_without_is_error(tmp_path, capsys, decision, kind):
+    call, result = _call(RECENT)
+    del result["message"]["content"][0]["is_error"]
+    _write(tmp_path, [call, result | {"permissionDecision": {"decision": decision}}])
+    assert {seen: _hits(tmp_path, capsys, kinds=[seen]) for seen in ("FAIL", "OUT")} == {"FAIL": 0, "OUT": 0} | {kind: 1}
 
 
 @pytest.mark.parametrize("failed", [True, False])

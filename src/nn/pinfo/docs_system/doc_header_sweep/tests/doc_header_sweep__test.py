@@ -1,4 +1,4 @@
-"""Tests of doc_header_sweep against section 3 of prose_info__contract. runner is a fake Drive that keeps what is written to it."""
+"""Tests of doc_header_sweep against section 3 of docs_system__contract. runner is a fake Drive that keeps what is written to it."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep__cli import run_doc_
 from nn.pinfo.docs_system.docs_export.docs_export import DocsExportError
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
-ROSTER = "| Agent | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes |\n| tools_manager | Tools | yes |\n| pia_manager | Pinfo system | no |\n"
+ROSTER = "| Agent | Area | Live? |\n| --- | --- | --- |\n| nn-leader | All | yes |\n| tools_manager | Tools | yes |\n| pinfo_manager | Pinfo system | no |\n"
 START = datetime(2026, 12, 20, 20, 0, tzinfo=UTC)
 LAST_EDIT = ("--apply", "--field", "last_edit")
 BOTH = (*LAST_EDIT, "--field", "owner")
@@ -158,7 +158,7 @@ class Sweep:
         self.paths = {
             name: tmp_path / f"{name}.json" for name in ("agents_config", "export_config", "settled_owners", "state", "new_docs_state", "created_docs")
         }
-        agents = {name: {} for name in ("pia_manager", "second_manager", "writer_manager")}
+        agents = {name: {} for name in ("pinfo_manager", "second_manager", "writer_manager")}
         config = {"folder_id": "F", "agents_roster_id": "id-agents_roster", "scratchpad_id": "id-pad", "agents": agents}
         self.paths["agents_config"].write_text(json.dumps(config))
         export = {"account": "claude", "doc_export_map": {"id-README": "README.md", "id-exported__HLD": "src/nn/tools/docs/exported__HLD.md"}}
@@ -215,7 +215,7 @@ def add_pinfo(drive: Drive) -> None:
     """A second subsystem, with a live manager, and a live test_manager for tools."""
     roster = drive.texts["agents_roster"].replace("| Pinfo system | no |", "| Pinfo system | yes |")
     drive.texts["agents_roster"] = roster + "| tools_test_manager | Tests of tools | yes |\n"
-    drive.add("pinfo__AA", page("pia_manager", parent="NN__AA"), "pinfo")
+    drive.add("pinfo__AA", page("pinfo_manager", parent="NN__AA"), "pinfo")
 
 
 def add_code_review(drive: Drive, *live: str) -> None:
@@ -360,7 +360,7 @@ def test_a_header_that_is_right_gives_no_difference(sweep: Sweep, change: tuple[
 
 
 def test_an_agent_that_is_live_only_in_a_pending_suggestion_counts_as_live(sweep: Sweep) -> None:
-    sweep.drive.add("pinfo__AA", page("pia_manager", parent="NN__AA"), "pinfo")
+    sweep.drive.add("pinfo__AA", page("pinfo_manager", parent="NN__AA"), "pinfo")
     assert fields_that_differ(sweep.run()[1], "pinfo__AA") == {"owner": "decide"}
     roster = sweep.drive.texts["agents_roster"]
     sweep.drive.with_suggestions["agents_roster"] = roster.replace("| Pinfo system | no |", "| Pinfo system | yes |")
@@ -381,8 +381,8 @@ def test_the_parent_is_the_page_of_the_nearest_subsystem_folder(sweep: Sweep) ->
         ("in_tests__list", "pinfo/naming/tests", "pinfo__AA"),
         ("page_above__AA", "pinfo/naming/page_above", "pinfo__AA"),
     ]:
-        sweep.drive.add(title, page("pia_manager", parent=parent), folder)
-    sweep.drive.add("none__HLD", page("pia_manager").partition(" · ")[2], "pinfo/docs")
+        sweep.drive.add(title, page("pinfo_manager", parent=parent), folder)
+    sweep.drive.add("none__HLD", page("pinfo_manager").partition(" · ")[2], "pinfo/docs")
     code, output = sweep.run("--field", "parent")
     found = {entry["doc"]: (entry["kind"], entry["should_be"]) for entry in output["differences"]}
     naming = ("fix", "naming__AA")
@@ -396,9 +396,9 @@ def test_an_escaped_underscore_in_the_parents_name_is_the_same_name(sweep: Sweep
 
 def test_a_subsystems_page_may_be_in_its_docs_folder(sweep: Sweep) -> None:
     add_pinfo(sweep.drive)
-    sweep.drive.add("naming__AA", page("pia_manager", parent="pinfo__AA"), "pinfo/naming/docs")
-    sweep.drive.add("rules__HLD", page("pia_manager", parent="naming__AA"), "pinfo/naming/docs")
-    sweep.drive.add("vet__HLD", page("pia_manager", parent="rules__HLD"), "pinfo/naming/vetting")
+    sweep.drive.add("naming__AA", page("pinfo_manager", parent="pinfo__AA"), "pinfo/naming/docs")
+    sweep.drive.add("rules__HLD", page("pinfo_manager", parent="naming__AA"), "pinfo/naming/docs")
+    sweep.drive.add("vet__HLD", page("pinfo_manager", parent="rules__HLD"), "pinfo/naming/vetting")
     assert sweep.run()[1]["differences"] == []
 
 
@@ -413,10 +413,10 @@ def test_of_two_pages_the_one_whose_name_starts_with_the_folders_counts(sweep: S
     main = "pinfo_prose_information__AA"
     add_pinfo(sweep.drive)
     del sweep.drive.texts["pinfo__AA"], sweep.drive.folders["pinfo__AA"]
-    sweep.drive.add(main, page("pia_manager", parent="NN__AA"), "pinfo")
-    sweep.drive.add("naming__AA", page("pia_manager", parent=main), "pinfo")
-    sweep.drive.add("right__HLD", page("pia_manager", parent=main), "pinfo/docs")
-    sweep.drive.add("wrong__HLD", page("pia_manager", parent="NN__AA"), "pinfo/docs")
+    sweep.drive.add(main, page("pinfo_manager", parent="NN__AA"), "pinfo")
+    sweep.drive.add("naming__AA", page("pinfo_manager", parent=main), "pinfo")
+    sweep.drive.add("right__HLD", page("pinfo_manager", parent=main), "pinfo/docs")
+    sweep.drive.add("wrong__HLD", page("pinfo_manager", parent="NN__AA"), "pinfo/docs")
     _, output = sweep.run("--field", "parent")
     found = {entry["doc"]: (entry["kind"], entry["should_be"]) for entry in output["differences"]}
     assert (found, output["folders_with_no_main_page"]) == ({"wrong__HLD": ("fix", main)}, {})
@@ -435,8 +435,8 @@ def test_of_two_pages_the_one_whose_name_starts_with_the_folders_counts(sweep: S
 def test_which_of_two_pages_is_named_after_the_folder(sweep: Sweep, pages: tuple[str, str], main: str | None) -> None:
     add_pinfo(sweep.drive)
     for title in pages:
-        sweep.drive.add(title, page("pia_manager", parent="pinfo__AA"), "pinfo/naming")
-    sweep.drive.add("b__HLD", page("pia_manager", parent="pinfo__AA"), "pinfo/naming")
+        sweep.drive.add(title, page("pinfo_manager", parent="pinfo__AA"), "pinfo/naming")
+    sweep.drive.add("b__HLD", page("pinfo_manager", parent="pinfo__AA"), "pinfo/naming")
     _, output = sweep.run("--field", "parent")
     entry = difference(output, "b__HLD", "parent")
     assert (entry["kind"], entry.get("should_be")) == (("fix", main) if main else ("decide", None))
@@ -447,7 +447,7 @@ def test_which_of_two_pages_is_named_after_the_folder(sweep: Sweep, pages: tuple
 def test_two_pages_and_none_named_after_the_folder_is_to_be_decided(sweep: Sweep) -> None:
     add_pinfo(sweep.drive)
     for title, parent in [("one__AA", "pinfo__AA"), ("two__AA", "pinfo__AA"), ("b__HLD", "pinfo__AA")]:
-        sweep.drive.add(title, page("pia_manager", parent=parent), "pinfo/mixed")
+        sweep.drive.add(title, page("pinfo_manager", parent=parent), "pinfo/mixed")
     _, output = sweep.run("--field", "parent")
     entry = difference(output, "b__HLD", "parent")
     assert (entry["kind"], entry["best_guess"]) == ("decide", "")
@@ -546,13 +546,13 @@ def test_an_agents_own_docs_belong_under_the_roster(sweep: Sweep) -> None:
     no_status = ("Status: #raw · ", "")
     sweep.drive.add("tools-manager__handoff", page(parent="agents_roster").replace(*no_status), "agents/tools_manager")
     sweep.drive.add("tools_manager__instructions", page("nn-leader", parent="agents_roster"), "tools/docs")
-    wrong = "pia_manager__handoff"
+    wrong = "pinfo_manager__handoff"
     sweep.drive.add(wrong, page("nn-leader", parent="NN__AA").replace(*no_status), "")
     output = sweep.run()[1]
     assert differing(output) == {(wrong, "parent"), (wrong, "owner")}
     assert difference(output, wrong, "parent")["should_be"] == "agents_roster"
     owner = difference(output, wrong, "owner")
-    assert (owner["kind"], owner["best_guess"]) == ("decide", "pia_manager")
+    assert (owner["kind"], owner["best_guess"]) == ("decide", "pinfo_manager")
 
 
 SETTLED_DOC = "tools_manager__instructions"
@@ -598,20 +598,20 @@ def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_r
         ("b__HLD", "tools/docs", "tools-manager", "fix", "tools_manager", ""),
         ("b__HLD", "tools/docs", "old-manager", "decide", "tools_manager", "is not a live agent"),
         ("b__HLD", "tools/docs", "nn-leader", "decide", "tools_manager", ""),
-        ("b__HLD", "tools/docs", "pia_manager", "decide", "pia_manager", "its folder says tools_manager"),
+        ("b__HLD", "tools/docs", "pinfo_manager", "decide", "pinfo_manager", "its folder says tools_manager"),
         ("b__HLD", "tools/docs", "", "decide", "tools_manager", ""),
-        ("b__HLD", "PIA/naming", "naming_manager", "decide", "pia_manager", "naming_manager is not a live agent"),
-        ("b__HLD", "pinfo/naming", "naming_manager", "decide", "", "naming_manager is not a live agent"),
-        ("b__AA", "tools", "pia_manager", "decide", "tools_manager", "its folder says tools_manager"),
-        ("b__HLD", "common/docs", "pia_manager", "decide", "pia_manager", "its folder says nn-leader"),
+        ("b__HLD", "PINFO/naming", "naming_manager", "decide", "pinfo_manager", "naming_manager is not a live agent"),
+        ("b__HLD", "pinfo/naming", "naming_manager", "decide", "pinfo_manager", "naming_manager is not a live agent"),
+        ("b__AA", "tools", "pinfo_manager", "decide", "tools_manager", "its folder says tools_manager"),
+        ("b__HLD", "common/docs", "pinfo_manager", "decide", "pinfo_manager", "its folder says nn-leader"),
         ("b__HLD", "common/docs", "old-manager", "decide", "nn-leader", "is not a live agent"),
-        ("b__HLD", "agents", "pia-manager", "fix", "pia_manager", ""),
+        ("b__HLD", "agents", "pinfo-manager", "fix", "pinfo_manager", ""),
         ("b__HLD", "agents", "old-manager", "decide", "", "is not a live agent"),
         ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_test_manager"),
         ("tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
-        ("tools_manager__handoff", "agents/tools_manager", "pia_manager", "decide", "tools_manager", ""),
+        ("tools_manager__handoff", "agents/tools_manager", "pinfo_manager", "decide", "tools_manager", ""),
         ("tools_manager__instructions", "tools/docs", "tools_manager", "decide", "nn-leader", ""),
-        ("tools_manager__handoff", "pinfo/docs", "pia_manager", "decide", "tools_manager", ""),
+        ("tools_manager__handoff", "pinfo/docs", "pinfo_manager", "decide", "tools_manager", ""),
     ],
 )
 def test_an_owner_that_differs(sweep: Sweep, title: str, folder: str, owner: str, kind: str, value: str, why: str) -> None:
@@ -623,7 +623,7 @@ def test_an_owner_that_differs(sweep: Sweep, title: str, folder: str, owner: str
 
 
 @pytest.mark.parametrize(
-    "title, folder, owner", [("b__test_plan", "tools/docs", "tools_test_manager"), ("b__HLD", "common", "nn-leader"), ("b__HLD", "agents", "pia_manager")]
+    "title, folder, owner", [("b__test_plan", "tools/docs", "tools_test_manager"), ("b__HLD", "common", "nn-leader"), ("b__HLD", "agents", "pinfo_manager")]
 )
 def test_an_owner_that_is_right(sweep: Sweep, title: str, folder: str, owner: str) -> None:
     add_pinfo(sweep.drive)
@@ -634,6 +634,17 @@ def test_an_owner_that_is_right(sweep: Sweep, title: str, folder: str, owner: st
 def test_a_test_plan_is_the_managers_when_no_test_manager_is_live(sweep: Sweep) -> None:
     sweep.drive.add("b__test_plan", page("tools_manager"))
     assert sweep.run("--field", "owner")[0] == 0
+
+
+def test_an_agent_owns_the_folder_whose_name_has_system_where_its_own_has_none(sweep: Sweep) -> None:
+    """docs_manager and docs_test_manager own pinfo/docs_system, and not pinfo_manager, whose folder is above it."""
+    add_pinfo(sweep.drive)
+    sweep.drive.texts["agents_roster"] += "| docs_manager | Its area | yes |\n| docs_test_manager | Its area | yes |\n"
+    sweep.drive.add("b__HLD", page("docs_manager"), "pinfo/docs_system/docs")
+    sweep.drive.add("b__test_plan", page("docs_test_manager"), "pinfo/docs_system/docs")
+    assert sweep.run("--field", "owner")[1]["differences"] == []
+    sweep.drive.add("c__HLD", page("pinfo_manager"), "pinfo/docs_system")
+    assert difference(sweep.run("--field", "owner")[1], "c__HLD", "owner")["best_guess"] == "pinfo_manager"
 
 
 def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_the_folder_above(sweep: Sweep) -> None:
@@ -1502,7 +1513,7 @@ def test_reasons_are_sent_to_the_manager_but_a_refusal_is_not_a_reason(sweep: Sw
     sweep.drive.failures["dry run", "a__HLD"] = ["nn-gdocs exited 2: HTTP 500"] * 9
     reasons = sweep.run(*LAST_EDIT, "--post_problems")[1]["reasons"]
     (message,) = sweep.messages
-    assert "send_named_agent_message" in message and "prose_info_manager" in message
+    assert "send_named_agent_message" in message and "docs_manager" in message
     assert all(reason in message for reason in reasons)
 
 
@@ -1575,7 +1586,7 @@ def test_a_bad_agents_config_is_named(sweep: Sweep, tmp_path: Path, content: str
     reason_with(sweep.run(*arguments)[1], "ids-of-this-test.json")
 
 
-@pytest.mark.parametrize("agents", [None, {}, ["pia_manager"], "pia_manager"])
+@pytest.mark.parametrize("agents", [None, {}, ["pinfo_manager"], "pinfo_manager"])
 @pytest.mark.parametrize("arguments", [(), BOTH, NEW_DOCS])
 def test_every_run_needs_the_agents_field(sweep: Sweep, agents: object, arguments: tuple[str, ...]) -> None:
     """With agents None, the field is missing."""
@@ -1594,7 +1605,7 @@ def test_a_roster_without_a_live_leader_is_the_reason(sweep: Sweep, arguments: t
     reason_with(sweep.run(*arguments)[1], "no live nn-leader")
 
 
-@pytest.mark.parametrize("owner, words", [("pia_manager", "pia_manager is not a live agent"), ("other_manager", "its folder says tools_manager")])
+@pytest.mark.parametrize("owner, words", [("pinfo_manager", "pinfo_manager is not a live agent"), ("other_manager", "its folder says tools_manager")])
 def test_why_an_owner_is_to_be_decided(sweep: Sweep, owner: str, words: str) -> None:
     sweep.drive.texts["agents_roster"] += "| other_manager | Other | yes |\n"
     sweep.drive.add("a__HLD", page(owner))
@@ -1656,7 +1667,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert (problem["doc"], problem["doc_id"], problem["owner"], problem["expected_parent"]) == ("b__HLD", "id-b__HLD", "tools_manager", "tools__AA")
     assert "doesn't link to it" in problem["missing"]
     (message,) = sweep.messages
-    assert recipient(message) == "pia_manager" and "b__prompt" not in message
+    assert recipient(message) == "pinfo_manager" and "b__prompt" not in message
     assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
     assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"], *RULE_PLACES))
     assert "Inside the repo" not in message
@@ -1667,7 +1678,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
-RULE_PLACES = ("PIA__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
+RULE_PLACES = ("pinfo__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
 HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"
@@ -1783,6 +1794,27 @@ def test_a_new_doc_in_the_folder_of_its_git_path_or_without_such_a_path_is_no_pr
     sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
     new_docs(sweep, {"b__HLD": page(more=more)}, folder)
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+def test_a_test_plan_and_a_list_of_risky_cases_need_no_link_but_docs_with_nearly_their_titles_do(sweep: Sweep) -> None:
+    need_a_link = ["b__list", "b_cases__list", "b_risky_cases__HLD", "b_risky_cases_old__list", "b_test_plan__HLD"]
+    new_docs(sweep, {title: page() for title in ("b__test_plan", "b_risky_cases__list", *need_a_link)})
+    result = check(sweep, after=SETTLED)[1]["new_docs"]
+    assert (result["checked"], titles(result["problems"])) == (7, sorted(need_a_link))
+    assert all("doesn't link to it" in problem["missing"] for problem in result["problems"])
+    (message,) = sweep.messages
+    assert "b__test_plan" not in message and "b_risky_cases__list" not in message
+
+
+@pytest.mark.parametrize("title", ["b__test_plan", "b_risky_cases__list"])
+@pytest.mark.parametrize(
+    "header, missing", [(page(more=in_git(PINFO_PATH)), GIT_FOLDER), (no_parent(), "no Parent"), (page(parent="NN__AA"), "is wrong or isn't a link")]
+)
+def test_a_doc_that_needs_no_link_still_needs_its_folder_and_parent(sweep: Sweep, title: str, header: str, missing: str) -> None:
+    add_pinfo(sweep.drive)
+    new_docs(sweep, {title: header})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert problem["doc"] == title and missing in problem["missing"]
 
 
 def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> None:
@@ -1936,7 +1968,7 @@ def test_a_new_doc_that_cannot_be_read_is_told_to_the_sweeps_manager(sweep: Swee
     sweep.drive.failures["get", "b__HLD"] = ["no access"] * 18
     code, output = check(sweep, "--post_problems", after=SETTLED)
     (message,) = sweep.messages
-    assert code == 2 and "--to prose_info_manager" in message
+    assert code == 2 and "--to docs_manager" in message
     assert reason_with(output, "Not checked: b__HLD") in message
 
 
@@ -2274,7 +2306,7 @@ def routes(output: dict[str, Any]) -> dict[str, tuple[str, str]]:
     return {problem["doc"]: (problem["author"], problem["to"]) for problem in output["new_docs"]["problems"]}
 
 
-def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> None:
+def test_the_author_is_told_first_and_pinfo_manager_a_day_later(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": no_parent("nn-leader")})
     set_authors(sweep, b__HLD="writer_manager")
     code, output = check(sweep, after=timedelta(hours=3))
@@ -2284,16 +2316,16 @@ def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> N
     assert recipient(message) == "writer_manager"
     assert all(
         words in message
-        for words in ("[b__HLD](https://docs.google.com/document/d/id-b__HLD", "nn-leader", "no Parent", "tools__AA", "pia_manager", "a day from now")
+        for words in ("[b__HLD](https://docs.google.com/document/d/id-b__HLD", "nn-leader", "no Parent", "tools__AA", "pinfo_manager", "a day from now")
     )
     assert "Please fix each one, or ask its Owner to" in message
     code, output = check(sweep, after=DAY - timedelta(seconds=1))
     assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 1, "problems": []}, [])
     code, output = check(sweep, after=timedelta(seconds=1))
-    assert (code, output["changed"], routes(output)) == (0, True, {"b__HLD": ("writer_manager", "pia_manager")})
+    assert (code, output["changed"], routes(output)) == (0, True, {"b__HLD": ("writer_manager", "pinfo_manager")})
     assert (output["new_docs"]["checked"], output["new_docs"]["waiting"]) == (1, 0)
     (message,) = sweep.messages
-    assert recipient(message) == "pia_manager" and "writer_manager" in message
+    assert recipient(message) == "pinfo_manager" and "writer_manager" in message
     for _ in range(2):
         assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
     assert len(alerts(sweep)) == 2 and all(alert["time"] for alert in alerts(sweep))
@@ -2301,7 +2333,7 @@ def test_the_author_is_told_first_and_pia_manager_a_day_later(sweep: Sweep) -> N
 
 def test_a_handoff_that_was_moved_to_its_folder_is_no_problem_at_the_next_check(sweep: Sweep) -> None:
     """A move changes only a doc's folder. The handoffs move before the first check, after it, and never."""
-    early, late, never = docs = ("pia_manager__handoff", HANDOFF, "nn-leader__handoff")
+    early, late, never = docs = ("pinfo_manager__handoff", HANDOFF, "nn-leader__handoff")
     new_docs(sweep, {title: page(parent="agents_roster") for title in docs}, "agents")
     set_authors(sweep, **dict.fromkeys(docs, "writer_manager"))
     sweep.drive.folders[early] = HANDOFFS
@@ -2309,8 +2341,8 @@ def test_a_handoff_that_was_moved_to_its_folder_is_no_problem_at_the_next_check(
     assert routes(output) == dict.fromkeys((late, never), ("writer_manager", "writer_manager"))
     sweep.drive.folders[late] = HANDOFFS
     output = check(sweep, after=DAY)[1]
-    assert (output["new_docs"]["checked"], routes(output)) == (2, {never: ("writer_manager", "pia_manager")})
-    assert WRONG_FOLDER in output["new_docs"]["problems"][0]["missing"] and list(told(sweep)) == ["pia_manager"]
+    assert (output["new_docs"]["checked"], routes(output)) == (2, {never: ("writer_manager", "pinfo_manager")})
+    assert WRONG_FOLDER in output["new_docs"]["problems"][0]["missing"] and list(told(sweep)) == ["pinfo_manager"]
 
 
 def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:
@@ -2325,9 +2357,9 @@ def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:
     for kept in (sweep.drive.texts, sweep.drive.folders, sweep.drive.modified):
         del kept["deleted__HLD"]
     code, output = check(sweep, after=DAY)
-    assert (code, output["new_docs"]["checked"], routes(output)) == (0, 2, {"other__HLD": ("writer_manager", "pia_manager")})
+    assert (code, output["new_docs"]["checked"], routes(output)) == (0, 2, {"other__HLD": ("writer_manager", "pinfo_manager")})
     assert "doesn't link to it" in output["new_docs"]["problems"][0]["missing"]
-    assert list(told(sweep)) == ["pia_manager"]
+    assert list(told(sweep)) == ["pinfo_manager"]
     assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
 
 
@@ -2339,16 +2371,16 @@ def test_the_second_check_looks_at_the_doc_as_it_is_then(sweep: Sweep) -> None:
         ([created("b__HLD2", "writer_manager")], ""),
         ([created("b__HLD", None)], ""),
         ([created("b__HLD", "writer_manager"), created("b__HLD", None)], ""),
-        ([created("b__HLD", "pia_manager")], "pia_manager"),
+        ([created("b__HLD", "pinfo_manager")], "pinfo_manager"),
         ([created("b__HLD", "gone_manager")], "gone_manager"),
     ],
 )
-def test_pia_manager_is_told_at_once_and_only_once_if_the_author_cannot_be(sweep: Sweep, lines: list[bytes] | None, author: str) -> None:
+def test_pinfo_manager_is_told_at_once_and_only_once_if_the_author_cannot_be(sweep: Sweep, lines: list[bytes] | None, author: str) -> None:
     new_docs(sweep, {"b__HLD": no_parent()})
     if lines is not None:
         sweep.paths["created_docs"].write_bytes(b"\n".join(lines))
     code, output = check(sweep, after=SETTLED)
-    assert (code, output["reasons"], routes(output), list(told(sweep))) == (0, [], {"b__HLD": (author, "pia_manager")}, ["pia_manager"])
+    assert (code, output["reasons"], routes(output), list(told(sweep))) == (0, [], {"b__HLD": (author, "pinfo_manager")}, ["pinfo_manager"])
     assert (check(sweep, after=DAY)[1]["new_docs"], sweep.messages) == (NO_PROBLEMS, [])
 
 
@@ -2395,23 +2427,23 @@ def test_each_agent_gets_one_message_about_its_own_docs(sweep: Sweep) -> None:
         return {agent: set(re.findall(r"\[(\w+__HLD)\]", message)) for agent, message in told(sweep).items()}
 
     check(sweep, after=SETTLED)
-    assert docs_told() == {"writer_manager": {"one__HLD", "three__HLD"}, "second_manager": {"two__HLD"}, "pia_manager": {"four__HLD"}}
+    assert docs_told() == {"writer_manager": {"one__HLD", "three__HLD"}, "second_manager": {"two__HLD"}, "pinfo_manager": {"four__HLD"}}
     sweep.drive.add("five__HLD", no_parent())
     check(sweep, after=timedelta(hours=1))
     check(sweep, after=DAY)
-    assert docs_told() == {"pia_manager": {"one__HLD", "two__HLD", "three__HLD", "five__HLD"}}
+    assert docs_told() == {"pinfo_manager": {"one__HLD", "two__HLD", "three__HLD", "five__HLD"}}
     assert all(author in sweep.messages[0] for author in ("writer_manager", "second_manager"))
     assert len(alerts(sweep)) == 8
 
 
 @pytest.mark.parametrize("failure", [1, subprocess.TimeoutExpired("send", 60)])
-@pytest.mark.parametrize("agent, doc", [("pia_manager", "one__HLD"), ("second_manager", "two__HLD"), ("writer_manager", "three__HLD")])
+@pytest.mark.parametrize("agent, doc", [("pinfo_manager", "one__HLD"), ("second_manager", "two__HLD"), ("writer_manager", "three__HLD")])
 def test_a_failed_message_to_one_agent_leaves_the_others_told(sweep: Sweep, failure: int | Exception, agent: str, doc: str) -> None:
     new_docs(sweep, {title: no_parent() for title in ("one__HLD", "two__HLD", "three__HLD")})
     set_authors(sweep, two__HLD="second_manager", three__HLD="writer_manager")
     sweep.message_failures[agent] = failure
     code, output = check(sweep, after=SETTLED)
-    assert (code, output["changed"], set(told(sweep)), len(alerts(sweep))) == (2, True, {"pia_manager", "second_manager", "writer_manager"}, 2)
+    assert (code, output["changed"], set(told(sweep)), len(alerts(sweep))) == (2, True, {"pinfo_manager", "second_manager", "writer_manager"}, 2)
     assert agent in reason_with(output, "may not have arrived")
     sweep.message_failures.clear()
     code, output = check(sweep)
@@ -2427,12 +2459,12 @@ def test_the_day_starts_with_the_message_that_reached_the_author(sweep: Sweep) -
     sweep.message_exit = 0
     assert routes(check(sweep, after=2 * DAY)[1]) == {"b__HLD": ("writer_manager", "writer_manager")}
     assert check(sweep, after=DAY - timedelta(seconds=1))[1]["new_docs"] == {"checked": 0, "waiting": 1, "problems": []}
-    assert routes(check(sweep, after=timedelta(seconds=1))[1]) == {"b__HLD": ("writer_manager", "pia_manager")}
+    assert routes(check(sweep, after=timedelta(seconds=1))[1]) == {"b__HLD": ("writer_manager", "pinfo_manager")}
 
 
 @pytest.mark.parametrize("unreadable, checked", [(True, 0), (False, 1)])
 def test_a_second_check_that_failed_is_made_again_by_the_next_run(sweep: Sweep, unreadable: bool, checked: int) -> None:
-    """Either the doc can't be read, or the message to pia_manager fails."""
+    """Either the doc can't be read, or the message to pinfo_manager fails."""
     new_docs(sweep, {"b__HLD": no_parent()})
     set_authors(sweep, b__HLD="writer_manager")
     check(sweep, after=SETTLED)
@@ -2446,26 +2478,26 @@ def test_a_second_check_that_failed_is_made_again_by_the_next_run(sweep: Sweep, 
     sweep.drive.failures.clear()
     sweep.message_exit = 0
     code, output = check(sweep)
-    assert (code, routes(output)) == (0, {"b__HLD": ("writer_manager", "pia_manager")})
-    assert "writer_manager" in told(sweep)["pia_manager"]
+    assert (code, routes(output)) == (0, {"b__HLD": ("writer_manager", "pinfo_manager")})
+    assert "writer_manager" in told(sweep)["pinfo_manager"]
     assert check(sweep, after=DAY)[1]["new_docs"] == NO_PROBLEMS
 
 
-def test_pia_manager_learns_which_author_was_told_though_the_files_have_changed(sweep: Sweep) -> None:
+def test_pinfo_manager_learns_which_author_was_told_though_the_files_have_changed(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": no_parent()})
     set_authors(sweep, b__HLD="writer_manager")
     check(sweep, after=SETTLED)
     sweep.paths["created_docs"].unlink()
     config = json.loads(sweep.paths["agents_config"].read_text())
-    sweep.paths["agents_config"].write_text(json.dumps({**config, "agents": {"pia_manager": {}}}))
+    sweep.paths["agents_config"].write_text(json.dumps({**config, "agents": {"pinfo_manager": {}}}))
     check(sweep, after=DAY)
-    assert "writer_manager" in told(sweep)["pia_manager"]
+    assert "writer_manager" in told(sweep)["pinfo_manager"]
 
 
 def test_a_dry_run_before_either_check_changes_nothing(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": no_parent()})
     set_authors(sweep, b__HLD="writer_manager")
-    for wait, to, sent in ((SETTLED, "writer_manager", 0), (DAY, "pia_manager", 1)):
+    for wait, to, sent in ((SETTLED, "writer_manager", 0), (DAY, "pinfo_manager", 1)):
         records = sweep.paths["new_docs_state"].read_bytes()
         planned = check(sweep, "--dry_run", after=wait)[1]
         assert (planned["changed"], routes(planned), sweep.messages) == (True, {"b__HLD": ("writer_manager", to)}, [])
@@ -2482,7 +2514,7 @@ def test_records_from_before_authors_were_told_still_work(sweep: Sweep) -> None:
     sweep.paths["new_docs_state"].write_text(json.dumps({**records, "id-b__HLD": "2026-12-20T20:00:00+00:00"}))
     assert check(sweep, after=SETTLED - timedelta(seconds=1))[1]["new_docs"] == {"checked": 0, "waiting": 1, "problems": []}
     assert routes(check(sweep, after=timedelta(seconds=1))[1]) == {"b__HLD": ("writer_manager", "writer_manager")}
-    assert routes(check(sweep, after=DAY)[1]) == {"b__HLD": ("writer_manager", "pia_manager")}
+    assert routes(check(sweep, after=DAY)[1]) == {"b__HLD": ("writer_manager", "pinfo_manager")}
     assert check(sweep, after=DAY)[1]["new_docs"] == NO_PROBLEMS
 
 

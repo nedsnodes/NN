@@ -9,7 +9,7 @@ The model only finds problems. Code drops a finding whose quotes aren't in the f
 before, or whose quotes have changed in the live Google Docs, and posts the rest. Without --apply it asks the expert too,
 but posts, sends and records nothing.
 
-The promises are in prose_info__contract, section 11. Output is one JSON object on stdout: output_state "checked" or
+The promises are in docs_system__contract, section 11. Output is one JSON object on stdout: output_state "checked" or
 "current" (exit 0), "busy" (exit 1) or "error" (exit 2).
 """
 
@@ -194,11 +194,11 @@ def read_json_file(path: Path, kind: type) -> Any:
     try:
         content = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        raise DocumentationExpertError(f"{path} can't be read ({error}). Tell prose_info_manager, who restores it; nothing was posted") from error
+        raise DocumentationExpertError(f"{path} can't be read ({error}). Tell docs_manager, who restores it; nothing was posted") from error
     if not isinstance(content, kind) or (
         kind is list and not all(isinstance(item, dict) and {"id", "doc", "quote", "status"} <= item.keys() for item in content)
     ):
-        raise DocumentationExpertError(f"{path} doesn't hold what this tool wrote. Tell prose_info_manager, who restores it; nothing was posted")
+        raise DocumentationExpertError(f"{path} doesn't hold what this tool wrote. Tell docs_manager, who restores it; nothing was posted")
     return content
 
 
@@ -330,7 +330,7 @@ def build_message(owner: str, findings: list[Finding]) -> str:
     )
     return (
         f"documentation-expert found {len(findings)} problem(s) for {owner} in the docs. Please check each and fix it, or have its owner do so, today if you can.\n"
-        f"{listed}\nIf a finding is wrong, tell prose_info_manager why. Otherwise no reply is needed."
+        f"{listed}\nIf a finding is wrong, tell docs_manager why. Otherwise no reply is needed."
     )
 
 
@@ -338,7 +338,7 @@ def note_failure(check: _Check, finding: Finding, reason: str, *, final: bool = 
     finding["tries"] += 1
     if final or finding["tries"] >= MAX_TRIES:
         finding.update(status="failed", why=reason)
-    todo = "It won't be tried again; tell prose_info_manager" if finding["status"] == "failed" else "The next run with --apply tries it again"
+    todo = "It won't be tried again; tell docs_manager" if finding["status"] == "failed" else "The next run with --apply tries it again"
     check.output["reasons"].append(f"finding {finding['id']} on {finding['doc']} wasn't delivered: {reason}. {todo}.")
 
 
@@ -464,7 +464,7 @@ def check_documentation(check: _Check, since: str | None) -> str:
             raise DocumentationExpertError(f"{error}. The next run with --apply tries these changes again") from error
         save_record(checked_commit=new, failed_tries=0)
         raise DocumentationExpertError(
-            f"{error}. This was failure {tries} in a row, so these changes were given up. Tell prose_info_manager; "
+            f"{error}. This was failure {tries} in a row, so these changes were given up. Tell docs_manager; "
             f"to check them after all, run {DOCUMENTATION_EXPERT_CHECK_COMMAND} --apply --since {old}"
         ) from error
     # The findings come first: if the run dies here, the next one asks again and drops the repeats.
@@ -549,7 +549,7 @@ def main(
     except (DocumentationExpertError, DocsExportError) as error:
         output["reasons"].append(f"{str(error).rstrip('.')}.")
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        output["reasons"].append(f"unexpected {type(error).__name__}: {error}. Run it again once; if it fails the same way, tell prose_info_manager.")
+        output["reasons"].append(f"unexpected {type(error).__name__}: {error}. Run it again once; if it fails the same way, tell docs_manager.")
     if check is not None:
         output["findings"] = check.handled
         output["counts"] = {status: sum(finding["status"] == status for finding in check.handled) for status in STATUSES}

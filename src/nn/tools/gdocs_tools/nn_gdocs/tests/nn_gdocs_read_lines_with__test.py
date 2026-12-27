@@ -231,3 +231,13 @@ def test_the_mcp_tool_does_not_have_it(google) -> None:
     tools = asyncio.run(sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp.list_tools())
     (tool,) = [tool for tool in tools if tool.name == "gdocs_read"]
     assert "tail_chars" in tool.model_dump_json() and "lines_with" not in tool.model_dump_json()
+
+
+def test_the_words_of_a_chip_find_its_line(google, lines) -> None:
+    table = google.table(["Name", "Due"], ["alpha", "on X"])
+    place = next(i for i, token in enumerate(table) if token.get("unit") == "X")
+    table[place : place + 1] = google.chip("dateElement", "Jan 5")
+    google.add(google.text(HEADER), _heading(google, "Part"), google.text("Due "), google.chip("dateElement", "Jan 5"), google.text(".\nJan 6.\n"), table)
+    expected = ["# Part", "Due <chip: Jan 5>."]
+    assert lines("jan 5") == [*expected, "| Name | Due |", "| alpha | on <chip: Jan 5> |"]
+    assert lines("due <chip: jan") == expected

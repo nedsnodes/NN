@@ -42,7 +42,7 @@ AGENT_EVAL_PACKS = "agent_eval_packs"  # in the results folder: the system promp
 AGENT_EVAL_EXIT_CODES = {"pass": 0, "planned": 0, "measured": 0, "fail": 1}
 AGENT_EVAL_PASS_PERCENT = 80
 AGENT_EVAL_PARALLEL = 5
-AGENT_EVAL_JUDGE = MiniAgentSetup(kind="agent-eval-judge", model="claude-sonnet-5-6", files=("agent_eval_run__judge__prompt.md",), tools=(), timeout_s=300)
+AGENT_EVAL_JUDGE = MiniAgentSetup(kind="agent-eval-judge", model="claude-sonnet-5-6", files=("agent_eval_run_judge__prompt.md",), tools=(), timeout_s=300)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 

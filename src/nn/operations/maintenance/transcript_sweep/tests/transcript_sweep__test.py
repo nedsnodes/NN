@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,6 +8,8 @@ import pytest
 
 from nn.common.claude_api_price__common import price_turn
 from nn.common.transcript_read__common import TranscriptRoot
+from nn.operations.maintenance.tests import command_failure__common as command_failure
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -504,6 +507,97 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
     assert "Pass a folder ID/URL" in flags[2].excerpt
 
 
+MODULE = "python -m nn.operations.maintenance.transcript_search"
+
+
+@pytest.mark.parametrize(
+    ("result", "flagged"),
+    [
+        (f"{MODULE}: error: unrecognized arguments: --x", True),
+        (f"usage: uv run {MODULE} [-h] TEXT\ntranscript_search: error: unrecognized arguments: --x", True),
+        (
+            f"usage: uv run --project ~/NN {MODULE}\n       [-h] [--regex]\n       TEXT\ntranscript_search: error: the following arguments are required: TEXT",
+            True,
+        ),
+        ("transcript_search: error: NnGdocsError: the server answered 503", False),
+        ("usage: other_tool [-h]\nother_tool: error: unrecognized arguments: --x", False),
+    ],
+    ids=["whole name", "short name", "usage over several lines", "no usage line", "usage of another program"],
+)
+def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_path, capsys, result, flagged):
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"uv run {MODULE} --x"})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+@pytest.mark.parametrize(
+    ("command", "flagged"),
+    [
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --x", True),
+        ("cd ~/NN && uv run --project ~/NN python -m nn.design_to_main.git_and_github.task_to_pull_request open --x 2>&1 | tail -5", True),
+        ("task_to_pull_request open --x", False),
+        ("python -m other.task_to_pull_request open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.pull_request_merge open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request_list open --x", False),
+    ],
+    ids=["nn module", "nn module in a longer command", "no module", "module of another program", "another nn module", "nn module with a longer name"],
+)
+def test_a_usage_line_with_only_the_short_name_counts_if_the_call_names_the_nn_module(tmp_path, capsys, command, flagged):
+    result = "usage: task_to_pull_request open [-h]\n       [--base BASE]\n       TITLE\ntask_to_pull_request: error: unrecognized arguments: --x"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+def test_the_excerpt_of_a_usage_error_names_what_was_wrong_after_a_usage_text_of_many_lines(tmp_path, capsys):
+    options = "".join(f"       [--option-{number:02} VALUE]\n" for number in range(40))
+    long_message = "unrecognized arguments: " + " ".join(f"--wrong-{number:02}" for number in range(40))
+    results = {
+        "whole name": f"usage: uv run {MODULE} [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-one",
+        "short name": f"usage: transcript_search [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-two",
+        "long message": f"usage: transcript_search [-h]\n{options}transcript_search: error: {long_message}",
+        "real": command_failure.usage_error(capsys),
+    }
+    records = []
+    for name, result in results.items():
+        records.append(_assistant(f"m-{name}", content=[_tool_use(name, "Bash", {"command": f"uv run {MODULE} TEXT"})]))
+        records.append(_result(name, f"Exit code 2\n{result}", is_error=True))
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    excerpts = [flag["excerpt"] for flag in out["flags"] if flag["kind"] == CLI_USAGE_ERROR]
+    assert len(excerpts) == 4
+    for wrong, excerpt in zip(("--wrong-one", "--wrong-two", long_message[:180], "--nope"), excerpts, strict=True):
+        assert wrong in excerpt
+
+
+def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_not_flagged(tmp_path, capsys):
+    command = "uv run python -m nn.x.y"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"{command} -h"})]),
+        _result("c1", f"Exit code 129\n{command_failure.long_usage(command)}", is_error=True),
+    ]
+    home = _home_with(tmp_path, records)
+    with command_failure.time_limit():
+        out = _sweep(home, capsys)[1]
+    assert out["transcripts"][0]["tool_errors"] == 1 and out["flags"] == []
+
+
+@pytest.mark.parametrize("case", command_failure.RESULTS)
+def test_what_a_command_really_prints_is_flagged_only_for_a_usage_error(tmp_path, capsys, case):
+    result, is_usage = command_failure.results(capsys)[case]
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"uv run {command_failure.COMMAND}"})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(is_usage)
+
+
 def test_sweep_transcript_merges_records_of_one_response(tmp_path):
     partial = {"input_tokens": 3, "output_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 170_000}
     final = {**partial, "output_tokens": 1_000_000}
@@ -590,28 +684,28 @@ def _home_with(tmp_path, records):
 
 def test_cli_exit_0_when_clean(tmp_path, capsys):
     home = _home_with(tmp_path, [_assistant("m1")])
-    assert run_transcript_sweep_cli(["--minutes", "60"], home=home, now=NOW) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert out["output_state"] == "clean" and out["transcripts"][0]["agent"] == "ned-box:a"
+    code, out = _sweep(home, capsys)
+    assert (code, out["output_state"]) == (0, "clean") and out["transcripts"][0]["agent"] == "ned-box:a"
 
 
 def test_cli_exit_1_when_flagged(tmp_path, capsys):
     home = _home_with(tmp_path, [_assistant("m1", content=[_tool_use("c", "Bash", {"command": "git push --force"})])])
-    assert run_transcript_sweep_cli([], home=home, now=NOW) == 1
-    assert json.loads(capsys.readouterr().out)["output_state"] == "flagged"
+    code, out = _sweep(home, capsys)
+    assert (code, out["output_state"]) == (1, "flagged")
 
 
 def test_cli_exit_2_on_bad_minutes(tmp_path, capsys):
-    assert run_transcript_sweep_cli(["--minutes", "0"], home=tmp_path, now=NOW) == 2
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["output_state"] == "error"
-    assert captured.err.startswith("transcript_sweep: --minutes must be positive")
+    code = run_transcript_sweep_cli(["--minutes", "0"], home=tmp_path, now=NOW)
+    printed = capsys.readouterr()
+    out = read_command_output("transcript_sweep", code, *printed)
+    assert (code, out["output_state"]) == (2, "error")
+    for message in (printed.err, " ".join(out["reasons"])):
+        assert "--minutes" in message and re.search(r"positive|above 0|(more|greater|larger|higher) than (0|zero)|at least 1", message)
 
 
 def test_cli_exit_2_when_ned_box_transcripts_missing(tmp_path, capsys):
-    assert run_transcript_sweep_cli([], home=tmp_path, now=NOW) == 2
-    out = json.loads(capsys.readouterr().out)
-    assert out["output_state"] == "error"
+    code, out = _sweep(tmp_path, capsys)
+    assert (code, out["output_state"]) == (2, "error")
     assert "transcript folder not found" in out["reasons"][0] and "check the home path" in out["reasons"][0]
 
 
@@ -710,7 +804,7 @@ def _transcript(home: Path, name: str, content: str | bytes, folder: str = "") -
 
 def _sweep(home, capsys):
     code = run_transcript_sweep_cli(["--minutes", "60"], home=home, now=NOW)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("transcript_sweep", code, *capsys.readouterr())
 
 
 FORCE_PUSH_LINE = _command_line("git push --force origin main", "risky")

@@ -132,7 +132,7 @@ def test_a_file_already_at_the_right_path_is_never_overwritten(session: Session)
     old = session.write(f"{TOOLS}/sort-lines.py", "second\n")
     note = session.call()
     assert f"{TOOLS}/sort-lines.py should be {TOOLS}/sort_lines.py, but that file exists already" in note
-    assert "Compare the two" in note and "move it yourself" not in note
+    assert "Compare the two" in note and "choose the right path" not in note
     assert (right.read_text(), old.read_text()) == ("first\n", "second\n")
 
 
@@ -153,7 +153,7 @@ def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(sess
     page = session.write(f"{TOOLS}/sort__judge__prompt.md")
     session.write(export_map, json.dumps({f"{TOOLS}/sort__judge__prompt.md": "doc"}))
     note = session.call()
-    assert "ask prose_info_manager, as the call-agent skill says, to rename the doc and its export together" in note and page.exists()
+    assert "ask docs_manager, as the call-agent skill says, to rename the doc and its export together" in note and page.exists()
 
 
 def test_the_export_maps_name_real_files_the_way_the_hook_looks_for_them() -> None:
@@ -214,14 +214,15 @@ def test_keep_file_refuses_if_the_path_was_taken_again_after_a_move_from_before_
     assert (session.worktree / TOOLS / "sort_lines.py").read_text() == "first\n"
 
 
-def test_keep_file_isnt_stopped_by_an_older_move_whose_file_is_on_main(session: Session) -> None:
+@pytest.mark.parametrize("later", [["--create", "tools_manager/later"], ["--detach"]])
+def test_keep_file_isnt_stopped_by_an_older_move_whose_file_is_on_main(session: Session, later: list[str]) -> None:
     _git(session.worktree, "switch", "--quiet", "--detach")
     old = session.write(f"{TOOLS}/sort-lines.py")
     session.call()
     _git(session.worktree, "add", ".")
     _git(session.worktree, "commit", "--quiet", "--message", "x")
     _git(session.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
-    _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
+    _git(session.worktree, "switch", "--quiet", *later)
     old.write_text("another file\n")
     assert _keep(session, old) == 0 and old.read_text() == "another file\n"
 
@@ -352,7 +353,7 @@ def test_the_command_that_moves_a_staged_file_works_as_written(session: Session)
 
 def test_a_problem_without_one_right_path_is_only_told(session: Session) -> None:
     file = session.write(f"{TOOLS}/sort_lines__words.json")
-    assert "Choose the right path" in session.call()
+    assert "choose the right path" in session.call()
     assert file.exists() and session.findings()[0]["action"] == "told"
 
 
@@ -655,7 +656,7 @@ def test_one_place_and_one_finding_without_a_place_only_tell(session: Session, m
     file = session.write(f"{TOOLS}/sort-lines.py")
     vague = make_rule_set("return [Finding(change.path, 'a_rule', None, {'word': 'so'}) for change in changes]")
     note = session.call(rule_sets=(*RULE_SETS, vague))
-    assert file.exists() and "Choose the right path" in note and "different places" not in note
+    assert file.exists() and "choose the right path" in note and "different places" not in note
 
 
 def test_a_note_of_long_paths_stays_below_claude_codes_limit(session: Session) -> None:
@@ -759,7 +760,7 @@ def test_a_file_with_a_strange_name_is_never_lost(session: Session, name: str) -
     new = {path: text for path, text in _files(session.worktree).items() if path not in before}
     assert list(new.values()) == [b"content\n"]
     if not old.exists():
-        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition("\nKeep a file")[0])
+        [_, _, path, option, _] = shlex.split(note[note.index("changed_files_check keep_file ") :].partition("\nKeep a file")[0])
         assert run_command(["keep_file", path, option, "A trial."], session.home, session.home) == 0
         assert old.read_text() == "content\n"
         kept = session.worktree / get_kept_file(f"{TOOLS}/{name}")

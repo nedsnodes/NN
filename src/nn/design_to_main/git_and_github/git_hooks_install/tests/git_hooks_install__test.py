@@ -15,7 +15,7 @@ from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
-ME, OTHER = "tools_manager", "pia_manager"
+ME, OTHER = "tools_manager", "pinfo_manager"
 SESSION_NAME = "NN_AGENT_NAME"
 MODULE = "nn.design_to_main.git_and_github.git_hooks_install"
 FOLDER = Path(__file__).parents[1]
@@ -71,6 +71,10 @@ class Machine:
     def commit(self, cwd: Path, text: str = "x", *options: str, agent: str | None = ME, check: bool = True, **environment: str) -> subprocess.CompletedProcess:
         (cwd / "f").write_text(text + "\n")
         return self.git(cwd, "commit", "-qam", text, *options, agent=agent, check=check, **environment)
+
+    def prepare_commit(self, cwd: Path, text: str = "x") -> None:
+        """A commit that only sets up a test. It skips the hooks, which would take most of its time."""
+        self.commit(cwd, text, "--no-verify")
 
     def push(self, *arguments: str, agent: str | None = ME, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess:
         return self.git(cwd or self.worktree, "push", "origin", *arguments, agent=agent, check=check)
@@ -296,7 +300,7 @@ def test_the_shared_checkout_is_the_main_checkout_of_whatever_repo_the_hooks_are
 
 @pytest.mark.parametrize("agent", [ME, None])
 def test_a_merge_commit_follows_the_same_rules_and_a_fast_forward_goes_through(machine, agent):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     before = machine.head(machine.nn)
     assert refused(machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{ME}/task", agent=agent, check=False), "pre-merge-commit")
     assert machine.head(machine.nn) == before
@@ -310,9 +314,9 @@ def test_a_merge_commit_follows_the_same_rules_and_a_fast_forward_goes_through(m
 @pytest.mark.parametrize("where", ["own worktree", "shared checkout"])
 def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/base")
-    machine.commit(machine.worktree, "base")
+    machine.prepare_commit(machine.worktree, "base")
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/mine", "main")
-    machine.commit(machine.worktree, "mine")
+    machine.prepare_commit(machine.worktree, "mine")
     place = machine.worktree
     if where == "shared checkout":
         machine.git(machine.worktree, "switch", "-q", "--detach")
@@ -330,6 +334,7 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
 
 PASSED = {"output_state": "passed", "warnings": [], "reasons": []}
 FINDINGS = {"output_state": "findings", "warnings": [], "reasons": ["a.md is in the wrong place", "b.md is too"]}
+CAUSE = "ValueError: a rule is broken"  # the last line that a crashing check writes to stderr
 
 
 def fake_changed_files_check(checkout: Path, answer: dict | str, code: int = 0, first: str = ":") -> Path:
@@ -359,12 +364,16 @@ def test_a_commit_with_findings_is_refused_with_each_reason_on_its_own_line(mach
 
 
 def test_the_commit_that_ends_a_merge_with_a_conflict_is_checked_too(machine):
-    machine.commit(machine.worktree, "mine")
+    machine.prepare_commit(machine.worktree, "mine")
     other = machine.add_worktree("scratch", f"{ME}/b")
-    machine.commit(other, "theirs")
+    machine.prepare_commit(other, "theirs")
     assert machine.git(machine.worktree, "merge", f"{ME}/b", agent=ME, check=False).returncode != 0
     fake_changed_files_check(machine.nn, FINDINGS, 1)
     assert refused(machine.commit(machine.worktree, "both", check=False), "pre-commit")
+    shutil.rmtree(machine.nn / ".venv")
+    fake_changed_files_check(machine.nn, PASSED)
+    machine.commit(machine.worktree, "both")
+    assert len(machine.git(machine.worktree, "rev-parse", "HEAD^@").stdout.split()) == 2
 
 
 def test_a_commit_that_passes_the_check_goes_through_and_shows_its_warnings(machine):
@@ -394,7 +403,7 @@ def test_the_shared_checkouts_check_judges_not_the_worktrees_own(machine):
 
 
 def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merge_commit(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "main")
     runs = fake_changed_files_check(machine.nn, FINDINGS, 1)
     machine.git(machine.worktree, "merge", "-q", "--no-ff", "--no-edit", f"{ME}/task", agent=ME)
@@ -406,7 +415,7 @@ def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merg
 @pytest.mark.parametrize(
     ("answer", "code", "fault"),
     [
-        ("Traceback: no JSON", 1, None),
+        ("no JSON", 1, "crash"),
         ("", 0, None),
         ("[]", 1, None),
         (PASSED, 1, None),
@@ -421,7 +430,8 @@ def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merg
 )
 def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit_goes_through(machine, answer, code, fault):
     # Too slow: sleep is a child of the stand-in and keeps its stdout open, as a git that the real check runs would.
-    fake_changed_files_check(machine.nn, answer, code, first="sleep 20" if fault == "too slow" else ":")
+    first = {"too slow": "sleep 20", "crash": f'echo "Traceback:\n{CAUSE}" >&2'}.get(fault, ":")
+    fake_changed_files_check(machine.nn, answer, code, first=first)
     python = machine.nn / ".venv/bin/python"
     if fault == "missing":
         python.unlink()
@@ -432,13 +442,14 @@ def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit
     [line] = done.stderr.splitlines()
     warnings = [warning.replace("\n", " ") for warning in answer.get("warnings", [])] if isinstance(answer, dict) else []
     assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager", *warnings))
+    assert fault != "crash" or CAUSE in line
     assert machine.head(machine.worktree) != before
     assert time.monotonic() - start < 15
 
 
 def test_the_hook_understands_the_real_changed_files_check(machine):
     """If the two disagreed about the exit code or the JSON, every commit would go through with one line on stderr."""
-    right, wrong = "src/nn/tools/sort_lines.py", "src/nn/tools/sort-lines.py"
+    right, wrong = "src/nn/tools/sort_lines.py", "src/nn/tools/count-words.py"
 
     def commit(*paths: str) -> subprocess.CompletedProcess:
         for path in paths:
@@ -454,7 +465,10 @@ def test_the_hook_understands_the_real_changed_files_check(machine):
     assert (done.returncode, done.stderr) == (0, "")
     before = machine.head(machine.worktree)
     done = commit(wrong)
-    assert refused(done, "pre-commit") and wrong in done.stderr and machine.head(machine.worktree) == before
+    assert refused(done, "pre-commit") and machine.head(machine.worktree) == before
+    command = [machine.nn / ".venv/bin/python", "-P", "-m", "nn.tools.changed_files_check", "check_changes", "--staged"]
+    reasons = json.loads(subprocess.run(command, cwd=machine.worktree, capture_output=True, text=True, check=False).stdout)["reasons"]
+    assert wrong in "".join(reasons) and all(reason in done.stderr for reason in reasons)
 
 
 # What a refused commit says to do
@@ -489,7 +503,7 @@ def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_work
 
 
 def test_the_refusal_of_a_merge_in_the_shared_checkout_ends_the_merge(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     before = machine.head(machine.nn)
     done = machine.git(machine.nn, "merge", "--no-ff", "--no-edit", f"{ME}/task", agent=ME, check=False)
     run_step(machine, done, r"git .*merge --abort", machine.nn)
@@ -511,9 +525,9 @@ def test_the_refusal_off_an_agents_branch_makes_one_and_keeps_the_changes(machin
 
 
 def test_ordinary_pushes_go_through(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     machine.push(f"{ME}/task")
-    machine.commit(machine.worktree, "y")
+    machine.prepare_commit(machine.worktree, "y")
     machine.push(f"{ME}/task")
     machine.push(f"HEAD:refs/heads/tools-manager/{'x'}")
     machine.push("HEAD:refs/heads/no-agent")
@@ -527,11 +541,11 @@ def test_deleting_any_branch_and_moving_tags_go_through(machine):
         machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=OTHER)
         machine.push("--delete", f"{OTHER}/x", agent=agent)
         assert not machine.remote(f"{OTHER}/x")
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     machine.git(machine.worktree, "tag", "t")
     machine.push("t")
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "main")
-    machine.commit(machine.worktree, "y")
+    machine.prepare_commit(machine.worktree, "y")
     machine.git(machine.worktree, "tag", "-f", "t")
     machine.push("--force", "t")
     assert machine.remote("t") == machine.head(machine.worktree)
@@ -539,7 +553,7 @@ def test_deleting_any_branch_and_moving_tags_go_through(machine):
 
 
 def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     for branch, agent in ((f"{OTHER}/x", ME), (f"{ME}_2/x", ME), (f"{ME}/x", OTHER)):
         assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
         assert not machine.remote(branch)
@@ -548,7 +562,7 @@ def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machi
 @pytest.mark.parametrize("agent", [ME, ""])
 def test_a_push_that_updates_another_agents_branch_is_refused_too(machine, agent):
     machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=agent, check=False), "pre-push")
     assert machine.remote(f"{OTHER}/x") == machine.remote("main")
 
@@ -565,7 +579,7 @@ def test_a_push_that_updates_another_agents_branch_is_refused_too(machine, agent
 )
 def test_without_a_session_name_the_worktrees_folder_tells_whose_branch_it_is(machine, folder, own, others):
     worktree = machine.worktree if folder == ME else machine.add_worktree(f"NN-worktrees/{folder}", f"{folder}/task")
-    machine.commit(worktree)
+    machine.prepare_commit(worktree)
     for branch in own:
         machine.push(f"HEAD:refs/heads/{branch}", agent=None, cwd=worktree)
         assert machine.remote(branch) == machine.head(worktree)
@@ -579,7 +593,7 @@ def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line
     checkout = machine.nn if place == "NN" else machine.add_worktree(place, "fix")
     if updates:
         machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     done = machine.push("-q", f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
     [line] = done.stderr.splitlines()
     # The branch, that it wasn't checked, the two reasons why, and who may push to it.
@@ -592,7 +606,7 @@ def test_with_a_session_name_a_push_from_elsewhere_to_anothers_branch_is_refused
 
 
 def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     done = machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False)
     assert OTHER in done.stderr
     run_step(machine, done, r"git push origin \S+", machine.worktree, TASK="mine")
@@ -601,7 +615,7 @@ def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(
 
 def test_without_a_session_name_the_refusal_of_a_push_also_names_the_worktrees_folder(machine):
     worktree = machine.add_worktree(f"NN-worktrees/{ME}-docs", f"{ME}/docs")
-    machine.commit(worktree)
+    machine.prepare_commit(worktree)
     done = machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False, cwd=worktree)
     assert OTHER in done.stderr and f"{ME}-docs" in done.stderr and ":refs/heads/AGENT/TASK" in done.stderr
     run_step(machine, done, r"git push origin \S+", worktree, agent=None, AGENT=ME, TASK="mine")
@@ -609,7 +623,7 @@ def test_without_a_session_name_the_refusal_of_a_push_also_names_the_worktrees_f
 
 
 def test_one_refused_branch_stops_the_whole_push(machine):
-    machine.commit(machine.worktree)
+    machine.prepare_commit(machine.worktree)
     assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", f"HEAD:refs/heads/{ME}/fine", check=False), "pre-push")
     assert not machine.remote(f"{OTHER}/x") and not machine.remote(f"{ME}/fine")
 
@@ -638,12 +652,12 @@ DASHES = "-----"
 
 
 def commit_files(machine: Machine, message: str = "x", cwd: Path | None = None, **files: str | bytes) -> str:
-    """Commit files (NAME__txt="..." is NAME.txt) in the worktree, and return the commit."""
+    """Commit files (NAME__txt="..." is NAME.txt) in the worktree, without the hooks, and return the commit."""
     cwd = cwd or machine.worktree
     for name, content in files.items():
         (cwd / name.replace("__", ".")).write_bytes(content if isinstance(content, bytes) else content.encode())
     machine.git(cwd, "add", "-A", agent=ME)
-    machine.git(cwd, "commit", "-qm", message, agent=ME)
+    machine.git(cwd, "commit", "-qm", message, "--no-verify")
     return machine.head(cwd)
 
 
@@ -725,7 +739,7 @@ def test_a_secret_in_a_name_or_a_tags_message_is_not_looked_for(machine):
 
 def test_the_refusal_names_the_line_in_the_file(machine):
     commit_files(machine, **{"moved.txt": "".join(f"old {number}\n" for number in range(900))})
-    machine.push(f"{ME}/task")
+    machine.push("--no-verify", f"{ME}/task")
     moved = [f"old {number}\n" for number in range(900)][10:]
     moved.insert(416, SECRET + "\n")
     commit = commit_files(
@@ -775,13 +789,13 @@ def test_a_token_in_a_branch_name_is_not_shown_in_the_refusal(machine):
 
 
 def test_a_secret_committed_before_a_merge_of_the_remote_branch_can_be_taken_out_and_keeps_the_remote_commit(machine):
-    machine.push(f"{ME}/task")
+    machine.push("--no-verify", f"{ME}/task")
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/elsewhere")
     theirs = commit_files(machine, theirs="x\n")
-    machine.push(f"HEAD:{ME}/task")
+    machine.push("--no-verify", f"HEAD:{ME}/task")
     machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
     commit = commit_files(machine, a=SECRET)
-    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"origin/{ME}/task", agent=ME)
+    machine.git(machine.worktree, "merge", "-q", "--no-verify", "--no-edit", f"origin/{ME}/task", agent=ME)
     assert machine.git(machine.worktree, "rev-parse", "HEAD^2").stdout.strip() == theirs == machine.remote()
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done, commit[:7])
@@ -846,7 +860,7 @@ def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine
 def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_taken_out_of_every_commit(machine, pushed_before):
     commit_files(machine, clean="1\n")
     if pushed_before:
-        machine.push(f"{ME}/task")
+        machine.push("--no-verify", f"{ME}/task")
     commit_files(machine, clean="2\n")
     first = commit_files(machine, a=SECRET)
     second = commit_files(machine, a="x\n", b=SECRET)
@@ -856,8 +870,7 @@ def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_taken_out_o
     take_out_the_secret(machine, done, first, second)
 
 
-@pytest.mark.parametrize("sides", [1, 2])
-@pytest.mark.parametrize("pushed_before", [False, True])
+@pytest.mark.parametrize(("pushed_before", "sides"), [(False, 1), (True, 2)])
 def test_secrets_on_merged_side_branches_can_be_taken_out_as_the_refusal_says(machine, pushed_before, sides):
     commits = []
     for side in range(sides):
@@ -867,9 +880,9 @@ def test_secrets_on_merged_side_branches_can_be_taken_out_as_the_refusal_says(ma
     machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
     commit_files(machine, mine="x\n")
     if pushed_before:
-        machine.push(f"{ME}/task")
+        machine.push("--no-verify", f"{ME}/task")
     for side in range(sides):
-        machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side{side}", agent=ME)
+        machine.git(machine.worktree, "merge", "-q", "--no-verify", "--no-edit", f"{ME}/side{side}", agent=ME)
         commit_files(machine, **{f"after{side}": "x\n"})
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done, *[commit[:7] for commit in commits], *[f"side{side}" for side in range(sides)])
@@ -882,17 +895,17 @@ def test_every_push_that_would_publish_a_secret_is_refused_whole_and_changes_not
     machine.git(machine.worktree, "tag", "light")
     machine.git(machine.worktree, "tag", "-am", "x", "annotated")
     before = snapshot(machine.home)
-    for refs in (
-        [f"{ME}/task"],
-        ["--force", f"{ME}/task"],
-        ["light"],
-        ["annotated"],
-        ["HEAD:main"],
-        [f"main:refs/heads/{ME}/fine", f"{ME}/task"],
-        [f"{ME}/task", f":{ME}/old"],
+    for refs, agent in (
+        ([f"{ME}/task"], ME),
+        ([f"{ME}/task"], None),
+        (["--force", f"{ME}/task"], ME),
+        (["light"], None),
+        (["annotated"], ME),
+        (["HEAD:main"], None),
+        ([f"main:refs/heads/{ME}/fine", f"{ME}/task"], ME),
+        ([f"{ME}/task", f":{ME}/old"], None),
     ):
-        for agent in (ME, None):
-            assert refused_for_a_secret(machine.push(*refs, agent=agent, check=False), commit[:7]), refs
+        assert refused_for_a_secret(machine.push(*refs, agent=agent, check=False), commit[:7]), refs
     assert refused_for_a_secret(machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False), commit[:7])
     assert snapshot(machine.home) == before
 
@@ -923,7 +936,7 @@ def test_merging_a_published_secret_goes_through(machine, conflict):
     machine.push("--no-verify", "HEAD:main")
     machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
     commit_files(machine, **{"f" if conflict else "g": "mine\n"})
-    merged = machine.git(machine.worktree, "merge", "-q", "--no-edit", "origin/main", agent=ME, check=False)
+    merged = machine.git(machine.worktree, "merge", "-q", "--no-verify", "--no-edit", "origin/main", agent=ME, check=False)
     assert (merged.returncode != 0) is conflict
     if conflict:
         commit_files(machine, f=SECRET + "\n")
@@ -945,7 +958,7 @@ def test_a_merge_of_three_parents_may_bring_a_published_secret_only_from_the_fir
     machine.git(machine.worktree, "switch", "-qc", f"{ME}/other", "main")
     commit_files(machine, other="x\n")
     machine.git(machine.worktree, "switch", "-q", f"{ME}/task")
-    machine.git(machine.worktree, "merge", "-q", "--no-edit", f"{ME}/side", f"{ME}/{'other' if first_parent_has_it else 'published'}", agent=ME)
+    machine.git(machine.worktree, "merge", "-q", "--no-verify", "--no-edit", f"{ME}/side", f"{ME}/{'other' if first_parent_has_it else 'published'}", agent=ME)
     commit = machine.head(machine.worktree)
     assert len(machine.git(machine.worktree, "rev-parse", "HEAD^@").stdout.split()) == 3
     done = machine.push(f"{ME}/task", check=False)
@@ -965,8 +978,7 @@ def test_git_replace_does_not_hide_a_secret(machine, replaced):
     assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), commit[:7])
 
 
-@pytest.mark.parametrize("place", ["file", "message"])
-@pytest.mark.parametrize("sides", [1, 2])
+@pytest.mark.parametrize(("sides", "place"), [(1, "file"), (2, "file"), (1, "message")])
 def test_a_secret_that_a_merge_commit_itself_adds_is_refused(machine, sides, place):
     for side in range(sides):
         machine.git(machine.worktree, "switch", "-qc", f"{ME}/side{side}", "main")

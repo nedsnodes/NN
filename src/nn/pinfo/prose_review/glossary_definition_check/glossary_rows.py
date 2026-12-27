@@ -9,14 +9,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from nn.pinfo.docs_system.citation_check.quote_match import show_links_as_text
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
-# What a marker or a link holds: anything, with brackets only in pairs. In it, a link [[NAME]] nests two deep.
-_IN_BRACKETS = r"(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*"
-_DELETION_RE = re.compile(rf"\[-SUGGESTED_DEL:{_IN_BRACKETS}\]")
-_INSERTION_OR_LINK_RE = re.compile(rf"\[(?:\+SUGGESTED_INS|[+-]SUGGESTED_LINK):({_IN_BRACKETS})\]")
 _DOC_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")  # [[NAME]]
 _ROW_RE = re.compile(r"\|(.*?)\|(.*)\|")
-_NOT_TERMS = ("", "Term", "---")
+_NOT_TERMS = ("", "Term", "**Term**", "---")  # the export in Git has the first row in bold
 _GROUP_WORD = r"(?<!\w)(?:ordered_one_of|one_of|any_of)"
 _LISTED_MEMBERS_RE = re.compile(rf"{_GROUP_WORD}:([^.]*)")
 
@@ -27,20 +24,24 @@ class GlossaryRow:
     meaning: str
 
 
-def accept_suggestions(text: str) -> str:
-    """The text that nn-gdocs read gives, as it will be once every pending suggestion is accepted, with only the words of each link."""
-    accepted = _INSERTION_OR_LINK_RE.sub(r"\1", _DELETION_RE.sub("", text))
-    return show_links_as_text(_DOC_LINK_RE.sub(r"\1", accepted))
-
-
 def read_glossary_rows(text: str) -> list[GlossaryRow]:
-    """Every term's row, in the doc's order. A row whose names are deleted by a suggestion has none, and is left out."""
-    cells = [(match[1].strip(), match[2].strip()) for line in accept_suggestions(text).split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
-    return [GlossaryRow(split_names(names), meaning) for names, meaning in cells if names not in _NOT_TERMS]
+    """Every term's row once the pending suggestions are accepted."""
+    return parse_glossary_rows(accept_suggestions(text))
+
+
+def parse_glossary_rows(text: str) -> list[GlossaryRow]:
+    """Every term's row, in the doc's order, with only the words of each link. The text holds no suggestion markers. A row without names is left out."""
+    cells = [(match[1].strip(), match[2].strip()) for line in show_link_words(text).split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
+    return [GlossaryRow(split_names(_drop_code_marks(names).replace(r"\_", "_")), meaning) for names, meaning in cells if names not in _NOT_TERMS]
+
+
+def show_link_words(text: str) -> str:
+    return show_links_as_text(_DOC_LINK_RE.sub(r"\1", text))
 
 
 def split_names(names: str) -> tuple[str, ...]:
-    return tuple(name for part in names.split(",") if (name := part.strip()))
+    """The names between commas, or on lines of their own in a cell: nn-gdocs read gives a line break in a cell as \\x0b."""
+    return tuple(name for part in re.split(r"[,\x0b]", names) if (name := part.strip()))
 
 
 def find_needed_rows(tested: GlossaryRow, rows: Sequence[GlossaryRow]) -> list[GlossaryRow]:

@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-end-to-end-tests.timer to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-end-to-end-tests.timer
 [Unit]
-Description=NN end_to_end_tests: run each end_to_end_test suite that is due (NN Test Systems__hld §6)
+Description=NN end_to_end_tests: run each end_to_end_test suite that is due (test_systems__HLD, sections 4 and 5)
 # For a run that crashes or times out before it can report. No SuccessExitStatus=1: a broken import exits 1 too.
 OnFailure=nn-job-failure-alert@%N.service
 

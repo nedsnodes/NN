@@ -1,10 +1,10 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-26T23:29Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T01:56Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-27T07:10Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T10:02Z
 
-Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)
+Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
-[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block beats a reminder (text is shown, and the call goes through), and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others, catches what they miss, and suits anything that can be reverted. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened, or can be predicted, and its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity that the guard adds. A hook or refusal that fails that test is `#not_worth_checking`.
+[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block, a `reminder_block` included, beats a text that is only shown while the call goes through, and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others and catches what they miss. Where a mistake can be undone, detection that also undoes it (`NUR`) is NN's first choice ([NN\_principles](../../../common/docs/NN_principles.md), section 7), and [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md) says how to build it. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened, or you can show the case that triggers it, and its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity that the guard adds. A hook or refusal that fails that test is `#not_worth_checking`.
 
 Two facts shape every choice below:
 
@@ -13,9 +13,9 @@ Two facts shape every choice below:
 
 How to choose a channel:
 
-- After-the-fact checks are the most powerful, and almost everything can be reverted, because agents work in worktrees and files reach main through a review.
-- What can't be undone needs a check beforehand: screen for secrets and tokens before they reach GitHub. NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
-- What must hold over many turns goes in an always-on file such as CLAUDE.md, not in a task prompt.
+- Almost everything inside NN can be undone, because agents work in worktrees and files reach main through a review. So for most rules that code can check, `NUR` is possible.
+- What can't be undone gets a check beforehand only if it, or something similar, went wrong before, or if you can show that it will ([NN\_principles](../../../common/docs/NN_principles.md), section 2). For example, screen for secrets and tokens before they reach GitHub. NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
+- A rule that only prose can carry, and that must hold over many turns, goes in an always-on file such as CLAUDE.md, not in a task prompt.
 - Instructions given at the start last a long time if the agent uses them early, because using them reminds it of them.
 - Each rule has one canonical home. No doc is a lump of everything.
 
@@ -39,11 +39,13 @@ Grades: L = live-checked by an NN agent on that harness, on 2026-12-10 unless th
 
 Notes:
 
-- After-the-fact detection means NN's sweeps and reviews. When it also reverts and corrects, it is `NUR` (explained at the end). Examples: transcript\_sweep, the instructions drift check, and the PR review panel.
+- After-the-fact detection means NN's sweeps and reviews. When it also reverts and corrects, it is `NUR` ([rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md)). Examples: transcript\_sweep, the instructions drift check, and the PR review panel.
 - MCP proxying (an NN server that runs a third-party server as its own child process, so the inner one is never registered) puts a server's tools behind our refusals and descriptions. It doesn't help the CLI route.
-- A hook's semantics differ per harness, so [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) still holds: enforce in one layer every harness shares (code, CI), and treat hooks as optional speed-ups. Codex and Antigravity now have hooks, which makes per-harness hooks possible but not shared.
+- A hook's semantics differ per harness, so [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) still holds: enforce in one layer every harness shares (code, CI), and let a rule that must hold on every harness never depend on a hook alone. Codex and Antigravity now have hooks, which makes per-harness hooks possible but not shared.
 
 ## 3. Recommended Default per Kind of Rule
+
+This table is about how a rule reaches the agent. When code can see that the rule was broken and the mistake can be undone, build `NUR` first (section 1).
 
 | **Kind of rule** | **Default channel** | **Why** |
 | --- | --- | --- |
@@ -68,7 +70,7 @@ The nn-gdocs commands that edit a doc's text read its `#edit` or `#suggest` tag 
 | Shared client code | Live. Except in the cases above, a direct edit on a `#suggest` doc becomes a suggestion, or is refused if it can't be one, and the result says so. A doc with no tag counts as `#edit`. On a `#suggest` doc, --mode edit is only for `PAC`. | tools\_manager |
 | Server instructions | Live. Kept short: account check, tag rule, change lists, reply-on-threads. The master is nn\_gdocs\_MCP\_\_instructions (Drive only); link it, don't copy it. | tools\_manager |
 | Tool descriptions | Live. Each tool that changes text says that it follows the tag. | tools\_manager |
-| Hooks | None. The CLI route makes an mcp\_\_nn-gdocs\_\_\* hook a partial guard, and the client change covers both routes. | none |
+| Hooks | None. The CLI route makes an mcp\_\_nn-gdocs\_\_\* hook a partial guard, and a check in the shared client code covers both routes. | none |
 | Connector deny | Live. NN's project settings (\~/NN/.claude/settings.json, permissions.deny) deny the claude.ai Claude Docs and Google Drive connectors, so NN sessions lose them and the user's other sessions keep them. disableClaudeAiConnectors would drop every claude.ai connector for every session. | agent\_systems\_manager |
 
 ## 6. Worked Example: Cuts from AGENTS.md
@@ -77,19 +79,13 @@ Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go
 
 | **AGENTS.md rule** | **Move it to** | **Owner** |
 | --- | --- | --- |
-| Live Docs: never edit exported docs in Git except in an export | Stays: it is about 20 words, and a CI check that fails a PR touching an exported doc outside an export run would cost more than those words do. The export check that CI runs today doesn't catch such an edit | prose\_info\_manager |
+| Live Docs: never edit exported docs in Git except in an export | Stays: it is about 20 words, and a CI check that fails a PR touching an exported doc outside an export run would cost more than those words do. The export check that CI runs today doesn't catch such an edit | docs\_manager |
 | Git & GitHub paragraph | Done: the paragraph is gone from AGENTS.md, and the git-and-github skill covers its subject | unclaimed |
-| Vocabulary & Naming | Stays, as a one-line pointer ([agent\_instructions\_\_AA](../agent_instructions__AA.md) §4) | prose\_info\_manager |
+| Vocabulary & Naming | Stays, as a one-line pointer ([agent\_instructions\_\_AA](../agent_instructions__AA.md) §4) | docs\_manager |
 | Writing Code and Prose | Stays: a habit with no single call to hook (§3) | none |
 
 ## 7. Worked Example: Server Instructions Across Harnesses
 
 nn\_gdocs\_MCP\_\_instructions (Drive only) (the master, in Drive; link to it, not to the exported copy that the server reads) is sent by the nn-gdocs server to every client. Claude Code shows it at session start (L). Codex's source makes it the tool-namespace description (S), but a fresh codex exec on the Mac didn't have it before any tool call (L, nn-leader), likely because Codex defers MCP tools until it searches for them. So codex\_\_instructions (Drive only) (Drive-only) has one line pointing at the exported copy in \~/NN (src/nn/tools/gdocs\_tools/nn\_gdocs/src/nn\_gdocs/nn\_gdocs\_mcp\_\_instructions.md); a fresh codex exec, asked what to do before its first nn-gdocs call, read that file and quoted it (L, nn-leader). It was asked outright, so this doesn't show that an agent busy with another task reads the file. That costs about 40 tokens a turn, and it covers the CLI route too. No Codex agent runs on ned-box today; one that does gets the same line in its own instructions. Copying the essentials into every tool description would cost more, and Codex would see them only after finding a tool. Antigravity saves the server instructions to \~/.gemini/antigravity/mcp/nn-gdocs/instructions.md and doesn't show it (L), so agy\_\_instructions (Drive only) (Drive-only) points at that file. A first-call fallback (send the rules with the server's first result) was dropped: Antigravity Desktop shares one server process across all conversations, so only the first conversation would see it. The lesson for any per-session channel: check what a session is on that harness before relying on it.
 
-`NUR` and `PBR` in Full
-
-This is the full explanation of the two methods. [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) has a short definition.
-
-`NUR`: A method to reliably deliver instructions or rules to agents. We watch what is happening. If it’s not what we want, the system detects the change, removes it, and runs the correct command. E.G. If you want names to follow a name rule, watch for file changes (using inotifywait, fswatch, or check the file's SHA), check that those changes follow the project’s rules and recommendations, revert if the action did not follow the rules, and correct using the right prompt, tool or meta-tool, or mini-agent. `NUR`  = Notice, Undo, Redo. Redo only once: if the result breaks the rule again, or if the revert fails or would undo someone else's change, stop and message the owner of the file or doc. `NUR` can enforce big rulebooks for big projects. `NUR` is safe and secure because NN, like most software development projects, is isolated from the outside world (especially public files, messages, bills, accounts, secrets), until the changes pass a final review. What an agent does inside NN can be undone, so `PBR` what's easy to block, and `NUR` the rest. Barriers at the exits are for what leaves NN, such as a message or a payment, because that can't be undone. Deleting something for good needs a block beforehand too. A live Google Doc is in between: its old version can be restored, but readers see the wrong text until then. Unfortunately, since AIs have been trained to not do anything that an evaluator might flag as insecure, they resist building `NUR`, even when `PBR` can’t handle the job. So when `PBR` would miss cases, propose `NUR`. `NUR` can be paired to `PBR` to ensure edge cases do not slip through un-corrected.
-
-`PBR`: A method of giving instructions or rules to an agent before they complete their action. It is not reliable as it is impossible to predict all ways an agent may implement an action. For a more reliable solution use `NUR`. `PBR` intercepts a tool call using a pre-tool hook or a check in shared code (a path-scoped rule only shows its text when a file is read, so it can't block), blocks the action using one of 4 kinds of pre-action blocks (hard, reminder, soft, user), inserts the instructions, rule or reminder, and tells the agent what to do next: usually to retry; after a hard block, to reach the goal another way; after a block that only the user can clear, to add it to user\_tasks\_\_list (Drive only) and do other work until the user answers. `PBR`  = Parse, Block, Retry. Since agents have many ways to perform actions, `PBR` may not trigger, it might be triggered even when it’s not relevant to the action the agent was going to perform. We use a good command line parse to help `PBR` intercept more potential rule violations, but there are many ways to do almost anything on a computer (including deleting files, as hackers have learned) so it is not reliable.
+How to build `NUR` and `PBR`, with an example: [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md).

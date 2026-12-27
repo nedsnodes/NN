@@ -47,11 +47,11 @@ GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
-DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
-DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__warm__prompt.md")
-DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh__prompt.md")
-DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert__refresh_deleted__prompt.md")
-DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert__check__prompt.md")
+DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert_system__prompt.md")
+DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert_warm__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh__prompt.md")
+DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh_deleted__prompt.md")
+DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert_check__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -94,14 +94,14 @@ class SystemExpertConfig:
     def corpus_too_big(self) -> str:
         return (
             "Claude Code compacted a fresh build of the whole corpus, so the corpus alone passes its auto-compact window and "
-            f"{self.name} holds only a summary. prose_info_manager must raise that window for the expert or shrink the corpus; "
+            f"{self.name} holds only a summary. docs_manager must raise that window for the expert or shrink the corpus; "
             f"until then asks fail. After the fix, run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild."
         )
 
 
 DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
-    manager="prose_info_manager",
+    manager="docs_manager",
     source="the docs",
     search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
     corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",

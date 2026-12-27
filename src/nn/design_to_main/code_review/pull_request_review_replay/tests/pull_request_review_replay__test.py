@@ -38,6 +38,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 
 PROMPTS = Path(__file__).parents[2] / "pull_request_mini_agent_review"
 MAIN_PROMPT = "pull_request_mini_agent_review__prompt.md"
+OPENING = "pull_request_mini_agent_review_opening__prompt.md"
+FIND = "pull_request_mini_agent_review_find__prompt.md"
+CHECK = "pull_request_mini_agent_review_check__prompt.md"
+CHECK_ROLE = "pull_request_mini_agent_review_check_role__prompt.md"
+PROMPT_FILES = [MAIN_PROMPT, OPENING, FIND, CHECK, CHECK_ROLE]
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)
 NO_SUMMARY = {name: value for name, value in FOUND.items() if name != "summary"}
@@ -373,13 +378,8 @@ def test_each_of_the_five_prompts_reaches_its_pass(world):
     assert (code, result["prompts"]) == (0, folder)
     given = [f"{call.request}\n{call.rules}\n{' '.join(call.argv)}" for call in world.reviews]
     marks = [{file.name for file in Path(folder).iterdir() if f"MARK OF {file.name}" in text} for text in given]
-    name = "pull_request_mini_agent_review__{}__prompt.md".format
-    first, second = {name("opening"), name("find")}, {name("check"), name("check_role"), MAIN_PROMPT}
+    first, second = {OPENING, FIND}, {CHECK, CHECK_ROLE, MAIN_PROMPT}
     assert first <= marks[0] <= first | {MAIN_PROMPT} and marks[1] == second
-
-
-PROMPT_FILES = [MAIN_PROMPT, *(f"pull_request_mini_agent_review__{name}__prompt.md" for name in ("opening", "find", "check", "check_role"))]
-_, _, FIND, _, CHECK_ROLE = PROMPT_FILES
 
 
 @pytest.mark.parametrize(

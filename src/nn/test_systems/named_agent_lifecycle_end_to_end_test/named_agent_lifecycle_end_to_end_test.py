@@ -2,6 +2,7 @@
 
 Usage (on ned-box):
     uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config ~/.config/nn-agents/nn-agents__test.json [--sha SHA] [--dry-run]
+With --sha, run it from a worktree at SHA, without --project ~/NN: this file comes from where it runs, and must fit the tools at SHA.
 
 Plain code drives a real trial agent (a name ending in -trial) through every lifecycle step and judges each
 step only by what it can observe: tmux sessions and their pane PIDs, the trial sessions' transcripts, and the
@@ -12,9 +13,9 @@ must pin it to Haiku.
 
 Isolation (end_to_end_test__HLD, section 4): every NN tool runs from the dedicated checkout ~/NN-test, moved to the
 SHA under test (default: origin/main); the test config (--config) lists only the trial agent, and its park, its
-helper and the resume daemon all use it; the resume daemon runs in
-tmux session NAME-resume-daemon with its own state file, so the real one never sees the test's requests; one run at
-a time (a lock file); teardown kills tmux sessions NAME, NAME-park and NAME-resume-daemon whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
+helper and the wake daemon all use it; the wake daemon runs in
+tmux session NAME-wake-daemon with its own state file, so the real one never sees the test's requests; one run at
+a time (a lock file); teardown kills tmux sessions NAME, NAME-park and NAME-wake-daemon whatever happens; every wait stops at the 30-minute run limit (a running command may overrun it by its own timeout).
 
 For each park or hand-off, the driver types the exact named_agent_park command into the agent's tmux session, so the
 agent only runs a command it was given. Messages reach the agent as real ones do, through send_named_agent_message.
@@ -44,6 +45,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_record
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
@@ -63,7 +65,7 @@ END_TO_END_TEST_TOOL_NAME = "named_agent_lifecycle_end_to_end_test"
 END_TO_END_TEST_SUITE = "named_agent_lifecycle"
 END_TO_END_TEST_SENDER = "named-agent-lifecycle-end-to-end-test"
 END_TO_END_TEST_NAME_SUFFIX = "-trial"
-END_TO_END_TEST_DAEMON_SUFFIX = "-resume-daemon"
+END_TO_END_TEST_DAEMON_SUFFIX = "-wake-daemon"
 END_TO_END_TEST_DAEMON_START_TIMEOUT_S = 60
 END_TO_END_TEST_EXIT_CODES = {"pass": 0, "fail": 1}
 END_TO_END_TEST_RUN_TIMEOUT_S = 30 * 60
@@ -122,10 +124,10 @@ class EndToEndTestPaths:
         return self.results_folder / "alerts"
 
     def park_log(self, name: str) -> Path:
-        return self.park_log_folder / f"{name}{PARK_SESSION_SUFFIX}.log"
+        return self.park_log_folder / name / "park.log"
 
     def session_record(self, name: str) -> Path:
-        return self.park_log_folder / f"{name}-session.json"
+        return find_session_record(self.park_log_folder, name)
 
     def messaging_socket(self, name: str, pid: str) -> Path:
         """Where claude puts its socket when its CLAUDE_CODE_TMPDIR is the folder that named_agent_start gives name."""
@@ -318,7 +320,7 @@ def check_end_to_end_test_config(path: Path, name: str) -> None:
         raise EndToEndTestInputError(f"the test config {path} holds a JSON {type(config).__name__}, not an object")
     agents = config.get("agents")
     if not isinstance(agents, dict) or name not in agents:
-        raise EndToEndTestInputError(f"the test config {path} has no agents[{name!r}], so the resume daemon would never wake {name}")
+        raise EndToEndTestInputError(f"the test config {path} has no agents[{name!r}], so the wake daemon would never wake {name}")
 
 
 def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> list[str]:
@@ -331,7 +333,10 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
     check_end_to_end_test_config(settings.config, settings.name)
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
-        raise EndToEndTestInputError(f"no trial worktree {worktree}; create it as named_agent_lifecycle__HLD says")
+        raise EndToEndTestInputError(
+            f"no trial worktree {worktree}; create it: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_create "
+            f"{settings.name} {settings.account} --trial --no-start"
+        )
     model_settings = worktree / ".claude" / "settings.local.json"
     try:
         model = json.loads(model_settings.read_text(encoding="utf-8")).get("model")
@@ -369,7 +374,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
     return [
         f"start {settings.name} on {live.sha[:12]} and wait for its first finished turn",
         "kill claude, start it again, and check that it resumes its session and finishes a turn",
-        "start named_agent_resume_daemon and ask it to park; send it a message while it closes; check that a new session starts, gets the message once and finishes a turn",
+        "start named_agent_wake_daemon and ask it to park; send it a message while it closes; check that a new session starts, gets the message once and finishes a turn",
         "ask it to park; check it stays parked while the daemon runs",
         "send it a message; check that it starts, gets the message once and finishes a turn; end the daemon",
         "ask it to hand off; wait for the new session's first finished turn",
@@ -540,25 +545,25 @@ def run_end_to_end_test_park(live: EndToEndTestRun, step: str) -> None:
 
 
 def run_end_to_end_test_resume(live: EndToEndTestRun, folder: Path) -> None:
-    """Send the parked NAME a message, as a program does; the wake hook and the resume daemon must start NAME and deliver it once."""
+    """Send the parked NAME a message, as a program does; the wake hook and the wake daemon must start NAME and deliver it once."""
     live.step = "resume"
     send_end_to_end_test_message(live, folder, "This message woke you. It needs no action.")
     live.command(["tmux", "kill-session", "-t", f"={live.settings.name}{END_TO_END_TEST_DAEMON_SUFFIX}"])
 
 
 def end_to_end_test_daemon_state_file(folder: Path) -> Path:
-    return folder / "resume-daemon-state.json"
+    return folder / "wake-daemon-state.json"
 
 
 def end_to_end_test_daemon_log(folder: Path) -> Path:
-    return folder / "resume-daemon.log"
+    return folder / "wake-daemon.log"
 
 
 def start_end_to_end_test_daemon(live: EndToEndTestRun, folder: Path) -> None:
-    """Start the test's own named_agent_resume_daemon in a tmux session, and wait until it takes requests."""
+    """Start the test's own named_agent_wake_daemon in a tmux session, and wait until it takes requests."""
     state_file, log = end_to_end_test_daemon_state_file(folder), end_to_end_test_daemon_log(folder)
     daemon = f"{live.settings.name}{END_TO_END_TEST_DAEMON_SUFFIX}"
-    command = ["uv", "run", "--project", str(live.paths.checkout), "python", "-m", "nn.agent_systems.named_agents.named_agent_resume_daemon"]
+    command = ["uv", "run", "--project", str(live.paths.checkout), "python", "-m", "nn.agent_systems.named_agents.named_agent_wake_daemon"]
     command += ["--config", str(live.settings.config), "--state-file", str(state_file)]
     started = live.command(["tmux", "new-session", "-d", "-s", daemon, f"exec {shlex.join(command)} >{shlex.quote(str(log))} 2>&1"])
     if started.returncode != 0:
@@ -568,10 +573,10 @@ def start_end_to_end_test_daemon(live: EndToEndTestRun, folder: Path) -> None:
         if (wake_requests_folder(state_file) / DAEMON_PID_FILE_NAME).exists():
             return True
         if not live.session_exists(daemon):
-            raise EndToEndTestStepFailed(f"named_agent_resume_daemon ended at once: {read_end_to_end_test_log(log)}")
+            raise EndToEndTestStepFailed(f"named_agent_wake_daemon ended at once: {read_end_to_end_test_log(log)}")
         return False
 
-    live.wait_until("named_agent_resume_daemon to take requests", is_daemon_ready, END_TO_END_TEST_DAEMON_START_TIMEOUT_S)
+    live.wait_until("named_agent_wake_daemon to take requests", is_daemon_ready, END_TO_END_TEST_DAEMON_START_TIMEOUT_S)
 
 
 def send_end_to_end_test_message(live: EndToEndTestRun, folder: Path, text: str) -> None:
@@ -736,7 +741,10 @@ def build_named_agent_lifecycle_end_to_end_test_parser() -> argparse.ArgumentPar
     )
     parser.add_argument("--name", default="nn-lifecycle-trial", help="the trial agent's name; must end in -trial (default nn-lifecycle-trial)")
     parser.add_argument("--account", default="nn-claude", help="the trial agent's GitHub account (default nn-claude)")
-    parser.add_argument("--sha", help="the commit to test (default: origin/main)")
+    parser.add_argument(
+        "--sha",
+        help="the commit to test (default: origin/main). Run the command from a worktree at that commit, without --project ~/NN: the test's own code comes from where it runs, and must fit the tools",
+    )
     parser.add_argument("--dry-run", action="store_true", help="run the preflight checks only; start nothing, send nothing, record nothing")
     return parser
 

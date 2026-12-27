@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import (
     MAX_FLAGS_POSTED,
     RECIPIENT,
     SENDER,
     TimerPaths,
     build_judge_entry,
-    read_seen,
     run_transcript_sweep_timer_cli,
 )
 
@@ -102,7 +102,7 @@ def _pr(number=7, committed="2026-12-09T01:00:00Z", reviews=(), draft=False, tit
 
 def _run(paths, runner, argv=None, now=NOW, capsys=None):
     code = run_transcript_sweep_timer_cli(argv or [], paths=paths, now=now, run=runner)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("transcript_sweep_timer_run", code, *capsys.readouterr())
 
 
 def test_clean_window_logs_a_run_and_posts_nothing(tmp_path, capsys):
@@ -191,12 +191,6 @@ def test_corrupt_seen_file_exits_2(tmp_path, capsys):
     paths.seen_file.write_text("[]")
     code, out = _run(paths, _Runner(), capsys=capsys)
     assert code == 2 and "delete it to start fresh" in out["reasons"][0]
-
-
-def test_read_seen_drops_old_entries(tmp_path):
-    path = tmp_path / "seen.json"
-    path.write_text(json.dumps({"old": (NOW - timedelta(hours=4)).isoformat(), "new": (NOW - timedelta(minutes=10)).isoformat()}))
-    assert list(read_seen(path, NOW)) == ["new"]
 
 
 def test_build_judge_entry_caps_listed_flags(tmp_path):
@@ -462,13 +456,11 @@ def test_a_program_that_is_missing_or_hangs(tmp_path, capsys, program, error):
         return gh(argv, **kwargs)
 
     code = run_transcript_sweep_timer_cli([], paths=_quiet_home(tmp_path, "git push --force"), now=NOW, run=run)
-    captured = capsys.readouterr()
-    out = json.loads(captured.out)
+    out = read_command_output("transcript_sweep_timer_run", code, *capsys.readouterr())
     if program != "send":  # only a warning, and the flag is still sent
         assert (code, len(gh.sent), out["new_stuck_reviews"]) == (1, 1, []) and out["warnings"]
     else:
         assert (code, out["output_state"]) == (2, "error") and out["reasons"]
-        assert captured.err.startswith("transcript_sweep_timer_run") and "Traceback" not in captured.err
 
 
 # --- who is told about a stuck review ---

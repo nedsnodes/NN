@@ -1,4 +1,4 @@
-"""Validations behind NN's outside_dependency_tests (test_systems__AA, section 5), kept apart from the *__outside_dependency_test.py files so
+"""Validations behind NN's outside_dependency_tests (test_systems__HLD, section 3), kept apart from the *__outside_dependency_test.py files so
 plain uv run pytest can test them with fakes.
 
 A validation returns when the outside thing behaves as NN expects. It raises OutsideDependencyFailed when it doesn't (a

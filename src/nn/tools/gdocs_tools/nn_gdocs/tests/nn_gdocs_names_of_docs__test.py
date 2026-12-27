@@ -183,6 +183,30 @@ def test_names_in_headings_bullets_and_several_lines_become_links(google, titles
     assert kinds == ["text", "h1", "bullet", "text"]
 
 
+# The old lines, and the new ones. A line that stays the same isn't new text.
+SEVERAL_LINES = {
+    "as_many_lines": (
+        "one\nHas tools__contract\nthree",
+        "tools__contract 1\nHas tools__contract\n3 NN Glossary",
+        "<tools__contract> 1\nHas tools__contract\n3 <NN Glossary>",
+    ),
+    "another_number_of_lines": (
+        "one\ntwo\nthree",
+        "tools__contract\nnew NN Glossary\nx\ny NN Glossary",
+        "<tools__contract>\nnew <NN Glossary>\nx\ny <NN Glossary>",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", ["edit-replace", "suggest-replace"])
+@pytest.mark.parametrize(("old", "new", "expected"), SEVERAL_LINES.values(), ids=SEVERAL_LINES)
+def test_names_in_the_new_lines_of_a_replacement_over_several_paragraphs_become_links(google, titles, run_ok, name, old, new, expected) -> None:
+    doc = google.add(google.text(f"Above.\n{old}\nEnd.\n"), title=OWN_TITLE)
+    out = run_ok(name, "--find", old, "--replace", new)
+    assert doc.view() == real(f"Above.\n{expected}\nEnd.\n") and out["warnings"] == [], out
+    assert name == "edit-replace" or doc.view(accepted=False) == f"Above.\n{old}\nEnd.\n"
+
+
 def test_a_name_in_a_later_tab_becomes_a_link_there(google, titles, run_ok) -> None:
     doc = google.add(google.text("A first tab with some words.\n"), title=OWN_TITLE)
     google.add_tab(doc, google.text("Text.\n"))
@@ -435,6 +459,7 @@ def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(
     google.list_failure = 503
     result = run_command("create", "--title", "some_page__HLD")
     assert (result.state, result.exit_code) == ("ok", 0) and "writing_guide" not in result.out, result
+    assert google.docs[result.out["document_id"]].title == "some_page__HLD"
 
 
 # Section 4: the link of the replaced text, and a replacement with the same text.
@@ -745,6 +770,17 @@ def test_double_brackets_that_are_in_the_text_to_find_too_stay_with_a_warning(go
     doc = google.add(google.text("See [[no__page]] for old words.\n"), title=OWN_TITLE)
     out = replace("[[no__page]] for old", "[[no__page]] for new")
     assert doc.view() == "See [[no__page]] for new words.\n" and "no__page" in with_warnings(out), out
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit\n", "Owner: x · #suggest\n"], ids=["edit_doc", "suggest_doc"])
+def test_a_line_that_stays_the_same_keeps_its_typed_brackets(google, titles, apply, header) -> None:
+    """create --from-md leaves a [[TITLE]] in code as typed."""
+    code = [token | {"text_style": google.code_style} for token in google.text("[[tools__contract]]")]
+    doc = google.add(google.text(f"{header}One\nSee "), code, google.text(" here.\nEnd.\n"), title=OWN_TITLE)
+    out = apply({"op": "replace", "find": "One\nSee [[tools__contract]] here.", "text": "Two\nSee [[tools__contract]] here."})
+    assert doc.view() == f"{header}Two\nSee [[tools__contract]] here.\nEnd.\n" and out["changes"][0]["status"] == "applied", out
+    assert set(out["changes"][0].get("suggestion_ids", ())) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, out
+    assert bool(doc.suggestions) == ("#suggest" in header) and all(not token["style_changes"] for token in doc.tokens if token["kind"] == "char")
 
 
 def test_a_linked_name_whose_doc_is_gone_is_not_replaced_by_brackets(google, titles, run_command, run_mcp_tool) -> None:

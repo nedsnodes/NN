@@ -13,16 +13,16 @@ NN's Python files:
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
-(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
-still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones.
+(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so
+all_tests_timer_run still runs every test on main, every few hours. Before a merge, only the affected ones run.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
 way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
 of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too. A test that lists a
-folder isn't seen when a new file that nothing names appears there; GitHub's run of every test, which a merge waits for, still shows it.
-nn_gdocs is a uv project of its own, so a change there runs its own tests.
+folder isn't seen when a new file that nothing names appears there; only the run of every test on main shows it, after the merge.
+nn_gdocs is a uv project of its own, so a change there, or to a file of NN that it links to, runs its own tests.
 
-GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
+With --then-others, every test runs once, but the affected ones first, so that a failure there shows early.
 
 Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
 reads that aren't Python, and would then silently select nothing.
@@ -171,6 +171,12 @@ def git(root: Path, run: Runner, *arguments: str) -> list[str]:
     return [part for part in completed.stdout.replace("\n", "\0").split("\0") if part]
 
 
+def find_files_linked_into_nn_gdocs(root: Path, files: Iterable[str]) -> set[str]:
+    """The files of NN that nn_gdocs, which can't import nn, uses through a symlink."""
+    links = [root / path for path in files if path.startswith(f"{NN_GDOCS_PROJECT}/") and (root / path).is_symlink()]
+    return {os.path.relpath(link.resolve(), root) for link in links}
+
+
 def is_code_of(root: Path, code: Path) -> bool:
     """Whether code belongs to the checkout at root, and not to another one inside its folder."""
     return next((folder for folder in code.resolve().parents if (folder / ".git").exists()), None) == root
@@ -200,7 +206,7 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     other_texts = {path: text for path, text in texts.items() if path not in sources}
     files_before = git(root, run, "ls-tree", "-r", "-z", "--name-only", "--full-tree", start)
     tests, everything = select_affected_tests(changed, sources, files, files_before, other_texts)
-    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed)
+    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed) or bool(find_files_linked_into_nn_gdocs(root, files) & set(changed))
     output = {
         "output_state": "nothing_to_run",
         "dry_run": dry_run,

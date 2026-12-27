@@ -1,4 +1,4 @@
-**Owner: prose\_info\_manager · Status: #live · #suggest · #last\_user\_approval: 2026-12-22T23:55Z · #last\_fast\_review: 2026-12-25T06:48Z**
+**Owner: docs\_manager · Status: #live · #suggest · #last\_user\_approval: 2026-12-22T23:55Z · #last\_fast\_review: 2026-12-25T06:48Z**
 
 `Exports to: NN__AA.md` in nedsnodes/NN.
 
@@ -17,11 +17,11 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 **First and Second Level Subsystems and Their Agents**
 
-- [PIA\_prose\_information\_architecture\_\_AA](src/nn/PIA/PIA_prose_information_architecture__AA.md) · pia\_manager
-  - [documentation\_\_AA](src/nn/PIA/prose_info/documentation__AA.md) · prose\_info\_manager
-  - [prose\_review\_\_AA](src/nn/PIA/prose_review/prose_review__AA.md) · prose\_review\_system\_manager
-  - [glossaries\_\_AA](src/nn/PIA/glossaries/glossaries__AA.md) · glossaries\_manager
-  - [directory\_structure\_\_AA](src/nn/PIA/directory_structure/directory_structure__AA.md) · directory\_structure\_manager
+- [pinfo\_\_AA](src/nn/pinfo/pinfo__AA.md) · pinfo\_manager
+  - [docs\_system\_\_AA](src/nn/pinfo/docs_system/docs_system__AA.md) · docs\_manager
+  - [prose\_review\_\_AA](src/nn/pinfo/prose_review/prose_review__AA.md) · prose\_review\_system\_manager
+  - [glossaries\_\_AA](src/nn/pinfo/glossaries/glossaries__AA.md) · glossaries\_manager
+  - [directory\_structure\_\_AA](src/nn/pinfo/directory_structure/directory_structure__AA.md) · directory\_structure\_manager
 - [agent\_systems\_\_AA](src/nn/agent_systems/agent_systems__AA.md) · agent\_systems\_manager
   - [coordination\_\_AA](src/nn/agent_systems/coordination/coordination__AA.md) · coordination\_manager
   - [agent\_instructions\_\_AA](src/nn/agent_systems/agent_instructions/agent_instructions__AA.md) · agent\_instructions\_manager
@@ -44,9 +44,9 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 **Foundational Documents**
 
 - [NN\_principles](src/nn/common/docs/NN_principles.md)
-- [NN\_glossary](src/nn/PIA/glossaries/docs/NN_glossary.md)
+- [NN\_glossary](src/nn/pinfo/glossaries/docs/NN_glossary.md)
 - [root\_cause](src/nn/common/docs/root_cause.md)
-- [naming\_\_AA](src/nn/PIA/naming__AA.md)
+- [naming\_\_AA](src/nn/pinfo/naming__AA.md)
 - [AGENTS](AGENTS.md)
 - user\_tasks\_\_list (Drive only)
 - [agents\_roster](src/nn/agent_systems/named_agents/agents_roster.md)

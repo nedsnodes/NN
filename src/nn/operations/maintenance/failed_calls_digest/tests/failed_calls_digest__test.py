@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     CLI_USAGE,
     DENIAL,
@@ -26,9 +27,10 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     group_failures,
     load_setup,
     name_command,
-    read_known,
     run_failed_calls_digest_cli,
 )
+from nn.operations.maintenance.tests import command_failure__common as command_failure
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import FailedCall
 
@@ -161,15 +163,6 @@ def test_setup_loads_and_its_pack_is_the_prompt():
     assert "fix_place" in pack.text and "fix_kind" not in pack.text  # else every real answer would count as unsure
 
 
-def test_read_known_drops_old_entries_and_rejects_a_non_object(tmp_path):
-    path = tmp_path / "known.json"
-    path.write_text(json.dumps({"old": (NOW - timedelta(days=15)).isoformat(), "new": (NOW - timedelta(days=1)).isoformat()}))
-    assert list(read_known(path, NOW)) == ["new"]
-    path.write_text("[]")
-    with pytest.raises(TypeError, match="delete it to start fresh"):
-        read_known(path, NOW)
-
-
 # --- the whole run, with transcripts on disk, a fake model and a fake nn-gdocs ---
 
 
@@ -241,7 +234,7 @@ class _Model:
 
 def _run(paths, capsys, *argv, runner=None, model=None):
     code = run_failed_calls_digest_cli(list(argv), paths=paths, now=NOW, run=runner or _Runner(), job_runner=model or _Model())
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("failed_calls_digest", code, *capsys.readouterr())
 
 
 def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
@@ -332,8 +325,8 @@ def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
     assert any(str(paths.unsent_file) in action for action in result["planned"]) and paths.unsent_file.exists()
     runner = _Runner()
     for days, state in ((1, "posted"), (2, "nothing_new")):  # both runs' windows are past the calls
-        run_failed_calls_digest_cli([], paths=paths, now=NOW + timedelta(days=days), run=runner, job_runner=_Model())
-        assert json.loads(capsys.readouterr().out)["output_state"] == state
+        code = run_failed_calls_digest_cli([], paths=paths, now=NOW + timedelta(days=days), run=runner, job_runner=_Model())
+        assert read_command_output("failed_calls_digest", code, *capsys.readouterr())["output_state"] == state
     (message,) = runner.calls
     assert message[-1].startswith("From an earlier run, whose message failed:") and "guessed paths" in message[-1]
 
@@ -400,15 +393,94 @@ def test_help_exits_0(capsys):
 
 def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name():
     prog = "uv run --project PATH python -m nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check"
-    for error in (
-        f"Exit code 2 ⏎ {prog}: error: unrecognized arguments: --x",
-        f"Exit code 2 ⏎ usage: {prog} [-h] ⏎ {prog}: error: unrecognized arguments: --x",
-    ):
-        kind, stable = classify("Bash", error)
-        assert kind == "cli_usage"
-        assert "unrecognized arguments" in stable
-    other_kind, other_stable = classify("Bash", f"Exit code 2 ⏎ {prog}: error: the following arguments are required: --y")
-    assert other_kind == "cli_usage" and other_stable != classify("Bash", f"Exit code 2 ⏎ {prog}: error: unrecognized arguments: --x")[1]
+    errors = ("unrecognized arguments: --x", "the following arguments are required: --y")
+    (kind, stable), (other_kind, other_stable) = (classify("Bash", f"Exit code 2 ⏎ usage: {prog} [-h] ⏎ {prog}: error: {error}") for error in errors)
+    assert kind == other_kind == CLI_USAGE and errors[0].split(":")[0] in stable and stable != other_stable
+
+
+@pytest.mark.parametrize(
+    ("result", "is_usage"),
+    [
+        ("usage: python -m nn.x.transcript_sweep [-h]\ntranscript_sweep: error: unrecognized arguments: --x", True),
+        ("usage: python -m nn.x.transcript_sweep\n       [-h]\n       [--minutes N]\ntranscript_sweep: error: unrecognized arguments: --x", True),
+        ("python -m nn.x.transcript_sweep: error: unrecognized arguments: --x", True),
+        ("transcript_sweep: error: NnGdocsError: the server answered 503", False),
+    ],
+    ids=["after a usage line", "usage over several lines", "whole name", "no usage line"],
+)
+def test_an_error_line_is_a_usage_error_after_a_usage_line_or_with_the_whole_name(tmp_path, capsys, result, is_usage):
+    paths = _home(tmp_path, [("python -m nn.x.transcript_sweep", f"Exit code 2\n{result}")])
+    _, output = _run(paths, capsys)
+    assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
+
+
+@pytest.mark.parametrize("command", ["git push", "uv run python -m nn.x.y"])
+def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_is_no_usage_error(tmp_path, capsys, command):
+    paths = _home(tmp_path, [(f"{command} -h", f"Exit code 129\n{command_failure.long_usage(command)}")])
+    with command_failure.time_limit():
+        _, output = _run(paths, capsys)
+    assert output["failed_calls"] == 1 and CLI_USAGE not in output["by_kind"]
+
+
+def _nn_gdocs_timeout() -> str:
+    """What a tool reports when nn-gdocs, run through NN's shared wrapper, is still running at its time limit."""
+
+    def never_finishes(command, *, timeout, **_):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    with pytest.raises(NnGdocsError) as raised:
+        run_nn_gdocs(["read", "X"], nn_gdocs="/x/nn-gdocs", run=never_finishes)
+    return f"NnGdocsError: {raised.value}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "is_timeout"),
+    [
+        ("TimeoutExpired: Command '['git', 'fetch']' timed out after 60 seconds", True),
+        (_nn_gdocs_timeout(), True),
+        ("the job ran past --timeout 600s and was stopped", True),
+        ("git fetch took longer than 60 seconds", True),
+        ("git fetch didn't finish within 20 seconds", True),
+        ("the server did not return within 30s", True),
+        ("the page ran past 3 sections", False),
+    ],
+    ids=["python's words", "nn-gdocs wrapper", "ran past an option", "took longer", "didn't finish", "did not return", "no time"],
+)
+def test_an_error_line_of_a_tool_that_names_a_timeout_is_a_timeout(tmp_path, capsys, reason, is_timeout):
+    tool = "instructions_export_drift_check"
+    _, output = _run(_home(tmp_path, [(f"python -m nn.operations.maintenance.{tool}", f"Exit code 2\n{tool}: error: {reason}")]), capsys)
+    assert output["failed_calls"] == 1 and (output["by_kind"].get("timeout", 0) == 1) is is_timeout
+
+
+@pytest.mark.parametrize("case", command_failure.RESULTS)
+def test_what_a_command_really_prints_is_a_usage_error_only_if_it_has_one(tmp_path, capsys, case):
+    result, is_usage = command_failure.results(capsys)[case]
+    _, output = _run(_home(tmp_path, [(command_failure.COMMAND, f"Exit code 2\n{result}")]), capsys)
+    assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
+
+
+@pytest.mark.parametrize(
+    ("reasons", "repeats"),
+    [
+        (("the server answered 503", "the server answered 503"), 1),
+        (("NnGdocsError: the server is busy", "KeyError: no such page"), 0),
+        (("NnGdocsError: the page could not be read, because the server is busy", "NnGdocsError: the page could not be read, because it is gone"), 0),
+    ],
+    ids=["same", "different", "same start"],
+)
+def test_two_runtime_errors_of_a_command_are_a_repeat_only_with_the_same_text(tmp_path, capsys, reasons, repeats):
+    failures = [(command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, reason)}") for reason in reasons]
+    _, output = _digest(_home(tmp_path, failures), capsys, model=_Model(state="error"))
+    assert (output["failed_calls"], len(output["repeats"])) == (2, repeats)
+
+
+@pytest.mark.parametrize("second", ["NnGdocsError: the page is gone", "KeyError: no such page"])
+def test_another_runtime_error_of_a_command_is_new_after_the_first_was_reported(tmp_path, capsys, second):
+    first, other = ((command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, r)}") for r in ("NnGdocsError: the server is busy", second))
+    paths = _home(tmp_path, [first, first])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, [other, other])
+    assert _digest(paths, capsys)[0] == 1
 
 
 # --- skipped transcript lines ---
@@ -430,7 +502,7 @@ def _run_at(paths, capsys, now, runner):
     for path in paths.home.glob(".claude/projects/*/*.jsonl"):
         os.utime(path, (now.timestamp(), now.timestamp()))
     code = run_failed_calls_digest_cli([], paths=paths, now=now, run=runner, job_runner=_Model())
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("failed_calls_digest", code, *capsys.readouterr())
 
 
 def test_skipped_lines_are_sent_even_with_no_repeat_and_each_file_only_once(tmp_path, capsys):
@@ -606,9 +678,7 @@ def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_pat
 
 
 def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
-    owner = ", ".join(
-        f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "prose_info", "test_systems")
-    )
+    owner = ", ".join(f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "docs", "test_systems"))
     paths, runner = _home(tmp_path, REPEATED), _Runner()
     _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, "owner": owner}]}))
     assert result["repeats"][0]["owner"] == owner
@@ -711,7 +781,7 @@ def _replace_failures(home, failures, now=NOW):
 
 def _digest(paths, capsys, model=None, runner=None, now=NOW):
     code = run_failed_calls_digest_cli([], paths=paths, now=now, run=runner or _Runner(), job_runner=model or _JoinAll())
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("failed_calls_digest", code, *capsys.readouterr())
 
 
 OLD, NEW = ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"), ("cp a b", "Exit code 9 ⏎ boom")
@@ -816,10 +886,8 @@ def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(t
         raise error
 
     paths = _home(tmp_path, REPEATED)
-    assert run_failed_calls_digest_cli([], paths=paths, now=NOW, run=run, job_runner=_Model()) == 2
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["output_state"] == "error"
-    assert captured.err.startswith("failed_calls_digest") and "Traceback" not in captured.err
+    code = run_failed_calls_digest_cli([], paths=paths, now=NOW, run=run, job_runner=_Model())
+    assert (code, read_command_output("failed_calls_digest", code, *capsys.readouterr())["output_state"]) == (2, "error")
     runner = _Runner()
     code, result = _digest(paths, capsys, runner=runner, now=NOW + timedelta(days=2))  # the failures have left the window
     assert (code, result["failed_calls"], len(runner.calls)) == (1, 0, 1) and "guessed paths" in runner.calls[0][-1]

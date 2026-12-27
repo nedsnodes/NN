@@ -36,7 +36,7 @@ def get_repo_path(path: str, top: Path) -> str:
     """path, given absolute or from the top of the repo, as Git writes it."""
     given = top / path
     inside = os.path.relpath(given.parent.resolve() / given.name, top)  # without ./, .. and links
-    if inside.startswith("../"):
+    if inside == ".." or inside.startswith("../"):
         raise ValueError(f"{path} is outside {top}; run this in the worktree that the file is for")
     return inside
 

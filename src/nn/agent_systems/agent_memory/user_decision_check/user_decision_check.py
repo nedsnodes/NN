@@ -6,7 +6,7 @@ Usage:
 The timer nn-user-decision-check runs it once a day on ned-box. For each named agent, it takes what the user typed since
 the agent's last check, each time with the agent's message just before it. A read-only mini-agent lists the lasting
 decisions and looks for each in a copy of NN's Google Docs. The agent then gets a message with those that it didn't find;
-nn-leader's go to pia_manager, because a program can't message nn-leader. See agent_session_continuity__HLD, section 3.4.
+nn-leader's go to pinfo_manager, because a program can't message nn-leader. See named_agent_lifecycle__HLD, section 7.
 
 ~/.local/state/nn-agents/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
 checked) and checks.jsonl (what each check found and cost). The docs and the chats are private: nothing there may go into the repo.
@@ -33,6 +33,7 @@ from nn.agent_systems.named_agents.named_agent_session_record import find_claude
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import read_external_tool_input
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote
@@ -45,9 +46,9 @@ EXIT_CODES = {"checked": 0, "nothing_to_check": 0, "busy": 1}
 REPO = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).with_name("user_decision_check__mini_agent_setup.json")
 INSTRUCTIONS_PROMPT_FILE = Path(__file__).with_name("user_decision_check__prompt.md")
-MESSAGE_PROMPT_FILE = Path(__file__).with_name("user_decision_check__message__prompt.md")
+MESSAGE_PROMPT_FILE = Path(__file__).with_name("user_decision_check_message__prompt.md")
 LEADER = "nn-leader"  # its session runs on the Mac, and a program can't message it
-LEADER_RECIPIENT = "pia_manager"
+LEADER_RECIPIENT = "pinfo_manager"
 # The user may still change their mind, or the agent may still write the decision down.
 MIN_MESSAGE_AGE = timedelta(hours=4)
 MAX_BRIEF_CHARACTERS = 120_000
@@ -63,7 +64,7 @@ State = dict[str, dict[str, Any]]
 
 @dataclass(frozen=True)
 class UserDecisionCheckPaths:
-    config: Path = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+    config: Path = field(default_factory=nn_agents_config_path)
     claude_projects_folder: Path = Path.home() / ".claude" / "projects"
     mac_transcripts_folder: Path = Path.home() / ".local" / "state" / "nn-agents" / "mac-transcripts"
     worktrees_folder: Path = Path.home() / "NN-worktrees"
@@ -208,6 +209,8 @@ def ask_mini_agent(paths: UserDecisionCheckPaths, brief: str, timeout_s: float, 
         reasons = "; ".join(record.get("reasons") or []) or f"exit {done.returncode}"
         return CheckAnswer([], cost_usd, seconds, f"the mini-agent failed ({record.get('output_state')}): {reasons}")
     answer = record.get("answer")
+    if isinstance(answer, dict) and answer.get("output_state") == "error":
+        return CheckAnswer([], cost_usd, seconds, f"the mini-agent couldn't check: {answer.get('problem')}")
     try:
         if not isinstance(answer, dict) or answer.get("output_state") != "checked" or not isinstance(answer.get("items"), list):
             raise ValueError("it isn't {'output_state': 'checked', 'items': [...]}")
@@ -338,7 +341,7 @@ class DailyCheck:
 
 def check_user_decisions(paths: UserDecisionCheckPaths, now: datetime, dry_run: bool, run: Runner, output: dict[str, Any]) -> None:
     """Do the run, or plan it, and fill in output."""
-    config = json.loads(paths.config.read_text(encoding="utf-8"))
+    config = read_nn_agents_config(paths.config)
     state: State = json.loads(paths.state_file.read_text(encoding="utf-8")) if paths.state_file.exists() else {}
     agents = sorted({*config["agents"], LEADER})
     new_agents = {agent: {"checked_until": format_timestamp(now), "failed_tries": 0} for agent in agents if agent not in state}

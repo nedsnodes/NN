@@ -1,1 +1,0 @@
-The user decided these things in {chat}, and I found no page that says them in full. For each: if it still holds, write it on the page where a reader would look for it, or tell the page's owner. If a page has it already, it held for one job only, or the user has changed their mind since, leave it out. Don't ask the user again. No answer needed.

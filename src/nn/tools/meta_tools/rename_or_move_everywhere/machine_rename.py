@@ -19,7 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import SESSION_RECORD_FILE_NAME, find_session_record
 from nn.agent_systems.named_agents.named_agent_start import check_named_agent_start_argument
+from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, NameMatcher
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
@@ -44,8 +46,8 @@ GITHUB_APPS = "~/.config/nedsnodes/github-apps/"  # changed when the user has re
 UNITS = "~/.config/systemd/user/"
 LINK_MARK = " (link)"  # how plan_machine shows a link's target
 AGENT_RENAMES = ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt"
-RESUME_DAEMON = "nn-named-agent-resume-daemon.service"
-SESSION_SUFFIXES = ("", "-park", "-quiet-park")
+WAKE_DAEMON = "nn-named-agent-wake-daemon.service"
+SESSION_SUFFIXES = ("", "-park", "-quiet-park", "-automatic-park")
 
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
 
@@ -182,9 +184,9 @@ class Machine:
         return done.stdout.strip() if done else ""
 
     def refresh_services(self) -> None:
-        """Let systemd read its units again, and the resume daemon nn-agents.json, which it reads only when it starts."""
+        """Let systemd read its units again, and the wake daemon nn-agents.json, which it reads only when it starts."""
         self.services("daemon-reload")
-        self.services("restart", RESUME_DAEMON)
+        self.services("restart", WAKE_DAEMON)
 
 
 def _text_of(path: Path) -> str | None:
@@ -219,9 +221,9 @@ def refuse_if_running(machine: Machine, agent: str) -> None:
     for session in (f"{agent}{suffix}" for suffix in SESSION_SUFFIXES):
         if machine.run(["tmux", "has-session", "-t", f"={session}"], capture_output=True, text=True, check=False).returncode == 0:
             raise RenameRefusedError(f"the tmux session {session} is running; {agent} must park first")
-    record = _text_of(machine.home / ".local/state/nn-agents" / f"{agent}-session.json")
+    record = _text_of(find_session_record(machine.home / ".local/state/nn-agents", agent))
     if record is not None and json.loads(record).get("parked") is not True:  # a coder may park with its session kept for the next start
-        raise RenameRefusedError(f"{agent}-session.json is there, so {agent} crashed or never parked; start it and let it park")
+        raise RenameRefusedError(f"{agent}/session_record.json is there, so {agent} crashed or never parked; start it and let it park")
 
 
 def _refuse_if_owner_runs(machine: Machine, file_name: str, job: Job) -> None:
@@ -236,14 +238,16 @@ def _refuse_if_owner_runs(machine: Machine, file_name: str, job: Job) -> None:
 def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
     """An agent is renamed only while it is parked, with nothing uncommitted."""
     state, worktrees = machine.home / ".local/state/nn-agents", machine.home / "NN-worktrees"
-    config = json.loads(machine.path(AGENTS_CONFIG).read_text(encoding="utf-8"))["agents"]
+    config = read_nn_agents_config(machine.path(AGENTS_CONFIG))["agents"]
     if old in config and new in config:
         raise RenameRefusedError(f"nn-agents.json has both {old} and {new}")
     if old not in config and new not in config:
         raise RenameRefusedError(f"nn-agents.json has no agent {old}")
     refuse_if_running(machine, old)
-    if old in config and (state / f"{new}-session.json").exists():
-        raise RenameRefusedError(f"{new}-session.json is there from an earlier time under that name; look whether its session is still needed, then delete it")
+    if old in config and find_session_record(state, new).exists():
+        raise RenameRefusedError(
+            f"{new}/session_record.json is there from an earlier time under that name; look whether its session is still needed, then delete it"
+        )
     worktree = worktrees / old
     if worktree.exists():
         if machine.command("git", "-C", worktree, "status", "--porcelain").strip():
@@ -304,7 +308,7 @@ def refuse_wrong_undo(machine: Machine, job: Job) -> None:
             raise RenameRefusedError(
                 f"the journal gave the agent {other[0]} another new name than the names file; give undo the names file that the rename had"
             )
-    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and renamed_agents(machine, steps) else {}
+    now = read_nn_agents_config(config)["agents"] if agents and renamed_agents(machine, steps) else {}
     for old, new in agents.items():
         if new in now:
             refuse_unless_parked(machine, new, old)
@@ -365,7 +369,7 @@ def _transient_units(machine: Machine, job: Job, matcher: NameMatcher) -> list[s
 def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     """Make every change on this machine: nn-agents.json first, so that a message to an old name starts nobody in the middle.
 
-    The resume daemon restarts last: until then it doesn't know the new names, so it can't start an agent whose files aren't ready.
+    The wake daemon restarts last: until then it doesn't know the new names, so it can't start an agent whose files aren't ready.
     """
     matcher = NameMatcher(job.renames)
     agents = [rename for rename in job.renames if rename.kind == AGENT]
@@ -401,7 +405,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             machine.write(config, new_text, before=old_text)
         for agent in agents:
             # A parked session belongs to its old worktree path. Without its record, the next start is a fresh one.
-            record = machine.home / ".local/state/nn-agents" / f"{agent.old}-session.json"
+            record = find_session_record(machine.home / ".local/state/nn-agents", agent.old)
             if record.exists():
                 refuse_if_running(machine, agent.old)
                 machine.move(record, record.with_name(f"{record.name}.before_rename_{time.strftime('%Y%m%d_%H%M%S')}"))
@@ -513,9 +517,10 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
 
 def _changes_of_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) -> tuple[Path, str, str]:
     """The file or link, its text or target, and what that becomes."""
-    path = machine.path(shown.removesuffix(LINK_MARK))
+    of_file = shown.removesuffix(LINK_MARK)
+    path = machine.path(of_file)
     text = str(path.readlink()) if shown.endswith(LINK_MARK) else path.read_bytes().decode("utf-8")
-    changes, open_hits = changes_in(shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
+    changes, open_hits = changes_in(of_file, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
     if open_hits:
         raise RenameRefusedError(f"{shown}: {open_hits[0].longer_name!r} needs a decision in the names file")
     return path, text, with_changes(text, changes)
@@ -643,6 +648,9 @@ def _take_back(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
         return None
     old, new = Path(step["old"]), Path(step["new"])
     is_moved = os.path.lexists(new)
+    if is_moved and old.name == SESSION_RECORD_FILE_NAME and old.exists():
+        machine.warnings.append(f"{old} is from after the rename, so it stays, and the agent goes on with that session; the older record is still in {new}")
+        return None
     if is_moved == os.path.lexists(old):
         return f"{new} can't become {old} again: {'both are there' if is_moved else 'neither is there'}"
     if is_moved:

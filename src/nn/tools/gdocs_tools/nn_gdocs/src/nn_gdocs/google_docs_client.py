@@ -15,7 +15,7 @@ import ssl
 import sys
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import sleep
@@ -55,20 +55,28 @@ from nn_gdocs.doc_text_index import (
     ParagraphPlace,
     TextAround,
     TextRange,
+    _first_horizontal_rule_index,
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
     collect_tab_suggestion_ids,
+    encode_markdown_url,
+    fence_after,
     find_header_last_edit_range,
+    find_header_lines,
     find_text_range,
+    is_item_with_mark,
     paragraph_at,
     render_accepted_markdown,
     render_document_markdown,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
+    split_at_line_breaks,
     split_heading_marks,
     split_list_markers,
+    starts_with_header_lines,
+    styles_not_to_take,
     text_around,
     utf16_len,
 )
@@ -81,6 +89,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiServerError,
     DocFullError,
     ExportTargetExistsError,
+    HeaderLossRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -250,6 +259,20 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
         parts.append(f", reason={reason}")
     parts.append(").")
     return "".join(parts)
+
+
+def _not_found_message(operation: str, resp: httpx.Response, url: str, account: str) -> str:
+    """The message for HTTP 404. The missing ID is in the address, except for a thread in a batchUpdate and for a folder that is listed or created in."""
+    path = urlparse(url).path
+    missing = f"Google found nothing at {path}"
+    if path.endswith(":batchUpdate"):
+        missing = f"A comment or suggestion that the command names isn't there, or {missing}"
+    elif path.endswith("/files"):
+        missing = "Google didn't find the folder (the one you gave, or else the configured NN folder)"
+    return (
+        f"{_safe_api_error_message(operation, resp)} {missing}, or the signed-in account has no access to it. Check each ID you gave "
+        f"(a title is not an ID), then the account: nn-gdocs --account {account} auth whoami, or the MCP tool gdocs_whoami, shows it."
+    )
 
 
 LastEditAction = Literal[
@@ -511,13 +534,7 @@ def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
 
 
 _PLAIN_PLACE = ParagraphPlace()
-
-
-def place_of_new_text(raw: dict[str, Any], target: TextRange, *, tab_id: str | None, tab_id_only: bool) -> ParagraphPlace:
-    """The place of a replacement for ``target``: where it ends, except that the old text can't open or close a code fence."""
-    start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
-    end = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
-    return replace(end, fence=start.fence, replaced_from=None if start.paragraph_start == end.paragraph_start else start)
+_ITEM_NUMBERS_RE = re.compile(r"(?:\d+\. )*")
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -573,16 +590,10 @@ def replace_changes_nothing(
     return False
 
 
-def _replaces_mixed(place: ParagraphPlace) -> bool:
-    """Whether the text replaces parts of several paragraphs that are not all normal text or all list items."""
-    first = place.replaced_from
-    return first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
-
-
 def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool, ends_list: bool = False) -> bool:
     """Whether the text is whole lines right above a heading or a list, or with ends_list any list item, which leave that paragraph as it is."""
     is_whole_lines = len(lines) > 1 and (not last_line_ends_paragraph or not lines[-1])
-    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
+    return place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
 
 
 def heading_lines_after_write(
@@ -593,11 +604,9 @@ def heading_lines_after_write(
     last = len(lines) - 1
     found = set(headings)
     goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
-    replaces_mixed = _replaces_mixed(place)
-    if 0 not in list_lines and not goes_above:
-        first = place.replaced_from if replaces_mixed and last > 0 and place.replaced_from else place
-        found |= {0} if first.in_heading else set()
-    keeps_last_line = last == 0 or replaces_mixed or goes_above or not last_line_ends_paragraph
+    if place.in_heading and 0 not in list_lines and not goes_above:
+        found.add(0)
+    keeps_last_line = last == 0 or goes_above or not last_line_ends_paragraph
     if place.in_heading and last not in list_lines and keeps_last_line:
         found.add(last)
     return found
@@ -611,6 +620,7 @@ def build_list_paragraph_requests(
     last_line_ends_paragraph: bool,
     clear_inherited_bullets: bool = False,
     ends_list: bool = False,
+    continues_list: bool = False,
     headings: Mapping[int, int] | None = None,
     place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
@@ -619,54 +629,160 @@ def build_list_paragraph_requests(
 
     Every line first takes the style and bullet of the paragraph it went into. Then:
 
-    - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet.
-    - Text that replaces parts of several paragraphs, not all of them normal text or all list items: the first line gets the
-      style and bullet of the first of them, and the last line keeps those of the last.
+    - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet. Beside a
+      nested item, a new list item is at the top level; only a line in place of a nested bullet's own text keeps that level.
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
     - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
       list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` ends the list instead, and so does ``ends_list``,
       which also leaves a list item as it is when whole lines are inserted right above it. (An append into an empty last item fills that item.)
+      With ``continues_list``, lines below a list item that is also a heading are items of its list too, without the heading.
 
     ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
     """
     headings = headings or {}
-    first = place.replaced_from
     lines = plain_text.split("\n")
     last = len(lines) - 1
-    replaces_mixed = _replaces_mixed(place)
     ends_list = ends_list and place.bulleted
+    if last and not lines[last] and place.bulleted and place.at_start and not clear_inherited_bullets:
+        last_line_ends_paragraph = False  # whole lines above an empty list item, which stays as it is
+    old_line = last if place.at_start and not last_line_ends_paragraph else 0  # the line in place of the old paragraph's words, or in front of them
     goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
-    if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or replaces_mixed or goes_above):
+    if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or goes_above):
         return []
-    keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
+    keeps_last_line = goes_above or not last_line_ends_paragraph
     reqs: list[dict[str, Any]] = []
     offset = base_index
     for n, line in enumerate(lines):
         start, end = offset, offset + utf16_len(line) + 1
         offset = end
-        style, bulleted = "NORMAL_TEXT", False
+        style, bulleted = "NORMAL_TEXT", continues_list
         if n in headings:
             style = f"HEADING_{headings[n]}"
         elif n in list_lines:
             bulleted = True
-        elif n == 0 and last > 0 and replaces_mixed and first is not None:
-            style, bulleted = first.named_style or "NORMAL_TEXT", first.bulleted
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        # Deleting a bullet leaves its indent behind, so that is cleared with it. New bullets on a numbered item would keep its numbers.
-        if not bulleted or (place.numbered and n in list_lines):
-            reqs.append({"deleteParagraphBullets": {"range": rng}})
-        fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
-        paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
-        if n in headings or place.in_heading or replaces_mixed:
-            paragraph_style, fields = {"namedStyleType": style, **paragraph_style}, ["namedStyleType", *fields]
-        reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": paragraph_style, "fields": ",".join(fields)}})
-        if bulleted:
-            reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
+        # New bullets on a list item would keep its numbers and its level.
+        is_rebulleted = n in list_lines and (place.numbered or (place.nested and n != old_line))
+        starts_list = n in list_lines and (is_rebulleted or (place.below_nested and not place.bulleted))
+        leaves_list = not bulleted or is_rebulleted
+        # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
+        bullets = _bullet_requests(rng, starts_list=starts_list) if bulleted and (is_rebulleted or not place.bulleted) else []
+        is_restyled = (n in headings or place.in_heading) and (last or style != place.named_style)
+        reqs += _paragraph_requests(
+            rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
+        )
     return reqs
+
+
+def _paragraph_requests(
+    rng: dict[str, Any], *, named_style: str | None, leaves_list: bool, keeps_indent: bool, is_item: bool, bullets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Give a paragraph a new kind. ``named_style`` is None when it has that style already.
+
+    As a suggestion, all of this is one suggestion only in this order, and only if a named style is set where it changes. Otherwise Google makes
+    two that both set the indent, and the result depends on which one is accepted first.
+    """
+    requests = _named_style_requests(rng, named_style) if named_style else []
+    if leaves_list:
+        requests.append({"deleteParagraphBullets": {"range": rng}})
+    spacing = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if is_item else {}
+    fields = "spaceBelow" if keeps_indent else "spaceBelow,indentStart,indentFirstLine"  # a deleted bullet leaves its indent behind
+    requests.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": spacing, "fields": fields}})
+    return requests + bullets
+
+
+def _build_text_requests(
+    plain_text: str,
+    text_styles: list[dict[str, Any]],
+    *,
+    base_index: int,
+    write_mode: WriteMode,
+    place: ParagraphPlace,
+    list_lines: frozenset[int],
+    headings: Mapping[int, int],
+    tab_id: str | None,
+    continues_list: bool = False,
+    **line_options: bool,
+) -> list[dict[str, Any]]:
+    """Insert text at ``base_index``, which is ``place``, and style it: with ``text_styles`` and as ``build_list_paragraph_requests`` says.
+
+    When the text breaks a heading in two, the heading's old line break ends up behind the last new line, which is another kind. As a
+    suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
+
+    - Below the whole heading, the new lines go in above the next paragraph instead (``place.below``). Every character is at the same index
+      then, and text and style are one suggestion.
+    - Where there is no such paragraph, or the text goes into the heading's middle, the style is set before the lines go in: the new line
+      breaks take it over, and the one that now ends the heading gets the heading's style back. A new style also takes away a look that all words
+      of the paragraph have, such as bold, so a plain spare character stands behind the heading's words meanwhile.
+    """
+
+    def insert_at(index: int, text: str) -> list[dict[str, Any]]:
+        return [{"insertText": {"location": {"index": index, **({"tabId": tab_id} if tab_id else {})}, "text": text}}] if text else []
+
+    styles = build_list_paragraph_requests(
+        base_index=base_index,
+        plain_text=plain_text,
+        list_lines=list_lines,
+        headings=headings,
+        place=place,
+        tab_id=tab_id,
+        continues_list=continues_list,
+        **line_options,
+    )
+    named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if r.get("updateParagraphStyle", {}).get("fields") == "namedStyleType"}
+    last_line = base_index + utf16_len(plain_text[: plain_text.rfind("\n") + 1])
+    if write_mode == "EDIT" or not place.in_heading or last_line == base_index or last_line not in named:
+        return [*insert_at(base_index, plain_text), *text_styles, *styles]
+
+    first_line, _, lines = plain_text.partition("\n")
+    break_index = base_index + utf16_len(first_line)
+    if place.below and not continues_list:
+        plain = _text_style_requests(break_index + 1, lines, [(0, utf16_len(lines), {})], "*", tab_id) if lines else []
+        new_lines = build_list_paragraph_requests(
+            base_index=break_index + 1,
+            plain_text=f"{lines}\n",
+            list_lines=frozenset(n - 1 for n in list_lines if n),
+            headings={n - 1: level for n, level in headings.items() if n},
+            last_line_ends_paragraph=False,
+            place=replace(place.below, starts_list=place.below.bulleted),
+            tab_id=tab_id,
+        )
+        # The first line stays in the heading's own paragraph.
+        is_same_style = base_index in named and named[base_index]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"] == place.named_style
+        own_line = [r for r in styles if next(iter(r.values()))["range"]["startIndex"] == base_index and not (is_same_style and r is named[base_index])]
+        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *text_styles, *new_lines, *own_line]
+
+    spare = _api_range(break_index, break_index + 1, tab_id)
+    last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
+    return [
+        *insert_at(base_index, first_line),
+        *insert_at(break_index, "."),
+        {"updateTextStyle": {"range": spare, "textStyle": {}, "fields": "*"}},
+        *_named_style_requests(_api_range(break_index + 1, break_index + 2, tab_id), last_style),
+        *insert_at(break_index + 1, f"\n{lines}"),
+        *([] if base_index in named else _named_style_requests(spare, place.named_style)),
+        {"deleteContentRange": {"range": spare}},
+        *(r for r in styles if r is not named[last_line]),
+        *text_styles,
+    ]
+
+
+def _named_style_requests(rng: dict[str, Any], named_style: str) -> list[dict[str, Any]]:
+    return [{"updateParagraphStyle": {"range": rng, "paragraphStyle": {"namedStyleType": named_style}, "fields": "namedStyleType"}}]
+
+
+def _bullet_requests(rng: dict[str, Any], *, starts_list: bool) -> list[dict[str, Any]]:
+    """Make a paragraph a list item. With ``starts_list`` it is at the top level even right below a nested item.
+
+    Google puts a new bullet into the list just above it if that has the same preset, at the level of the item above. A bullet made with
+    another preset first starts a list of its own, at the top level, and keeps that level when it then gets ours.
+    """
+    presets = ("BULLET_STAR_CIRCLE_SQUARE", LIST_BULLET_PRESET) if starts_list else (LIST_BULLET_PRESET,)
+    return [{"createParagraphBullets": {"range": rng, "bulletPreset": preset}} for preset in presets]
 
 
 def build_list_spacing_requests(raw_doc: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[dict[str, Any]]:
@@ -738,17 +854,25 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
 
 
 def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: str | None) -> list[dict[str, Any]]:
-    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green.
+    """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green."""
+    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
+    styles = [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]
+    return _text_style_requests(base_index, plain_text, styles, "foregroundColor,weightedFontFamily", tab_id)
 
-    A font or color that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
+
+def _text_style_requests(
+    base_index: int, plain_text: str, styles: list[tuple[int, int, dict[str, Any]]], fields: str, tab_id: str | None
+) -> list[dict[str, Any]]:
+    """Set the ``fields`` of each stretch of new text at ``base_index``, given as (start, end, style).
+
+    A text style that reaches a paragraph's end also goes on its line break. There it changes a bullet's look, and on a
     #suggest doc it is a second suggestion. So a spare character stands before the line break until the style is set.
     """
     text = plain_text.encode("utf-16-le")
-    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
     requests: list[dict[str, Any]] = []
-    for start, end, style in [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]:
+    for start, end, style in styles:
         rng = _api_range(base_index + start, base_index + end, tab_id)
-        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": "foregroundColor,weightedFontFamily"}}
+        request = {"updateTextStyle": {"range": rng, "textStyle": style, "fields": fields}}
         if text[2 * end : 2 * end + 2].decode("utf-16-le", "replace") in ("", "\n"):
             location = {"index": base_index + end, **({"tabId": tab_id} if tab_id else {})}
             spare = _api_range(base_index + end, base_index + end + 1, tab_id)
@@ -823,6 +947,8 @@ def build_replace_requests(
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
     leaves_list: bool = False,
+    continues_list: bool = False,
+    clears_styles: Collection[str] = (),
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -831,60 +957,346 @@ def build_replace_requests(
     With ``lists``, line-start ``- `` lines become real bullets (see
     ``build_list_paragraph_requests``); ``at_paragraph_start`` says ``target`` starts a
     paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline. ``place`` is the end of
-    ``target`` in the doc; without it, ``# `` lines stay as typed. With ``leaves_list``, the list item that ``target`` is in
-    stops being one in the same write, so new lines without a mark are normal text, not more items.
+    ``target`` in the doc; without it, ``# `` lines stay as typed. If ``target`` and the new text both have a line break,
+    ``Replacement`` splits them first. With ``leaves_list``, the list item that ``target`` is in stops being one in the same
+    write, so new lines without a mark are normal text, not more items. ``continues_list``: see ``build_list_paragraph_requests``.
+    ``clears_styles`` names what the new text must not take over from the text beside it, such as bold.
     """
     _validate_not_protected_boundary(target, operation="replace")
     plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
     if replacement and not plain_replacement:
         raise ValueError("Replacement text must not become empty after normalizing stripped characters; pass an empty string explicitly to delete.")
-    insert_loc: dict[str, Any] = {"index": target.end_index}
-    if target.tab_id:
-        insert_loc["tabId"] = target.tab_id
-
     requests: list[dict[str, Any]] = []
     if plain_replacement:
-        requests.append({"insertText": {"location": insert_loc, "text": plain_replacement}})
-        # Apply link styling before deleteContentRange so inserted indices match in EDIT and SUGGEST modes.
-        requests.extend(
-            _build_inline_link_style_requests(
-                base_index=target.end_index,
-                plain_text=plain_replacement,
-                inline_links=inline_links,
-                tab_id=target.tab_id,
-                uniform_link=target.link,
-                uniform_link_url=target.link_url,
-                ends_in_link=target.ends_in_link,
-                preserve_link=preserve_link,
-                is_suggestion=write_mode == "SUGGEST",
-                link_goes_on=target.link_goes_on,
-                names=find_names(
-                    plain_replacement,
-                    inline_links,
-                    heading_lines_after_write(
-                        plain_replacement, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
-                    ),
-                ),
+        text_styles: list[dict[str, Any]] = []
+        if clears_styles:
+            text_styles += _text_style_requests(
+                target.end_index, plain_replacement, [(0, utf16_len(plain_replacement), {})], ",".join(clears_styles), target.tab_id
             )
+        text_styles += _build_inline_link_style_requests(
+            base_index=target.end_index,
+            plain_text=plain_replacement,
+            inline_links=inline_links,
+            tab_id=target.tab_id,
+            uniform_link=target.link,
+            uniform_link_url=target.link_url,
+            ends_in_link=target.ends_in_link,
+            preserve_link=preserve_link,
+            is_suggestion=write_mode == "SUGGEST",
+            link_goes_on=target.link_goes_on,
+            names=find_names(
+                plain_replacement,
+                inline_links,
+                heading_lines_after_write(plain_replacement, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end),
+            ),
         )
-        requests.extend(
-            build_list_paragraph_requests(
-                base_index=target.end_index,
-                plain_text=plain_replacement,
-                list_lines=list_lines,
-                last_line_ends_paragraph=at_paragraph_end,
-                clear_inherited_bullets=leaves_list,
-                headings=headings,
-                place=place,
-                tab_id=target.tab_id,
-            )
+        # The old words are deleted last, so that the indexes of the new text are the same in EDIT and SUGGEST modes.
+        requests = _build_text_requests(
+            plain_replacement,
+            text_styles,
+            base_index=target.end_index,
+            write_mode=write_mode,
+            place=place,
+            list_lines=list_lines,
+            headings=headings,
+            last_line_ends_paragraph=at_paragraph_end,
+            clear_inherited_bullets=leaves_list,
+            continues_list=continues_list,
+            tab_id=target.tab_id,
         )
-    requests.append({"deleteContentRange": {"range": target.to_api_range()}})
+    # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
+    tabbed = target.text.rpartition("\n")[2][:60]
+    if tabbed.startswith("\t") and any(
+        r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
+    ):
+        untab = {"op": "replace", "find": tabbed, "text": tabbed.lstrip("\t")}
+        raise ValueError(
+            "a - line would take the place of a paragraph's text that starts with a tab, which Google deletes when it makes a bullet; "
+            f"delete the tab first, in a change of its own: {json.dumps(untab, ensure_ascii=False)}; "
+            "once it is gone from the doc, send this change again without the tab in the text to find"
+        )
+    if target.end_index > target.start_index:
+        requests.append({"deleteContentRange": {"range": target.to_api_range()}})
 
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
     return {"requests": requests, "writeControl": write_control}
+
+
+@dataclass(frozen=True)
+class Replacement:
+    """New text for a range of the doc, as ``plan_replacement`` finds it. ``build_requests`` replaces the words in each paragraph by themselves."""
+
+    raw: dict[str, Any]
+    target: TextRange
+    find: str
+    typed_text: str
+    text: str  # typed_text with its short links written out
+    is_same: bool  # the doc would stay as it is
+    preserve_link: bool
+    names: DocNameLinker | None
+    tab_id: str | None
+    tab_id_only: bool
+    first: ParagraphPlace  # where target starts
+    last: ParagraphPlace  # where it ends
+    place: ParagraphPlace  # last, but with the code fence that is open there once the old text is gone
+    plain_text: str  # text without its marks and the addresses of its links
+    list_lines: frozenset[int]
+    headings: dict[int, int]
+
+    @property
+    def is_marked(self) -> bool:
+        return bool(self.list_lines or self.headings)
+
+    @property
+    def restyles_last_paragraph(self) -> bool:
+        """Whether the last line becomes normal text, off its list.
+
+        With - or # in the text, a line without one is a paragraph of its own, not the next item. But where the old text goes from one kind of
+        paragraph, list or level to another, the last line keeps what the last paragraph has.
+        """
+        first, last = self.first, self.last
+        old, new = self.target.text.split("\n"), self.plain_text.split("\n")
+        last_line = len(new) - 1
+        if len(old) in (1, len(new)) or not last_line or not (old[-1] or new[-1]):
+            return False
+        is_alike = (first.named_style, first.list_level) == (last.named_style, last.list_level) and not last.in_heading
+        return last.bulleted and last.at_text_end and is_alike and self.is_marked and last_line not in self.list_lines and last_line not in self.headings
+
+    def build_requests(self, write_mode: WriteMode, new_last: ParagraphPlace | None = None, *, leaves_list: bool = False) -> list[dict[str, Any]]:
+        """The requests, in an order that keeps every index right. None if nothing changes.
+
+        Each paragraph that stays keeps its line break, and with it its style, its list and its level:
+
+        - As many new lines as paragraphs: each line takes the place of the words of its paragraph, and one that is the same isn't touched.
+        - Another number, but more than one of each: the first and the last line do that in the first and the last paragraph, and the old
+          paragraphs between are deleted. New lines between that continue the first one's list go in below its words. Any others go in as
+          whole lines above the last one, because their style is then part of the same suggestion.
+        - One new line for several paragraphs takes the place of the last one's words, and the others are deleted with their line breaks.
+
+        ``new_last`` is the end of the target if an earlier change of the same write gives the last paragraph another kind.
+        ``leaves_list``: see ``build_replace_requests``.
+        """
+        if self.is_same:
+            return []
+        old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text).split("\n")
+        if len(old_lines) == 1 or len(new_lines) == 1:
+            only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
+            place = replace(new_last or self.last, fence=self.first.fence)
+            return self._replace_in_paragraph(
+                self.target, self.text, place, write_mode, only_link=only_link, leaves_list=leaves_list, keeps_styles=len(old_lines) == 1
+            )
+        _validate_not_protected_boundary(self.target, operation="replace")
+        words, fences = self._words_and_fences(new_lines, write_mode)
+        if len(old_lines) == len(new_lines):
+            requests: list[dict[str, Any]] = []
+            found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
+            for n, place in reversed(self._lines_that_change(words, new_lines, fences).items()):
+                only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
+                requests += self._replace_in_paragraph(words[n], new_lines[n], place, write_mode, only_link=only_link, keeps_styles=True)
+            return requests
+
+        # A link of old words that are only part of target isn't kept.
+        between, below = new_lines[1:-1], new_lines[-1]
+        continues_list = bool(between) and self.first.bulleted and self.last.bulleted and not self.is_marked
+        if continues_list:
+            above, last = "\n".join([new_lines[0], *between]), replace(self.last, fence=fences[-2])
+        else:
+            # The lines between are whole lines above the last paragraph, as if that started its list, so they aren't items of it.
+            above, below = new_lines[0], "\n".join([*between, below])
+            last = replace(new_last or self.last, fence=fences[1])
+            last = replace(last, at_start=True, starts_list=last.bulleted) if between else last
+        requests = self._replace_in_paragraph(words[-1], below, last, write_mode, preserve_link=False, is_above=bool(between) and not continues_list)
+        if self.restyles_last_paragraph:
+            # Between the new text and the deletion of the old words, where the paragraph's index is the same in an edit and a suggestion.
+            start = words[-1].end_index + utf16_len("".join(f"{line}\n" for line in self.plain_text.split("\n")[1:-1]))
+            kind_requests = build_paragraph_kind_requests(self.last, "normal_text", start=start, tab_id=self.target.tab_id)
+            at = len(requests) - bool(words[-1].text)
+            requests = [*requests[:at], *kind_requests, *requests[at:]]
+        if len(words) > 2:
+            requests.append({"deleteContentRange": {"range": _api_range(words[1].start_index, words[-1].start_index, self.target.tab_id)}})
+        # The text goes into the first paragraph, also if that is empty, and never above it.
+        first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)
+        return requests + self._replace_in_paragraph(words[0], above, first, write_mode, preserve_link=False, continues_list=continues_list)
+
+    def text_in_doc(self, write_mode: WriteMode) -> str:
+        """The new text as the doc holds it after the requests. A line that isn't touched keeps the old words, also a short link typed as text."""
+        lines = _normalize_docs_text(self.text).split("\n")
+        if self.is_same:
+            return self.target.text
+        if len(lines) == 1 or len(lines) != self.target.text.count("\n") + 1:
+            return self.plain_text
+        words, fences = self._words_and_fences(lines, write_mode)
+        changed = self._lines_that_change(words, lines, fences)
+        return "\n".join(line if n in changed else words[n].text for n, line in enumerate(self.plain_text.split("\n")))
+
+    def _words_and_fences(self, lines: list[str], write_mode: WriteMode) -> tuple[list[TextRange], list[str | None]]:
+        """The old words in each paragraph, and the code fence that is open at each new line and behind the last one."""
+        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only, skip_suggested_insertions=write_mode == "EDIT")
+        fences = [self.first.fence]
+        for line in lines:
+            fences.append(fence_after(line, fences[-1]))
+        return words, fences
+
+    def _lines_that_change(self, words: list[TextRange], lines: list[str], fences: list[str | None]) -> dict[int, ParagraphPlace]:
+        """With as many new lines as paragraphs: the number and the place of each line that isn't the same as before."""
+        changed: dict[int, ParagraphPlace] = {}
+        found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
+        for n, line in enumerate(lines):
+            place = replace(self._place_at(words[n].end_index), fence=fences[n])
+            preserve_link = self.preserve_link or not words[n].link_spans
+            if not _line_stays(found[n], typed[n], line, words[n], place, at_start=n > 0 or self.first.at_start, preserve_link=preserve_link):
+                changed[n] = place
+        return changed
+
+    def _place_at(self, index: int) -> ParagraphPlace:
+        return paragraph_at(self.raw, index, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+
+    def _replace_in_paragraph(
+        self,
+        words: TextRange,
+        text: str,
+        place: ParagraphPlace,
+        write_mode: WriteMode,
+        *,
+        only_link: bool = False,
+        preserve_link: bool | None = None,
+        leaves_list: bool = False,
+        is_above: bool = False,
+        continues_list: bool = False,
+        keeps_styles: bool = False,
+    ) -> list[dict[str, Any]]:
+        """The requests that put ``text`` in the place of ``words``.
+
+        With ``only_link`` they are the same words, whose link is taken off, so no name in them becomes one. With ``is_above``, all lines but
+        the last are whole lines above the paragraph. Without ``keeps_styles``, the text doesn't take over bold or
+        italic that only some of the old words have.
+        """
+        return build_replace_requests(
+            words,
+            text,
+            write_mode=write_mode,
+            preserve_link=self.preserve_link if preserve_link is None else preserve_link,
+            at_paragraph_start=(self.first if words.start_index == self.target.start_index else self._place_at(words.start_index)).at_start,
+            at_paragraph_end=place.at_text_end and not is_above,
+            place=place,
+            find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
+            leaves_list=leaves_list,
+            continues_list=continues_list,
+            clears_styles=() if keeps_styles else styles_not_to_take(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target, words.end_index),
+        )["requests"]
+
+    def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
+        if not self.names:
+            return find_no_names
+        around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
+        return self.names.without_links_at(around) if only_link else self.names.at(around)
+
+
+def _changes_only_link(find: str, typed: str, *, preserve_link: bool) -> bool:
+    """Whether the new text is the text to find: that is how the link is taken off words."""
+    return typed == find or (not preserve_link and typed == short_links_as_words(find))
+
+
+def _links_as_read(text: str, spans: Iterable[tuple[int, int, str | None]]) -> list[tuple[int, int, str | None]]:
+    """The links of ``text`` as a read shows them: one for parts that touch and have one address, and without the spaces at its ends."""
+    joined: list[tuple[int, int, str | None]] = []
+    for start, end, url in spans:
+        address = encode_markdown_url(url) if url else None
+        if joined and joined[-1][1:] == (start, address):
+            start = joined.pop()[0]
+        joined.append((start, end, address))
+    units = text.encode("utf-16-le")
+    found = []
+    for start, end, address in joined:
+        label = units[2 * start : 2 * end].decode("utf-16-le")
+        if label.strip():
+            found.append((start + utf16_len(label) - utf16_len(label.lstrip()), end - utf16_len(label) + utf16_len(label.rstrip()), address))
+    return found
+
+
+def _line_stays(find: str, typed: str, line: str, words: TextRange, place: ParagraphPlace, *, at_start: bool, preserve_link: bool) -> bool:
+    """Whether the new ``line``, ``typed`` with its short links written out, leaves the paragraph whose ``words`` it replaces as it is."""
+    if replace_changes_nothing(find, typed, words, at_paragraph_start=at_start, preserve_link=preserve_link, place=place):
+        return True
+    plain, links, list_lines, headings = parse_new_text(line, place, at_start=at_start)
+    kind = "bullet" if list_lines else f"h{headings[0]}" if headings else place.kind
+    typed_links = _links_as_read(plain, [(link.utf16_start, link.utf16_end, link.url) for link in links])
+    same_links = typed_links == _links_as_read(words.text, words.link_spans) or (preserve_link and not links)
+    return plain == words.text and same_links and kind == place.kind
+
+
+def _numbers_in_front(line: str) -> list[str]:
+    """The numbers that the line starts with, such as ``2. ``. An item's own words can start with one too, behind the one that read shows."""
+    return re.findall(r"\d+\. ", _ITEM_NUMBERS_RE.match(line)[0])
+
+
+def _without_shown_numbers(find: str, text: str, found: str) -> tuple[str, str]:
+    """``find`` and ``text`` without the item numbers that read shows and that aren't in the text ``found``, so that no item gets its number twice."""
+    find_lines, found_lines = find.split("\n"), found.split("\n")
+    shown, typed = [], set()
+    for line, there in zip(find_lines, found_lines, strict=True):
+        in_find, in_doc = _numbers_in_front(line), _numbers_in_front(there)
+        shown.append(in_find[0] if len(in_find) > len(in_doc) else "")
+        typed.update(in_doc[:1])
+    if not any(shown):
+        return find, text
+    lines = _normalize_docs_text(text).split("\n")
+    if len(lines) == len(shown):
+        in_items = [bool(number) for number in shown]
+    else:  # the first and the last line go into the first and the last paragraph, and the others between them
+        in_items = [bool(shown[0] and shown[-1])] * len(lines)
+        in_items[0], in_items[-1] = bool(shown[0]), bool(shown[-1])
+    numbers = set(shown) if len(lines) == len(shown) else set(shown) - typed
+    for n, line in enumerate(lines):
+        for number in _numbers_in_front(line)[:1]:
+            if in_items[n] and number in numbers:
+                lines[n] = line.removeprefix(number)
+    return "\n".join(line.removeprefix(mark) for line, mark in zip(find_lines, shown, strict=True)), "\n".join(lines)
+
+
+def plan_replacement(
+    raw: dict[str, Any],
+    target: TextRange,
+    *,
+    find: str,
+    text: str,
+    preserve_link: bool = True,
+    names: DocNameLinker | None = None,
+    tab_id: str | None = None,
+    tab_id_only: bool = False,
+) -> Replacement:
+    """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link."""
+    first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
+    place = replace(last, fence=first.fence)
+    if is_item_with_mark(find, target.text):
+        first = replace(first, at_start=True)  # also behind words of the item that are pending deletion
+    find, text = _without_shown_numbers(find, text, target.text)
+    is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
+    written = text
+    if names and not is_same:
+        around = text_around(_tab_body(raw, tab_id, tab_id_only), target.start_index, target.end_index)
+        written = names.write_out_short_links(text, replaced=target.text, around=around)
+    plain_text, _, list_lines, headings = parse_new_text(written, place, at_start=first.at_start)
+    return Replacement(
+        raw=raw,
+        target=target,
+        find=find,
+        typed_text=text,
+        text=written,
+        is_same=is_same,
+        preserve_link=preserve_link,
+        names=names,
+        tab_id=tab_id,
+        tab_id_only=tab_id_only,
+        first=first,
+        last=last,
+        place=place,
+        plain_text=plain_text,
+        list_lines=list_lines,
+        headings=headings,
+    )
 
 
 def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: int, tab_id: str | None = None) -> list[dict[str, Any]]:
@@ -897,19 +1309,14 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
     new = place_of_kind(place, kind)
     rng = _api_range(start, start + 1, tab_id)
     keeps_bullet = kind == "bullet" and place.bulleted and not place.numbered  # its nesting would go with it
-    style: dict[str, Any] = {"namedStyleType": new.named_style}
-    fields = ["namedStyleType", "spaceBelow"]
-    if kind == "bullet":
-        style["spaceBelow"] = {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}
-    else:
-        fields += ["indentStart", "indentFirstLine"]
-    reqs: list[dict[str, Any]] = []
-    if place.bulleted and not keeps_bullet:  # new bullets on a numbered item would keep its numbers
-        reqs.append({"deleteParagraphBullets": {"range": rng}})
-    reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": style, "fields": ",".join(fields)}})
-    if kind == "bullet" and not keeps_bullet:
-        reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
-    return reqs
+    return _paragraph_requests(
+        rng,
+        named_style=new.named_style if new.named_style != place.named_style else None,
+        leaves_list=place.bulleted and not keeps_bullet,  # new bullets on a numbered item would keep its numbers
+        keeps_indent=keeps_bullet,
+        is_item=kind == "bullet",
+        bullets=_bullet_requests(rng, starts_list=place.below_nested) if kind == "bullet" and not keeps_bullet else [],
+    )
 
 
 def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
@@ -918,7 +1325,9 @@ def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
         return place
     is_bullet = kind == "bullet"
     named_style = f"HEADING_{kind[1]}" if kind in PARAGRAPH_KINDS[:6] else "NORMAL_TEXT"
-    return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, starts_list=is_bullet)
+    return replace(
+        place, named_style=named_style, bulleted=is_bullet, numbered=False, nested=is_bullet and place.nested and not place.numbered, starts_list=is_bullet
+    )
 
 
 def build_insert_after_requests(
@@ -946,38 +1355,32 @@ def build_insert_after_requests(
     plain_text, inline_links, list_lines, headings = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Inserted text must not be empty after normalizing control characters.")
-    loc: dict[str, Any] = {"index": anchor.end_index}
-    if anchor.tab_id:
-        loc["tabId"] = anchor.tab_id
-    requests: list[dict[str, Any]] = [{"insertText": {"location": loc, "text": plain_text}}]
-    requests.extend(
-        _build_inline_link_style_requests(
-            base_index=anchor.end_index,
-            plain_text=plain_text,
-            inline_links=inline_links,
-            tab_id=anchor.tab_id,
-            uniform_link=None,
-            uniform_link_url=None,
-            ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
-            preserve_link=False,
-            names=find_names(
-                plain_text,
-                inline_links,
-                heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end),
-            ),
-        )
+    text_styles = _build_inline_link_style_requests(
+        base_index=anchor.end_index,
+        plain_text=plain_text,
+        inline_links=inline_links,
+        tab_id=anchor.tab_id,
+        uniform_link=None,
+        uniform_link_url=None,
+        ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
+        preserve_link=False,
+        names=find_names(
+            plain_text,
+            inline_links,
+            heading_lines_after_write(plain_text, list_lines=list_lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end),
+        ),
     )
-    requests.extend(
-        build_list_paragraph_requests(
-            base_index=anchor.end_index,
-            plain_text=plain_text,
-            list_lines=list_lines,
-            last_line_ends_paragraph=at_paragraph_end,
-            ends_list=ends_list,
-            headings=headings,
-            place=place,
-            tab_id=anchor.tab_id,
-        )
+    requests = _build_text_requests(
+        plain_text,
+        text_styles,
+        base_index=anchor.end_index,
+        write_mode=write_mode,
+        place=place,
+        list_lines=list_lines,
+        headings=headings,
+        last_line_ends_paragraph=at_paragraph_end,
+        ends_list=ends_list,
+        tab_id=anchor.tab_id,
     )
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
@@ -1023,33 +1426,27 @@ def build_append_requests(
     if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
-        loc: dict[str, Any] = {"index": insert_index}
-        if tab_id:
-            loc["tabId"] = tab_id
-        requests: list[dict[str, Any]] = [{"insertText": {"location": loc, "text": plain_text}}]
-        requests.extend(
-            _build_inline_link_style_requests(
-                base_index=insert_index,
-                plain_text=plain_text,
-                inline_links=inline_links,
-                tab_id=tab_id,
-                uniform_link_url=None,
-                ends_in_link=ends_in_link,
-                preserve_link=False,
-                names=names,
-            )
+        text_styles = _build_inline_link_style_requests(
+            base_index=insert_index,
+            plain_text=plain_text,
+            inline_links=inline_links,
+            tab_id=tab_id,
+            uniform_link_url=None,
+            ends_in_link=ends_in_link,
+            preserve_link=False,
+            names=names,
         )
-        requests.extend(
-            build_list_paragraph_requests(
-                base_index=insert_index,
-                plain_text=plain_text,
-                list_lines=list_lines,
-                last_line_ends_paragraph=True,
-                clear_inherited_bullets=ends_in_list_item,
-                headings=headings,
-                place=place,
-                tab_id=tab_id,
-            )
+        requests = _build_text_requests(
+            plain_text,
+            text_styles,
+            base_index=insert_index,
+            write_mode=write_mode,
+            place=place,
+            list_lines=list_lines,
+            headings=headings,
+            last_line_ends_paragraph=True,
+            clear_inherited_bullets=ends_in_list_item,
+            tab_id=tab_id,
         )
         return {"requests": requests, "writeControl": write_control}
 
@@ -1523,6 +1920,12 @@ def build_pageless_and_table_width_requests(
     return {"requests": requests}
 
 
+_NO_NN_FOLDER = (
+    "no NN folder is configured, so it cannot tell whether the doc is in it. NN_GDOCS_DEFAULT_FOLDER names the folder, "
+    "or folder_id in ~/.config/nn-agents/nn-agents.json if that variable is not set at all (set but empty, it means no folder)."
+)
+
+
 def _supports_safe_dir_fd() -> bool:
     # Note: CPython omits `os.replace` from `os.supports_dir_fd` on macOS even though
     # `os.replace(..., src_dir_fd=..., dst_dir_fd=...)` works via POSIX `renameat`.
@@ -1542,7 +1945,9 @@ def _validate_contained_relative_parts(output_path: str | Path, allowed_dir: str
         )
     root = Path(allowed_dir).expanduser().resolve()
     if not root.is_dir():
-        raise FileNotFoundError(f"Configured export directory does not exist: {root}")
+        raise FileNotFoundError(
+            f"Nothing was exported: the configured export directory {root} does not exist. Omit output_path to get the Markdown inline instead."
+        )
     raw = Path(output_path).expanduser()
     candidate = raw.resolve() if raw.is_absolute() else (root / raw).resolve()
     try:
@@ -1827,10 +2232,7 @@ class GoogleDocsClient:
                 raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
             raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
         if resp.status_code == 404:
-            raise ApiNotFoundError(
-                f"{_safe_api_error_message(operation, resp)} "
-                "(Note: Google also returns 404 when the signed-in account has no access, e.g. wrong -a / --account.)"
-            )
+            raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if _is_revision_mismatch_response(resp):
             raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")
         if _is_precondition_refusal(resp):
@@ -1847,10 +2249,7 @@ class GoogleDocsClient:
     def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
         resp = self._send(method, url, operation=operation, **kwargs)
         if resp.status_code == 404:
-            raise ApiNotFoundError(
-                f"{_safe_api_error_message(operation, resp)} "
-                "(Note: Google also returns 404 when the signed-in account has no access, e.g. wrong -a / --account.)"
-            )
+            raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.text
@@ -2124,8 +2523,12 @@ class GoogleDocsClient:
         """List all non-trashed files in a Drive folder and every folder below it, newest first.
 
         Each file gets ``folder``, its path below the listed folder ("" at the top, ``merge/docs`` deeper).
-        Folders themselves are not listed.
+        Folders themselves are not listed; list_folder_tree gives them too.
         """
+        return self.list_folder_tree(folder_id_or_url, page_size=page_size)[0]
+
+    def list_folder_tree(self, folder_id_or_url: str, *, page_size: int = 100) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID."""
         paths = {extract_folder_id(folder_id_or_url): ""}
         level = list(paths)
         files: list[dict[str, Any]] = []
@@ -2141,7 +2544,7 @@ class GoogleDocsClient:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
                         next_level.append(item["id"])
             level = next_level
-        return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True)
+        return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True), {folder: path for folder, path in paths.items() if path}
 
     def _list_folder_children(self, folder_ids: list[str], page_size: int) -> list[dict[str, Any]]:
         """Every non-trashed file and folder directly inside any of ``folder_ids`` (paginated)."""
@@ -2451,22 +2854,28 @@ class GoogleDocsClient:
             tab_id_only=tab_id_only,
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
-        at_start = paragraph_at(raw, target.start_index, tab_id=effective_tab, tab_id_only=tab_id_only).at_start
-        place = place_of_new_text(raw, target, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
-        is_same = replace_changes_nothing(find, replace, target, at_paragraph_start=at_start, preserve_link=preserve_link, place=place)
-        around = text_around(_tab_body(raw, effective_tab, tab_id_only), target.start_index, target.end_index)
-        new_text = replace if is_same else names.write_out_short_links(replace, replaced=target.text, around=around)
+        replacement = plan_replacement(
+            raw, target, find=find, text=replace, preserve_link=preserve_link, names=names, tab_id=effective_tab, tab_id_only=tab_id_only
+        )
         if (
             requested == "AUTO"
             and write_mode == "SUGGEST"
             and _same_in_accepted_text(raw, find, target, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
             and _direct_in_header(
-                raw, target.start_index, target.end_index, new_text, at_start=at_start, place=place, tab_id=effective_tab, tab_id_only=tab_id_only
+                raw,
+                target.start_index,
+                target.end_index,
+                replacement.text,
+                at_start=replacement.first.at_start,
+                place=replacement.place,
+                tab_id=effective_tab,
+                tab_id_only=tab_id_only,
             )
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        if is_same:
+        requests = replacement.build_requests(write_mode)
+        if not requests:
             return WriteResult(
                 changed=False,
                 dry_run=dry_run,
@@ -2477,19 +2886,6 @@ class GoogleDocsClient:
                 mode_reason=mode_reason,
                 how_to_change=how,
             )
-        takes_link_off = replace == find or (not preserve_link and replace == short_links_as_words(find))
-        payload = build_replace_requests(
-            target,
-            new_text,
-            write_mode=write_mode,
-            required_revision_id=raw.get("revisionId"),
-            preserve_link=preserve_link,
-            at_paragraph_start=at_start,
-            at_paragraph_end=place.at_text_end,
-            place=place,
-            # The same text without its link is how a link is taken off, so it must not bring one back.
-            find_names=(names.without_links_at if takes_link_off else names.at)(around),
-        )
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
             main_range = (target.start_index, target.end_index)
@@ -2498,11 +2894,11 @@ class GoogleDocsClient:
                 tab_id=effective_tab,
                 tab_id_only=tab_id_only,
                 main_range=main_range,
-                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, new_text),
+                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, replacement.text),
                 dry_run=dry_run,
             )
-            payload["requests"] = merge_last_edit_stamp_requests(
-                payload["requests"],
+            requests = merge_last_edit_stamp_requests(
+                requests,
                 stamp_reqs,
                 stamp_range=stamp_range,
                 main_range=main_range,
@@ -2520,7 +2916,7 @@ class GoogleDocsClient:
                 warnings=names.warnings,
                 how_to_change=how,
             )
-        result = self.batch_update(doc_id, payload)
+        result = self.batch_update(doc_id, {"requests": requests, "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")}})
         return result.model_copy(
             update={
                 "how_to_change": how,
@@ -2969,9 +3365,7 @@ class GoogleDocsClient:
             return self._trash_with_log(doc_id, meta, {"approved_by_user": str(approved_by_user).strip()}, TRASH_APPROVED_BY_USER_LOG, dry_run=dry_run)
         folder = nn_folder()
         if not folder:
-            raise SoleEditorRefusedError(
-                f"Refusing trash on {doc_id} ({name!r}): NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
-            )
+            raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): {_NO_NN_FOLDER}")
         if self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
@@ -3017,8 +3411,13 @@ class GoogleDocsClient:
         """Refuse a doc outside the NN folder or on a website, and one that junk_refusals finds still in use."""
         refusing = f"Refusing trash on {doc_id} ({meta.get('name')!r})"
         folder = nn_folder()
-        if not folder or not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
-            raise SoleEditorRefusedError(f"{refusing}: --junk is only for docs in the NN folder.")
+        if not folder:
+            raise SoleEditorRefusedError(f"{refusing}: {_NO_NN_FOLDER}")
+        if not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
+            raise SoleEditorRefusedError(
+                f"{refusing}: --junk is only for docs in the NN folder, and this doc isn't in it, as far as this account can see. "
+                "Without --junk and --expect-title (MCP: junk and expect_title), trash takes a doc that only this account has edited."
+            )
         if doc_id in website_docs():
             raise SoleEditorRefusedError(f"{refusing}: it is published on a website.")
         if reasons := junk_refusals(self, doc_id, folder, agent_account_matcher()):
@@ -3071,6 +3470,8 @@ class GoogleDocsClient:
 
         Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit that is all PAC.
 
+        Refused (``HeaderLossRefusedError``) on a tab with header lines but no horizontal rule, unless ``text`` starts with header lines.
+
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
         clean refusal. Also runs Drive ``revisions.list`` as an extra sole-editor check,
@@ -3100,10 +3501,11 @@ class GoogleDocsClient:
             )
         how = how_to_change(raw, effective_tab, tab_id_only)
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
+        body = _tab_body(raw, effective_tab, tab_id_only)
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
-        doc_text, starts, *_ = build_char_index_map(select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)[0].get("body", {}).get("content", []))
+        doc_text, starts, *_ = build_char_index_map(body)
         old_body = "".join(char for char, start in zip(doc_text, starts, strict=True) if start >= start_idx)
         payload = build_replace_all_requests(
             names.write_out_short_links(text, replaced=old_body),
@@ -3113,6 +3515,13 @@ class GoogleDocsClient:
             required_revision_id=expected_rev,
             find_names=names.at(TextAround(is_whole_text=True)),
         )
+        if _first_horizontal_rule_index(body) is None and find_header_lines(body) and not starts_with_header_lines(text):
+            raise HeaderLossRefusedError(
+                f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Owner: and Status:, but no horizontal line below them, so "
+                "the header and its #edit or #suggest tag would be replaced too. Nothing was written. To change parts of the text, use "
+                "doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the page's header lines, "
+                "as a read shows them."
+            )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
             raw,

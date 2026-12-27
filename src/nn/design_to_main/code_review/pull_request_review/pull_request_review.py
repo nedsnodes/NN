@@ -87,11 +87,11 @@ ANSWER_SCHEMA = {
     },
 }
 # agy's one-line prompt (it reads the pack and brief from files); its master is in NN Agent Instructions.
-AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review__agy_brief__prompt.md")
+AGY_BRIEF_PROMPT_FILE = Path(__file__).with_name("pull_request_review_agy_brief__prompt.md")
 # agy's pack.md in the first pass, which its prompt tells it to read.
 AGY_FIND_PACK = "There is no standing context for this pass.\n"
 # The reviewer's part in the second pass: it only checks, and its findings other than defects are minor.
-CHECK_ROLE_PROMPT_FILE = Path(__file__).with_name("pull_request_review__check_role__prompt.md")
+CHECK_ROLE_PROMPT_FILE = Path(__file__).with_name("pull_request_review_check_role__prompt.md")
 # Everything but reading: a tool no rule covers ends agy's run with no answer, and the user's own agy settings may allow some.
 AGY_DENIED_TOOLS = ("mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # DNS on ned-box resolves through systemd-resolved's stub file under /run, which the reviewers' jail otherwise hides.

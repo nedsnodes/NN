@@ -1,0 +1,73 @@
+Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/pinfo/prose\_review/tool\_message\_cold\_read/docs/tool\_message\_cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T19:05Z · #last\_fast\_review: 2026-12-27T19:05Z · #last\_full\_review: 2026-12-27T06:49Z
+
+Related: prose\_review\_\_contract (Drive only) · [cold\_read\_\_HLD](../../cold_read/docs/cold_read__HLD.md) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../../tools/tool_and_meta_tool_writing__AA.md)
+
+---
+
+# A Daily Cold Read of the Messages That Programs Give Agents
+
+For whoever tests or changes tool\_message\_cold\_read. It is built, and a timer on ned-box has run it every day at 03:30 Pacific time since December 27, 2026. What it promises is in prose\_review\_\_contract (Drive only), section 3.
+
+An error, a refusal or a warning of a few words is below the size that asks for a cold read (more than 30 changed words, [prose\_review\_\_AA](../../prose_review__AA.md)), so nobody ever read these messages as an agent does. Once a day this job gives new messages, and some old ones, to a reader who hasn't seen the code: it gets the message and the situation, and says what it would do next. If the message misleads the reader, or often leaves agents guessing, the program's owner gets the message, the reason and a better wording.
+
+## 1. What It Reads
+
+- Programs: every Python file under src/nn/ on origin/main, libraries too, without tests and test helpers.
+- Message pieces: the texts in such a file that an agent could get: string constants and f-strings of four words or more, without docstrings, --help texts and regular expressions. Code finds them, with Python's ast module. A value that the program fills in is written {..}. Two equal texts are one piece, in whichever files they stand.
+- Whole messages: what an agent really sees. A program often puts one together from several pieces, so code can't list them. The first model call does (section 3). In the trial (section 7), judging single pieces gave only false alarms.
+
+In December 2026 there were about 1,700 pieces in 133 programs.
+
+## 2. What It Reads First
+
+The job keeps a list of the pieces that it has read, by their text and not by their file, so a program that is only moved isn't read again. This list, the findings and the owners' decisions are in \~/.local/state/tool\_message\_cold\_read/records.json on ned-box. A piece is on the list once all three calls for its batch gave a usable answer, or once call 1 found that no agent gets any message with a piece of the batch. If a batch fails, its pieces are tried again in the next runs. Failures are counted for each piece. After three, the piece is set aside, so that it doesn't take the place of others, and each run's output warns of it. From then on only a trial of its program (run --program) reads it. An outage, when no model call of the run gives an answer, doesn't count. The first real run also saves which pieces are on main then: these are the old pieces, and every other piece is new. In each run the job takes, in this order:
+
+1. unread new pieces, at most 10 batches a run. The rest goes first in the next run.
+2. unread old pieces, at most 3 batches a run: first those that agents got most often in the last 7 days, then the rest.
+
+A batch is up to 40 unread pieces, from one large program or several small ones. A program with more than 40 is read in several batches, in the order of its lines, so that the pieces of one message mostly stay together. Small programs go together only up to 4,000 lines of code. Old pieces are taken program by program: the program with the most frequent unread piece comes first. When there is nothing to read, the job calls no model.
+
+How often agents got a piece: code searches the transcripts of the last 7 days, of ned-box and the Mac, with transcript\_read\_\_common. A piece counts in the result of a command that ran an NN program (python -m nn..., nn-gdocs, ask\_docs, nn-merge-gate, or a script under src/nn/) or of an nn-gdocs MCP tool, and in what a hook told the agent, if its longest part without filled-in values is there word for word. A piece whose longest part has under 18 characters, or fewer than four words made of letters only, can't be counted: the start of a link or a command is everywhere. Commands with --help, tests, the programs in nn.test\_systems, commands that print files or Git history, this job's own runs, and the programs that search or sum up transcripts (transcript\_search, transcript\_sweep, root\_cause\_signs and failed\_calls\_digest) don't count, because they only show or quote the text. A record that a resumed session copied into a second file has the same uuid, and counts once. If the Mac's transcripts are missing, the job goes on and says so.
+
+## 3. The Three Calls
+
+Each batch takes three calls of a Sonnet mini-agent, all with the context pack of the cold read ([cold\_read\_\_HLD](../../cold_read/docs/cold_read__HLD.md), section 1). The pack has AGENTS.md, although [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) leaves it out of new kinds: the reader stands in for an agent that gets the message, and such an agent has read AGENTS.md. The other two calls could do without it, but the trials ran with it, and leaving it out would need a new trial.
+
+1. List the messages: gets the whole code of the batch's programs, and their unread pieces with numbers. For each whole message that holds one of these pieces, it gives the numbers of its pieces, the text, when an agent gets it, and the right next step for the agent, judged from the code, or "nothing". It also names the pieces that no agent gets. If a piece is in neither list, the answer isn't usable. Code then adds the message's pieces from other batches: those of the batch's programs that can be counted and whose longest part stands in the message, but not only inside a longer piece.
+2. Read them cold: gets each message and when it is sent, but no code. If all its pieces that can be counted came in the transcripts, it also gets the newest case of the rarest one, because the others can also be in other messages: the command that the agent had run, or that the message came from a hook, and what the agent saw, after transcript\_read\_\_common has removed what looks like a secret. It gives the next step that it would take, and what it had to guess or look up.
+3. Compare the steps: gets the message, the right step, the reader's step and the reader's guesses. Its verdict is ok, misled (the reader would do harm, waste work or leave out what is needed) or guessed (the step is right, but the reader had to guess or look up something that the program could have said). For misled and guessed, it gives the reason and a better wording. A harmless extra step is ok.
+
+Call 1 can be mistaken about the right step, because it sees only the programs of its batch. That is why a finding shows the right step too, and the owner decides.
+
+The job reports every misled, but guessed only for a message that came 5 times or more in the last 7 days. A message came at most as often as its rarest piece, so the lowest count among its pieces that can be counted decides. If none can be counted, the count is 0. Until then it keeps the finding, and each run looks again whether the message now comes that often. If any of its pieces is gone from main, the finding is dropped. In the trial on pull\_request\_merge, 32 of 47 messages were guessed, and most weren't worth a change.
+
+## 4. What the Owner Gets
+
+- The owner is the one in the header of the nearest `__AA` page at or above the program's folder, but not above src/nn/. If there is none, prose\_review\_system\_manager gets the findings. If a piece stands in several programs, the finding names them all, and goes to the owner of the one that call 1 read. If call 1 read several of them, the first by path decides.
+- Each owner gets at most one notice a run, with all their findings. Each has an ID, the program and the first line there with one of its pieces, the message, when it is sent, the right step, the reader's step, the reason and the better wording.
+- The owner decides, and records each finding with one command, which the notice gives: accepted (the message is or will be changed), declined (the finding is right, but not worth a change) or mistaken (the finding is wrong). A finding is sent once, also if a later batch gives the same message again: two messages are the same if each holds all the fixed words of the other's pieces. If two findings that are due share a piece, only one is sent and the other is deleted: misled goes before guessed, and otherwise the one found first is sent. A message with a changed piece has a new piece, so a later run reads it.
+
+## 5. Why Once a Day
+
+- Not in changed\_files\_check: that check runs after every call of an agent, asks no model and has 5 seconds.
+- Not in the code review: of the 553 merges in the five days before December 27, 2026, 231 changed a message. With three calls for each, at about $0.20 for a few messages, that would be about $9 a day, against at most about $6 for daily batches, and merges would wait for it. The drawback: a bad message is on main before anyone reads it.
+
+## 6. Cost, and What Ends or Slows It
+
+A batch costs about $0.30 to $0.60 for the three calls (Sonnet 5.6, December 2026), the most for large programs, because the first call gets their whole code. All old pieces together cost about $15 to $35, spread over about three weeks. New ones cost at most about $6 a day. The limits in section 2 keep a run under about $8.
+
+- The old pieces end by themselves. After that, a day without new pieces costs nothing.
+- Every four weeks, prose\_review\_system\_manager looks at the decisions. The row message-cold-read in agent\_tasks\_\_list (Drive only) holds the date of its next look. If owners accepted fewer than one in three of the findings that they decided on, or left more than half without a decision, it fixes the prompts, or makes the job weekly, or ends it.
+- After the first two weeks, prose\_review\_system\_manager tells nn-leader how many findings were accepted, declined and mistaken, and, if it can be measured, what the owners' work on them cost in model use.
+
+## 7. The Trial, and How to Try a Change
+
+The job passed this trial before it was switched on. After a change to the prompts, run it again: run --program, which sends nothing and marks nothing as read, on pull\_request\_merge, doc\_change\_list\_apply of nn-gdocs and named\_agent\_park. prose\_review\_system\_manager judges each finding against the code. Of all misled verdicts together, at least half must be real faults, and there must be some. If not, it changes the prompts and tries again. After three tries without success, it asks nn-leader whether to give up.
+
+The trial of December 26, 2026 gave the numbers on this page. Its scripts, prompts and results are on ned-box, in \~/.local/state/nn-agents/prose\_review\_system\_manager/message\_cold\_read\_pilot\_2026-12-26. pilot3.py has the prompts to start from.
+
+## 8. What It Leaves Out
+
+- \--help texts and the docstrings at the top of programs. They come after the old pieces, as a change to this design.
+- Messages in shell scripts, workflow files and prompts. Prompts are docs, and get the ordinary cold read.
+- Messages put together only from pieces under four words, or changed only in such pieces. Messages whose pieces are too short to be counted are read, but only a misled verdict on them is sent.

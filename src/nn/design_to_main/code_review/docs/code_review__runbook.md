@@ -1,12 +1,12 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:36Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: 2026-12-25T22:55Z*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: 2026-12-25T22:55Z*
 
-*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../PIA/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../PIA/prose_info/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
+*Related:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*NN\_glossary*](../../../pinfo/glossaries/docs/NN_glossary.md) *·* [*prose\_code\_data\_\_HLD*](../../../pinfo/docs_system/docs/prose_code_data__HLD.md) *·* [*python\_tooling\_\_HLD*](../../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 
 # How to get a pull request reviewed: the steps
 
-- When to read this: before asking for review on a pull request, or before reviewing one. For a question about how review or merging works, ask documentation-expert on ned-box (it explains the rules and never reviews code): uv run --project \~/NN python -m nn.PIA.prose\_info.documentation\_expert.documentation\_expert\_ask "QUESTION"
+- When to read this: before asking for review on a pull request, or before reviewing one. For a question about how review or merging works, ask documentation-expert on ned-box (it explains the rules and never reviews code): uv run --project \~/NN python -m nn.pinfo.docs\_system.documentation\_expert.documentation\_expert\_ask "QUESTION"
 - Who does it: the PR's author, except where a step names another agent. If you were asked to review by hand, use the brief you were sent (step 3), and post your verdict on GitHub from your own account.
 - Done when: the PR is merged. Before that, every finding is fixed in a new commit or declined (step 5), CI is green, nn-review1 and codex or agy have approved the head (the PR's latest commit), and every request for changes is settled: the same reviewer has approved a later commit (for agy's request, codex's approval of a later commit is enough, once the PR description says which of agy's findings you declined and why), or the tie-break or nn-leader has decided for you (step 6). The design is in [code\_review\_\_AA](../code_review__AA.md).
 
@@ -65,7 +65,7 @@
 
 - Merge with the merge skill once CI is green and the latest commit is approved by nn-review1 and by codex or agy, and once every request for changes is settled. Don't ask the user, except for a change to AGENTS.md (the merge skill says when).
 - If CI fails for a reason outside the PR, such as a failed download or a flaky test, close and reopen the PR, with no new commit and while no review is running. That starts CI again, and the approvals stay (agents can't use gh run rerun). If the cause is on main, wait until it is fixed there. If the PR caused the failure, fix it in a new commit. If the PR conflicts with main, merge main into it. After any new commit, go back to step 6. Don't push while needed-reviews is running: its reviews are then wasted. If only agy is still reviewing after it has answered, don't wait for agy, unless next\_step says to. Gather every finding first, then push once.
-- After about 3 substantive review rounds on one module, stop patching and have it rewritten from scratch (`three_round_rewrite` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)), then test and review it again.
+- After about 3 substantive review rounds on one module, stop patching and have it rewritten from scratch (`three_round_rewrite` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), then test and review it again.
 
 ## Gotchas
 

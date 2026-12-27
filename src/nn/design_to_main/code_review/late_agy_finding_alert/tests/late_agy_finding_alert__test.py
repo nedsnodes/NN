@@ -43,7 +43,7 @@ WHAT_TO_DO = [
     "new pull request",
     "let it finish before you push",
 ]
-AGENTS = ["some_agent", "first_agent", "second_agent", "nn-leader", "agent_systems_manager", "code_review_system_manager"]
+AGENTS = ["some_agent", "first_agent", "second_agent", "agent_systems_manager", "code_review_system_manager"]
 
 
 class Setting:

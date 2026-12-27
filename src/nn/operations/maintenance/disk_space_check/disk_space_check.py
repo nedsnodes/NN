@@ -7,18 +7,18 @@ highest level sent, until a run finds the disk under the lowest level again. It 
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 _TOOL_NAME = "disk_space_check"
 SENDER = "disk-space-check"
@@ -99,10 +99,7 @@ def read_warned_level(path: Path) -> int:
 
 
 def write_warned_level(path: Path, level: int) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps({"level": level}))
-    os.replace(tmp.name, path)
+    write_file_atomically(path, json.dumps({"level": level}), 0o600)
 
 
 def run_disk_space_check(paths: DiskSpacePaths, run: Runner, read_usage: Callable[[str], Any], dry_run: bool) -> dict[str, Any]:
@@ -144,7 +141,7 @@ def run_disk_space_check(paths: DiskSpacePaths, run: Runner, read_usage: Callabl
     return result
 
 
-_EXIT_CODES = {"enough_space": 0, "nearly_full": 1, "error": 2}
+_EXIT_CODES = {"enough_space": 0, "nearly_full": 1}
 
 
 def run_disk_space_check_cli(
@@ -153,13 +150,13 @@ def run_disk_space_check_cli(
     run: Runner = subprocess.run,
     read_usage: Callable[[str], Any] = os.statvfs,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.disk_space_check",
         description=(
             f"Check how full the main disk ({DISK}) is, and message {RECIPIENT} when it first reaches {WARNING_LEVELS[0]}% and again at "
             f"{WARNING_LEVELS[1]}%. Exit 0 if it is under {WARNING_LEVELS[0]}%, 1 if it isn't, 2 if it could not check or send."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--dry-run", action="store_true", help="check and report, but write no files and send nothing")
     args = parser.parse_args(argv)
@@ -167,10 +164,7 @@ def run_disk_space_check_cli(
         result = run_disk_space_check(paths or DiskSpacePaths(), run, read_usage, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return _EXIT_CODES[result["output_state"]]
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

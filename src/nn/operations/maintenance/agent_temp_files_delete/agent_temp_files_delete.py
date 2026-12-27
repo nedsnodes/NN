@@ -10,19 +10,20 @@ With no snapshot from the last 6 hours, it deletes nothing and exits 2.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
@@ -91,10 +92,7 @@ def read_closed(path: Path) -> dict[str, datetime]:
 
 
 def write_closed(path: Path, closed: dict[str, datetime]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1))
-    os.replace(tmp.name, path)
+    write_file_atomically(path, json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1), 0o600)
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -166,19 +164,22 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     return result
 
 
+_EXIT_CODES = {"deleted": 0, "nothing_due": 0}
+
+
 def run_agent_temp_files_delete_cli(
     argv: list[str] | None = None,
     paths: AgentTempFilesPaths | None = None,
     run: Runner = subprocess.run,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.agent_temp_files_delete",
         description=(
             "Delete the temporary files of named agents whose session has been closed for 90 minutes, once a Timeshift snapshot holds them. "
             "Exit 0 if that worked, 2 if something couldn't be checked or deleted."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--dry-run", action="store_true", help="say what would be deleted, but delete and write nothing")
     args = parser.parse_args(argv)
@@ -186,10 +187,7 @@ def run_agent_temp_files_delete_cli(
         result = run_agent_temp_files_delete(paths or AgentTempFilesPaths(), run, now(), args.dry_run)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 2 if result["output_state"] == "error" else 0
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

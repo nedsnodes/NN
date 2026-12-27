@@ -1,4 +1,4 @@
-"""Tests of documentation_expert_ask and documentation_expert_refresh against sections 6 to 8 of prose_info__contract.
+"""Tests of documentation_expert_ask and documentation_expert_refresh against sections 6 to 8 of docs_system__contract.
 
 git runs for real on a test repo. claude and tmux are fakes that act as section 8 says.
 """
@@ -59,7 +59,7 @@ class World:
         self.files: dict[str, str] = {}
         self.answer: Any = answer()
         self.asker: str | None = None
-        self.agents = ["tools_manager", "prose_info_manager"]
+        self.agents = ["tools_manager", "docs_manager"]
         self.sessions = 0
         self.prompts: list[str] = []
         self.commands: list[list[str]] = []
@@ -684,7 +684,7 @@ def test_an_open_question_goes_to_the_manager_with_what_was_found(expert: World,
     code, output = expert.ask("Where do logs go?")
     assert (code, output["passed_on"], len(expert.spawned)) == (1, True, 1)
     _python, *options, message = expert.spawned[0]  # Python's path holds the worktree's name, which can be an agent's
-    assert "prose_info_manager" in options
+    assert "docs_manager" in options
     found = ["Only 0, 1 and 2.", "docs/rules.md", "3. Exit Codes", *(["One says 2."] if kind == "docs-conflict" else [])]
     assert all(part in message for part in ("Where do logs go?", *found))
     will_come = asker in agents
@@ -696,7 +696,7 @@ def test_a_question_is_not_passed_on_when_answered_or_unwanted_or_the_managers_o
     assert expert.ask("q")[1]["passed_on"] is False
     expert.answer, expert.asker = answer("not-in-docs"), "tools_manager"
     assert expert.ask("--no-pass-on", "q")[1]["passed_on"] is False
-    expert.asker = "prose_info_manager"
+    expert.asker = "docs_manager"
     output = expert.ask("q")[1]
     assert output["passed_on"] is False and "Settle it" in output["reasons"][-1]
     assert expert.spawned == []

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.agent_task_user_questions_check.agent_task_user_questions_check import run_agent_task_user_questions_check_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 SENDER_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
 TASKS = "agent_tasks__list"
@@ -48,7 +49,6 @@ class Pages:
         self.answers: dict[str, str | int | Exception] = {}  # what a read gives in place of the page: its stdout, its exit code or an error
         self.send_failures: dict[str, tuple[int, str] | Exception] = {}  # by receiver
         self.messages: dict[str, str] = {}  # of the last run, by receiver, received or not
-        self.stderr = ""
         self.rows(_row())
         self.headings(HEADING)
 
@@ -82,9 +82,7 @@ class Pages:
     def run(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         self.messages = {}
         code = run_agent_task_user_questions_check_cli(list(arguments), home=self.home, run=self._run, now=lambda: self.now)
-        printed = self.capsys.readouterr()
-        self.stderr = printed.err
-        return code, json.loads(printed.out)
+        return code, read_command_output("agent_task_user_questions_check", code, *self.capsys.readouterr())
 
     def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         """A dry run and then a real one, whose facts are compared with what both said."""
@@ -128,7 +126,6 @@ class Pages:
         assert (code, output["output_state"]) == (2, "error")
         assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
         assert all(name in " ".join(output["reasons"]) for name in named)
-        assert self.stderr and all(line.startswith("agent_task_user_questions_check") for line in self.stderr.splitlines())
 
     def assert_stopped(self, *named: str) -> None:
         """The run is an error that names these, tells nobody and leaves every file as it was."""

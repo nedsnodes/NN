@@ -10,7 +10,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     if neither is live, the manager whose roster row names that folder's __AA page, if only one does;
     for a __test_plan, first the same with _test_manager, if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
-    A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
+    A doc named in doc_header_sweep_settled_owners.json has the owner given there, whatever its folder says.
   - Exports To: the doc's path in docs_export's doc_export_map.
   - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags.
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import (
     DOC_URL_RE,
     DocsExportError,
@@ -50,7 +51,7 @@ from nn.pinfo.docs_system.docs_export.docs_export import (
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 TOOL_NAME = "doc_header_sweep"
-SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep__settled_owners.json")
+SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep_settled_owners.json")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 # Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
 PARALLEL_READS = 2
@@ -147,7 +148,7 @@ class DocTree:
         for folder, found in pages.items():
             system = folder.rpartition("/")[2] or "NN"
             named_after_folder = [doc for doc in found if doc.name == f"{system}__AA"]
-            # An abbreviation's page also spells it out: PIA_prose_information_architecture__AA.
+            # A main page may also spell the folder's name out, such as naming_rules__AA for naming.
             named_after_folder = named_after_folder or [doc for doc in found if doc.name.startswith(f"{system}_")]
             choice = found if len(found) == 1 else named_after_folder
             if len(choice) == 1:
@@ -190,7 +191,8 @@ class DocTree:
         roles = ("test_manager", "manager") if doc.subtype == "test_plan" else ("manager",)
         folder = doc.system_folder
         while folder:
-            system = folder.rpartition("/")[2].lower()
+            # The agent's name may have _system where the folder's has none, or the other way round: docs_manager owns docs_system.
+            system = folder.rpartition("/")[2].lower().removesuffix("_system")
             page = self.main_pages.get(folder)
             manager = self.page_managers.get(page.name, "") if page else ""
             by_folder = [f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")]
@@ -340,14 +342,15 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
 
 
 def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_owners_path: Path) -> DocHeaderSweepConfig:
-    configs = []
-    for path in (agents_path, settled_owners_path):
-        try:
-            configs.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise DocHeaderSweepError(f"can't read {path}: {error}") from error
-    agents, settled = configs
-    ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
+    try:
+        agents = read_nn_agents_config(agents_path)
+    except NnAgentsConfigError as error:
+        raise DocHeaderSweepError(str(error)) from error
+    try:
+        settled = json.loads(settled_owners_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise DocHeaderSweepError(f"can't read {settled_owners_path}: {error}") from error
+    ids = [agents.get(key) for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
     if not isinstance(agents.get("agents"), dict) or not agents["agents"]:
@@ -443,7 +446,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "suggestions_pending": sum(found["suggestion_pending"] for found in differences),
         "folders_with_no_main_page": tree.unclear_folders,
         "differences": differences,
-        "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell prose_info_manager." for line in unread],
+        "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell docs_manager." for line in unread],
     }
 
 

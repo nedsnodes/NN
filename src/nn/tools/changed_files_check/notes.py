@@ -35,7 +35,7 @@ def _say(entry: dict, worktree: Path) -> str:
     if entry.get("exported"):
         return (
             f"- {path} breaks a rule. {why} It was not moved, because it is the export of a Google Doc: "
-            f"leave it here, and ask prose_info_manager, as the call-agent skill says, to rename the doc and its export together."
+            f"leave it here, and ask docs_manager, as the call-agent skill says, to rename the doc and its export together."
         )
     if entry.get("taken"):
         return f"- {path} should be {right}, but that file exists already. {why} Compare the two, keep what is needed of both, and overwrite neither unread."
@@ -47,7 +47,7 @@ def _say(entry: dict, worktree: Path) -> str:
         )
     if entry["other_paths"]:
         return f"- {path} breaks rules that want it in different places: {' or '.join(entry['other_paths'])}. {why} It was not moved. Ask the owners."
-    return f"- {path} breaks a rule. {why} Choose the right path and move it yourself, if it is yours."
+    return f"- {path} breaks a rule. {why} If the file is yours, choose the right path, move it there and change whatever names it."
 
 
 def write_ending(entries: list[dict]) -> str:

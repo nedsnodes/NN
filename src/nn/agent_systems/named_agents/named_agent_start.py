@@ -24,14 +24,15 @@ and --effort=high for a coder or test_coder.
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
-new session.
+new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park.py),
+unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh.
 
---first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME_first_prompt.md, and the
+--first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
 previous dialog beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
 session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
 
@@ -57,8 +58,8 @@ tmux command it would run, and writes and starts nothing. Its plan names the wor
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
-import json
 import os
 import re
 import subprocess
@@ -66,13 +67,12 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
-from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, is_coder
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, find_session_record, is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -83,6 +83,13 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     read_named_agent_github_app_identity,
 )
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
+from nn.agent_systems.named_agents.named_agent_park_helper_start import (
+    NamedAgentParkError,
+    build_named_agent_park_helper_command,
+    end_waiting_park_helpers,
+    read_automatic_park_quiet_wait_s,
+    start_named_agent_park_helper,
+)
 from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     add_session_list_line,
@@ -98,6 +105,8 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
     write_named_agent_worktree_git_author,
 )
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import NN_AGENTS_CONFIG_FILE_NAME, NnAgentsConfigError, read_nn_agents_config
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -108,11 +117,10 @@ NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1}
 # The first prompt's opening line and its last line, which says the launch wrote it; masters in NN Agent Instructions.
-NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start__opening__prompt.md")
-NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start_opening__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
 GH_CONFIG_TIMEOUT_S = 10
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
@@ -141,22 +149,22 @@ class NamedAgentStartPaths:
         return self.instructions_folder / f"{name}__instructions.md"
 
     def standing_text(self, name: str) -> Path:
-        return self.state_folder / f"{name}_standing_text.md"
+        return self.state_folder / name / "standing_text.md"
 
     def github_token(self, account: str) -> Path:
         return self.github_token_folder / f"{account}.token"
 
     def session_record(self, name: str) -> Path:
-        return self.state_folder / f"{name}-session.json"
+        return find_session_record(self.state_folder, name)
 
     def session_list(self, name: str) -> Path:
-        return self.state_folder / f"{name}_sessions.jsonl"
+        return self.state_folder / name / "session_list.jsonl"
 
     def previous_dialog(self, name: str) -> Path:
-        return self.state_folder / f"{name}_previous_dialog.md"
+        return self.state_folder / name / "previous_dialog.md"
 
     def first_prompt(self, name: str) -> Path:
-        return self.state_folder / f"{name}_first_prompt.md"
+        return self.state_folder / name / "first_prompt.md"
 
     def session_handoff_note(self, name: str, session_id: str) -> Path:
         return find_session_handoff_note(self.state_folder, name, session_id)
@@ -206,6 +214,7 @@ class NamedAgentStartResult:
     instructions_written: bool = False
     standing_text_written: bool = False
     worktree_refreshed: bool = False
+    automatic_park_wait_s: int = 0  # above 0 if a park helper waits to park the reopened session again
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
     warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
 
@@ -232,7 +241,7 @@ def build_named_agent_claude_command(name: str, system_prompt_addition: Path, fi
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *(["--effort=high"] if is_coder(name) else []),
-        *(session.claude_arguments() if session else []),
+        *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
         first_prompt,
     ]
 
@@ -264,7 +273,9 @@ def check_named_agent_is_not_running(name: str, run: Callable[..., subprocess.Co
     except FileNotFoundError as error:
         raise NamedAgentStartError("tmux is not on PATH, so nothing was written or started. Install it (brew install tmux) and run this again.") from error
     if has_session.returncode == 0:
-        raise NamedAgentAlreadyRunningError(f"tmux session {name} is already running: tmux attach -t {name}")
+        raise NamedAgentAlreadyRunningError(
+            f"{name} is already running, so nothing was started. To reach it, use SendMessage. (A person can attach: tmux attach -t {name}.)"
+        )
 
 
 def build_named_agent_tmux_command(name: str, account: str, paths: NamedAgentStartPaths, python: str, session: SessionPlan) -> list[str]:
@@ -348,6 +359,11 @@ def start_named_agent(
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     instructions_written = standing_text_written = worktree_refreshed = False
     warnings: list[str] = []
+    automatic_park_wait_s = 0
+    try:
+        automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
+    except NamedAgentParkError as error:
+        warnings.append(f"{name}'s reopened session won't park by itself, and named_agent_park won't work either, until this is corrected: {error}")
     if not dry_run:
         try:
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
@@ -359,6 +375,8 @@ def start_named_agent(
             warnings.append(f"could not write {paths.standing_text(name)}, so {name} starts with {paths.instructions(name)} as its whole instructions: {error}")
         if not session.is_resume or session.was_parked:  # a session that crashed is in the middle of something, so its files stay as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
+        with contextlib.suppress(NamedAgentParkError):  # if tmux can't be used, the next command says so
+            end_waiting_park_helpers(name, run)  # one that outlived its session would end the new one
         started = run(tmux_command, capture_output=True, text=True)
         if started.returncode != 0:
             raise NamedAgentStartError(
@@ -380,6 +398,8 @@ def start_named_agent(
                 f"could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
                 f"Delete {paths.session_record(name)} if it exists: it names an older session"
             )
+        if automatic_park_wait_s:
+            warnings += start_automatic_park(name, account, automatic_park_wait_s, paths, run, python)
         try:
             link_transcripts([paths.claude_projects_folder, paths.state_folder / "mac-transcripts"], paths.transcript_links_folder)
         except OSError as error:  # such as a transcript that Claude Code deleted meanwhile; the next start links the rest
@@ -392,9 +412,36 @@ def start_named_agent(
         instructions_written=instructions_written,
         standing_text_written=standing_text_written,
         worktree_refreshed=worktree_refreshed,
+        automatic_park_wait_s=automatic_park_wait_s,
         github_app_role=role,
         warnings=warnings,
     )
+
+
+def start_automatic_park(
+    name: str, account: str, quiet_wait_s: int, paths: NamedAgentStartPaths, run: Callable[..., subprocess.CompletedProcess], python: str
+) -> list[str]:
+    """Start the helper that parks NAME's reopened session again. If that fails, alert a manager and return the warning: NAME runs all the same."""
+    # Imported here because it imports this module.
+    from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
+
+    config = paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
+    command = build_named_agent_park_helper_command(name, account, hand_off=False, quiet_wait_s=quiet_wait_s, config=config, python=python, automatic=True)
+    try:
+        start_named_agent_park_helper(command, run)
+    except NamedAgentParkError as error:
+        warning = f"{name}'s reopened session runs, but won't park by itself, though its first prompt says so: {error}"
+        start_named_agent_alert(
+            f"{name}-park",
+            f"{warning}. Tell {name} to run named_agent_park when it has no work left.",
+            config,
+            lambda line: print(f"{NAMED_AGENT_START_TOOL_NAME}: {line}", file=sys.stderr),
+            about=name,
+            run=run,
+            log_file=paths.state_folder / ALERTS_LOG_NAME,
+        )
+        return [warning]
+    return []
 
 
 def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths) -> bool:
@@ -407,8 +454,8 @@ def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
     if not config.exists():
         return None
     try:
-        folder_id = json.loads(config.read_text(encoding="utf-8")).get("folder_id")
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as error:
+        folder_id = read_nn_agents_config(config).get("folder_id")
+    except NnAgentsConfigError as error:
         folder_id = error
     if isinstance(folder_id, str) and folder_id:
         return folder_id
@@ -554,22 +601,16 @@ def exec_named_agent_claude(
     execvpe(command[0], command, child_environment)
 
 
-class NamedAgentStartArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{NAMED_AGENT_START_TOOL_NAME}: error: {message}\n")
-
-
 def build_named_agent_start_parser() -> argparse.ArgumentParser:
-    parser = NamedAgentStartArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=NAMED_AGENT_START_TOOL_NAME,
         prog=NAMED_AGENT_START_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
             "session is already running, 2 if it could not start it. Starts a named NN agent in "
-            "Claude Code in a detached tmux session, with no typing. With --first_prompt_only, exit 0 "
+            "Claude Code in a detached tmux session, with no typing. When it reopens the parked session of a "
+            "coder or test_coder, it leaves a second tmux session running, NAME-automatic-park, which parks NAME "
+            "again once it is quiet, unless park_quiet_wait_s in nn-agents.json is 0. With --first_prompt_only, exit 0 "
             "if the first prompt was written, 1 and 2 as above."
         ),
     )
@@ -595,14 +636,14 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
 
 
 def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
-    parser = NamedAgentStartArgumentParser(prog=f"{NAMED_AGENT_START_COMMAND} {NAMED_AGENT_START_INSIDE_TMUX_FLAG}", allow_abbrev=False)
+    parser = ToolArgumentParser(tool_name=NAMED_AGENT_START_TOOL_NAME, prog=f"{NAMED_AGENT_START_COMMAND} {NAMED_AGENT_START_INSIDE_TMUX_FLAG}")
     parser.add_argument("name")
     parser.add_argument("account")
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--session-id")
     which.add_argument("--resume")
     parser.add_argument("--was_parked", action="store_true")
-    parser.add_argument("--crashed-transcript", type=Path)
+    parser.add_argument("--crashed_transcript", type=Path)
     parser.add_argument("--previous_transcript", type=Path)
     return parser
 
@@ -617,15 +658,6 @@ def build_argparse_type(check: Callable[[str], str]) -> Callable[[str], str]:
             raise argparse.ArgumentTypeError(str(error)) from error
 
     return checked
-
-
-def print_named_agent_start_output(output: dict, summary: str | None = None) -> int:
-    """Print output as JSON on stdout and any one-line summary on stderr; return the exit code."""
-    if summary is not None:
-        print(f"{NAMED_AGENT_START_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return NAMED_AGENT_START_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(
@@ -672,7 +704,7 @@ def main(
                 if args.dry_run:
                     files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous and previous.is_file() else [])]
                     output["planned_actions"] = [f"write {file}" for file in files]
-                return print_named_agent_start_output(output)
+                return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
             result = start_named_agent(
                 args.name,
                 args.account,
@@ -684,7 +716,7 @@ def main(
             )
         except NamedAgentAlreadyRunningError as error:
             output.update(output_state="already_running", reasons=[str(error)])
-            return print_named_agent_start_output(output, f"already_running: {error}")
+            return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
         except NamedAgentStartError as error:
             output.update(
                 changed=error.presets_written
@@ -699,7 +731,7 @@ def main(
                 worktree_refreshed=error.worktree_refreshed,
                 reasons=[str(error)],
             )
-            return print_named_agent_start_output(output, f"error: {error}")
+            return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
         # For an agent switched to its GitHub App, git_author_* means its gh shim and bot user (named_agent_github_app.py).
         output.update(
             output_state="started",
@@ -746,6 +778,7 @@ def main(
                     if result.session.is_resume and not result.session.was_parked
                     else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"]
                 )
+                + [f"end a park helper of {args.name} that still waits, if there is one"]
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
                     + (
@@ -754,8 +787,13 @@ def main(
                         else ""
                     )
                 ]
+                + (
+                    [f"start a park helper, which parks {args.name} again once it has been quiet for at least {result.automatic_park_wait_s}s"]
+                    if result.automatic_park_wait_s
+                    else []
+                )
             )
-        return print_named_agent_start_output(output)
+        return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         hint = (
             "This was a dry run, so nothing was written or started"
@@ -773,7 +811,7 @@ def main(
             git_author_written=changed_or_unknown,
             reasons=[reason],
         )
-        return print_named_agent_start_output(output, f"error: {reason}")
+        return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
 
 
 if __name__ == "__main__":

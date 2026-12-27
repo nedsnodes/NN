@@ -139,7 +139,7 @@ What the expert found: {output["answer"]}
 Places it cited: {places}
 {reply}
 2. Put the answer in the doc where it belongs, or ask that doc's owner to, so that the expert knows it after the next docs export.
-If the question is where something belongs and you can't tell, ask pia_manager."""
+If the question is where something belongs and you can't tell, ask pinfo_manager."""
     try:
         spawn([*build_send_named_agent_message_command(DOCUMENTATION_EXPERT_ASK_TOOL_NAME, manager), text], paths.pass_on_log)
     except (OSError, ValueError) as error:  # ValueError: a NUL character in the text; the expert's answer still stands
@@ -235,15 +235,13 @@ def ask_documentation_expert(
         else:
             fork_transcript.unlink(missing_ok=True)
     if fork_compacted:  # its answer came from a summary of the docs, not the docs
-        raise DocumentationExpertError(
-            f"Claude Code compacted this ask's fork, so its answer would come from a summary of {config.source}; tell prose_info_manager."
-        )
+        raise DocumentationExpertError(f"Claude Code compacted this ask's fork, so its answer would come from a summary of {config.source}; tell docs_manager.")
     if fork_state != "forked":
         raise DocumentationExpertError(f"the expert's fork failed ({'; '.join(fork_output['reasons'])}).")
     answer = fork_output.get("structured_output")
     problem = check_answer_shape(answer)
     if problem:
-        raise DocumentationExpertError(f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell prose_info_manager.")
+        raise DocumentationExpertError(f"{problem}. Ask again once, reworded as one plain question; if it fails again, tell docs_manager.")
     citations = []
     for citation in answer.get("citations", []):
         problems = verify_citation(citation, paths.corpus)
@@ -362,7 +360,7 @@ def main(
         output["reasons"].append(f"{str(error).rstrip('.')}. {config.search_yourself}" if question.strip() else str(error))
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output["output_state"] = "error"
-        output["reasons"].append(f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell prose_info_manager about this error.")
+        output["reasons"].append(f"unexpected {type(error).__name__}: {error}. {config.search_yourself} Tell docs_manager about this error.")
     _log_ask(paths, output, asker, now, time.monotonic() - started)
     return print_ask_output(output, f"error: {output['reasons'][-1]}" if output["output_state"] == "error" else None)
 

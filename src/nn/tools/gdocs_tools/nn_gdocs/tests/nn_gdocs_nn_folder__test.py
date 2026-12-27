@@ -78,6 +78,12 @@ def test_list_folder_lists_it(folder_in_file, call) -> None:
     assert "named__page" in names and "other__page" not in names
 
 
+def test_list_folder_gives_the_id_of_each_folder_below(google, folder_in_file, run_command) -> None:
+    google.folders |= {"below": [google.nn_folder_id], "deeper": ["below"], "elsewhere": ["root"]}
+    google.folder_names |= {"below": "plans", "deeper": "old plans"}
+    assert run_command("list-folder").out["folders"] == [{"id": "below", "folder": "plans"}, {"id": "deeper", "folder": "plans/old plans"}]
+
+
 def test_create_puts_the_doc_in_it(google, folder_in_file, call) -> None:
     out = call("create", title="Fresh")
     assert out.get("output_state") == "ok" and out["folder_id"] == google.nn_folder_id, out

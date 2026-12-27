@@ -47,8 +47,8 @@ TOOL_NAME = "send_named_agent_message"
 COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}"
 DEFAULT_MESSAGES_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "messages"
 # Masters in NN Agent Instructions.
-SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__sender__prompt.md")
-RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__recipient__prompt.md")
+SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_sender__prompt.md")
+RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
 SEND_TIMEOUT_S = HOOK_TIMEOUT_S + 90  # the hook may wait for a start before the send
 SEND_COMMAND_TIMEOUT_S = SEND_TIMEOUT_S + 30  # for the whole command, with up to 3 recipients messaged at once
@@ -207,11 +207,11 @@ def plan_named_agent_message(recipients: list[str], folder: Path, run: Runner, w
         "changed": True,
         "planned_actions": [
             f"save the text in {folder}",
-            *(f"start {name}, through named_agent_resume_daemon" for name in startable),
+            *(f"start {name}, through named_agent_wake_daemon" for name in startable),
             *(f"message {name}" for name in recipients),
         ],
         "reasons": [
-            f"{name} would be refused: it has no tmux session here, and it isn't in {wake_paths.config}'s agents or named_agent_resume_daemon isn't running."
+            f"{name} would be refused: it has no tmux session here, and it isn't in {wake_paths.config}'s agents or named_agent_wake_daemon isn't running."
             for name in unreachable
         ]
         + [f"{name} is parked. A real send starts it first, and is refused if the start fails." for name in startable],

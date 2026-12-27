@@ -21,7 +21,7 @@ Search the docs for each item, with several different words, because a doc seldo
 
 - on_a_page: a doc says it, or says something from which a reader would do the same.
 - partly: a doc covers the subject, but an agent that follows it would probably still act against what the user said. If the doc only says less than the user did, or says it in other words, choose on_a_page.
-- contradicted: a doc says the opposite.
+- contradicted: a doc says the opposite, even if another doc says what the user decided.
 - missing: you searched with at least three different wordings and found nothing.
 
 A doc whose name ends in __instructions or __prompt reaches only the agent that it is for, so it counts as a page only if the decision concerns that agent alone. The exception is a doc whose name holds standing_text: it reaches every agent of the kind that its name gives, such as every coder, and named_agent_standing_text reaches every named agent except nn-leader. Text marked [+SUGGESTED_INS: ...] is a change that waits for the user: it counts as written.
@@ -38,4 +38,4 @@ Reply with one JSON object and nothing else:
 
 private is true if the decision holds something that must stay out of a public repo, such as an account's name or a personal detail, otherwise false.
 
-If the user decided nothing that lasts, items is an empty list.
+If the user decided nothing that lasts, items is an empty list. If you can't read the docs, reply {{"output_state": "error", "problem": "what went wrong"}} instead: never report a decision as missing because a search failed.

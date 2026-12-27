@@ -321,6 +321,7 @@ def test_the_places_of_code_blocks_allow_for_what_the_read_adds_above_them(googl
     doc = google.add(
         google.text("Commands\n", style="HEADING_1"),
         google.text("one\n", bullet=True),
+        google.text("two\n", bullet="number"),
         google.table(["a", "b"]),
         google.text("See "),
         google.text("this", link=URL),
@@ -329,6 +330,7 @@ def test_the_places_of_code_blocks_allow_for_what_the_read_adds_above_them(googl
     )
     doc.add_thread("suggestion", "suggest.a", "The user")
     out = read_all()
+    assert "- one\n1. two\n" in out["text"], out
     assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\n", "uv run\n"], out
 
 

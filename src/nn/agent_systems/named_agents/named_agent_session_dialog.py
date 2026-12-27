@@ -1,6 +1,6 @@
 """The dialog of a named agent's previous session, for its next session to read before it starts work.
 
-At each start of a new session, named_agent_start writes the dialog to ~/.local/state/nn-agents/NAME_previous_dialog.md,
+At each start of a new session, named_agent_start writes the dialog to ~/.local/state/nn-agents/NAME/previous_dialog.md,
 and the new session's first prompt tells it to read that file (named_agent_session_handoff_note.py). A program writes the dialog, so the retiring agent doesn't choose what its successor sees.
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
@@ -27,7 +27,7 @@ from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
-LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
+LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)

@@ -1,4 +1,4 @@
-"""Tests of comment_thread_sweep against section 4 of prose_info__contract.
+"""Tests of comment_thread_sweep against section 4 of docs_system__contract.
 
 run_gdocs is a fake. The tests of the command use fake nn-gdocs and python programs, and one runs it as a real process.
 """
@@ -627,32 +627,48 @@ def test_the_command_resolves_a_young_thread_only_if_its_text_is_gone(drive: Dri
         assert (option(call, "--comment_id"), option(call, "--last_reply_post_id")) == ("THREAD_1", "last")
 
 
-FAKE_DRIVE = """#!{python}
-import json, pathlib, sys
-here = pathlib.Path(__file__).parent
-with open(here / "calls.jsonl", "a") as calls:
-    calls.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + "\\n")
-answers = json.loads((here / "answers.json").read_text())
-if "notified_agents_change" in sys.argv:
-    print(json.dumps({{"reasons": ["no change"] if answers["change_exit"] else []}}))
-    sys.exit(answers["change_exit"])
-if "read" in sys.argv and "DOC" in sys.argv:
-    reads = sum("read" in json.loads(line) and "DOC" in json.loads(line) for line in (here / "calls.jsonl").read_text().splitlines())
-    if answers["failing_reads"] and reads >= answers["failing_reads"][0]:
-        print("no access", file=sys.stderr)
-        sys.exit(answers["failing_reads"][1])
-if sys.argv[1] == "-m" and answers["resolve_fails"]:
-    sys.exit("no access")
-answer = "{{}}" if sys.argv[1] == "-m" else answers.get(" ".join(sys.argv[-2:])) or answers.get(sys.argv[-1])
-if not answer or "BROKEN" in sys.argv:
-    sys.exit("no access")
-if "read" in sys.argv:  # each read has a revision_id of its own: the number of the call
-    answer = json.dumps({{**json.loads(answer), "revision_id": f"revision_{{len((here / 'calls.jsonl').read_text().splitlines())}}"}})
-print(answer)
-"""
+# A shell script, because the tests start it over a thousand times and Python takes far longer to start.
+# In calls.log, END_ARGUMENT (@ in the script) follows each argument, and END_CALL (~ and a new line) each call. The answer files lack their last "}".
+END_ARGUMENT, END_CALL = "\x1f", "\x1e\n"
+FAKE_DRIVE = """#!/bin/sh
+here=${0%/*}
+call=${0##*/}@ command= change= last= before=
+for argument; do
+    call=$call$argument@ before=$last last=$argument
+    [ "$argument" = read ] && command=read
+    [ "$argument" = notified_agents_change ] && change=yes
+done
+printf '%s~\\n' "$call" >> "$here/calls.log"
+. "$here/settings"
+fail() { echo "no access" >&2; exit "$1"; }
+if [ "$change" ]; then
+    [ "$change_exit" = 0 ] && echo '{"reasons": []}' || echo '{"reasons": ["no change"]}'
+    exit "$change_exit"
+fi
+calls=0 reads=0
+if [ "$command" ]; then
+    while IFS= read -r line; do
+        case $line in *~) calls=$((calls + 1)) ;; esac
+        case $line in *@read@*) case $line in *@DOC@*) reads=$((reads + 1)) ;; esac ;; esac
+    done < "$here/calls.log"
+    case $call in *@DOC@*) [ "$reads" -ge "$failing_from" ] && fail "$failing_exit" ;; esac
+fi
+case $call in *@BROKEN@*) fail 1 ;; esac
+if [ "$1" = -m ]; then
+    [ "$resolve_fails" = 0 ] || fail 1
+    echo '{}'
+    exit
+fi
+answer="$here/answer $before $last"
+[ -f "$answer" ] || answer="$here/answer $last"
+[ -f "$answer" ] || fail 1
+/bin/cat "$answer"
+[ "$command" ] && printf ', "revision_id": "revision_%s"' "$calls"  # each read has one of its own: the number of the call
+echo '}'
+""".replace("@", END_ARGUMENT).replace("~", END_CALL[0])
 
 
-AGENTS = ("agent_systems_manager", "pia_manager", "tools_manager", "efficiency_manager")
+AGENTS = ("agent_systems_manager", "pinfo_manager", "tools_manager", "efficiency_manager")
 
 
 class Command:
@@ -673,6 +689,7 @@ class Command:
         self.change_exit = 0  # the exit code of notified_agents_change
         self.failing_reads: tuple[int, int] | None = None  # from which read of DOC in a run the reads fail, and with which exit code
         self.resolve_fails = False
+        self.not_json: set[str] = set()  # docs for which nn-gdocs prints something else than JSON
         self.during_message: Callable[[], None] | None = None  # changes the docs while the next message is sent
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -713,19 +730,25 @@ class Command:
     def install(self, folder: Path) -> None:
         folder.mkdir(parents=True)
         for name in ("nn-gdocs", "python"):
-            (folder / name).write_text(FAKE_DRIVE.format(python=sys.executable))
+            (folder / name).write_text(FAKE_DRIVE)
             (folder / name).chmod(0o755)
 
     def show_docs(self, folder: str = "FOLDER") -> None:
         """Gives the fake nn-gdocs the docs as they are now."""
         listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
-        answers = {folder: json.dumps(listing), **{doc_id: json.dumps(without_closed(doc)) for doc_id, doc in self.drive.docs.items()}}
-        answers |= {f"{doc_id} --include-closed": json.dumps(doc) for doc_id, doc in self.drive.docs.items()}
-        failures = {"change_exit": self.change_exit, "failing_reads": self.failing_reads, "resolve_fails": self.resolve_fails}
-        (self.folder / "answers.json").write_text(json.dumps({**answers, **failures}))
+        answers = {folder: listing, **{doc_id: without_closed(doc) for doc_id, doc in self.drive.docs.items()}}
+        answers |= {f"{doc_id} --include-closed": doc for doc_id, doc in self.drive.docs.items()}
+        for old in self.folder.glob("answer *"):
+            old.unlink()
+        for name, answer in answers.items():
+            (self.folder / f"answer {name}").write_text("not JSON" if name.split()[0] in self.not_json else json.dumps(answer)[:-1])
+        failing_from, failing_exit = self.failing_reads or (sys.maxsize, 0)
+        settings = {"change_exit": self.change_exit, "resolve_fails": int(self.resolve_fails)}
+        settings |= {"failing_from": failing_from, "failing_exit": failing_exit}
+        (self.folder / "settings").write_text("".join(f"{name}={value}\n" for name, value in settings.items()))
 
     def run(self, *arguments: str, folder: str = "FOLDER", named: bool = True) -> tuple[int, dict[str, Any]]:
-        (self.folder / "calls.jsonl").write_text("")
+        (self.folder / "calls.log").write_text("")
         self.show_docs(folder)
         options = ["--config", str(self.config), *(["--nn-gdocs-bin", str(self.folder / "nn-gdocs")] if named else [])]
         code = run_comment_thread_sweep_cli([*arguments, *options], run_message=self.send, now=lambda: self.now)
@@ -735,8 +758,12 @@ class Command:
         return code, json.loads(captured.out)
 
     def calls(self, program: str) -> list[list[str]]:
-        calls = [json.loads(line) for line in (self.folder / "calls.jsonl").read_text().splitlines()]
-        return [call[1:] for call in calls if call[0] == program]
+        return [call[1:] for call in self.all_calls() if call[0] == program]
+
+    def all_calls(self) -> list[list[str]]:
+        """The calls of both programs in order, each with the program's name first."""
+        calls = (self.folder / "calls.log").read_bytes().decode().split(END_CALL)[:-1]
+        return [call.split(END_ARGUMENT)[:-1] for call in calls]
 
 
 @pytest.fixture
@@ -821,8 +848,7 @@ def test_nn_gdocs_and_the_python_beside_it_are_found_in_the_promised_places(
 
 
 def test_output_of_nn_gdocs_that_is_no_json_is_a_failure(command: Command) -> None:
-    program = command.folder / "nn-gdocs"
-    program.write_text(program.read_text().replace("print(answer)", 'print("not JSON" if "DOC_1" in sys.argv else answer)'))
+    command.not_json = {"DOC_1"}
     code, output = command.run("--apply")
     assert (code, output["output_state"], ids(output["closed"])) == (2, "error", ["THREAD_2"])
     assert [entry["doc_id"] for entry in output["errors"]] == ["DOC_1"]
@@ -1003,7 +1029,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
     code, output = command.tell()
     assert (code, output["output_state"], output["closed"], output["changed"]) == (0, "swept", [], True)
     expected = {"AAAA": "tools_manager", "BBBB": "tools_manager", "CCCC": "tools_manager"}
-    expected |= {"DDDD": "efficiency_manager", "EEEE": "pia_manager", "FFFF": "pia_manager", "GGGG": "agent_systems_manager"}
+    expected |= {"DDDD": "efficiency_manager", "EEEE": "pinfo_manager", "FFFF": "pinfo_manager", "GGGG": "agent_systems_manager"}
     assert {entry["id"]: entry["to"] for entry in output["told"]} == expected
     assert len(command.messages) == 4
     docs = {"AAAA": "DOC_1", "BBBB": "DOC_1", "CCCC": "DOC_2", "DDDD": "DOC_3", "EEEE": "DOC_4", "FFFF": "DOC_5", "GGGG": "DOC_6"}
@@ -1013,7 +1039,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
         assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
-        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "prose_info_manager"))
+        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "docs_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
@@ -1068,10 +1094,10 @@ def test_a_failed_message_is_tried_again_and_the_other_owner_is_told_once(comman
 
 
 def test_the_owners_who_have_waited_longest_are_told_first(command: Command) -> None:
-    for number, owner in enumerate(("tools_manager", "pia_manager", "efficiency_manager", "nn-leader"), start=1):
+    for number, owner in enumerate(("tools_manager", "pinfo_manager", "efficiency_manager", "nn-leader"), start=1):
         add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", now=command.now))
     command.arriving = 2
-    first, second = ["agent_systems_manager", "efficiency_manager"], ["pia_manager", "tools_manager"]
+    first, second = ["agent_systems_manager", "efficiency_manager"], ["pinfo_manager", "tools_manager"]
     for expected in (first, second, first, second):
         code, output = command.tell(after=timedelta(days=1))
         assert (code, command.order()[:2], [entry["to"] for entry in output["told"]]) == (2, expected, expected)
@@ -1162,7 +1188,7 @@ def test_reports_of_a_thread_as_unanswered_and_as_a_question_do_not_delay_each_o
         assert [words in message for message in command.messages] == ([True] if told else []), f"run {number}"
 
 
-@pytest.mark.parametrize("owner, to", [("", "pia_manager"), ("retired_manager", "pia_manager"), ("nn-leader", "agent_systems_manager")])
+@pytest.mark.parametrize("owner, to", [("", "pinfo_manager"), ("retired_manager", "pinfo_manager"), ("nn-leader", "agent_systems_manager")])
 def test_a_question_on_gone_text_goes_to_the_same_agent_as_an_unanswered_thread(command: Command, owner: str, to: str) -> None:
     add_waiting(command.drive, "DOC_1", owner, finished=(asked(command),))
     assert [entry["to"] for entry in command.tell()[1]["told"]] == command.order() == [to]
@@ -1223,13 +1249,13 @@ def test_without_apply_a_thread_reported_less_than_20_hours_ago_is_left_out(comm
 
 @pytest.mark.parametrize("reported", [False, True])
 def test_of_owners_who_have_waited_equally_long_the_one_with_the_oldest_thread_is_first(command: Command, reported: bool) -> None:
-    hours = {"efficiency_manager": 5, "pia_manager": 90, "tools_manager": 50, "nn-leader": 5}
+    hours = {"efficiency_manager": 5, "pinfo_manager": 90, "tools_manager": 50, "nn-leader": 5}
     for number, (owner, age) in enumerate(hours.items(), start=1):
         add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", age, now=command.now))
     if reported:
         command.tell()
     command.tell(after=timedelta(days=1))
-    assert command.order() == ["pia_manager", "tools_manager", "agent_systems_manager", "efficiency_manager"]
+    assert command.order() == ["pinfo_manager", "tools_manager", "agent_systems_manager", "efficiency_manager"]
 
 
 def test_an_owner_with_a_thread_that_was_never_reported_comes_first(command: Command) -> None:
@@ -1417,8 +1443,8 @@ def under(heading: str, message: str) -> str:
 
 
 def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None:
-    owners = {"tools_manager": "tools_manager", "tools-manager": "tools_manager", "": "pia_manager"}
-    owners |= {"retired_manager": "pia_manager", "nn-leader": "agent_systems_manager"}
+    owners = {"tools_manager": "tools_manager", "tools-manager": "tools_manager", "": "pinfo_manager"}
+    owners |= {"retired_manager": "pinfo_manager", "nn-leader": "agent_systems_manager"}
     open_ones = [f"suggest.open_{number}" for number in range(137)]
     for number, owner in enumerate(owners, start=1):
         yes, no = (
@@ -1718,7 +1744,7 @@ def told_to(output: dict[str, Any]) -> dict[str, list[str]]:
 def removals(command: Command) -> int:
     """How often the last run called for the entry's removal. Each call must name the revision of the last read of the doc before it."""
     calls, number, revision = command.calls("nn-gdocs"), 0, ""
-    for position, call in enumerate(call for call in (json.loads(line) for line in (command.folder / "calls.jsonl").read_text().splitlines())):
+    for position, call in enumerate(command.all_calls()):
         if "read" in call:
             revision = f"revision_{position + 1}"
         elif "notified_agents_change" in call:
@@ -1740,12 +1766,12 @@ REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["effic
 @pytest.mark.parametrize(
     "owner, notified, recipients",
     [
-        ("tools_manager", ("efficiency_manager", "pia_manager"), {"tools_manager", "efficiency_manager", "pia_manager"}),
+        ("tools_manager", ("efficiency_manager", "pinfo_manager"), {"tools_manager", "efficiency_manager", "pinfo_manager"}),
         ("tools_manager", ("tools_manager", "efficiency_manager"), {"tools_manager", "efficiency_manager"}),
-        ("", ("pia_manager",), {"pia_manager"}),
+        ("", ("pinfo_manager",), {"pinfo_manager"}),
         ("nn-leader", ("agent_systems_manager",), {"agent_systems_manager"}),
         ("agent_systems_manager", ("nn-leader",), {"agent_systems_manager"}),
-        ("agent_systems_manager", ("pia_manager",), {"agent_systems_manager", "pia_manager"}),
+        ("agent_systems_manager", ("pinfo_manager",), {"agent_systems_manager", "pinfo_manager"}),
         ("tools_manager", ("agent_systems_manager",), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("nn-leader", "agent_systems_manager"), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("retired_manager",), {"tools_manager"}),
@@ -1758,7 +1784,7 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
     assert (code, output["changed"], output["errors"]) == (0, True, [])
     assert told_to(output) == {name: ["AAAA", "suggest.a"] for name in recipients}
     assert sorted(command.order()) == sorted(recipients)
-    owners = {"nn-leader": "agent_systems_manager", "": "pia_manager"}
+    owners = {"nn-leader": "agent_systems_manager", "": "pinfo_manager"}
     for to, message in zip(command.order(), command.messages, strict=True):
         owns = to == owners.get(owner, owner)
         assert ("you own the doc" in message, "names you" in message, "go on with whatever waited" in message) == (owns, not owns, True)
@@ -1780,9 +1806,9 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
         waiting("AAAA", 0.1, now=command.now, words="Why cut this?"),
         waiting("suggest.b", 3, now=command.now, kind="suggestion", words="Say it shorter.", by=(CLAUDE, HUMAN)),
     )
-    set_doc(command, accepted(command), notified=("efficiency_manager", "pia_manager"), waits=waits)
+    set_doc(command, accepted(command), notified=("efficiency_manager", "pinfo_manager"), waits=waits)
     code, output = command.tell_decisions()
-    names = {"tools_manager", "efficiency_manager", "pia_manager"}
+    names = {"tools_manager", "efficiency_manager", "pinfo_manager"}
     assert (code, len(command.messages), set(told_to(output))) == (0, 3, names)
     for message in command.messages:
         text = message.partition("--to ")[2].partition(" ")[2]
@@ -2380,7 +2406,7 @@ def test_two_runs_at_the_same_time_report_a_decision_once(command: Command, tmp_
     add_suggested(command.drive, "DOC_1", "tools_manager", suggested("suggest.a", (HUMAN, "ACCEPT", 1), now=command.now))
     add_suggested(command.drive, "DOC_2", "tools_manager")
     command.run()  # gives the fake nn-gdocs its answers
-    (command.folder / "calls.jsonl").write_text("")
+    (command.folder / "calls.log").write_text("")
     options = ["--apply", "--tell_decisions", *command.files(), "--config", str(command.config), "--nn-gdocs-bin", str(command.folder / "nn-gdocs")]
     program = [sys.executable, "-c", SLOW_SENDER, str(tmp_path), command.now.isoformat(), *options]
     runs = [subprocess.Popen(program, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)]

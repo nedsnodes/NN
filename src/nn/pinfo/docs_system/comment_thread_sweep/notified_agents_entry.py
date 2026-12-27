@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.comment_thread_sweep.user_edits import ToldState, get_user, is_everything_told
 
 IDLE_BEFORE_REMOVAL = timedelta(days=7)
@@ -55,7 +55,7 @@ def read_idle_since(path: Path) -> dict[str, str]:
     """By doc ID: since when nothing by an agent has been open in it. A damaged file stops the run."""
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if not isinstance(saved, dict):  # it would pass unnoticed while no doc has the entry
-        raise SweepError(f"{path} doesn't hold a JSON object. prose_info_manager: delete it, and the 7 days start again for every doc")
+        raise SweepError(f"{path} doesn't hold a JSON object. docs_manager: delete it, and the 7 days start again for every doc")
     return saved
 
 

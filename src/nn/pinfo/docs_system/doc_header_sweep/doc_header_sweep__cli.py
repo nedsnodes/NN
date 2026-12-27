@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.nn_agents_config__common import nn_agents_config_path
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
     HEADER_FIELDS,
     SETTLED_OWNERS_PATH,
@@ -26,10 +27,10 @@ from nn.pinfo.docs_system.doc_header_sweep.new_doc_check import LAST_RECIPIENT, 
 from nn.pinfo.docs_system.docs_export.docs_export import DEFAULT_CONFIG_PATH as DEFAULT_EXPORT_CONFIG_PATH
 from nn.pinfo.docs_system.docs_export.docs_export import make_subprocess_runner, resolve_nn_gdocs_bin
 
-DEFAULT_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+DEFAULT_AGENTS_CONFIG_PATH = nn_agents_config_path()
 DEFAULT_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "doc_header_sweep" / "header_records.json"
 DEFAULT_NEW_DOCS_STATE_PATH = DEFAULT_STATE_PATH.with_name("new_doc_records.json")
-PROBLEMS_RECIPIENT = "prose_info_manager"
+PROBLEMS_RECIPIENT = "docs_manager"
 DEFAULT_CREATED_DOCS_PATH = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs.jsonl"
 
 

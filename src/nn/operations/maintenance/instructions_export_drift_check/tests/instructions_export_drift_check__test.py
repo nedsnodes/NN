@@ -14,12 +14,13 @@ from nn.operations.maintenance.instructions_export_drift_check.instructions_expo
     run_instructions_export_drift_check_cli,
 )
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 DOC_TEXT = "Run \\~/.local/bin/x with NN Maintenance\\_\\_hld.\n"
 CLEAN_TEXT = "Run ~/.local/bin/x with NN Maintenance__hld.\n"
 
 
-SECTION = "## 5. Every Instruction Has a Google Doc Master\n"
+MASTERS_PAGE = "agent_instruction_masters__list"
 
 
 def _link(file, title=None):
@@ -30,8 +31,8 @@ class _NnGdocs:
     """Fake nn-gdocs: list-folder returns files and the masters page; export writes each doc's text; read returns the
     masters page, which links every file unless page_text is given."""
 
-    def __init__(self, files, docs, fail_export=None, page_text=None, fail_read=False, page_titles=("agent_instructions__AA",)):
-        self.page_text = page_text if page_text is not None else SECTION + " ".join(_link(file) for file in files)
+    def __init__(self, files, docs, fail_export=None, page_text=None, fail_read=False, page_titles=(MASTERS_PAGE,)):
+        self.page_text = page_text if page_text is not None else " ".join(_link(file) for file in files)
         self.fail_read = fail_read
         self.pages = [{"id": f"page-{number}", "name": title} for number, title in enumerate(page_titles)]
         self.files, self.docs, self.fail_export, self.calls, self.post_returncode = files, docs, fail_export, [], 0
@@ -77,7 +78,7 @@ def _clean_masters(repo_root, masters_paths, docs_account, run):
 
 def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters, platform=lambda: "linux"):
     code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, platform=platform, masters_check=masters_check)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
 
 
 def test_matching_copies_are_clean(tmp_path, capsys):
@@ -170,39 +171,46 @@ def test_missing_config_exits_2(tmp_path, capsys):
     assert code == 2 and "can't read folder_id" in out["reasons"][0]
 
 
-def test_masters_the_section_does_not_link_by_their_title_are_findings(tmp_path, capsys):
-    linked, renamed, missing, before, after, broken = _files("a", "b", "c", "d", "e", "f")
-    others = [{"id": "g", "name": "AGENTS"}, {"id": "p", "name": "failed_calls_digest__prompt"}, {"id": "m", "name": "agy__instructions"}]
+def test_masters_the_page_does_not_link_by_their_title_are_findings(tmp_path, capsys):
+    first, in_table, last, renamed, missing, elsewhere, broken = _files("a", "b", "c", "d", "e", "f", "g")
+    others = [{"id": "h", "name": "AGENTS"}, {"id": "p", "name": "failed_calls_digest__prompt"}, {"id": "m", "name": "agy__instructions"}]
     ignored = [{"id": "t", "name": "trial_x__instructions"}, {"id": "n", "name": "NN Goals"}]
     page = (
-        f"See Every Instruction Has a Google Doc Master. {_link(before)}\n{SECTION}{_link(linked)} {_link(renamed, 'old__instructions')} "
-        f"{_link(broken).removesuffix(')')}\n### 5.1 More\n## 6. Next\n{_link(after)}"
+        f"Masters: {_link(first)}\n## 1. Agents\n| Doc | For |\n| --- | --- |\n| {_link(in_table)} | b |\n### 1.1 More\n"
+        f"{_link(renamed, 'old__instructions')} {_link({'id': 'id-other', 'name': elsewhere['name']})} {_link(broken).removesuffix(')')}\n"
+        f"## 2. Last\n- {_link(last)}"
     )
-    code, out = _run(_paths(tmp_path), _NnGdocs([linked, renamed, missing, before, after, broken, *others, *ignored], {}, page_text=page), [], capsys)
+    files = [first, in_table, last, renamed, missing, elsewhere, broken, *others, *ignored]
+    code, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=page), [], capsys)
     assert (code, out["output_state"]) == (1, "drift")
     assert {(f["kind"], f["title"], *f["doc_ids"]) for f in out["findings"]} == {
-        ("master_not_linked", file["name"], file["id"]) for file in (renamed, missing, before, after, broken, *others)
+        ("master_not_linked", file["name"], file["id"]) for file in (renamed, missing, elsewhere, broken, *others)
     }
-    assert any("'b__instructions' (id-b)" in reason and "agent_instructions_manager" in reason for reason in out["reasons"])
-    assert len({finding_key(finding) for finding in out["findings"]}) == 8
+    assert any("'d__instructions' (id-d)" in reason and "agent_instructions_manager" in reason for reason in out["reasons"])
+    assert len({finding_key(finding) for finding in out["findings"]}) == 7
 
 
 def test_a_link_copied_from_a_browser_with_several_accounts_counts(tmp_path, capsys):
-    page = SECTION + "[a__instructions](https://docs.google.com/document/u/1/d/id-a)"
+    page = "[a__instructions](https://docs.google.com/document/u/1/d/id-a)"
     assert _run(_paths(tmp_path), _NnGdocs(_files("a"), {}, page_text=page), [], capsys)[0] == 0
 
 
 def test_a_duplicated_master_is_not_also_reported_as_unlinked(tmp_path, capsys):
     files = [{"id": "1", "name": "a__instructions"}, {"id": "2", "name": "a__instructions"}]
-    _, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=SECTION + _link(files[0])), [], capsys)
-    assert [f["kind"] for f in out["findings"]] == ["duplicate_title"]
+    code, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=""), [], capsys)
+    assert (code, [f["kind"] for f in out["findings"]]) == (1, ["duplicate_title"])
 
 
 @pytest.mark.parametrize(
     ("fake_options", "reason"),
-    [({"fail_read": True}, "API error 503"), ({"page_text": "## 4. Earlier\n- " + SECTION}, "no level-2 heading")],
+    [
+        ({"fail_read": True}, "API error 503"),
+        ({"page_text": ""}, MASTERS_PAGE),
+        ({"page_text": _link(_files("a")[0], "old__instructions")}, MASTERS_PAGE),
+        ({"page_text": _link({"id": "t", "name": "trial_b__instructions"})}, MASTERS_PAGE),  # not a master
+    ],
 )
-def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_path, capsys, fake_options, reason):
+def test_a_masters_page_that_is_unreadable_or_links_no_master_exits_2_but_keeps_every_other_finding(tmp_path, capsys, fake_options, reason):
     paths = _paths(tmp_path)
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
     code, out = _run(paths, _NnGdocs(_files("a"), {"id-a": DOC_TEXT}, **fake_options), [], capsys)
@@ -211,15 +219,16 @@ def test_an_unreadable_masters_page_exits_2_but_keeps_every_other_finding(tmp_pa
 
 
 def test_a_master_whose_agent_has_a_second_doc_is_still_reported_as_unlinked(tmp_path, capsys):
-    files = [{"id": "1", "name": "a__instructions"}, {"id": "2", "name": "Old — a__instructions"}]
-    _, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=SECTION), [], capsys)
-    assert [f["kind"] for f in out["findings"]] == ["duplicate_agent", "master_not_linked"]
+    files = [{"id": "1", "name": "a__instructions"}, {"id": "2", "name": "Old — a__instructions"}, *_files("b")]
+    code, out = _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=_link(files[2])), [], capsys)
+    assert (code, [f["kind"] for f in out["findings"]]) == (1, ["duplicate_agent", "master_not_linked"])
 
 
-@pytest.mark.parametrize("titles", [(), ("agent_instructions__AA", "agent_instructions__AA")])
+@pytest.mark.parametrize("titles", [(), (MASTERS_PAGE, MASTERS_PAGE), ("agent_instructions__AA",)])
 def test_a_missing_or_duplicated_masters_page_is_an_error(tmp_path, capsys, titles):
     code, out = _run(_paths(tmp_path), _NnGdocs(_files("a"), {}, page_titles=titles), [], capsys)
-    assert code == 2 and f"{len(titles)} docs titled agent_instructions__AA" in out["reasons"][-1]
+    assert code == 2 and MASTERS_PAGE in out["reasons"][-1]
+    assert all(finding["kind"] != "master_not_linked" for finding in out["findings"])
 
 
 def test_the_mac_does_not_check_the_masters_page(tmp_path, capsys):
@@ -542,7 +551,7 @@ def test_the_check_leaves_out_agents_named_in_nn_agents_json(tmp_path, capsys):
     code = run_instructions_export_drift_check_cli(
         [], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    assert (code, json.loads(capsys.readouterr().out)["findings"]) == (0, [])
+    assert (code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())["findings"]) == (0, [])
 
 
 @pytest.mark.parametrize(("failing", "timeout"), [("fetch", False), ("log", False), ("fetch", True)])
@@ -561,7 +570,7 @@ def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp
     code = run_instructions_export_drift_check_cli(
         [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert (code, out["output_state"]) == (2, "error")
     assert "orphan_copy" in [f["kind"] for f in out["findings"]]
     expected = f"git {failing}: TimeoutExpired: Command" if timeout else f"git {failing} exited 128: fatal: unable to access"
@@ -575,7 +584,7 @@ def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, ca
     code = run_instructions_export_drift_check_cli(
         ["--apply"], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert code == 1 and [f["kind"] for f in out["findings"]] == ["worktree_behind_main"]
     assert "detached: merge origin/main" in out["reasons"][0] and detached.read_text() == "rule v1\n"
     assert any("not-a-repo" in item for item in out["unchecked"])
@@ -751,7 +760,7 @@ def _mac_run(paths, fake, argv, capsys, masters_check=_clean_masters):
     code = run_instructions_export_drift_check_cli(
         argv, paths=paths, run=fake, hostname=lambda: "Some-MacBook", platform=lambda: "darwin", masters_check=masters_check
     )
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
 
 
 def _write(path: Path, text: str) -> Path:
@@ -918,7 +927,7 @@ def _behind(tmp_path, capsys, now, run=None):
     code = run_instructions_export_drift_check_cli(
         [], paths=DriftPaths(home=tmp_path), run=run or _NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert code in (0, 1), out["reasons"]
     return sorted(Path(finding["file"]).name for finding in out["findings"])
 
@@ -1098,17 +1107,18 @@ def test_a_doc_with_the_old_title_does_not_keep_the_right_one_from_being_compare
 
 def test_a_link_that_shows_a_masters_old_title_is_a_finding(tmp_path, capsys):
     files = [_doc(title, f"id-{title}") for title in OLD_TITLES]
-    exact = SECTION + " ".join(_link(file) for file in files)
+    exact = " ".join(_link(file) for file in files)
     assert _run(_paths(tmp_path), _NnGdocs(files, {}, page_text=exact), [], capsys)[1]["findings"] == []
-    page = SECTION + " ".join(_link(file, OLD_TITLES[file["name"]]) for file in files)
-    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs(files, {}, page_text=page), [], capsys)
+    right = _doc("b__instructions", "id-b")  # with no exact link at all, the links would count as not checked
+    page = " ".join([_link(right), *(_link(file, OLD_TITLES[file["name"]]) for file in files)])
+    code, out = _run(DriftPaths(home=tmp_path), _NnGdocs([right, *files], {}, page_text=page), [], capsys)
     assert code == 1
     assert sorted((f["kind"], f["title"]) for f in out["findings"]) == sorted(("master_not_linked", title) for title in OLD_TITLES)
 
 
 @pytest.mark.parametrize("title", ["trial_a__instructions", "Old — a__instructions"])
 def test_a_trial_or_labelled_doc_needs_no_link(tmp_path, capsys, title):
-    code, out = _run(_paths(tmp_path), _NnGdocs([_doc(title)], {}, page_text=SECTION), [], capsys)
+    code, out = _run(_paths(tmp_path), _NnGdocs([_doc(title)], {}, page_text=""), [], capsys)
     assert (code, out["findings"]) == (0, [])
 
 

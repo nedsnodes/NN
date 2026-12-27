@@ -1,4 +1,4 @@
-"""The resume daemon's side of wake requests: the files in which a message's hook asks it to start a parked agent.
+"""The wake daemon's side of wake requests: the files in which a message's hook asks it to start a parked agent.
 
 named_agent_message_wake_hook writes ID.request.json and deletes it once it has an answer. The daemon answers only to
 refuse, with ID.reply.json; the hook sees a successful start for itself. Each request expires when its hook stops
@@ -69,6 +69,6 @@ def _modified_at(file: Path) -> float:
 
 if __name__ == "__main__":
     sys.stderr.write(
-        "named_agent_resume_daemon: this module is a helper; run the tool instead: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_resume_daemon\n"
+        "named_agent_wake_daemon: this module is a helper; run the tool instead: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_wake_daemon\n"
     )
     sys.exit(2)

@@ -118,7 +118,7 @@ def test_a_committed_reason_answers_the_finding_until_the_file_goes(repo: Repo, 
     code, output = check()
     assert code == 1 and [(finding["path"], finding["rule"]) for finding in output["findings"]] == [(kept_file, "changed_files_check.left_reason")]
     text = "\n".join(output["reasons"])
-    assert f"rm --cached -- {kept_file}" in text and "keep_file" in text and "--reason" not in text and "move it yourself" not in text
+    assert f"rm --cached -- {kept_file}" in text and "keep_file" in text and "--reason" not in text and "choose the right path" not in text
     assert all(line["rule"] != "changed_files_check.left_reason" for line in read_lines(repo.home))
     repo.git("rm", "--quiet", kept_file)
     assert check()[0] == 0
@@ -155,7 +155,7 @@ def test_an_export_of_a_google_doc_is_not_told_to_move(repo: Repo, check) -> Non
     repo.write(EXPORT_MAPS[0], json.dumps({f"{TOOLS}/sort__judge__HLD.md": "doc"}))
     repo.git("add", ".")
     text = "\n".join(check()[1]["reasons"])
-    assert "ask prose_info_manager" in text and "git -C" not in text
+    assert "ask docs_manager" in text and "git -C" not in text
 
 
 def test_it_says_when_it_cant_tell(repo: Repo, check) -> None:

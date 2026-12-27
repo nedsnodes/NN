@@ -24,7 +24,7 @@ from nn_gdocs.nn_agents_config import scratchpad_id
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 MAX_WORDS_CHANGED = 30
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
-# documentation__AA says a #placeholder doc needs no cold read yet.
+# docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
 _EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
@@ -120,7 +120,10 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return answer("unknown", reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc})")
+        return answer(
+            "unknown",
+            reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc}), so it can't tell whether the doc needs a cold read. That alone is no reason to run one or to repair the record",
+        )
     else:
         words = count_words_changed(old, cold_read_text(raw))
         if words <= MAX_WORDS_CHANGED:

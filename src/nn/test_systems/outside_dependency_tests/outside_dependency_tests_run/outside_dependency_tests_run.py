@@ -3,7 +3,7 @@
 Usage (the timer runs it daily; run it by hand the same way):
     uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.outside_dependency_tests_run [--dry-run | --no_record]
 
-outside_dependency_tests (*__outside_dependency_test.py; test_systems__AA, section 5) check that the outside programs and APIs NN relies on
+outside_dependency_tests (*__outside_dependency_test.py; test_systems__HLD, section 3) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
 src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
 other failure is a verdict. A check that needn't run every day skips with a reason that starts with "not due: ", which counts as not_due

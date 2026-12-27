@@ -37,7 +37,7 @@ from pathlib import Path
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the
 # hook imports nothing from nn.
 NAMED_AGENT_NAME_PATTERN = re.compile(
-    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert)(?:-\d+)?"
 )
 NAMED_AGENT_EXPERT_PATTERN = re.compile(r".*[-_]expert(?:[-_]\d+)?")
 NAMED_AGENT_CODER_PATTERN = re.compile(r".*_coder(?:_\d+)?")  # a test_coder too
@@ -49,11 +49,17 @@ TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
-PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__park_waits__prompt.md")  # with {helper} and {note}
-# The park helper's tmux session is NAME and one of these: while it waits for quiet, and while it ends NAME's session.
+PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_park_waits__prompt.md")  # with {helper} and {note}
+# With {helper}. An automatic park keeps the session for the next start, so it needs no note, and its helper waits for background work.
+AUTOMATIC_PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_automatic_park_waits__prompt.md")
+# The park helper's tmux session is NAME and one of these: while it waits for quiet, in a park that NAME asked for or in an automatic one,
+# and while it ends NAME's session.
 QUIET_PARK_SESSION_SUFFIX = "-quiet-park"
-PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, "-park")  # "-park" is named_agent_message_wake_hook.PARK_SESSION_SUFFIX
+AUTOMATIC_PARK_SESSION_SUFFIX = "-automatic-park"
+PARK_SESSION_SUFFIX = "-park"  # same as named_agent_message_wake_hook.PARK_SESSION_SUFFIX
+PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, AUTOMATIC_PARK_SESSION_SUFFIX, PARK_SESSION_SUFFIX)
 TMUX_TIMEOUT_S = 2
+SESSION_RECORD_FILE_NAME = "session_record.json"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -129,6 +135,11 @@ def find_session_handoff_note(state_folder: Path, name: str, session_id: str) ->
     return state_folder / name / "session_handoff_notes" / f"{session_id}.md"
 
 
+def find_session_record(state_folder: Path, name: str) -> Path:
+    """The file that names NAME's current session (named_agent_session_record.py)."""
+    return state_folder / name / SESSION_RECORD_FILE_NAME
+
+
 def is_own_session(session_id: object, session_record: Path) -> bool:
     """Whether NAME's session record names this session."""
     try:
@@ -144,7 +155,7 @@ class ParkStatePaths:
     state_folder: Path
 
     def session_record(self, name: str) -> Path:
-        return self.state_folder / f"{name}-session.json"
+        return find_session_record(self.state_folder, name)
 
 
 def build_park_waits_reminder(
@@ -162,7 +173,8 @@ def build_park_waits_reminder(
             return None
         if is_waiting:
             note = find_session_handoff_note(paths.state_folder, name, str(session_id))
-            return PARK_WAITS_FILE.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note=note)
+            prompt_file = AUTOMATIC_PARK_WAITS_FILE if suffix == AUTOMATIC_PARK_SESSION_SUFFIX else PARK_WAITS_FILE
+            return prompt_file.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note=note)
     return None
 
 

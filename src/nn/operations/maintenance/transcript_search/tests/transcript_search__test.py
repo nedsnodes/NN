@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -89,7 +90,7 @@ class Transcripts:
         """Run a search that works, and compare its parts."""
         before = {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
         code = run_transcript_search_cli(list(arguments), home=self.home, now=NOW)
-        output = json.loads(self.capsys.readouterr().out)
+        output = read_command_output("transcript_search", code, *self.capsys.readouterr())
         assert {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()} == before
         assert (code, output["output_state"]) == ((0, "found") if output["count"] else (1, "not_found"))
         assert sum(output["counts"]["by_kind"].values()) == output["count"]
@@ -104,10 +105,8 @@ class Transcripts:
     def error(self, *arguments: str) -> str:
         """Run a search that can't be done, and return its reasons."""
         code = run_transcript_search_cli(list(arguments), home=self.home, now=NOW)
-        printed = self.capsys.readouterr()
-        output = json.loads(printed.out)
+        output = read_command_output("transcript_search", code, *self.capsys.readouterr())
         assert (code, output["output_state"]) == (2, "error") and output["reasons"]
-        assert printed.err and all(line.startswith("transcript_search") for line in printed.err.splitlines())
         return " ".join(output["reasons"])
 
 
@@ -489,7 +488,7 @@ def test_a_missing_folder_of_transcripts(transcripts: Transcripts) -> None:
     transcripts.write(_said("boom"))
     transcripts.mac.rmdir()
     code = run_transcript_search_cli(["boom"], home=transcripts.home, now=NOW)
-    output = json.loads(transcripts.capsys.readouterr().out)
+    output = read_command_output("transcript_search", code, *transcripts.capsys.readouterr())
     (warning,) = output["warnings"]
     assert (code, output["count"]) == (0, 1)
     for message in (warning, transcripts.error("boom", "--agent", "mac:")):

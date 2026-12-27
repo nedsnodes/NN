@@ -1,4 +1,4 @@
-"""Tests of citation_check on GitHub, against sections 8 and 12 of prose_info__contract.
+"""Tests of citation_check on GitHub, against sections 8 and 12 of docs_system__contract.
 
 gh is a fake that answers as section 8 says. Where a test expects an error, the fake has the quote, so a tool that overlooks the problem finds it.
 """

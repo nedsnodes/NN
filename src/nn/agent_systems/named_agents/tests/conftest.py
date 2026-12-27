@@ -57,13 +57,14 @@ class Machine:
             (folder / path).mkdir()
         for kind, text in SHARED_TEXTS.items():
             self.shared_text(kind).write_text(text + "\n")
-        self.standing_text = folder / "state" / f"{name}_standing_text.md"
+        state = folder / "state" / name  # the agent's own folder, which no test finds there unless it wrote something: the tools must make it
+        self.record, self.session_list_file, self.park_log = state / "session_record.json", state / "session_list.jsonl", state / "park.log"
+        self.dialog, self.first_prompt, self.standing_text = state / "previous_dialog.md", state / "first_prompt.md", state / "standing_text.md"
         self.worktree = folder / "worktrees" / name
         self.instructions = folder / "instructions" / f"{name}__instructions.md"
         self.instructions.write_text("You are trial.")
         self.token = folder / "tokens" / f"{ACCOUNT}.token"
         self.token.write_text(TOKEN + "\n")
-        self.record = folder / "state" / f"{name}-session.json"
         self.claude_json = folder / "claude.json"
         self.write_config()
 
@@ -74,7 +75,7 @@ class Machine:
         self.saved_sign_in: str | None = None  # the active account of gh's saved sign-in
         self.logins: dict[str, str] = {}  # whose the other tokens are that a test gives the process
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
-        self.open_pull_requests: dict[str, str] = {}  # for each repository, the text that gh pr list prints
+        self.open_pull_requests = ""  # the text that gh pr list prints
         self.commands: list[list[str]] = []
         self.environments: list[dict] = []  # the environment that each of these commands got
         self.unlisted: list[list[str]] = []  # commands that the contract doesn't list, because a tool may survive the exception that they raise
@@ -104,6 +105,14 @@ class Machine:
         file.write_text(text)
         return file
 
+    def write_state(self, file: Path, text: str) -> None:
+        """Writes one of the files in the agent's own folder, which may not be there yet."""
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(text)
+
+    def write_record(self, session_id: str, *, resumed_at: float | None = None, **more) -> None:
+        self.write_state(self.record, json.dumps({"session_id": session_id, "resumed_at": resumed_at, **more}))
+
     def shared_text(self, kind: str) -> Path:
         return self.start_paths.shared_texts / f"{kind}_standing_text__prompt.md"
 
@@ -118,7 +127,7 @@ class Machine:
         self.write_config(agents=agents, scratchpad_id=5, handoffs_folder_id=[], mac_agents="agy")
 
     def session_list(self) -> list[dict]:
-        file = self.folder / "state" / f"{self.name}_sessions.jsonl"
+        file = self.session_list_file
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
     def git(self, *arguments: str, folder: Path | None = None, check=True) -> str:
@@ -262,10 +271,10 @@ class Machine:
             return done(command, 0)
         if program == "osascript":  # on a Mac, a park that failed also shows a notification
             return done(command, 0)
-        if command[:4] == ["gh", "pr", "list", "--repo"]:
+        if command[:5] == ["gh", "pr", "list", "--repo", "nedsnodes/NN"]:
             assert command[5:10] == ["--limit", "200", "--json", "url,title,headRefName", "--jq"] and len(command) == 11, command
             assert re.search(rf"(?<![\w-]){self.name}/", command[10]), command  # the filter keeps the pull requests of this agent's branches
-            return done(command, 0, self.open_pull_requests.get(command[4], ""))
+            return done(command, 0, self.open_pull_requests)
         raise AssertionError(f"the contract lists no such command: {command}")
 
     def _tmux(self, arguments):
@@ -317,6 +326,10 @@ class Machine:
     def started(self) -> list[list[str]]:
         return [command for command in self.commands if command[:2] == ["tmux", "new-session"]]
 
+    def misplaced_files(self) -> list[str]:
+        """The files that stand beside the agent's own folder, under its name, and not in it."""
+        return [path.name for path in self.start_paths.state_folder.glob("*") if path.is_file() and path.name.startswith((f"{self.name}-", f"{self.name}_"))]
+
     def files_and_contents(self) -> dict[str, bytes]:
         """Everything on the machine that a tool could change, but not git's own bookkeeping of what it read."""
         skip = {"index", "FETCH_HEAD", "ORIG_HEAD"}
@@ -361,6 +374,6 @@ def box_without_git(tmp_path, monkeypatch, agent_name):
     with tempfile.TemporaryDirectory() as sockets:  # a socket's path must be short, and tmp_path may not be
         machine = Machine(tmp_path, Path(sockets), agent_name)
         yield machine
-        assert machine.unlisted == []
+        assert machine.unlisted == [] and machine.misplaced_files() == []
         for name in list(machine.listeners):
             machine.end_session(name)
