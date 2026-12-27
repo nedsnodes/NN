@@ -156,6 +156,7 @@ def gdocs_read(
 
     threads_awaiting_agent lists every open comment or suggestion thread in the whole doc whose last
     message is from a person: read it first, and reply on each thread you act on.
+    owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether the text has changed since (null: not known).
     When a count is nonzero and you will act on the doc, read again with include_comments or
     include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
@@ -170,7 +171,7 @@ def gdocs_read(
     """
     with _client() as client:
         doc_ref, from_title = client.resolve_doc_title(doc_id_or_url, _folder(None))
-        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links))
+        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links, drive_values=True))
     trimmed = trim_doc_read(
         result,
         include_comments=include_comments,
@@ -455,7 +456,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Without a real horizontal rule (a typed --- is not one) it overwrites the whole tab. It is refused if that tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless `text` starts with such lines too, with a #tag if the old ones have one. Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Without a real horizontal rule (a typed --- is not one) it overwrites the whole tab. It is refused if that tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless `text` starts with such lines too, with a #tag if the old ones have one, and with #suggest if they have that. Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,

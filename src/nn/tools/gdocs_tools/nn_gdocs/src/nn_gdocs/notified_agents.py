@@ -27,14 +27,15 @@ def asks_something(post: str) -> bool:
     return _ASKS_RE.match(post) is not None
 
 
-def _build_requests(raw: dict[str, Any], edits: list[tuple[int, int, str]]) -> list[dict[str, Any]]:
+def build_header_requests(raw: dict[str, Any], edits: list[tuple[int, int, str]]) -> list[dict[str, Any]]:
+    """The requests for these edits of the first tab. New text takes the font of the text that it replaces or stands behind."""
     tab = select_tab(raw)[1]
     requests: list[dict[str, Any]] = []
     for start, end, text in sorted(edits, reverse=True):  # the last first, so that each leaves the others' places as they are
         if text:  # ends_in_link: a link on the name in front doesn't spread to it
             place = TextRange(start_index=end, end_index=end, tab_id=tab, ends_in_link=True)
             requests += build_insert_after_requests(place, text, write_mode="EDIT")["requests"]
-        else:
+        if start < end:
             requests.append({"deleteContentRange": {"range": {"startIndex": start, "endIndex": end, **({"tabId": tab} if tab else {})}}})
     return requests
 
@@ -76,7 +77,7 @@ def change_notified_agents(
             return result("refused", str(exc), names=now, revision_id=revision)
         if dry_run or not edits:
             return result("ok", names=after, changed=bool(edits), revision_id=revision)
-        payload = {"requests": _build_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
+        payload = {"requests": build_header_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
         try:
             written = client.batch_update(doc_id, payload)
         except RevisionConflictError:
