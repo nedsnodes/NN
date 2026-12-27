@@ -117,6 +117,9 @@ def test_a_suggested_link_does_not_stop_a_replacement(google, run_mcp_tool, head
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": "one two", "text": new})
     assert (out["output_state"], out["changes"][0]["status"], out["changed"]) == ("applied", "applied", new == "NEW"), out
     assert doc.text(accepted=True).endswith(f"\n{new} three.\n"), doc.text(accepted=True)
+    if new == "NEW":
+        kept = "one two" if header == SUGGEST_HEADER else "NEW"
+        assert out["write_mode"] == ("SUGGEST" if header == SUGGEST_HEADER else "EDIT") and doc.text(accepted=False).endswith(f"\n{kept} three.\n"), out
     assert new == "NEW" or (google.writes_received == 0 and doc.snapshot() == before)
 
 

@@ -228,10 +228,10 @@ def test_check_table_widths_looks_at_every_table_and_adds_up_its_columns(folder,
 
 @pytest.mark.parametrize(("failure", "state", "exit_code"), [(503, "error", 2), (404, "not_found", 1)])
 def test_check_table_widths_stops_at_a_doc_that_can_not_be_read(folder, run_command, failure, state, exit_code) -> None:
-    doc_id = "FolderDoc1_abcdefghijklmnopqrstuvwx"
+    doc_id = "FolderDoc0_abcdefghijklmnopqrstuvwx"  # the first of the two
     folder.doc_failures[doc_id] = failure
     result = run_command("check-table-widths")
-    assert (result.state, result.exit_code) == (state, exit_code) and doc_id in folder.docs_read, result
+    assert (result.state, result.exit_code) == (state, exit_code) and set(folder.docs_read) == {doc_id}, result
 
 
 def test_check_table_widths_passes_over_files_that_are_not_docs(folder, run_command) -> None:
@@ -320,7 +320,7 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
         "scattered": [f"x{i}" if i % 3 == 0 and i < 3 * changed else word for i, word in enumerate(words)],
     }
     between = "\n" if how == "scattered" else " "  # a line break instead of a space changes no word
-    doc = folder.add(folder.text("Owner: a changed header · #edit\n" + between.join(now[how]) + "\n"), title="Page")
+    doc = folder.add(folder.text("Owner: a changed header · #edit\nRelated: a new line of the header\n" + between.join(now[how]) + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, " ".join(words) + "\n")
     assert run_command("check_cold_read", folder.doc_id).state == state

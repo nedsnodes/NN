@@ -629,12 +629,12 @@ def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> Non
 
 
 def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) -> None:
-    parts = [("Purpose", 1), ("Detail", 2), ("Format", 1)]
+    parts = [("1. Purpose", 1), ("Detail", 2), ("Format", 1)]
     google.add(google.text(HEADER), *(google.text(f"{name}\n", style=f"HEADING_{level}") + google.text(f"Text of {name}.\n") for name, level in parts))
     section = run_command("read", google.doc_id, "--section", "purpose").out["text"]
-    assert "Text of Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
+    assert "Text of 1. Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
     section = run_command("read", google.doc_id, "--section", "detail").out["text"]
-    assert "Text of Detail." in section and "Text of Purpose." not in section and "Text of Format." not in section
+    assert "Text of Detail." in section and "Text of 1. Purpose." not in section and "Text of Format." not in section
 
 
 def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_tool) -> None:
@@ -663,26 +663,27 @@ def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_to
     ],
     ids=["section_and_outline", "outline_and_tail", "section_and_tail"],
 )
-def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, run_mcp_tool, options, arguments) -> None:
+def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, run_mcp_tool, capsys, options, arguments) -> None:
     google.add(google.text("Text\n", style="HEADING_1"), google.text("Words.\n"))
     for name, value in arguments.items():  # each of them alone works
         assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **{name: value}).get("output_state") == "ok", name
     assert "raised" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **arguments)
-    try:
-        exit_code = run_command("read", google.doc_id, *options).exit_code
-    except SystemExit as wrong_usage:
-        exit_code = wrong_usage.code
-    assert exit_code == 2
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("read", google.doc_id, *options)
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
 
 
 def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_command, run_mcp_tool, doc) -> None:
     doc.add_thread("comment", "comment.closed", USER, status="RESOLVED")
+    for kind, thread in (("comment", "comment.b"), ("comment", "comment.c"), ("suggestion", "suggest.b")):  # so that the three counts differ
+        doc.add_thread(kind, thread, AGENT)
     doc.tokens[-1:-1] = google.text(" A link", link="https://example.com/")
     google.add_tab(doc, google.text("Other tab.\n"))
     waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
     narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
     for out in narrowed:
-        assert out["counts"] == {"open_comments": 2, "open_suggestion_threads": 2, "inline_suggestion_ranges": 2}, out
+        assert out["counts"] == {"open_comments": 4, "open_suggestion_threads": 3, "inline_suggestion_ranges": 2}, out
         assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
         assert not any(out.get(name) for name in ("comments", "suggestion_threads", "suggestions", "links")), out
     asked = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_comments=True, include_suggestions=True, include_links=True)
