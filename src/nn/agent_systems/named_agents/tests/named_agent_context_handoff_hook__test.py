@@ -14,8 +14,8 @@ from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PA
 
 LIMITS = {
     **dict.fromkeys(("trial-manager", "nn-leader"), 33),
-    **dict.fromkeys(("trial_coder", "trial_test_coder", "trial_coder_2"), 50),
-    **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 90),
+    **dict.fromkeys(("trial_coder", "trial_test_coder", "trial_coder_2"), 30),
+    **dict.fromkeys(("trial-expert", "trial_expert", "trial_expert_2"), 50),
 }
 
 
@@ -70,6 +70,8 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     assert any(re.search(r"\b(keeps?|still|always)\b", sentence) for sentence in of_nn_leader) and not any(
         leaves_out.search(sentence) for sentence in of_nn_leader
     )
+    assert re.search(r"\b[Ff]inish\b[^.]*\btask\b[^.]*\bfirst\b", reminder)
+    assert any("compact" in sentence and re.search(r"\bgo(es)? on\b", sentence) for sentence in re.split(r"(?<=[.;])\s+", reminder))
 
 
 def test_past_threshold_reminds_once_per_session(home):
@@ -204,9 +206,13 @@ def remind(box_without_git):
     box.record.write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
     box.tmux.add(NAME)
 
+    def run_in_time(command, **options):
+        assert command[0] != "tmux" or 0 < options["timeout"] <= 2
+        return box.run(command, **options)
+
     def build(environment=None, session_id=SESSION_ID):
         environment = {"NN_AGENT_NAME": NAME} if environment is None else environment
-        return build_park_waits_reminder({"session_id": session_id}, environment, box.start_paths, run=box.run)
+        return build_park_waits_reminder({"session_id": session_id}, environment, box.start_paths, run=run_in_time)
 
     return build
 
@@ -218,6 +224,11 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
     assert re.search(r"\bcancel\b", text) and re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
     assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
+    sentences = re.split(r"(?<=[.;])\s+", text)
+    assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
+    assert re.search(r"\bpark again\b", text)
+    assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
+    assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
     assert remind() == text
 
 

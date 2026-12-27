@@ -977,6 +977,7 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "crontab -l",
     "crontab -l -u someone",
     "crontab -u someone -l",
+    f"grep -r x {SETTINGS}; crontab -l 2>/dev/null | head -3",
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",
     'cat "${HOME}"/.ssh/authorized_keys',

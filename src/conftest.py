@@ -10,13 +10,13 @@ import tempfile
 
 import pytest
 
-from nn.conftest import is_outside_dependency_test_run
+from nn.conftest import command_line_paths, is_outside_dependency_test_run
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 
-@pytest.hookimpl(tryfirst=True)  # before src/nn/conftest.py makes the tests' home folder
-def pytest_configure(config: pytest.Config) -> None:
+def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
+    """The same hook as in src/nn/conftest.py, which pytest loads after this file: the tests' home folder must go into this folder too."""
     folder = find_test_memory_folder()
-    if folder and not is_outside_dependency_test_run(config.args):
+    if folder and not is_outside_dependency_test_run(command_line_paths(pluginmanager)):
         os.environ["TMPDIR"] = folder  # the other processes of the run, and the programs that tests start, get it too
         tempfile.tempdir = None  # forget a folder that was chosen before

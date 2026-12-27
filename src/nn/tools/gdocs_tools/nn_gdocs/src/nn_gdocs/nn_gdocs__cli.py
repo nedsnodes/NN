@@ -35,7 +35,11 @@ from nn_gdocs.coordination_doc_entry_post import (
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
+<<<<<<< HEAD
 from nn_gdocs.docs_text_find import find_text_in_docs
+=======
+from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
+>>>>>>> origin/main
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -1072,9 +1076,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
         description=(
             "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out the scratchpad, docs in a folder named archived, comments, "
+<<<<<<< HEAD
             "footnotes, page headers and page footers. docs has one object for each doc with a match. In its hits, occurrence is the number to give "
             "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; start_in_paragraph "
             "tells a whole name from a part of a longer one. link_hits has the links whose address holds a TEXT; change those with edit-link. A doc whose only "
+=======
+            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match. In its hits, occurrence is the number to give "
+            "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; start_in_paragraph "
+            "tells a whole name from a part of a longer one. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
+>>>>>>> origin/main
             "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
             "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
         ),
@@ -1244,6 +1254,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_human_edits_watch(args)
     if args.command == "entry-post":
         return _run_entry_post(args)
+
+    if args.command == "docs_text_find" and not all(map(is_text_to_find, args.text)):
+        parser.error("a TEXT must hold more than spaces, and no line break.")
 
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
@@ -1431,8 +1444,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "docs_text_find":
+<<<<<<< HEAD
             if not all(text.strip() and "\n" not in text for text in args.text):
                 parser.error("a TEXT must hold more than spaces, and no line break.")
+=======
+>>>>>>> origin/main
             report = find_text_in_docs(client, args.text, mode=args.mode)
             _print_json(report)
             if report["reasons"]:
