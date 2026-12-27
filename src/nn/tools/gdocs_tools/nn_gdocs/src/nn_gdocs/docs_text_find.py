@@ -182,7 +182,15 @@ def _find_in_doc(client: GoogleDocsClient, file: dict[str, Any], wanted: Sequenc
     if not (hits or link_hits or title_matches):
         return None
     write_mode = resolve_write_mode(raw, mode, None, False)[0]
-    return {**_about(file), "title": title, "write_mode": write_mode, "title_matches": title_matches, "hits": hits, "link_hits": link_hits}
+    return {
+        **_about(file),
+        "title": title,
+        "revision_id": raw.get("revisionId"),
+        "write_mode": write_mode,
+        "title_matches": title_matches,
+        "hits": hits,
+        "link_hits": link_hits,
+    }
 
 
 def _about(file: dict[str, Any]) -> dict[str, Any]:

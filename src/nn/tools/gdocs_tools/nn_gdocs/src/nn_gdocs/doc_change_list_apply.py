@@ -979,6 +979,9 @@ def _needs_comments(changes: list[dict[str, Any]]) -> bool:
     return any(change.get("op") == "table_row_delete" for change in changes)
 
 
+_MOVED_ON = "Doc {doc_id} was changed after the revision that expect_revision names, so nothing was written. Search or read it again, and make the list anew."
+
+
 def _apply_in_one_mode(
     client: GoogleDocsClient,
     doc_id: str,
@@ -994,8 +997,9 @@ def _apply_in_one_mode(
     resolve_refusals: dict[str, str],
     threads_of_people: Collection[str],
     names: DocNameLinker,
+    may_replan: bool = True,
 ) -> dict[str, Any]:
-    """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify."""
+    """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first and may_replan), verify."""
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
@@ -1028,6 +1032,8 @@ def _apply_in_one_mode(
                 "with include_comments to get the right IDs, then send the batch again."
             ) from exc
         except RevisionConflictError:
+            if not may_replan:
+                raise RevisionConflictError(_MOVED_ON.format(doc_id=doc_id)) from None
             if attempt == 2:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
@@ -1180,13 +1186,14 @@ def apply_doc_changes(
     tab_id: str | None = None,
     dry_run: bool = False,
     index_map: list[int] | None = None,
+    expect_revision: str | None = None,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
     Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
     suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
     when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
-    message uses the caller's numbering.
+    message uses the caller's numbering. With expect_revision, nothing is written unless the doc is still at that revision.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -1195,6 +1202,8 @@ def apply_doc_changes(
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
     raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
+    if expect_revision and raw.get("revisionId") != expect_revision:
+        raise RevisionConflictError(_MOVED_ON.format(doc_id=doc_id))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
@@ -1218,6 +1227,7 @@ def apply_doc_changes(
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
             names=names,
+            may_replan=not (first and expect_revision),
         )
 
     everything = list(range(len(changes)))
@@ -1283,6 +1293,7 @@ def apply_doc_change_list(
     mode: ChangeMode = "auto",
     tab_id: str | None = None,
     dry_run: bool = False,
+    expect_revision: str | None = None,
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
@@ -1298,9 +1309,11 @@ def apply_doc_change_list(
         if not doc:
             raise ValueError(f'change {i} names no doc; give it a "doc" field or pass the doc argument.')
         groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
+    if expect_revision and len(groups) > 1:
+        raise ValueError("expect_revision is one doc's revision, but the list has changes to more than one doc or tab.")
     if len(groups) == 1:
         ((doc, _),) = groups.values()
-        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run)]
+        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expect_revision=expect_revision)]
         _settle_waiting(client, docs)
         return docs[0]
 
