@@ -607,7 +607,7 @@ def test_a_wrong_type_in_a_repeats_other_fields_does_not_lose_the_repeat(tmp_pat
 
 def test_an_owner_made_of_many_names_is_never_cut(tmp_path, capsys):
     owner = ", ".join(
-        f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "docs_system", "test_systems")
+        f"{name}_manager" for name in ("maintenance", "efficiency", "code_review", "agent_systems", "git_and_github", "prose_info", "test_systems")
     )
     paths, runner = _home(tmp_path, REPEATED), _Runner()
     _, result = _run(paths, capsys, runner=runner, model=_Model(answer={"repeats": [{**GOOD_REPEAT, "owner": owner}]}))
