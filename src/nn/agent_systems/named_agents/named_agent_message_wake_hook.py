@@ -18,20 +18,24 @@ The send then goes to that session's socket (`to` becomes "uds:" and its path), 
 session that has just started twice, once more over Remote Control, and refuses its name as ambiguous; and a [ref] is
 out of date once NAME has restarted, so "NAME [ref]" goes to NAME's present session whatever the ref. Only a sender in
 bypassPermissions mode gets this, because auto mode can deny a call that a hook changed.
-Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead untouched, except nn-leader.
+Any other `to` (a subagent, main, a bridge: or uds: address, an agent on the Mac) goes ahead unchanged, except nn-leader.
 
 On ned-box, a send to nn-leader, which runs on the Mac, first runs OPEN_NN_LEADER_MODULE. That opens nn-leader if it is
 closed and returns its Remote Control session ID. The send then goes to "bridge:" and that ID, because the desktop app
 can give nn-leader's session another title. The hook does this only if nn-agents.json has mac_ssh_destination, so a test
-with a config of its own never opens the real nn-leader.
+with a config of its own never opens the real nn-leader. For every send to a bridge: address, the hook also tells the
+sender (additionalContext) that an unconfirmed delivery is normal, because some senders took it for a failure and sent
+their message again.
 
 On the Mac, the hook runs this file on ned-box over ssh, if the Mac's nn-agents.json has ned_box_ssh_destination, and
-there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. If NAME runs but
-hasn't joined by the deadline, the refusal says so. If ssh fails, the send goes ahead, and SendMessage says itself
-whether NAME can be reached.
+there it also waits until NAME's session has joined Remote Control, which is how the Mac reaches it. The send then goes
+ahead unchanged, and the hook tells the sender the session's bridge: address, for the case that SendMessage refuses the
+name: Claude Code's Remote Control list can still hold an ended session of the same name. The hook doesn't change `to`
+there, because nn-leader doesn't run in bypassPermissions mode. If ssh fails, the send goes ahead, and SendMessage says
+itself whether NAME can be reached.
 
 --wake prints one JSON object: output_state "can_receive" (exit 0), "not_a_named_agent" (exit 0), "refused" (exit 1) or
-"error" (exit 2), with reasons. The hook always exits 0.
+"error" (exit 2), with reasons. With --over-remote-control, can_receive also has bridge_session_id. The hook always exits 0.
 
 It is stdlib only and is run by path, so each worktree's settings and code match and no install step is needed.
 """
@@ -67,10 +71,12 @@ REPLY_SUFFIX = ".reply.json"
 DAEMON_PID_FILE_NAME = "daemon.pid"
 PARK_SESSION_SUFFIX = "-park"
 SCRIPT_ON_NED_BOX = "NN/src/nn/agent_systems/named_agents/named_agent_message_wake_hook.py"  # from the home folder, where ssh starts
-# Spelled out, because this file is stdlib only; a test compares it with the tool's own COMMAND.
-CHECK_REMOTE_CONTROL_COMMAND = "uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control"
 NAME_AND_REF_PATTERN = re.compile(r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?: \[[0-9a-f]+\])?")
-BRIDGE_SESSION_ID_PATTERN = re.compile(r"session_[A-Za-z0-9]+")
+BRIDGE_PREFIX = "bridge:"
+UNCONFIRMED_DELIVERY_NOTE = (
+    "This message goes to a session on another machine. An unconfirmed delivery is normal there and no sign of failure, "
+    "so don't send the message again by any route."
+)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -200,15 +206,6 @@ def wake_named_agent(
         return WakeResult(
             refusal=f"{name} is finishing its last turn before it parks, and can't receive a message until it has. That usually takes a few minutes, and at most 30. Send again then."
         )
-    session = find_live_session(name, paths.sessions) if over_remote_control else None
-    if session and not session.get("bridgeSessionId"):
-        return WakeResult(
-            refusal=f"{name} is running on ned-box but isn't on Remote Control, which is how a message from the Mac reaches it. "
-            f"Run on ned-box: {CHECK_REMOTE_CONTROL_COMMAND}\n"
-            f"If it lists {name} under not_connected, do what its reasons say: agents on ned-box can still message {name}.\n"
-            f"If it lists {name} under connected, send again once.\n"
-            "If the check fails, or that send is refused too, tell agent_systems_manager."
-        )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
         f"Send again once; if that fails too, tell agent_systems_manager, and look at it with: tmux capture-pane -p -t ={name}:"
@@ -232,16 +229,21 @@ def read_recipient_name(to: object) -> str | None:
     return match["name"] if match else None
 
 
-def ask_ned_box(name: str, sender: str, destination: str, run: Runner) -> str | None:
-    """Run --wake on ned-box; None if name can receive, isn't a named agent there, or ssh failed."""
+def decide_send_from_mac(name: str, sender: str, destination: str, run: Runner) -> dict | None:
+    """Run --wake on ned-box. Deny the send if name can't receive, or give the sender its session's address; None if there is nothing to say."""
     remote = shlex.join(["python3", SCRIPT_ON_NED_BOX, "--wake", name, "--sender", sender, "--over-remote-control"])
     command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", destination, remote]
     try:
         done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
-        output = json.loads(done.stdout)
-        return " ".join(output["reasons"]) if output["output_state"] in ("refused", "error") else None
+        answer = json.loads(done.stdout)
+        if answer["output_state"] in ("refused", "error"):
+            return build_denial(" ".join(answer["reasons"]))
+        session_id = answer.get("bridge_session_id")  # missing for an agent that isn't on ned-box, or if ned-box has older code
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
+    if not session_id:
+        return None
+    return {"additionalContext": f"If SendMessage refuses the name {name} because several agents have it, send to {BRIDGE_PREFIX}{session_id} instead."}
 
 
 def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Runner) -> dict:
@@ -251,8 +253,6 @@ def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Ru
         done = run(command, capture_output=True, text=True, timeout=OPEN_NN_LEADER_TIMEOUT_S, stdin=subprocess.DEVNULL)
         answer = json.loads(done.stdout)
         state, session_id, reasons = answer["output_state"], answer["bridge_session_id"], " ".join(answer["reasons"])
-        if state in ("opened", "already_open") and session_id and not BRIDGE_SESSION_ID_PATTERN.fullmatch(session_id):
-            raise ValueError(f"unexpected bridge_session_id {session_id!r}")
     except Exception as error:  # noqa: BLE001 - denied, because a send to nn-leader's name can reach nobody
         return build_denial(describe_failure(NN_LEADER, error))
     if state not in ("opened", "already_open"):
@@ -262,20 +262,25 @@ def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Ru
         return build_denial(
             "nn-leader is open on the Mac but isn't on Remote Control, so no message can reach it. Don't send again. Tell coordination_manager."
         )
-    address = f"bridge:{session_id}"
+    address = f"{BRIDGE_PREFIX}{session_id}"
     if permission_mode != "bypassPermissions":
         return build_denial(f"nn-leader is open on the Mac, but its name may not reach it. Send the message to this address instead: {address}")
-    return {"updatedInput": {**tool_input, "to": address}}
+    return {"updatedInput": {**tool_input, "to": address}, "additionalContext": UNCONFIRMED_DELIVERY_NOTE}
 
 
 def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform: str = sys.platform, sender: str | None = None) -> dict | None:
-    """Return the hook's decision (deny the send, or change its address), or None to let it go as it is.
+    """Return the hook's decision (deny the send, change its address, tell the sender something), or None to let it go as it is.
 
     Without a sender, it is named after the session's folder.
     """
     tool_input = event.get("tool_input") or {}
-    name = read_recipient_name(tool_input.get("to"))
-    if name is None or not tool_input.get("message"):  # with no message it only subscribes to NAME's next idle notice
+    to = tool_input.get("to")
+    if not tool_input.get("message"):  # with no message it only subscribes to NAME's next idle notice
+        return None
+    if platform != "darwin" and isinstance(to, str) and to.strip().startswith(BRIDGE_PREFIX):
+        return {"additionalContext": UNCONFIRMED_DELIVERY_NOTE}
+    name = read_recipient_name(to)
+    if name is None:
         return None
     sender = sender or Path(event.get("cwd") or "unknown").name
     if platform == "darwin":
@@ -283,8 +288,7 @@ def decide(event: dict, paths: WakePaths, run: Runner = subprocess.run, platform
         destination = config.get("ned_box_ssh_destination")
         if name == "main" or not destination:
             return None
-        refusal = ask_ned_box(name, sender, destination, run)
-        return build_denial(refusal) if refusal else None
+        return decide_send_from_mac(name, sender, destination, run)
     if not is_named_agent(name, paths.config):
         if name == NN_LEADER and read_config(paths.config).get(MAC_SSH_DESTINATION_KEY):
             return decide_nn_leader_send(tool_input, event.get("permission_mode"), run)
@@ -314,14 +318,18 @@ def print_wake_result(name: str, sender: str, paths: WakePaths, *, over_remote_c
         print(json.dumps({"output_state": "not_a_named_agent", "reasons": []}))
         return 0
     try:
-        reason = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control).refusal
+        result = wake_named_agent(name, sender, paths, over_remote_control=over_remote_control)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = describe_failure(name, error)
         print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
         print(json.dumps({"output_state": "error", "reasons": [reason]}))
         return 2
-    print(json.dumps({"output_state": "refused" if reason else "can_receive", "reasons": [reason] if reason else []}))
-    return 1 if reason else 0
+    if result.session is None:
+        print(json.dumps({"output_state": "refused", "reasons": [result.refusal]}))
+        return 1
+    address = {"bridge_session_id": result.session["bridgeSessionId"]} if over_remote_control else {}
+    print(json.dumps({"output_state": "can_receive", "reasons": [], **address}))
+    return 0
 
 
 def main(arguments: list[str]) -> int:
