@@ -636,6 +636,13 @@ answers = json.loads((here / "answers.json").read_text())
 if "notified_agents_change" in sys.argv:
     print(json.dumps({{"reasons": ["no change"] if answers["change_exit"] else []}}))
     sys.exit(answers["change_exit"])
+if "read" in sys.argv and "DOC" in sys.argv:
+    reads = sum("read" in json.loads(line) and "DOC" in json.loads(line) for line in (here / "calls.jsonl").read_text().splitlines())
+    if answers["failing_reads"] and reads >= answers["failing_reads"][0]:
+        print("no access", file=sys.stderr)
+        sys.exit(answers["failing_reads"][1])
+if sys.argv[1] == "-m" and answers["resolve_fails"]:
+    sys.exit("no access")
 answer = "{{}}" if sys.argv[1] == "-m" else answers.get(" ".join(sys.argv[-2:])) or answers.get(sys.argv[-1])
 if not answer or "BROKEN" in sys.argv:
     sys.exit("no access")
@@ -664,6 +671,8 @@ class Command:
         self.arriving = 99  # how many messages of each run may arrive, from the first on
         self.now = datetime.now(UTC)
         self.change_exit = 0  # the exit code of notified_agents_change
+        self.failing_reads: tuple[int, int] | None = None  # from which read of DOC in a run the reads fail, and with which exit code
+        self.resolve_fails = False
         self.during_message: Callable[[], None] | None = None  # changes the docs while the next message is sent
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -712,7 +721,8 @@ class Command:
         listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
         answers = {folder: json.dumps(listing), **{doc_id: json.dumps(without_closed(doc)) for doc_id, doc in self.drive.docs.items()}}
         answers |= {f"{doc_id} --include-closed": json.dumps(doc) for doc_id, doc in self.drive.docs.items()}
-        (self.folder / "answers.json").write_text(json.dumps({**answers, "change_exit": self.change_exit}))
+        failures = {"change_exit": self.change_exit, "failing_reads": self.failing_reads, "resolve_fails": self.resolve_fails}
+        (self.folder / "answers.json").write_text(json.dumps({**answers, **failures}))
 
     def run(self, *arguments: str, folder: str = "FOLDER", named: bool = True) -> tuple[int, dict[str, Any]]:
         (self.folder / "calls.jsonl").write_text("")
@@ -1426,8 +1436,8 @@ def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None
     for number, (owner, to) in enumerate(owners.items(), start=1):
         (message,) = [message for message in command.messages if f"[Page DOC_{number}](https://docs.google.com/document/d/DOC_{number}" in message]
         assert f"--to {to} " in message and (owner or "none") in message.partition(f"--to {to} ")[2]
-        assert "137" in message and "tell that agent" not in message
-        assert ("pass it on" in message) is (owner == "nn-leader")
+        assert "137" in message and "tell that agent" in message
+        assert ("pass it on" in message, "meant for nn-leader" in message) == (owner == "nn-leader",) * 2
         assert "go on with whatever waited" in message and "you own the doc" in message and "names you" not in message
         for heading, name, other in (("Accepted:", "yes", "no"), ("Rejected:", "no", "yes")):
             part = under(heading, message)
@@ -1688,6 +1698,12 @@ def removals(command: Command) -> int:
     return number
 
 
+WHO_ANSWERS_AND_HOW = (
+    "The agent whose question or suggestion the user's words are about",
+    "the doc's Owner does",
+    "Start the answer with Done, Suggested, Question or Deferred",
+    "leave the thread open",
+)
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]
 
 
@@ -1699,6 +1715,8 @@ REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["effic
         ("", ("pia_manager",), {"pia_manager"}),
         ("nn-leader", ("agent_systems_manager",), {"agent_systems_manager"}),
         ("agent_systems_manager", ("nn-leader",), {"agent_systems_manager"}),
+        ("agent_systems_manager", ("pia_manager",), {"agent_systems_manager", "pia_manager"}),
+        ("tools_manager", ("agent_systems_manager",), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("nn-leader", "agent_systems_manager"), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("retired_manager",), {"tools_manager"}),
         ("tools_manager", ("efficiency-manager", "efficiency_manager", "tools-manager"), {"tools_manager", "efficiency_manager"}),
@@ -1714,7 +1732,8 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
     for to, message in zip(command.order(), command.messages, strict=True):
         owns = to == owners.get(owner, owner)
         assert ("you own the doc" in message, "names you" in message, "go on with whatever waited" in message) == (owns, not owns, True)
-        assert ("pass it on" in message) is (to == "agent_systems_manager")
+        for_leader = to == "agent_systems_manager" and "nn-leader" in (owner, *notified)
+        assert ("pass it on" in message, "meant for nn-leader" in message, "tell that agent" in message) == (for_leader, for_leader, False)
     assert [entry["notified_agents"] for entry in output["entries_removed"]] == [list(notified)] and removals(command) == 1
 
 
@@ -1730,7 +1749,7 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
     for message in command.messages:
         text = message.partition("--to ")[2].partition(" ")[2]
         assert "Page DOC" in text and "Summary of suggest.a" in text and "tell that agent" not in text
-        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter."):
+        for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter.", *WHO_ANSWERS_AND_HOW):
             assert part in text
         assert all(name in text for name in names - {option(message.split(), "--to")})
     (listed,) = output["decided_suggestions"]
@@ -1742,15 +1761,38 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
             assert datetime.fromisoformat(comment["time"]) == datetime.fromisoformat(wait["time"])
 
 
-def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: Command) -> None:
-    set_doc(command, notified=("nn-leader",), waits=(waiting("AAAA", 0.1, now=command.now),))
+@pytest.mark.parametrize("notified, others", [(("nn-leader",), ["agent_systems_manager"]), ((), [])])
+def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: Command, notified: tuple[str, ...], others: list[str]) -> None:
+    set_doc(command, notified=notified, waits=(waiting("AAAA", 0.1, now=command.now),))
     assert command.tell_decisions()[0] == 0
-    assert sorted(command.order()) == ["agent_systems_manager", "tools_manager"]
+    assert sorted(command.order()) == [*others, "tools_manager"]
     for to, message in zip(command.order(), command.messages, strict=True):
         assert "[Page DOC](https://docs.google.com/document/d/DOC" in message and "tools_manager" in message and "Why is this here?" in message
-        assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited"))
+        assert all(part in message for part in WHO_ANSWERS_AND_HOW)
+        assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited", "tell that agent"))
         assert ("you own the doc" in message, "names you" in message) == (to == "tools_manager", to != "tools_manager")
-        assert ("pass it on" in message) is (to == "agent_systems_manager")
+        assert ("pass it on" in message, "meant for nn-leader" in message) == (to == "agent_systems_manager",) * 2
+
+
+@pytest.mark.parametrize("kind", ["comment", "suggestion"])
+def test_a_message_has_all_that_the_user_wrote_since_the_last_answer(command: Command, kind: str) -> None:
+    """A deleted post between the user's posts is no answer."""
+    words = ["Cut  this.\nIt is\n\ntoo  long.", "And  this\ntoo."]
+    set_doc(command, waits=(waiting("AAAA", 1, now=command.now, kind=kind, words=words[1], by=(HUMAN, CLAUDE, HUMAN, DELETED, HUMAN)),))
+    doc = command.drive.docs["DOC"]
+    (entry,) = doc["comments"] or doc["suggestion_threads"]
+    entry["headPost"]["content"] = "Answered long ago."
+    entry["replies"][1]["content"] = words[0]
+    code, output = command.tell_decisions()
+    assert (code, len(command.messages), output["counts"]["new_comments"]) == (0, 2, 1)
+    for listed in (*output["decided_suggestions"], *output["decisions_told"]):
+        assert [(comment["messages"], comment["last_message"]) for comment in listed["new_comments"]] == [(words, words[1])]
+    for message in command.messages:
+        lines = iter(message.splitlines())
+        assert all(any(part in line for line in lines) for part in "\n".join(words).split("\n")), (
+            "each line of the user's stands on a line of its own, in order"
+        )
+        assert "Answered long ago." not in message
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
@@ -1912,6 +1954,8 @@ def test_the_entry_is_removed_only_when_nothing_by_an_agent_is_open(command: Com
     assert (code, len(told_to(output)), output["entries_removed"], removals(command)) == (0, 2, [] if kept else REMOVED, int(not kept))
     if kept:  # it is removed as soon as nothing is open, though everybody was told long before
         set_doc(command, decided)
+        code, planned = command.tell_decisions(mode=())
+        assert (code, planned["decisions_told"], planned["entries_removed"], planned["changed"], removals(command)) == (0, [], REMOVED, True, 0)
         code, output = command.tell_decisions(after=AN_HOUR)
         assert (code, told_to(output), output["entries_removed"], output["changed"]) == (0, {}, REMOVED, True)
 
@@ -1961,6 +2005,33 @@ def test_a_removal_that_fails_is_tried_again(command: Command, change_exit: int,
     assert (done, told_to(output), output["entries_removed"], output["changed"]) == (0, {}, REMOVED, True)
 
 
+@pytest.mark.parametrize("read_exit", [1, 2])
+@pytest.mark.parametrize("after_7_days", [True, False])
+def test_a_second_read_that_fails_is_an_error_and_the_removal_is_tried_again(command: Command, read_exit: int, after_7_days: bool) -> None:
+    set_doc(command, *([] if after_7_days else [accepted(command)]))
+    if after_7_days:
+        command.tell_decisions()
+    command.failing_reads = (2, read_exit)
+    code, output = command.tell_decisions(after=7 * A_DAY if after_7_days else timedelta(0))
+    assert (code, output["output_state"], output["entries_removed"], removals(command)) == (2, "error", [], 0)
+    (error,) = output["errors"]
+    assert "no access" in error["error"] and "DOC" in json.dumps(error)
+    command.failing_reads = None
+    code, output = command.tell_decisions(after=A_MINUTE)
+    assert (code, told_to(output), output["entries_removed"], removals(command)) == (0, {}, REMOVED, 1)
+
+
+def test_a_run_that_stops_after_a_removal_still_lists_it(command: Command) -> None:
+    """The removal is all that the run changes: the decision was told before, and the comment is too old to be new."""
+    known = accepted(command)
+    set_doc(command, known, waits=(waiting("AAAA", 60, now=command.now),))
+    command.decisions_state.write_text(json.dumps({"suggest.a": known["replies"][0]["createTime"]}))
+    command.unanswered_state.write_text("{")
+    code, output = command.run_telling("--tell_owners", "--tell_decisions")
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages, removals(command)) == (2, "error", True, [], 1)
+    assert (output["entries_removed"], output["closed"], output["decisions_told"], output["changed"]) == (REMOVED, [], [], True)
+
+
 def test_an_entry_with_nothing_open_for_7_days_is_removed(command: Command, tmp_path: Path) -> None:
     set_doc(command)
     for after in (timedelta(0), 7 * A_DAY - AN_HOUR):
@@ -2006,6 +2077,10 @@ def test_a_doc_that_changes_after_the_message_keeps_its_entry_after_7_days_too(c
     command.during_message = lambda: set_doc(command, decided, comments=(asking(),))
     code, output = command.tell_decisions(after=8 * A_DAY)
     assert (code, len(command.messages), output["entries_removed"], removals(command)) == (0, 2, [], 0)
+    set_doc(command)
+    assert command.tell_decisions(after=A_DAY)[1]["entries_removed"] == []  # the 7 days start here
+    assert command.tell_decisions(after=7 * A_DAY - AN_HOUR)[1]["entries_removed"] == []
+    assert command.tell_decisions(after=AN_HOUR)[1]["entries_removed"] == REMOVED
 
 
 def test_runs_on_one_doc_and_runs_without_the_option_or_apply_do_not_count_for_the_7_days(command: Command) -> None:
@@ -2022,14 +2097,75 @@ def test_runs_on_one_doc_and_runs_without_the_option_or_apply_do_not_count_for_t
     assert command.tell_decisions()[1]["entries_removed"] == REMOVED
 
 
-@pytest.mark.parametrize("content", [None, "{", "[]"])
-def test_without_a_good_notified_state_the_7_days_start_again(command: Command, content: str | None) -> None:
+def test_without_a_notified_state_the_7_days_start_again(command: Command) -> None:
     set_doc(command)
     command.tell_decisions()
-    command.notified_state.unlink() if content is None else command.notified_state.write_text(content)
+    command.notified_state.unlink()
     code, output = command.tell_decisions(after=8 * A_DAY)
     assert (code, output["entries_removed"], output["errors"]) == (0, [], [])
     assert command.tell_decisions(after=7 * A_DAY + AN_HOUR)[1]["entries_removed"] == REMOVED
+
+
+@pytest.mark.parametrize("mode", [("--apply",), ()])
+@pytest.mark.parametrize("content", ["{", "[]"])
+def test_a_damaged_notified_state_ends_the_run_after_the_messages(command: Command, content: str, mode: tuple[str, ...]) -> None:
+    command.notified_state.write_text(content)
+    set_doc(command, accepted(command))
+    code, output = command.tell_decisions(mode=mode)
+    assert (code, output["output_state"], bool(output["reasons"]), len(command.messages)) == (2, "error", True, 2 if mode else 0)
+    if mode:
+        assert (set(told_to(output)), output["changed"]) == ({"tools_manager", "efficiency_manager"}, True)
+    assert command.notified_state.read_text() == content
+    assert command.tell_decisions("--doc", "DOC", mode=mode)[0] == 0  # such a run doesn't read the file
+
+
+def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command) -> None:
+    set_doc(command)
+    command.tell_decisions()
+    command.failing_reads = (1, 2)
+    assert command.tell_decisions(after=3 * A_DAY)[0] == 2
+    command.failing_reads = None
+    assert command.tell_decisions(after=4 * A_DAY)[1]["entries_removed"] == REMOVED
+
+
+def test_a_thread_that_cannot_be_resolved_does_not_bring_an_old_time_back(command: Command) -> None:
+    set_doc(command)
+    command.tell_decisions()
+    command.resolve_fails = True
+    set_doc(command, comments=(asking(), thread(hours=1, now=command.now + 3 * A_DAY)))
+    code, output = command.tell_decisions(after=3 * A_DAY)
+    assert (code, output["closed"], len(output["errors"])) == (2, [], 1)
+    command.resolve_fails = False
+    set_doc(command)
+    assert command.tell_decisions(after=A_DAY)[1]["entries_removed"] == []  # the 7 days start here
+    assert command.tell_decisions(after=4 * A_DAY)[1]["entries_removed"] == []
+    assert command.tell_decisions(after=3 * A_DAY)[1]["entries_removed"] == REMOVED
+
+
+@pytest.mark.parametrize("after_7_days", [True, False])
+def test_an_entry_that_comes_back_after_its_removal_gets_7_new_days(command: Command, after_7_days: bool) -> None:
+    set_doc(command)
+    command.tell_decisions()
+    days = 7 if after_7_days else 3
+    if not after_7_days:
+        set_doc(command, suggested("suggest.a", (HUMAN, "ACCEPT", 1), now=command.now + days * A_DAY))
+    assert command.tell_decisions(after=days * A_DAY)[1]["entries_removed"] == REMOVED
+    set_doc(command)
+    assert command.tell_decisions(after=A_MINUTE)[1]["entries_removed"] == []  # the 7 days start here
+    assert command.tell_decisions(after=7 * A_DAY - AN_HOUR)[1]["entries_removed"] == []
+    assert command.tell_decisions(after=AN_HOUR)[1]["entries_removed"] == REMOVED
+
+
+def test_a_run_that_changes_nothing_does_not_write_the_notified_state(command: Command) -> None:
+    set_doc(command, notified=())
+    command.tell_decisions()
+    assert not command.notified_state.exists()
+    set_doc(command)
+    command.tell_decisions()
+    before = command.notified_state.stat()
+    command.tell_decisions(after=A_DAY)
+    after = command.notified_state.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
 
 
 def test_an_entry_that_was_gone_for_a_while_gets_7_new_days(command: Command) -> None:
