@@ -85,6 +85,8 @@ def _check_renamed(trial: RenameTrial) -> None:
         assert git(folder, "status", "--porcelain") == ""
         assert json.loads((folder / ".claude/settings.local.json").read_text()) == {"folder": str(folder)}
         assert f"{folder}/src" in (folder / ".venv/bin/python").read_text()
+        assert f"{folder}/projects/used/.venv" in (folder / "projects/used/.venv/bin/activate").read_text()
+        assert not (folder / "projects/unused/.venv").exists()
     renames = [line.split() for line in trial.agent_renames.read_text().splitlines()]
     assert sorted(line[1:] for line in renames) == [["old_helper", "new_helper"], [OLD, NEW]]
 

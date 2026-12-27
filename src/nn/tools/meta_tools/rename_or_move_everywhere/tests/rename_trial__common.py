@@ -37,6 +37,7 @@ if [ -e "{uv_fails}" ]; then echo "uv: no network" >&2; exit 1; fi
 mkdir -p .venv/bin
 printf '#!/bin/sh\\nPYTHONPATH="%s/src" exec "{python}" "$@"\\n' "$PWD" > .venv/bin/python
 chmod +x .venv/bin/python
+echo "VIRTUAL_ENV='$PWD/.venv'" > .venv/bin/activate
 """
 
 
@@ -173,10 +174,12 @@ class RenameTrial:
     # Agents
 
     def add_agents(self, *names: str) -> None:
-        """Parked agents, each with an entry, files of its own and a worktree of home/NN."""
+        """Parked agents, each with an entry, files of its own and a worktree of home/NN, which holds two uv projects, one with a .venv."""
         checkout = self.home / "NN"
         if not checkout.exists():
             put(checkout / "src/nn/__init__.py", "")
+            put(checkout / "projects/used/uv.lock", "")
+            put(checkout / "projects/unused/uv.lock", "")
             put(checkout / ".gitignore", ".venv/\n__pycache__/\n.claude/settings.local.json\n")
             git(checkout, "init")
             git(checkout, "add", "--all")
@@ -190,7 +193,8 @@ class RenameTrial:
             worktree = self.home / "NN-worktrees" / name
             git(checkout, "worktree", "add", "--detach", str(worktree))
             put(worktree / ".claude/settings.local.json", {"folder": str(worktree)})
-            subprocess.run([str(self.programs / "uv"), "sync"], cwd=worktree, check=True)
+            for project in (worktree, worktree / "projects/used"):
+                subprocess.run([str(self.programs / "uv"), "sync"], cwd=project, check=True)
         put(self.agents_file, config)
         self.calls.write_text("")
 
