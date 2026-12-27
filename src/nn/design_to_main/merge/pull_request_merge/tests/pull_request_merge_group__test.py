@@ -13,10 +13,20 @@ import pytest
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhTimeoutError, merge_pull_request
-from nn.design_to_main.merge.pull_request_merge.tests import pull_request_merge__test as one_pr
-from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge__test import BOT, HEAD, MAIN, REPO, check, combined_tests, marker, review
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
+    BOT,
+    HEAD,
+    MAIN,
+    REPO,
+    FakeGh,
+    check,
+    marker,
+    move_base,
+    pr,
+    review,
+)
 
-__all__ = ["combined_tests"]  # a fixture that every test here uses
+pytestmark = pytest.mark.usefixtures("combined_tests")
 
 STATE_FOLDER = ".local/state/pull_request_merge"
 BASE_MODIFIED = "gh: Base branch was modified. Review and try the merge again. (HTTP 405)"
@@ -30,11 +40,11 @@ def merged_sha_of(number):
     return f"{number:c>40}"
 
 
-class GroupGh(one_pr.FakeGh):
+class GroupGh(FakeGh):
     """Answers for several ready PRs, and remembers what was merged. Each run can use the same one."""
 
     def __init__(self, *numbers):
-        super().__init__(one_pr.pr(), [], [])
+        super().__init__(pr(), [], [])
         self.responses = {f"repos/{REPO}/git/ref/heads/{base}": {"object": {"sha": MAIN}} for base in ("main", "release")}
         self.merge_calls, self.merged, self.deleted = [], [], []
         self.merge_errors = {}  # the errors of a PR's next merge calls, by its number
@@ -48,7 +58,7 @@ class GroupGh(one_pr.FakeGh):
         its_base = {"ref": base, "sha": MAIN, "repo": {"full_name": REPO}}
         approvals = [review(BOT, "APPROVED", commit=head, body=marker(head, base)), review("nn-codex", "APPROVED", commit=head)]
         self.responses |= {
-            f"repos/{REPO}/pulls/{number}": one_pr.pr() | {"number": number, "head": its_head, "base": its_base} | changes,
+            f"repos/{REPO}/pulls/{number}": pr() | {"number": number, "head": its_head, "base": its_base} | changes,
             f"repos/{REPO}/pulls/{number}/reviews": [approvals if reviews is None else reviews],
             f"repos/{REPO}/commits/{head}/check-runs": {"check_runs": [check()] if checks is None else checks},
         }
@@ -314,7 +324,7 @@ def dismiss_approval(gh):
     gh.put(7, reviews=[review("nn-codex", "APPROVED")])
 
 
-@pytest.mark.parametrize("change", [move_head, make_draft, dismiss_approval, one_pr.move_base])
+@pytest.mark.parametrize("change", [move_head, make_draft, dismiss_approval, move_base])
 def test_when_its_own_pr_changed_nothing_is_merged_and_the_others_wait_on(monkeypatch, combined_tests, state, wait, change):
     gh = GroupGh(7, 8)
     wait(8)

@@ -16,70 +16,25 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
     GhTimeoutError,
     merge_pull_request,
 )
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
+    APPROVALS,
+    BOT,
+    DELETE_TOPIC,
+    HEAD,
+    MAIN,
+    PULLS,
+    REPO,
+    SECOND_APPROVAL,
+    FakeGh,
+    agy_marker,
+    check,
+    marker,
+    move_base,
+    pr,
+    review,
+)
 
-REPO = "nedsnodes/NN"
-HEAD = "a" * 40
-MAIN = "b" * 40
-PULLS = f"repos/{REPO}/pulls"
-DELETE_TOPIC = f"gh api -X DELETE repos/{REPO}/git/refs/heads/claude/topic"
-
-
-@pytest.fixture(autouse=True)
-def combined_tests(monkeypatch, tmp_path):
-    """Every combined test, a group's too, passes at once, under its own home; a test can queue other results. Holds each call."""
-    calls = []
-    calls_and_results = {"calls": calls, "results": [], "group_calls": [], "group_results": []}
-
-    def run(repo, number, head, base, limit_s):
-        calls.append((repo, number, head, base))
-        return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN)
-
-    def run_group(repo, heads, base, limit_s):
-        calls_and_results["group_calls"].append((repo, list(heads.items()), base, limit_s))
-        return calls_and_results["group_results"].pop(0) if calls_and_results["group_results"] else CombinedTestResult("passed", MAIN)
-
-    monkeypatch.setattr(node, "run_pull_request_combined_test", run)
-    monkeypatch.setattr(node, "run_pull_request_group_combined_test", run_group)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    return calls_and_results
-
-
-def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
-    return {
-        "number": 7,
-        "state": state,
-        "draft": draft,
-        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO}},
-        "user": {"login": author},
-        "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
-    }
-
-
-BOT = "nn-review1[bot]"
-
-
-def marker(sha=HEAD, base="main", verdict="approve"):
-    return f"<!-- pull_request_mini_agent_review sha={sha} base={base} verdict={verdict} -->"
-
-
-def agy_marker(sha=HEAD, base="main", verdict="approve", model="gemini-4-neon-high"):
-    return f"**Agy review.**\n<!-- pull_request_agy_review sha={sha} base={base} verdict={verdict} model={model} -->"
-
-
-def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR", body=None):
-    user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
-    if login.endswith("[bot]"):
-        association = "NONE"  # GitHub gives an App's review no repo association
-        body = f"**Mini-agent first review.**\n\n{marker(commit)}" if body is None else body
-    return {"user": user, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association, "body": body or ""}
-
-
-SECOND_APPROVAL = review("nn-codex", "APPROVED")
-APPROVALS = [review(BOT, "APPROVED"), SECOND_APPROVAL]  # what every PR needs
-
-
-def check(name="lint-and-test", status="completed", conclusion="success"):
-    return {"name": name, "status": status, "conclusion": conclusion}
+pytestmark = pytest.mark.usefixtures("combined_tests")
 
 
 def find_reasons(the_pr, reviews, checks):
@@ -133,44 +88,6 @@ def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expe
 def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
     blockers = find_reasons(the_pr, reviews, checks)
     assert any(expected in b for b in blockers), blockers
-
-
-class FakeGh:
-    """open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
-    PRs have a given base."""
-
-    def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
-        self.open_prs = open_prs or {}
-        self.pulls_error = pulls_error
-        self.responses = {
-            f"repos/{REPO}/pulls/7": the_pr,
-            f"repos/{REPO}/pulls/7/reviews": [reviews],
-            f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
-            f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
-            f"repos/{REPO}/git/refs/heads/claude/topic": {},
-            f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
-        }
-        self.calls = []
-        self.envs = []
-        self.fail_on = fail_on
-        self.error = error or GhError("(HTTP 405)")
-
-    def __call__(self, args, env):
-        self.envs.append(env)
-        path = next(a for a in args if a.startswith("repos/"))
-        self.calls.append((args, env.get("GH_TOKEN")))
-        if self.fail_on and self.fail_on in path:
-            raise type(self.error)(f"gh api {path} failed: {self.error}")
-        if path == PULLS:
-            return self.list_open_prs(args)
-        return json.dumps(self.responses[path])
-
-    def list_open_prs(self, args):
-        assert "GET" in args and "state=open" in args, args  # without GET, gh would post the fields and open a PR
-        if self.pulls_error:
-            raise self.pulls_error
-        base = next(a.removeprefix("base=") for a in args if a.startswith("base="))
-        return json.dumps([{"number": number} for number, its_base in self.open_prs.items() if its_base == base])
 
 
 def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted():
@@ -668,7 +585,8 @@ def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_test
 
 
 def assert_says_nothing_was_tested_and_how_to_start_a_new_run(reason):
-    assert all(word in reason.lower() for word in ("nothing", "tested", "close", "reopen")), reason
+    commands = [f"gh pr {verb} 7 --repo {REPO}" for verb in ("close", "reopen")]
+    assert all(text in reason for text in ("tested", *commands)), reason
 
 
 def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
@@ -896,10 +814,6 @@ def request_changes(gh):
 
 def start_to_conflict(gh):
     gh.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": False}
-
-
-def move_base(gh):
-    gh.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": "e" * 40}}
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
