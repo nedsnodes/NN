@@ -496,6 +496,19 @@ def test_some_docs_are_left_out(world, check_again):
     assert check_again()[1] == ["E", "STYLE"]
 
 
+def test_archived_docs_are_left_out_and_a_doc_that_moves_there_loses_its_file(world, check_again):
+    world.add_doc("LIVE", "plan__AA", folder="PIA/docs")
+    world.add_doc("OLD", "plan__AA", folder="archived/PIA/docs")  # listed after the live one, whose file it would overwrite
+    world.add_doc("TOP", "retired__AA", folder="archived")
+    world.add_doc("MOVES", "moves__AA", folder="PIA/docs")
+    _, read, seen = check_again()
+    assert read == ["LIVE", "MOVES", "STYLE"]
+    assert seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"], "moves__AA.md": world.texts["MOVES"]}
+    world.files[-1]["folder"] = "archived/PIA/docs"
+    _, read, seen = check_again()
+    assert read == [] and seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"]}
+
+
 def test_a_doc_that_cannot_be_read_keeps_its_old_file_and_is_tried_again(world, check_again):
     check_again()
     world.files[0]["modifiedTime"] = "2026-12-20T10:00:00.000Z"
