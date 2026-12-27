@@ -131,14 +131,13 @@ def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -
 
 def test_nothing_found_and_a_doc_or_tab_that_is_not_there_are_told_apart_on_stderr(google, read) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
-    missing_doc = "MissingDoc_0123456789_abcdefghijklmnopqrs"
-    for named, run in (
+    for missing, run in (
         ("no such words", lambda: read("no such words")),
-        (missing_doc, lambda: read("beta", doc_id=missing_doc)),
-        ("Missing tab", lambda: read("beta", options=("--tab", "Missing tab"))),
+        (r"document.*(404|not.found)", lambda: read("beta", doc_id="MissingDoc_0123456789_abcdefghijklmnopqrs")),
+        (r"\btab\b.*Missing one|Missing one.*\btab\b", lambda: read("beta", options=("--tab", "Missing one"))),
     ):
         exit_code, out, err = run()
-        assert (exit_code, out) == (1, "") and named in err, (named, out, err)
+        assert (exit_code, out) == (1, "") and re.search(missing, err, re.IGNORECASE), (missing, out, err)
 
 
 def test_when_google_fails_it_is_an_error(google, read) -> None:
