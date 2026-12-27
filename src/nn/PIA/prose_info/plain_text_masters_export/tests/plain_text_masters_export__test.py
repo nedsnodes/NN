@@ -253,11 +253,19 @@ def test_one_bad_master_is_named_with_its_problem_and_no_file_changes(
     assert path in reason or TITLES[path] in reason
 
 
-STDERR_END = "no access " * 30  # 300 characters
+STDERR_END = "no access\n" * 39 + "no access!"  # 400 characters
+REASONS = ["the doc is locked", "y" * 500]
 
 
 def exit_1(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(argv, 1, stdout="{}", stderr="start " + "x" * 300 + STDERR_END)
+
+
+def exit_1_with_reasons(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(argv, 1, stdout=json.dumps({"output_state": "refused", "reasons": REASONS}), stderr="a warning")
+
+
+CAUSES = {exit_1: STDERR_END.replace("\n", " "), exit_1_with_reasons: "; ".join(REASONS)[:400]}
 
 
 def not_json(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -268,13 +276,15 @@ def too_slow(argv: list[str]) -> subprocess.CompletedProcess[str]:
     raise subprocess.TimeoutExpired(argv, 120)
 
 
-@pytest.mark.parametrize("failure", [exit_1, not_json, too_slow])
+@pytest.mark.parametrize("failure", [exit_1, exit_1_with_reasons, not_json, too_slow])
 @pytest.mark.parametrize("command", ["list-folder", "read"])
 def test_a_failed_nn_gdocs_call_is_an_error(setup: Setup, command: str, failure: Callable[..., subprocess.CompletedProcess[str]]) -> None:
     setup.instead[command] = failure
     reason = setup.error_with_nothing_written()
-    assert f"nn-gdocs {command}" in reason
-    assert failure is not exit_1 or STDERR_END.strip() in reason
+    assert "nn-gdocs" in reason and command in reason
+    if failure in CAUSES:
+        assert f"nn-gdocs exited 1 for {' '.join(setup.calls[-1][3:])}: {CAUSES[failure]}" in reason
+        assert "y" * 400 not in reason and "a warning" not in reason
     if command == "read":
         (path,) = [path for path in FILES if IDS[path] == setup.calls[-1][4]]
         assert path in reason or TITLES[path] in reason
