@@ -108,6 +108,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import nn_agents_config_path
 from nn.common.prompt_file__common import read_prompt_file
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
@@ -136,7 +137,7 @@ NAMED_AGENT_PARK_FETCH_TIMEOUT_S = 120
 class NamedAgentParkPaths(NamedAgentStartPaths):
     """named_agent_start's paths plus the config and the running-session records; nn_gdocs is for named_agent_create only."""
 
-    config: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "nn-agents.json")
+    config: Path = field(default_factory=lambda: nn_agents_config_path())
     sessions_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "sessions")  # Claude Code's records of running sessions
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 

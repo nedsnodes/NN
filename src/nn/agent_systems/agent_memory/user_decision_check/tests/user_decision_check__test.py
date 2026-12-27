@@ -15,6 +15,7 @@ import pytest
 
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
+from nn.common.tests.claude_output__common import claude_output
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=30)
@@ -659,7 +660,7 @@ def test_the_real_mini_agent_start_takes_the_command_and_its_answer_is_read(worl
 
     def claude(command, **options):
         assert command[0] == "claude"
-        return done(command, json.dumps({"result": reply, "is_error": False}))
+        return done(command, claude_output(reply))
 
     def run_for_real(command):
         return done(command, returncode=run_mini_agent_start_cli(command[3:], runner=claude, pack_dir=world.folder / "packs"))

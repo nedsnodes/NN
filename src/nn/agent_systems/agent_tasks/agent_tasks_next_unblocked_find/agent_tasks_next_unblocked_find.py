@@ -29,13 +29,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"
 _SUBPROCESS_TIMEOUT_S = 120.0
 
-AGENT_TASKS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+AGENT_TASKS_CONFIG_PATH = nn_agents_config_path()
 AGENT_TASKS_CONFIG_KEY = "agent_tasks_id"
 AGENT_TASK_STATES = (
     "agent_task_proposed",
@@ -335,12 +336,11 @@ def find_agent_tasks_next_unblocked(
 def read_agent_tasks_doc_id(config_path: Path) -> str:
     """Return the ID of the doc agent_tasks__list from the nn-agents config file."""
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise AgentTasksError(f'{config_path} does not exist. Create it with {{"{AGENT_TASKS_CONFIG_KEY}": "DOC-ID"}}, or pass --doc-id DOC-ID.') from error
-    except json.JSONDecodeError as error:
-        raise AgentTasksError(f"{config_path} is not valid JSON ({error}). Fix the file; other NN tools read it too.") from error
-    doc_id = config.get(AGENT_TASKS_CONFIG_KEY) if isinstance(config, dict) else None
+        doc_id = read_nn_agents_config(config_path).get(AGENT_TASKS_CONFIG_KEY)
+    except NnAgentsConfigError as error:
+        raise AgentTasksError(
+            f'{error}. Correct the file, which other NN tools read too and whose key "{AGENT_TASKS_CONFIG_KEY}" is needed here, or pass --doc-id DOC-ID.'
+        ) from error
     if not isinstance(doc_id, str) or not doc_id.strip():
         raise AgentTasksError(
             f'{config_path} has no "{AGENT_TASKS_CONFIG_KEY}" key. Add the ID of agent_tasks__list under that key '
@@ -352,8 +352,8 @@ def read_agent_tasks_doc_id(config_path: Path) -> str:
 def read_github_account(config_path: Path, name: str) -> str | None:
     """The GitHub account of the named agent, or None if the config doesn't give one: only a message needs it."""
     try:
-        account = json.loads(config_path.read_text(encoding="utf-8"))["agents"][name]["github_account"]
-    except (OSError, ValueError, KeyError, TypeError):
+        account = read_nn_agents_config(config_path)["agents"][name]["github_account"]
+    except (NnAgentsConfigError, KeyError, TypeError):
         return None
     return account if isinstance(account, str) else None
 

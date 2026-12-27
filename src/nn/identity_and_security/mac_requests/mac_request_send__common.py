@@ -11,16 +11,16 @@ result is error. NN_MAC_SSH_PROGRAM overrides the ssh program: the seam the test
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 
-AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+AGENTS_CONFIG_PATH = nn_agents_config_path()
 # Give the Mac by mDNS name: the router assigns its address by DHCP, and the address changes.
 MAC_SSH_DESTINATION_KEY = "mac_ssh_destination"
 MAC_SIDE_ACTION_KEY = Path.home() / ".ssh" / "id_ed25519_mac_side_action"
@@ -73,10 +73,9 @@ class MacSshDestinationMissing(Exception):
 def read_mac_ssh_destination(config_path: Path) -> str:
     """Return LOGIN@HOST from the ned-box config, or raise MacSshDestinationMissing saying what to fix."""
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise MacSshDestinationMissing(f"can't read {config_path} ({error})") from error
-    destination = config.get(MAC_SSH_DESTINATION_KEY) if isinstance(config, dict) else None
+        destination = read_nn_agents_config(config_path).get(MAC_SSH_DESTINATION_KEY)
+    except NnAgentsConfigError as error:
+        raise MacSshDestinationMissing(str(error)) from error
     if not isinstance(destination, str) or not re.fullmatch(r"[^\s@-]\S*@[^\s@]+", destination):
         raise MacSshDestinationMissing(f'{config_path} has no "{MAC_SSH_DESTINATION_KEY}": "LOGIN@HOST" (the Mac\'s ssh destination)')
     return destination

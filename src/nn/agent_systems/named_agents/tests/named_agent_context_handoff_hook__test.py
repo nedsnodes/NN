@@ -255,12 +255,12 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     assert remind() == text
 
 
-NOT = r"(\bnot|n't|\bnever|\bno|\bwithout)\b[^.;]*"
+NOT = r"(\bnot|n't|\bnever|\bwithout|\bno need)\b[^,.;:]*"  # in one clause, so that "when no work is left, run it" is no prohibition
 AN_AUTOMATIC_PARK = {  # what one sentence of the text must hold, each as patterns that all fit it
     "it parks by itself": [r"\bparks?\b", r"\b(by itself|on its own)\b"],
     "end the turn": [r"\bend\b[^.;]*\bturn\b"],
     "don't run the command": [NOT + r"\bnamed_agent_park\b"],
-    "write no note": [NOT + r"\bnote\b"],
+    "write no note": [NOT + r"\bnote\b|\bno note\b"],
     "what the park waits for": [r"\bwaits?\b", r"\bbackground commands?\b", r"\bsubagents?\b"],
     "don't cancel it for that": [NOT + r"\bcancel\b"],
     "stop a command that never ends": [r"\bstop\b", r"\bnever ends?\b|\b(doesn't|won't|does not) end\b|\bwatchers?\b"],

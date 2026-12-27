@@ -19,6 +19,7 @@ from itertools import pairwise, zip_longest
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_ANYWHERE
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, stands_in_new
@@ -307,9 +308,9 @@ def _starts_with_name(text: str, name: str) -> bool:
 
 def other_agents(home: Path, job: Job) -> list[str]:
     """The named agents that this rename leaves alone."""
-    config = home / ".config/nn-agents/nn-agents.json"
+    config = nn_agents_config_path(home)
     renamed = {name for rename in job.renames if rename.kind == AGENT for name in (rename.old, rename.new)}
-    return [name for name in (json.loads(config.read_text(encoding="utf-8")).get("agents") or {} if config.exists() else {}) if name not in renamed]
+    return [name for name in (read_nn_agents_config(config).get("agents") or {} if config.exists() else {}) if name not in renamed]
 
 
 def _new_machine_name(shown: str, matcher: NameMatcher, decisions: Sequence[Decision], others: Sequence[str]) -> tuple[str, list[Hit]]:
