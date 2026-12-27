@@ -833,6 +833,14 @@ BESIDE_EACH_OTHER = {
         [],
         ["1. one"],
     ),
+    "in_an_item_that_becomes_a_bullet": (
+        "suggest",
+        [("number", "foo bar")],
+        [_change("replace", "foo", "- foo"), _change("replace", "bar", "bar\n2. x")],
+        [("bullet", "foo bar"), ("text", "2. x")],
+        [{"foo bar"}],
+        ["2. x"],
+    ),
     "below_a_new_bullet": (
         "edit",
         [ABOVE, ("text", "Alpha")],
