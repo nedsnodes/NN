@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from nn.common.claude_api_price__common import price_turn
+from nn.common.transcript_read__common import TranscriptRoot, label_transcript, redact
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -14,9 +15,6 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     NEEDS_USER_APPROVAL,
     USER_INTERRUPT,
     WASTED_WAKE,
-    TranscriptRoot,
-    label_transcript,
-    redact,
     run_transcript_sweep_cli,
     strip_heredocs,
     sweep_transcript,

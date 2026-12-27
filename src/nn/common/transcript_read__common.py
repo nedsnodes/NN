@@ -136,7 +136,11 @@ def list_record_events(record: dict[str, Any]) -> list[TranscriptEvent]:
     texts = [block for block in blocks if block.get("type") == "text"]
     events = []
     if texts and record["type"] == "user":
-        events.append(_read_incoming(join_text(texts), record.get("origin")))
+        text, origin = join_text(texts), record.get("origin")
+        # Only here: in a queued message, words without an origin must not count as the user's.
+        if origin is None and (command := _COMMAND.match(text)):
+            text, origin = command[1], {"kind": "human"}
+        events.append(_read_incoming(text, origin))
     elif texts:
         kind = EventKind.PROGRAM if message.get("model") == "<synthetic>" else EventKind.AGENT
         events.append(TranscriptEvent(kind, join_text(texts)))
@@ -166,8 +170,6 @@ def _list_attachment_events(attachment: dict[str, Any]) -> list[TranscriptEvent]
 def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
     """What reached the agent from outside, without what the app or Claude Code put around it."""
     source = origin.get("kind") if isinstance(origin, dict) else None
-    if source is None and (command := _COMMAND.match(text)):
-        source, text = "human", command[1]
     if source == "human":
         while reminder := _APP_REMINDER.match(text):  # the app puts these before the user's words
             text = text[reminder.end() :]
@@ -183,12 +185,13 @@ def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
 
 
 def _read_call(block: dict[str, Any]) -> TranscriptEvent:
-    """The text is the command of a Bash call, the recipient and the message of a SendMessage call, and otherwise the input as JSON."""
+    """The text is the command of a Bash call, the recipient and the message of a SendMessage call, and otherwise a line NAME: VALUE for each field."""
     tool, given = str(block.get("name") or "?"), block.get("input")
     if tool == "Bash" and isinstance(given, dict):
         text = str(given.get("command") or "")
     elif tool == "SendMessage" and isinstance(given, dict):
         text = f"to {given.get('to')}: {given.get('message')}"
     else:
-        text = json.dumps(given, ensure_ascii=False)
+        fields = given.items() if isinstance(given, dict) else []
+        text = "\n".join(f"{name}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for name, value in fields)
     return TranscriptEvent(EventKind.CALL, text, tool=tool, call_id=str(block.get("id") or ""))
