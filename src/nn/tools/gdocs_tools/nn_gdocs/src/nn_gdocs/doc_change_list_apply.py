@@ -132,6 +132,7 @@ class _Located:
     next_char: str = ""  # what follows the text that a replace replaces
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
+    sets_last_kind_at: int | None = None  # for a replacement over line breaks: the same for the last paragraph that it reaches
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
     found_end: int = -1  # just behind the words that a paragraph_kind_set finds, without the line break
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
@@ -237,7 +238,7 @@ class _NewSuggestions:
     runs: list[tuple[int, int, set[str]]]  # text that is inserted or deleted, but not with a row
     rows: list[tuple[int, int, set[str]]]  # table rows that are deleted
     paragraphs: list[tuple[int, int, set[str]]]  # with a new style or list
-    text_styles: list[tuple[int, int, set[str]]]  # words with a new text style: a new kind of paragraph can reset it, as a suggestion of its own
+    text_styles: list[tuple[int, int, set[str]]]  # words whose text style is reset, as a suggestion of its own: a new kind of paragraph can do that
 
     @classmethod
     def read(cls, old_tab: dict[str, Any], new_tab: dict[str, Any]) -> Self:
@@ -256,7 +257,8 @@ class _NewSuggestions:
             runs=without([run for run in runs if not any(_overlaps(run[:2], row[:2]) for row in rows)], old_ids),
             rows=without(rows, old_ids),
             paragraphs=without(_style_suggestions(new_tab), {sid for *_, ids in _style_suggestions(old_tab) for sid in ids}),
-            text_styles=without(text_styles(new_tab), {sid for *_, ids in text_styles(old_tab) for sid in ids}),
+            # New words can also have a text style under the ID that inserts them, such as another link.
+            text_styles=without(text_styles(new_tab), {sid for *_, ids in [*text_styles(old_tab), *runs] for sid in ids}),
         )
 
     def ids_of(self, loc: _Located, found: int, char_starts: list[int], char_ends: list[int]) -> set[str]:
@@ -575,6 +577,9 @@ def plan_doc_changes(
                     if reqs and at_start and (0 in list_lines or 0 in headings):
                         loc.sets_kind_at = new.first.paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
+                    last_line = new.plain_text.count("\n")
+                    if reqs and "\n" in target.text and (last_line in list_lines or last_line in headings):
+                        loc.sets_last_kind_at = new.last.paragraph_start
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
@@ -734,7 +739,7 @@ def _clash(a: _Located, b: _Located) -> bool:
     A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it,
     or may leave a tab at the start of a new bullet.
     """
-    if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
+    if {a.sets_kind_at, a.sets_last_kind_at} & {b.sets_kind_at, b.sets_last_kind_at} - {None}:
         return True
     if a.row_start is not None and a.row_start == b.row_start:
         return True

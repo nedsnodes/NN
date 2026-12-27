@@ -922,11 +922,11 @@ def build_replace_requests(
     if tabbed.startswith("\t") and any(
         r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
     ):
+        untab = {"op": "replace", "find": tabbed, "text": tabbed.lstrip("\t")}
         raise ValueError(
             "a - line would take the place of a paragraph's text that starts with a tab, which Google deletes when it makes a bullet; "
-            f"delete the tab first, in a change of its own, which replaces {json.dumps(tabbed, ensure_ascii=False)} with "
-            f"{json.dumps(tabbed.lstrip(chr(9)), ensure_ascii=False)}, and once it is gone from the doc, send this change again without the tab in the "
-            "text to find"
+            f"delete the tab first, in a change of its own: {json.dumps(untab, ensure_ascii=False)}; "
+            "once it is gone from the doc, send this change again without the tab in the text to find"
         )
     if target.end_index > target.start_index:
         requests.append({"deleteContentRange": {"range": target.to_api_range()}})
