@@ -31,6 +31,7 @@ def answered_with(answer):
     [
         pytest.param(NO_ANSWER, id="error"),
         pytest.param(UNPARSED_ANSWER, id="unparsed answer"),
+        pytest.param(answered_with({"output_state": "error", "findings": []}), id="error in the answer itself"),
         pytest.param(answered_with({}), id="findings is missing"),
         pytest.param(answered_with({"findings": "none"}), id="findings is a text"),
         pytest.param(answered_with({"findings": [finding("p06w1"), {"anchor": "p06w2", "problem": " "}]}), id="a blank problem"),
@@ -44,10 +45,19 @@ def test_a_reader_that_fails_twice_is_never_clean(tool, failure):
     assert any(ran["reasons"][0] in line for line in ran.err.splitlines())
 
 
-def test_the_findings_of_the_others_are_listed_beside_a_failed_reader(tool):
-    tool.answer = lambda brief, start: NO_ANSWER if SECOND in brief else answered(finding("p01w1 p01w2"))
+@pytest.mark.parametrize("failure", [NO_ANSWER, OSError(28, "No space left on device")], ids=["no answer", "OSError"])
+def test_the_findings_of_the_others_are_listed_beside_a_failed_reader(tool, failure):
+    def answer(brief, start):
+        if SECOND not in brief:
+            return answered(finding("p01w1 p01w2"), cost=0.3)
+        if isinstance(failure, OSError):
+            raise failure
+        return failure
+
+    tool.answer = answer
     ran = tool.run_changes(TWO, [1, 6])
     assert ran.code == 2 and [found["anchor"] for found in ran["findings"]] == ["p01w1 p01w2"]
+    assert len(ran.calls) == 3 and ran["cost_usd"] == pytest.approx(0.3)
 
 
 def test_a_reader_that_fails_once_counts_by_its_second_answer(tool):
@@ -108,14 +118,25 @@ def test_findings_are_in_the_order_of_the_text_and_none_is_lost(tool):
     assert below == {"Zebra two"}
 
 
-@pytest.mark.parametrize("found", [[], ["p01w9"]], ids=["the only ones", "beside another"])
-def test_a_finding_without_its_place_in_the_text_stays(tool, found):
+NOT_FOUND = [("p99w1", False, "Zebra one"), (None, False, "Zebra one")]
+
+
+def run_with_lost_places(tool, changed, *found):
+    """The first reader gives two findings whose place isn't in the text, and after them those found. The second gives one that is found."""
     tool.answer = lambda brief, start: answered(finding("p99w1"), finding(None), *map(finding, found)) if FIRST in brief else answered(finding("p06w1"))
-    ran = tool.run_changes(["# Zebra one", *TWO[1:]], [1, 6])
-    shown = [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]]
-    assert ran.code == 1 and shown[: len(found)] == [(anchor, True, "Zebra one") for anchor in found]
-    assert sorted(shown[len(found) : -1], key=str) == [("p99w1", False, "Zebra one"), (None, False, "Zebra one")]
-    assert shown[-1] == ("p06w1", True, "Zebra one")
+    ran = tool.run_changes(["# Zebra one", *TWO[1:]], changed)
+    assert ran.code == 1
+    return [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]]
+
+
+def test_findings_without_a_place_in_the_text_stay_after_the_others_of_their_reader(tool):
+    first, *lost, last = run_with_lost_places(tool, [1, 6], "p01w9")
+    assert (first, last) == (("p01w9", True, "Zebra one"), ("p06w1", True, "Zebra one"))
+    assert sorted(lost, key=str) == NOT_FOUND
+
+
+def test_findings_without_a_place_in_the_text_count_also_when_there_are_no_others(tool):
+    assert sorted(run_with_lost_places(tool, [1]), key=str) == NOT_FOUND
 
 
 @pytest.mark.parametrize("anchor", ["p01w1   p01w2\np01w3", '"p01w1 p01w2..."', "“p01w300.”"], ids=["spaces", "quotation marks and dots", "curly ones"])
