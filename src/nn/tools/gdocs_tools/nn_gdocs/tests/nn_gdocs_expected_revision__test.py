@@ -104,6 +104,18 @@ def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google
     assert "Some NEW text." in doc.view() and doc.view(accepted=False).startswith(f"Owner: {owner} ·"), doc.view()
 
 
+def test_the_version_that_a_write_gives_does_not_hide_a_change_made_right_after_it(google, doc, apply) -> None:
+    def someone_changes_the_doc() -> None:
+        google.after_write = None
+        doc.someone_inserts("Some", "Another line.\n")
+
+    google.after_write = someone_changes_the_doc
+    first = apply(doc.revision_id, REPLACE)
+    assert first.state == "applied" and "Another line.\nSome NEW text." in doc.view(), first
+    _assert_conflict(apply(first.out["revision_id"], REPLACE | {"find": "text", "text": "words"}))
+    assert "Some NEW text." in doc.view()
+
+
 @pytest.mark.parametrize("wrong", ["empty_id", "two_docs", "two_tabs"])
 def test_an_empty_version_or_more_than_one_doc_or_tab_is_an_error(google, doc, apply, wrong) -> None:
     other = google.add(google.text(HEADER + "Other beta.\n"), doc_id=OTHER_ID)
