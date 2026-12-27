@@ -854,7 +854,7 @@ def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys)
 @pytest.mark.parametrize("broken", ["signs", "counts"])
 def test_a_search_that_fails_does_not_stop_the_digest(tmp_path, capsys, broken):
     paths, runner = _with_signs(tmp_path, REPEATED, BACK), _Runner()
-    counts = tmp_path / ".local/state/nn-agents/maintenance_manager/root-cause-signs-counts.json"
+    counts = tmp_path / ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
     counts.parent.mkdir(parents=True, exist_ok=True)
     counts.write_text("[]" if broken == "counts" else "{}")
     if broken == "signs":

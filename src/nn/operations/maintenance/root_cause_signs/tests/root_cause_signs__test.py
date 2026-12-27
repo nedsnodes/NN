@@ -11,7 +11,7 @@ from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, r
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 RECENT = NOW - timedelta(hours=1)
-COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/root-cause-signs-counts.json"
+COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
 
 
 def _record(time, kind, content, number):
@@ -310,7 +310,7 @@ def test_an_unusable_file_of_counts_is_named_and_kept(tmp_path, capsys, argv, te
     counts = tmp_path / COUNTS_FILE
     counts.parent.mkdir(parents=True, exist_ok=True)
     counts.write_text(text)
-    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "root-cause-signs-counts.json")
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "root_cause_signs_counts.json")
     assert counts.read_text() == text
 
 

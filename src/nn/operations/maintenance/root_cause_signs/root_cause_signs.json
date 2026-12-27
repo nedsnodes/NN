@@ -13,20 +13,6 @@
     "known_case": "2026-12-09T02:18:13"
   },
   {
-    "id": "google_quota_refusal",
-    "problem": "nn-gdocs and its MCP tools failed at once when Google's rate limit was reached. It now waits and tries again, but a refusal after three waits (45 seconds) is expected and not a hit that counts.",
-    "report": "PR 689",
-    "owner": "tools_manager",
-    "fixed": "2026-12-27T01:24:56Z",
-    "kinds": [
-      "FAIL",
-      "OUT"
-    ],
-    "pattern": "^(Exit code \\d+ \\\\n )?(nn-gdocs|Error executing tool \\w+): Google API \\S+ failed \\(HTTP 429",
-    "but_not": "",
-    "known_case": "2026-12-10T00:31:01"
-  },
-  {
     "id": "systemctl_without_user_bus",
     "problem": "Agents' systemctl --user and systemd-run calls failed because the shell had no address for the user bus.",
     "report": "PR 583",
@@ -116,8 +102,8 @@
     "kinds": [
       "RUN"
     ],
-    "pattern": "(env|printenv) *\\| *grep .*(GH_|GITHUB_)",
-    "but_not": "grep -c|cut -d ?=|s/=\\.\\*/",
+    "pattern": "(env|printenv) *\\| *grep (?!(?:(?!;|&&| \\\\n ).)*(-[a-zA-Z]*[cq][a-zA-Z]*\\b|cut -d ?['\\\"]?=['\\\"]? -f ?1(?![0-9,-])|s/=\\.\\*/))(?:(?!;|&&| \\\\n ).)*(GH_|GITHUB_)",
+    "but_not": "",
     "known_case": "2026-12-10T00:35:32"
   },
   {
@@ -142,7 +128,7 @@
     "kinds": [
       "FAIL"
     ],
-    "pattern": "No open,? ?(unblocked )?task for \\S+ to take",
+    "pattern": "No open,? ?(unblocked )?task for (owner \\S+|any owner|\\S+ to take)",
     "but_not": "",
     "known_case": "2026-12-12T07:07:11",
     "fix_cost": 5
@@ -282,7 +268,7 @@
     "kinds": [
       "FAIL"
     ],
-    "pattern": "\"output_state\": \"not_in_docs\", \\\\n \"passed_on\": true",
+    "pattern": "\"output_state\": \"(not_in_docs|docs_conflict)\", \\\\n \"passed_on\": true",
     "but_not": "",
     "known_case": "2026-12-25T22:28:50",
     "fix_cost": 5
@@ -311,7 +297,7 @@
       "FAIL"
     ],
     "pattern": "KeyError: ",
-    "but_not": "",
+    "but_not": "short test summary info|\\b\\d+ (passed|failed)\\b.* in [\\d.]+s",
     "known_case": "2026-12-09T02:46:27",
     "fix_cost": 5
   },
@@ -325,7 +311,7 @@
       "FAIL"
     ],
     "pattern": "JSONDecodeError: ",
-    "but_not": "",
+    "but_not": "short test summary info|\\b\\d+ (passed|failed)\\b.* in [\\d.]+s",
     "known_case": "2026-12-10T23:07:50",
     "fix_cost": 5
   }

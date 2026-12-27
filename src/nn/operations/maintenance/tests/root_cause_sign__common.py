@@ -25,5 +25,5 @@ def write_signs(path: Path, *signs) -> Path:
 
 
 def read_counts(home: Path) -> dict:
-    path = home / ".local/state/nn-agents/maintenance_manager/root-cause-signs-counts.json"
+    path = home / ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
     return json.loads(path.read_text()) if path.exists() else {}

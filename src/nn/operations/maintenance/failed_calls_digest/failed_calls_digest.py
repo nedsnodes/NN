@@ -485,6 +485,10 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
         if new_skipped:
             result["planned"].append(f"post {len(new_skipped)} transcripts with unreadable lines to {RECIPIENTS}, and record them in {paths.known_file}")
+        if "sign_hits" in result:
+            result["planned"].append(f"add this search to {SignPaths(paths.home).counts_file}")
+        if signs_entry:
+            result["planned"].append(f"post what the signs of solved root causes found to {RECIPIENTS}")
         if unsent:
             result["planned"].append(f"post the digest an earlier run couldn't send to {RECIPIENTS}, then delete {paths.unsent_file}")
         if text:

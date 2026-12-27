@@ -20,18 +20,18 @@ only about the problem, so maintenance_manager looks at each hit after a fix, se
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
-import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import TranscriptRoot, default_roots, label_transcript, redact
+from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import write_atomically
 
 TOOL_NAME = "root_cause_signs"
 SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
@@ -40,6 +40,7 @@ CHECK_MARGIN = timedelta(minutes=30)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
 HEAD_CHARS, TAIL_CHARS = 3000, 900
 EXAMPLES_SHOWN = 3
+OWN_MARKS = (TOOL_NAME, '"known_case"')
 ONE_CALL_COST = 0.016  # the NN_cost of recovering once: one more call of an agent, about 160,000 tokens, most of them cached
 MIN_DAYS_PRICED = 7  # fewer days say too little about how often a problem happens
 DAYS_PRICED = 1000
@@ -81,7 +82,7 @@ class SignPaths:
     def counts_file(self) -> Path:
         """Per sign: days searched, hits, how often it was judged right or a false alarm, the fix after which its problem is known to be
         back, and whether the cost of an unfixed one was reported."""
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "root-cause-signs-counts.json"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "root_cause_signs_counts.json"
 
 
 def parse_utc(text: str) -> datetime:
@@ -134,9 +135,12 @@ def read_signs(path: Path) -> list[Sign]:
 
 
 def flatten_text(content: Any) -> str:
-    """The text of a message or a result on one line, as the patterns see it."""
+    """The text of a message or a result on one line, as the patterns see it. It is empty for a text about the signs, such as the digest's entry
+    or the file of signs, because it quotes hits and would hit again each time someone reads it."""
     if isinstance(content, list):
         content = "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
+    if any(mark in str(content) for mark in OWN_MARKS):
+        return ""
     text = redact(str(content or ""))
     if len(text) > HEAD_CHARS + TAIL_CHARS:
         text = f"{text[:HEAD_CHARS]} [...] {text[-TAIL_CHARS:]}"
@@ -210,13 +214,6 @@ def list_days(window: Window) -> list[str]:
     return [str(start + timedelta(days=n)) for n in range((end - start).days + 1)]
 
 
-def write_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    Path(tmp.name).replace(path)
-
-
 def read_counts(path: Path) -> dict[str, dict[str, Any]]:
     return read_JSON_file(path, dict, "delete it to start the counts again") if path.exists() else {}
 
@@ -229,12 +226,13 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
     if back:
         lines.append(
             "Signs of fixed problems (root_cause_signs). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "
-            "is real, send the owner the report and the new case. Either way, record it: uv run python -m "
-            "nn.operations.maintenance.root_cause_signs --judged ID right|false_alarm"
+            "is real, send the owner the report and the new case. Either way, record it with the command under the sign; put false_alarm for right if "
+            "it isn't real."
         )
     for h in back:
         lines.append(f"- {h.sign.id}: {h.count} hits since its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}.")
         lines += [f"    {example}" for _, example in h.examples]
+        lines.append(f"    uv run python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:
@@ -259,10 +257,10 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
 def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool) -> tuple[str, dict[str, int]]:
     """Search the last hours, add the hits to the counts, and return the entry for the digest and each sign's hits."""
     signs = read_signs(paths.signs_file)
-    counts = read_counts(paths.counts_file)
     since = now - timedelta(hours=hours)
     # An empty window is fine: a fix of the last hours has nothing to search yet.
     hits = search_signs(default_roots(paths.home), {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, now)) for s in signs})
+    counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
     for sign in signs:
         count = counts.setdefault(sign.id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
         count["days"] += hours / 24
@@ -276,12 +274,17 @@ def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool)
     return entry, {name: h.count for name, h in hits.items() if h.count}
 
 
+def known_case_window(sign: Sign) -> Window:
+    end = sign.known_case + CHECK_MARGIN
+    return sign.known_case - CHECK_MARGIN, min(end, sign.fixed) if sign.fixed else end
+
+
 def find_missed_cases(paths: SignPaths, sign_id: str) -> tuple[list[str], int]:
     """The signs that don't find their known case, and how many were checked. sign_id is an ID, or all."""
     signs = [sign for sign in read_signs(paths.signs_file) if sign_id in (sign.id, "all")]
     if not signs:
         raise ValueError(f"{paths.signs_file} has no sign {sign_id}")
-    hits = search_signs(default_roots(paths.home), {s.id: (s, (s.known_case - CHECK_MARGIN, s.known_case + CHECK_MARGIN)) for s in signs})
+    hits = search_signs(default_roots(paths.home), {s.id: (s, known_case_window(s)) for s in signs})
     missed = [name for name, h in hits.items() if not h.count]
     return missed, len(signs)
 
@@ -299,7 +302,8 @@ def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
 
 
 def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.root_cause_signs",
         description=(
             "Search NN's Claude transcripts for the signs of problems whose root cause is known (root_cause_signs.json). Without an option, search "
@@ -307,7 +311,6 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
             "checked sign finds its known case, or the judgment is recorded; 1 if a fixed problem may be back, an unfixed one costs more than its "
             "fix, or a sign misses its known case; 2 on an error."
         ),
-        allow_abbrev=False,
     )
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--check", metavar="ID", help="check that a sign, or with 'all' every sign, finds its known case; do it before you add one")
@@ -331,10 +334,8 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
             result = {"output_state": "found" if entry else "nothing_new", "changed": False, "hits": hits, "entry": entry}
     except Exception as error:  # noqa: BLE001
         reason = " ".join(f"{type(error).__name__}: {error}".split())
-        sys.stderr.write(f"{TOOL_NAME}: {reason}\n")
         result = {"output_state": "error", "reasons": [reason]}
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return EXIT_CODES[result["output_state"]]
+    return print_tool_output(TOOL_NAME, result, EXIT_CODES)
 
 
 if __name__ == "__main__":
