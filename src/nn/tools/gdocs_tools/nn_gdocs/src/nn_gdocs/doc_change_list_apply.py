@@ -39,6 +39,7 @@ from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
     CHECK_FOR_PAC,
+    CHIP_WORDS,
     ChangeMode,
     ParagraphPlace,
     TextAround,
@@ -92,7 +93,7 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
-INLINE_CONTENT = ("textRun", "richLink", "person", "dateElement", "inlineObjectElement")
+INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
 CHANGE_OPS = (
     "replace",

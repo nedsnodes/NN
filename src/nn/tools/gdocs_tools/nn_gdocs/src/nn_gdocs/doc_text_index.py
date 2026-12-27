@@ -922,13 +922,22 @@ def _render_structural_content(
     return lines
 
 
-def _chip_words(element: dict[str, Any]) -> str:
-    """The words that the smart chip in this element of a paragraph shows; empty if it isn't a link, person or date chip."""
-    link, person, date = (
-        (element.get(kind) or {}).get(properties) or {}
-        for kind, properties in (("richLink", "richLinkProperties"), ("person", "personProperties"), ("dateElement", "dateElementProperties"))
-    )
-    return str(link.get("title") or link.get("uri") or person.get("name") or person.get("email") or date.get("displayText") or "")
+# Each kind of smart chip whose words Google gives: its key in a paragraph's element, the key of its properties, and those that hold words, best first.
+CHIP_WORDS = {
+    "richLink": ("richLinkProperties", ("title", "uri")),
+    "person": ("personProperties", ("name", "email")),
+    "dateElement": ("dateElementProperties", ("displayText",)),
+    "dropdown": ("dropdownProperties", ("displayValue",)),
+}
+
+
+def _chip(element: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The smart chip in this element of a paragraph, and the words that it shows; both empty if there is none."""
+    for kind, (properties, names) in CHIP_WORDS.items():
+        if chip := element.get(kind):
+            shown = chip.get(properties) or {}
+            return chip, next((str(shown[name]) for name in names if shown.get(name)), "")
+    return {}, ""
 
 
 def chips_as_text(node: Any) -> Any:
@@ -937,10 +946,10 @@ def chips_as_text(node: Any) -> Any:
         return [chips_as_text(item) for item in node]
     if not isinstance(node, dict):
         return node
-    if not (words := _chip_words(node)):
+    chip, words = _chip(node)
+    if not words:
         return {key: chips_as_text(value) for key, value in node.items()}
-    chip = node.get("richLink") or node.get("person") or node["dateElement"]
-    uri = ((node.get("richLink") or {}).get("richLinkProperties") or {}).get("uri")
+    uri = (chip.get("richLinkProperties") or {}).get("uri")
     run = {"content": words, "textStyle": {"link": {"url": uri}} if uri else {}}
     run |= {key: chip[key] for key in ("suggestedInsertionIds", "suggestedDeletionIds") if key in chip}
     return {"startIndex": node.get("startIndex", 0), "endIndex": node.get("endIndex", 0), "textRun": run}
@@ -972,8 +981,11 @@ def not_in_rendered_cell(cell: dict[str, Any]) -> str | None:
         for element in part["paragraph"].get("elements") or []:
             if "inlineObjectElement" in element:
                 return "a picture"
-            if "textRun" not in element and not _chip_words(element):
+            if "textRun" not in element and not _chip(element)[1]:
                 return "something that isn't text"
+            link = ((element.get("textRun") or {}).get("textStyle") or {}).get("link")
+            if link and not link.get("url"):
+                return "a link to a heading, a bookmark or a tab"
     return None
 
 
