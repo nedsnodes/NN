@@ -135,6 +135,11 @@ def plan_agent_try(paths: UserDecisionCheckPaths, agent: str, checked_until: str
     return AgentTry(agent, taken, "; ".join(problems) or None)
 
 
+def is_left_out(title: str, folder: str) -> bool:
+    """Whether a doc isn't a live page: a retired doc, a handoff or the scratchpad. folder is its path in NN's folder."""
+    return folder.split("/")[0] == "archived" or title.endswith("__handoff") or any(word in title.lower() for word in ("scratchpad", "archive"))
+
+
 def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runner) -> list[str]:
     """Bring the copy of NN's Google Docs up to date, reading only those that changed; return a warning for each that can't be read.
 
@@ -150,7 +155,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
     index, warnings = {}, []
     for file in files:
         title, doc_id = file["name"], file["id"]
-        if file["mimeType"] != GOOGLE_DOC_MIME_TYPE or title.endswith("__handoff") or any(word in title.lower() for word in ("scratchpad", "archive")):
+        if file["mimeType"] != GOOGLE_DOC_MIME_TYPE or is_left_out(title, file.get("folder") or ""):
             continue
         entry = {"file": f"{title.replace('/', '_')}.md", "modified_time": file["modifiedTime"]}
         if old_index.get(doc_id) != entry:
