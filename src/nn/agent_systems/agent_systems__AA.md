@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T11:45Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:06Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
 
 ---
 
@@ -20,7 +20,7 @@ How we create, instruct, run and coordinate AI agents. NN has two kinds of agent
 | [second\_opinions\_\_runbook](./coordination/docs/second_opinions__runbook.md) | Asking another model for advice |
 | models\_\_AA (Drive only) | Which AI model to use for a job, and the command that runs it |
 | agent\_systems\_\_contract (Drive only) | What the tools that start, park, resume and wake named agents, and the tool that finds an agent's next task, promise. The other agent tools have no contract yet |
-| agent\_systems\_risky\_cases\_\_list (Drive only) | Cases in these tools that are likely to go wrong, for agent\_systems\_tester to check its tests against |
+| agent\_systems\_risky\_cases\_\_list (Drive only) | Cases in these tools that are likely to go wrong, for agent\_systems\_test\_manager to check its test plan against |
 | agent\_systems\_\_test\_plan (Drive only) | Which promises of the contract are tested, and which aren't |
 | coders\_and\_test\_managers\_\_HLD (Drive only) | A proposal, not decided: agents that only write code, and managers of tests |
 

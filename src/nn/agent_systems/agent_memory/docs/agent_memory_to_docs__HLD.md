@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_memory\_to\_docs\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_memory/docs/agent\_memory\_to\_docs\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:15Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [agent\_session\_continuity\_\_HLD](./agent_session_continuity__HLD.md) · [agent\_instructions\_\_AA](../../agent_instructions/agent_instructions__AA.md) · [skills\_\_list](../../../tools/skills__list.md) · [merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md) · [AGENTS](../../../../../AGENTS.md)
 
@@ -18,10 +18,9 @@ An agent's memory here means what the program it runs in saves by itself between
 
 - Claude Code (checked on both machines on 2026-12-25): auto-memory is off for NN, by "autoMemoryEnabled": false in the repo's .claude/settings.json. On the Mac, only \~/NN was checked, not the worktrees. A worktree that hasn't been updated since 2026-12-08 lacks the setting until it is updated to main. AGENTS.md, CLAUDE.md and skills still load.
 - Codex (checked on both machines on 2026-12-25): its memories feature is off for everything the user does in Codex, not only for NN. The command codex features list shows it as memories, false. Its store on ned-box is empty. The Mac's still has old files; section 3 says what is in them.
-- Antigravity (checked on both machines on 2026-12-25): none are saved now. Whether a setting can turn them off is open (section 3).
+- Antigravity (checked on both machines on 2026-12-25): none are saved now. No setting that turns them off is documented (Google's settings pages and CLI reference, read on 2026-12-26), so only NN's rule forbids them.
 
 ## 3. What Is Left
 
 - Two sets of old files are still on the Mac, and nn-leader asks the user whether to delete each. Nothing is deleted before the user's yes. (1) Claude's memories for NN, in \~/.local/state/nn-agents/retired-memory-2026-12-08/, where nn-leader moved them that day. Their rules are settled. (2) Codex's memories, in \~/.codex/memories/, about 90 KB. nn-leader read the summary, the headings and the user's preferences: all are about the user's older projects, and none mentions NN. It didn't read every line, so a rule that would suit NN could still be there. Deleting these also deletes what Codex remembered for those older projects.
 - The user's other projects still use auto-memory, because the setting is only in NN's repo. Turning it off for them is the user's choice.
-- agent\_systems\_manager finds out whether Antigravity has a setting that turns Knowledge Items off, and turns them off for NN if it has. Until then, only NN's rule forbids them.
