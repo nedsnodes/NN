@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](../../tools__AA.md) · Exports To: src/nn/tools/gdocs\_tools/docs/doc\_change\_watcher\_\_HLD.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:29Z · #last\_fast\_review: 2026-12-26T23:29Z · #last\_full\_review: pending
+Parent: [tools\_\_AA](../../tools__AA.md) · Exports To: src/nn/tools/gdocs\_tools/docs/doc\_change\_watcher\_\_HLD.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:26Z · #last\_fast\_review: 2026-12-26T23:29Z · #last\_full\_review: pending
 
 Related: tools\_\_contract (Drive only) · [gdocs\_tools\_\_runbook](./gdocs_tools__runbook.md) · prose\_info\_\_contract (Drive only)
 
@@ -25,7 +25,7 @@ Measured on 2026-12-26, for 7 minutes, asking every 10 seconds:
 - Asking: every 10 seconds it asks for the changes since its saved page token, with nn-gdocs list-changes. While checks run, it doesn't ask; the token makes sure that nothing is missed.
 - Due: a Google Doc is due when its modified time is later than the one that the watcher saved for it, or when it has none saved. So second entries, renames and moves don't make a doc due, once a time is saved for it. Docs whose titles start with "NN Test —" or "trial\_" are never due.
 - Ready: a due doc is ready 2 minutes after its modified time, whoever edited it, so that a check seldom writes in the middle of someone's series of edits. The watcher asks Google for that time again just before the checks, because the feed can be late. If it has moved, the doc is ready 2 minutes after the new time. A doc that is in the trash or gone is dropped.
-- Checking: at most once a minute, the checks of section 4 run on all docs that are ready. Then the watcher saves, for each doc without a failure, the modified time that it saw just before the checks. An edit made meanwhile is later than that, so the doc is due again.
+- Checking: at most once a minute, the checks of section 4 run on the docs that are ready, up to 20 at a time. Then the watcher saves, for each doc without a failure, the modified time that it saw just before the checks. An edit made meanwhile is later than that, so the doc is due again.
 - State: one file holds the page token, the saved times, the due docs, the failures and when tools\_manager was last messaged. It is \~/.local/state/nn-agents/doc\_change\_watcher/state.json. It is replaced in one step, in every round in which something in it changed. After a restart of the program or of ned-box, the watcher goes on where it stopped.
 - First start: without a state file, it starts from now, and no doc is due.
 
@@ -43,14 +43,14 @@ Not among them: changing the words of a link from a doc's old title to its curre
 
 ## 5. What keeps it safe
 
-- The watcher's own write makes the doc due once more. That second pass finds nothing to change and writes nothing, which ends it: doc\_header\_sweep compares the doc's words with those that its last run saw, and ignores the addresses of links to Google Docs.
-- Every write is tied to the version that was read, so it never lands on top of someone's typing. If the doc changed meanwhile, nothing is written, and the doc is due again because of that change. That is no failure.
+- The watcher's own write makes the doc due once more. That second pass usually finds nothing to change and writes nothing, which ends it (a doc with more than 20 finished comment threads takes more passes, because one call closes at most 20): doc\_header\_sweep compares the doc's words with those that its last run saw, and ignores the addresses of links to Google Docs.
+- Every write to a doc's text is tied to the version that was read, so it never lands on top of someone's typing. Closing a comment thread isn't tied to a version. If the doc changed meanwhile, nothing is written, and the doc is due again because of that change. That is no failure.
 - When a check fails on a doc, the failure is logged, the checks after it are skipped for that doc, and all three run on it again after 10 minutes. After 3 failures in a row, the doc waits for its next edit, which also sets the count back to 0. The other docs go on. The safety net is the hourly job for headers and the daily run of comment\_thread\_sweep for comment threads; link\_doc\_names has none.
-- When Google can't be reached or answers with an error, for example because the network isn't up yet, the watcher tries again after 10 seconds. If that goes on for an hour, it messages tools\_manager, at most once a day: the sign-in may have expired.
+- When the question what changed (list-changes) gets no answer from Google, for example because the network isn't up yet, the watcher tries again after 10 seconds. If that goes on for an hour, it messages tools\_manager, at most once a day: the sign-in may have expired. When only the question about one doc's modified time (probe-doc) fails, that counts as a failure of that doc, as above.
 
 ## 6. The service
 
-- It is a systemd user service on ned-box, nn-doc-change-watcher.service. It restarts after a crash. After 5 crashes within an hour, or when it can't use its state file (exit 2), it stays stopped, and nn-job-failure-alert tells maintenance\_manager. Whoever repairs it may delete the state file: then it starts from now, and link\_doc\_names doesn't look at the docs that were due or changed meanwhile until their next edit. The hourly job still checks their headers, and the daily run of comment\_thread\_sweep their comment threads.
+- It is a systemd user service on ned-box, nn-doc-change-watcher.service. It restarts after a crash. After 5 crashes within an hour, or after an error that it can't go on from, such as an unusable state file (exit 2), it stays stopped, and nn-job-failure-alert tells maintenance\_manager. Whoever repairs it may delete the state file: then it starts from now, and link\_doc\_names doesn't look at the docs that were due or changed meanwhile until their next edit. The hourly job still checks their headers, and the daily run of comment\_thread\_sweep their comment threads.
 - When it is told to stop, it stops the check that is running, saves its state and exits 0. The docs of that check stay due.
 - Each check is started as a new process, so it runs the code that is in \~/NN. The watcher itself runs its old code until it is restarted: whoever merges a change to it pulls \~/NN on ned-box, then runs systemctl --user restart nn-doc-change-watcher.service there.
 - The service has a memory limit of 1 GB, checks included.

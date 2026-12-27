@@ -16,7 +16,7 @@ Now tell an AI agent: **"Check the backup before you delete the old files."** Ch
 
 **In prose, which document, section, paragraph, line, or phrase it’s written in matters.** A correctly written code module doesn’t care which module comes before it or after it. But no sentence is independent of the context around it. It takes its meaning from the paragraphs around it. Put it in a new place, and it might mean something unexpected. The closest analog to a code module is a whole document. Documents are read as standalone ‘modules’.
 
-**P**rose **I**nformation **A**rchitecture (`NN_PIA`) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining prose information: the docs, prompts, instructions and handoffs we write. The SDLC term, information architecture (IA), often blurs the information with the method. We use `PIA` only for the method.
+**P**rose **I**nformation **A**rchitecture (`NN_PIA`) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining prose information: the docs, prompts, instructions and handoffs we write. `PIA` also means that information itself, as in "put it in the `PIA`".
 
 Our prose info covers what code and data can’t: how to design, write, review, test, benchmark and maintain code, databases, prose, internal tools and the project as a whole. We also document how to work with external systems, such as Claude, codex, antigravity, git and GitHub, and with our development environment and team. We don’t document what our code does, because agents can read the code. We do document designs so we can test if the design criteria were met, and to ensure the high level design meets the needs and goals of the project.
 

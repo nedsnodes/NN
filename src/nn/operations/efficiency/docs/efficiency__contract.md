@@ -1,4 +1,4 @@
-Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T12:42Z · #last\_fast\_review: 2026-12-26T12:42Z · #last\_full\_review: 2026-12-25T05:42Z
+Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:06Z · #last\_fast\_review: 2026-12-26T12:42Z · #last\_full\_review: 2026-12-25T05:42Z
 
 Covers: src/nn/operations/efficiency/
 
@@ -127,7 +127,7 @@ It really runs `claude`, `codex` or `agy`, found on PATH, and spends money. Prom
 | `variants[].warm_mode` | how it gets that text. `stateless` (default): in the prompt. `system_prompt`: as the system prompt (claude-code only). system\_prompt on another harness, or with no text to give, acts as stateless † |
 | `variants[].cwd` | absolute path of the directory to run in. The default is one git repo, in the system's temporary directory, that all runs share and the benchmark never clears, so name a fresh directory when isolation matters † |
 | `variants[].timeout_s` | number above 0, default 180. The system limits how long a wait can be: keep it under 1,000,000 (about 11 days), because a much larger one is not checked and stops the benchmark. A run that takes longer than timeout\_s is stopped, with status timed\_out. † |
-| `variants[].tool_mode` | For claude-code and agy only: codex keeps whatever tools its own settings give it. none (default): no MCP tools. read\_only\_mcp: allows the MCP tools in `allowed_mcp_tools`; nothing checks that they are read-only. It is not a sandbox: on claude-code, tools the user's own settings already allow stay allowed, and with none, agy can still read files and search the web † |
+| `variants[].tool_mode` | For claude-code and agy only: codex keeps whatever tools its own settings give it. none (default): no MCP tools. read\_only\_mcp: allows the MCP tools in `allowed_mcp_tools`; nothing checks that they are read-only. It is not a sandbox: on claude-code, tools the user's own settings already allow stay allowed, and with none, agy can still read files and search the web, and claude still gets the advisor tool if the user's settings name an advisorModel † |
 | `variants[].allowed_mcp_tools` | list of `<server>/<tool>`, no `*`; must be non-empty for `read_only_mcp` |
 
 **Runs.** Every variant runs every task `runs_per_cell` times. The plan and all its files are checked before the first run. So is the length of each agy prompt, counting the text the model gets before it: over 190,000 bytes in UTF-8, run\_ab\_benchmark raises ABPlanError naming the variant and the task, because agy silently cuts a message at about 192,000 bytes. With a caller's own executor there is no such limit. Don't change prereq\_files until the last run ends.

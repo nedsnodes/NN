@@ -21,7 +21,7 @@ def _reply(post_id: str, author: dict[str, Any], content: str, hours_ago: float,
 
 
 def _raw(*replies: dict[str, Any], status: str = "OPEN") -> dict[str, Any]:
-    return {"comments": [{"commentId": "c1", "status": status, "headPost": {"author": USER}, "replies": list(replies)}]}
+    return {"revisionId": "rev-1", "comments": [{"commentId": "c1", "status": status, "headPost": {"author": USER}, "replies": list(replies)}]}
 
 
 READY = _reply("p1", AGENT, "Done: fixed.", 49)
@@ -86,7 +86,8 @@ def test_command_resolves_refuses_and_reports_errors(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(_Client, "raw", _raw(READY))
     assert mod.run_comment_thread_sweep_resolve([*argv, audit]) == 0
     assert json.loads(capsys.readouterr().out)["output_state"] == "ok"
-    assert _Client.writes == [{"requests": [{"addCommentReply": {"post": {"content": audit, "commentAction": "RESOLVE"}, "commentId": "c1"}}]}]
+    (write,) = _Client.writes
+    assert write["requests"] == [{"addCommentReply": {"post": {"content": audit, "commentAction": "RESOLVE"}, "commentId": "c1"}}]
 
     monkeypatch.setattr(_Client, "raw", _raw(status="RESOLVED"))
     assert mod.run_comment_thread_sweep_resolve([*argv, audit]) == 1

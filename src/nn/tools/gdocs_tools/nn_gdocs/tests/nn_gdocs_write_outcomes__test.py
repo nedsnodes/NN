@@ -235,6 +235,25 @@ def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(
     assert after_their_change == [doc.snapshot()]
 
 
+@pytest.mark.parametrize(
+    "change",
+    [lambda doc: doc.someone_replies("comment.a", "Wait, not yet."), lambda doc: doc.someone_inserts("Text", "More ")],
+    ids=["reply_in_the_thread", "other_text"],
+)
+def test_the_sweep_closes_nothing_when_the_doc_changed_after_its_read(google, run_sweep_resolve, settled_doc, change) -> None:
+    after_their_change = []
+
+    def someone_changes_the_doc() -> None:
+        if not after_their_change:
+            change(settled_doc)
+            after_their_change.append(settled_doc.snapshot())
+
+    google.before_write = someone_changes_the_doc
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("conflict", 1) and result.reasons, result
+    assert after_their_change == [settled_doc.snapshot()] and settled_doc.comments[0]["status"] == "OPEN"
+
+
 BODY = "First words.\nA beta here.\nLast words.\n"
 CHANGES_TO_CHECK = {
     "replace": ({"op": "replace", "find": "beta", "text": "NEW"}, "NEW"),
