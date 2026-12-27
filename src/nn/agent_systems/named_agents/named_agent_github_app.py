@@ -26,11 +26,11 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import GIT_AUTHOR_COMMAND_TIMEOUT_S, build_github_noreply_email
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER, GitHubTokenMintError, mint_cached_github_token, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -108,18 +108,6 @@ def build_named_agent_gh_shim(role: str, python: str, token_cache: Path, real_gh
         "fi\n"
         f'exec {shlex.quote(real_gh)} "$@"\n'
     )
-
-
-def write_file_atomically(path: Path, text: str, mode: int) -> None:
-    """Write text to path through a temp file in its folder, so a crash never leaves a half-written or wrong-mode file."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
-        temporary.write(text)
-    try:
-        os.chmod(temporary.name, mode)
-        os.replace(temporary.name, path)
-    finally:
-        Path(temporary.name).unlink(missing_ok=True)
 
 
 def write_named_agent_gh_shim(name: str, role: str, python: str, environment: Mapping[str, str], state_folder: Path, *, dry_run: bool = False) -> bool:

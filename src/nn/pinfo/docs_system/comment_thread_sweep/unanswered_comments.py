@@ -21,8 +21,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
