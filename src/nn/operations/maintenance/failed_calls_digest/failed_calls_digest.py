@@ -40,6 +40,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
@@ -421,20 +422,6 @@ class DigestPaths:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
-def read_known(path: Path, now: datetime) -> dict[str, str]:
-    """Known keys of the repeats already posted, and when, without those older than KNOWN_KEEP."""
-    if not path.exists():
-        return {}
-    start_fresh = f"delete it to start fresh (the last {KNOWN_KEEP.days} days' repeats will be posted again)"
-    try:
-        known = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
-    if not isinstance(known, dict):
-        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
-    return {sig: when for sig, when in known.items() if now - datetime.fromisoformat(when) < KNOWN_KEEP}
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
@@ -446,7 +433,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     failures = build_failures(sweep["failed_calls"])
     counts = summarize_counts(failures)
     groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS])
-    known = read_known(paths.known_file, now)
+    known = read_reported_items(paths.known_file, now, KNOWN_KEEP)
     result: dict[str, Any] = {
         "dry_run": dry_run,
         "window": sweep["window"],
