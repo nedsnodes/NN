@@ -19,7 +19,7 @@ from typing import Any, TypeVar
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line, write_file_atomically
 
 FAILURES_BEFORE_SET_ASIDE = 3
-RECORDS_FOLDER = Path(".local/state/NN_logs/PIA/prose_review/tool_message_cold_read")  # in the home folder
+RECORDS_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read")  # in the home folder
 
 Changed = TypeVar("Changed")
 
