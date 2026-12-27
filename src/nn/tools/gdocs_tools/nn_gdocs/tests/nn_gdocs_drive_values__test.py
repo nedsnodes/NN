@@ -184,8 +184,10 @@ def test_an_approval_without_a_clear_place_for_its_tag_is_refused(google, add, r
     assert run(LIVE).state == "refused" and google.writes_received == 0 and not _properties(doc)
 
 
-def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(google, run) -> None:
-    google.add(google.text("Parent: NN · "), google.text("#raw", deleted_by="suggest.a"), google.text(f" · #suggest\n{BODY}"))
+@pytest.mark.parametrize("change", [{"deleted_by": "suggest.a"}, {"inserted_by": "suggest.a"}], ids=["deletes_it", "goes_on_behind_it"])
+def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(google, run, change) -> None:
+    tag = google.text("#raw", **change) if "deleted_by" in change else [*google.text("#raw"), *google.text("_notes", **change)]
+    google.add(google.text("Parent: NN · "), tag, google.text(f" · #suggest\n{BODY}"))
     assert run(LIVE).state == "refused" and google.writes_received == 0
 
 

@@ -249,7 +249,7 @@ def _edit_in_line(line: dict[str, Any], first: int, last: int, new_text: str) ->
     """The edit that puts new_text in place of the line's characters first to last."""
     _text, starts, ends = _accepted_chars(line)
     start, end = (starts[first], ends[last - 1]) if first < last else (starts[first],) * 2
-    if (first < last and ends[first : last - 1] != starts[first + 1 : last]) or _touches_pending(line, start, end):
+    if (first < last and ends[first : last - 1] != starts[first + 1 : last]) or _touches_pending(line, start, end) or _inserted_at(line, end):
         raise HeaderEntryError("a pending suggestion, a smart chip or a picture stands in the part of the header to change; settle or move it first")
     return start, end, new_text
 
