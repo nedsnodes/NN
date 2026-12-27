@@ -925,7 +925,7 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
     fields = ["namedStyleType", "spaceBelow"]
     if kind == "bullet":
         style["spaceBelow"] = {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}
-    else:
+    if not keeps_bullet:
         fields += ["indentStart", "indentFirstLine"]
     reqs: list[dict[str, Any]] = []
     if place.bulleted and not keeps_bullet:  # new bullets on a numbered item would keep its numbers
