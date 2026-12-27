@@ -261,6 +261,9 @@
     },
     "src/nn/user_experience/user_experience__AA.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/code_review/docs/code_review__HLD.md": {
+      "applied_suggestion_ids": []
     }
   },
   "pending_suggestions_mode": {
