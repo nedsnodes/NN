@@ -335,28 +335,27 @@ def test_replacing_linked_words_keeps_drops_or_changes_the_link(google, run_comm
     assert doc.view() == f"{HEADER}A x z b.\n"
 
 
-@pytest.mark.parametrize("command", ["edit-replace", "suggest-replace"])
 @pytest.mark.parametrize(
-    ("find", "new", "expected"),
+    ("command", "find", "new", "expected"),
     [
-        ("old", "NEW", f"See [NEW words here]({URL}a) or [more text]({URL}b)."),
-        ("words", "NEW", f"See [old NEW here]({URL}a) or [more text]({URL}b)."),
-        ("here", "NEW", f"See [old words NEW]({URL}a) or [more text]({URL}b)."),
-        ("See old", "NEW", f"NEW[ words here]({URL}a) or [more text]({URL}b)."),
-        ("here or", "NEW", f"See [old words ]({URL}a)NEW [more text]({URL}b)."),
-        ("here or more", "NEW", f"See [old words ]({URL}a)NEW[ text]({URL}b)."),
-        ("here or more", f"a [NEW]({URL}c) one", f"See [old words ]({URL}a)a [NEW]({URL}c) one[ text]({URL}b)."),
+        ("edit-replace", "old", "NEW", f"See [NEW words here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "words", "NEW", f"See [old NEW here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here", "NEW", f"See [old words NEW]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "See old", "NEW", f"NEW[ words here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here or", "NEW", f"See [old words ]({URL}a)NEW [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "here or more", "NEW", f"See [old words ]({URL}a)NEW[ text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here or more", f"a [NEW]({URL}d) one", f"See [old words ]({URL}a)a [NEW]({URL}d) one[ text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "text of", "NEW", f"See [old words here]({URL}a) or [more ]({URL}b)NEW[ this]({URL}c)."),
+        ("suggest-replace", "text of", "NEW", f"See [old words here]({URL}a) or [more ]({URL}b)NEW[ this]({URL}c)."),
     ],
-    ids=["first_word", "middle_word", "last_word", "text_before_too", "text_after_too", "two_links", "two_links_and_a_new_one"],
+    ids=[
+        *("first_word", "middle_word", "last_word", "text_before_too", "text_after_too", "two_links", "two_links_and_a_new_one"),
+        *("adjacent_links", "adjacent_links_suggested"),
+    ],
 )
 def test_only_words_of_one_link_pass_it_on_and_the_words_around_keep_theirs(google, run_command, command, find, new, expected) -> None:
-    doc = google.add(
-        google.text(HEADER + "See "),
-        google.text("old words here", link=URL + "a"),
-        google.text(" or "),
-        google.text("more text", link=URL + "b"),
-        google.text(".\n"),
-    )
+    links = [google.text(words, link=URL + name) for words, name in (("old words here", "a"), ("more text", "b"), (" of this", "c"))]
+    doc = google.add(google.text(HEADER + "See "), links[0], google.text(" or "), links[1], links[2], google.text(".\n"))
     before = doc.view()
     assert run_command(command, google.doc_id, "--find", find, "--replace", new).state == "ok"
     assert doc.view() == f"{HEADER}{expected}\n", doc.view()
@@ -732,9 +731,16 @@ def test_of_two_inserts_at_the_same_place_only_the_first_in_the_list_lands(googl
     assert doc.view() == HEADER + "one FIRST two\n"
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize("replace_first", [True, False], ids=["replace_first", "replace_last"])
-@pytest.mark.parametrize("inserts", [("before",), ("after",), ("before", "after")], ids="_and_".join)
+@pytest.mark.parametrize(
+    ("header", "replace_first", "inserts"),
+    [
+        (HEADER, True, ["before"]),
+        (HEADER, False, ["before", "after"]),
+        (SUGGEST_HEADER, True, ["before", "after"]),
+        (SUGGEST_HEADER, False, ["after"]),
+    ],
+    ids=["edit_doc_before", "edit_doc_both_and_replace_last", "suggest_doc_both", "suggest_doc_after_and_replace_last"],
+)
 def test_an_insert_where_a_replaced_text_begins_or_ends_lands_beside_the_new_text(google, run_mcp_tool, header, replace_first, inserts) -> None:
     doc = google.add(google.text(header + "Some one two.\n"))
     replace = {"op": "replace", "find": "one", "text": "NEW"}

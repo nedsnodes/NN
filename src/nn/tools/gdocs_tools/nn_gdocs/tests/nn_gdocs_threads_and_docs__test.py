@@ -752,8 +752,10 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     assert doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
     after_tag = doc.find("#edit")[1]
     doc.tokens[after_tag:after_tag] = google.text(" · #last_edit: 2020-01-01")
-    before = doc.snapshot()
-    assert run_command("format-tables", google.doc_id).out["changed"] is False and doc.snapshot() == before
+    before, writes = doc.snapshot(), google.writes_received
+    again = run_command("format-tables", google.doc_id).out
+    assert again["changed"] is False and doc.snapshot() == before and google.writes_received == writes, again
+    assert (again["last_edit"]["action"], again["last_edit"]["stamped"]) == ("skipped_no_changes", False), again
 
 
 @pytest.mark.parametrize(("options", "limit"), [([], 648), (["--max-width", "300"], 300)], ids=["default", "max_width"])
@@ -929,6 +931,12 @@ def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when
     assert (folder / "old.md").read_text() == "old" and not (tmp_path / "outside.md").exists()
     assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md"), overwrite=True)["output_state"] == "ok"
     assert "Text." in (folder / "old.md").read_text()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path="new.md")
+    assert not list(elsewhere.iterdir())
+    (folder / "new.md").unlink(missing_ok=True)
     monkeypatch.chdir(folder)
     assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path="new.md")["output_state"] == "ok"
     assert "Text." in (folder / "new.md").read_text()
@@ -937,7 +945,7 @@ def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when
     (folder / "link.md").symlink_to(outside)
     for path in (str(folder / "link.md"), str(folder / ".." / "theirs.md"), "../theirs.md"):
         out = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=path, overwrite=True)
-        assert ("raised" in out or out["output_state"] != "ok") and outside.read_text() == "theirs", (path, out)
+        assert ("raised" in out or out["output_state"] == "refused") and outside.read_text() == "theirs", (path, out)
 
 
 def test_export_to_a_file_leaves_pending_suggestions_out(google, run_command, tmp_path) -> None:
