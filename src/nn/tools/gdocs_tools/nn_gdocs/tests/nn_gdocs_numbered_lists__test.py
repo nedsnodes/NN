@@ -450,6 +450,17 @@ def test_a_run_in_place_of_fewer_paragraphs_is_one_list(make, change, how) -> No
     assert len(set(doc.lists().values())) == 1
 
 
+@pytest.mark.parametrize("mode", ["edit", "suggest"])
+def test_a_new_first_item_joins_the_list_whose_first_item_another_change_deletes(google, make, run_mcp_tool, mode) -> None:
+    before = [("text", "Intro."), *THREE]
+    doc = make(*before)
+    changes = [{"op": "insert_after", "find": "Intro.", "text": "\n1. new"}, {"op": "replace", "find": "a\n", "text": ""}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+    assert out["output_state"] == "applied", out
+    _assert_lines(doc, [before[0], ("number", "new"), *THREE[1:]], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}, doc.lists()
+
+
 def test_a_run_with_other_numbers_joins_too_and_a_warning_says_so(google, make, change, run_command) -> None:
     doc = make(("number from 5", "a"), ("text", "Below."))
     warnings = change("insert_after", "a", "\n2. x\n3. y")
