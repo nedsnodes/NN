@@ -127,3 +127,8 @@ def test_docs_that_can_not_be_exported_are_read_two_at_once_at_most(google, run_
 
     google.answer = slow_answer
     assert run_command("docs_text_save", str(tmp_path / "docs.json")).out["docs"] == 6 and 1 <= most[0] <= 2
+
+
+@pytest.mark.parametrize("mark", ['<sup><a href="#ftnt1" id="ftnt_ref1">[1]</a></sup>', '<sup class="c3"><a href="#cmnt1" id="cmnt_ref1">[a]</a></sup>'])
+def test_the_mark_of_a_note_doesnt_split_a_name(mark) -> None:
+    assert _text_and_hrefs(f"<p>named{mark}__page</p>") == {"text": "named__page\n", "hrefs": []}

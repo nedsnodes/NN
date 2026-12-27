@@ -9,7 +9,7 @@ The tool finds every place that holds an old name and changes them all. It chang
 
 - TOOL below is `uv run python -m nn.tools.meta_tools.rename_or_move_everywhere`, run from your worktree. `TOOL --help` has the options, and section 13 of tools__contract (Google Doc) every detail.
 - GDOCS below is `~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account ACCOUNT`, where ACCOUNT is claude, codex or agy, your model family's.
-- Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME/, never in a checkout. Write their whole paths in the commands, which are shortened here. The journal is what undo needs.
+- Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME_DATE/, never in a checkout. Make a new folder for each rename, also when you finish an earlier one that left old names behind: undo takes back everything in the journal. Write their whole paths in the commands, which are shortened here. The journal is what undo needs.
 - Exit 2 always means that a command couldn't finish. Do what its reason says and run it again: it goes on from there. After a rate limit, wait 20 seconds first, then 40 seconds and a last time.
 
 The tool renames Google Docs and Drive folders, but doesn't move them into another Drive folder: that is a separate step in Drive.
@@ -63,7 +63,7 @@ Files and doc titles don't match until this is done, and the export of prompts a
 ## 5. Check, and tell
 
 1. Save the docs again, because docs.json still has the old text. Then `TOOL check names.json --docs_file docs.json --plan_file check.json`. Exit 0 means that no old name is left. Exit 1 is right as long as only exported files are left (exported, machine_exported and AGENTS.md in counts), or places that wait for somebody. For any other place, go back to part 2.
-2. Get the exports done. For pages, ask docs_manager. For prompts and skills, run `uv run python -m nn.pinfo.docs_system.plain_text_masters_export` on a branch, and open a pull request of your own. For AGENTS.md, ask agent_instructions_manager. For machine_exported places, run `uv run --project ~/NN python -m nn.operations.maintenance.instructions_export_drift_check --apply` on ned-box.
+2. Get the exports done. For pages, ask docs_manager. For prompts and skills, run `uv run python -m nn.pinfo.docs_system.plain_text_masters_export` on a branch, and open a pull request of your own. For AGENTS.md, ask agent_instructions_manager. For machine_exported places, run `uv run --project ~/NN python -m nn.operations.maintenance.instructions_export_drift_check --apply` on ned-box. The Mac's copies get the new name with its next daily export; if that is too late, ask nn-leader to run it there.
 3. When all that is merged, get the newest main into your worktree and check once more. Then tell everyone you asked or told before.
 
 To undo: `TOOL undo names.json --journal journal_docs.jsonl --account ACCOUNT`. Take the code back with a pull request that reverts yours, merged at the same time. Then take back by hand what no journal holds (your suggestions and edits by hand), get the exports done again, because they have the new names, and plan once more to see that everything has its old name.

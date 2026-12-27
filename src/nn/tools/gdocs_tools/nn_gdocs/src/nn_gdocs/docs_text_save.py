@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from nn_gdocs.doc_text_index import _flatten_tabs
-from nn_gdocs.docs_text_find import READS_AT_ONCE, _about, _View, link_addresses
+from nn_gdocs.docs_text_find import NOTE_MARK_RE, READS_AT_ONCE, _about, _View, link_addresses
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
@@ -28,12 +28,11 @@ if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
 _COMMENT_RE = re.compile(r'<div[^>]*>\s*<p[^>]*><a href="#cmnt_ref\d+".*?</div>', re.DOTALL)
-_COMMENT_MARK_RE = re.compile(r'<sup><a href="#cmnt\d+".*?</sup>', re.DOTALL)
 
 
 def _text_and_hrefs(page_html: str) -> dict[str, Any]:
     page = re.sub(r"<style.*?</style>", "", page_html, flags=re.DOTALL)
-    page = _COMMENT_MARK_RE.sub("", _COMMENT_RE.sub("", page))
+    page = NOTE_MARK_RE.sub("", _COMMENT_RE.sub("", page))
     text = re.sub(r"</(?:p|h\d|li|tr|td)>|<br[^>]*>", "\n", page)
     text = html.unescape(re.sub(r"<[^>]+>", "", text)).replace("\xa0", " ")
     return {"text": text, "hrefs": list(dict.fromkeys(address for address in link_addresses(page) if not address.startswith("#")))}

@@ -51,9 +51,13 @@ def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
+# The mark of a comment or footnote in Drive's HTML export, such as [a], which can stand inside a name.
+NOTE_MARK_RE = re.compile(r'<a href="#(?:cmnt|ftnt)[^>]*>.*?</a>', re.DOTALL)
+
+
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
     page = re.sub(r"<style.*?</style>", "", page_html, flags=re.DOTALL)
-    page = re.sub(r'<a href="#(?:cmnt|ftnt)[^>]*>.*?</a>', "", page, flags=re.DOTALL)  # the mark of a comment, such as [a], can stand inside a name
+    page = NOTE_MARK_RE.sub("", page)
     text = html.unescape(re.sub(r"<[^>]+>", "", page))  # bold on part of a word puts tags inside it
     return bool(_matches(text, wanted)) or any(_matches(address, wanted) for address in _addresses(page))
 
