@@ -66,6 +66,7 @@ def test_redact_hides_tokens():
         "AQ." + "e" * 50,
         "GOCSPX-" + "f" * 28,
         "sk-ant-oat01-" + "g" * 40,
+        "sk-" + "h" * 24 + "_" + "i" * 20,
     ],
 )
 def test_redact_hides_the_whole_of_each_token_shape(token):

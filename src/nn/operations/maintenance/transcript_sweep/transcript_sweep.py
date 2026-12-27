@@ -142,7 +142,7 @@ _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
 # The token shapes that the pre-push hook refuses, and any other sk- key. Here 20 characters are enough, because a command
 # can show only a part of a token.
-_TOKEN_SHAPES = [*(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES), rb"sk-[\w-]{20,}"]
+_TOKEN_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]  # the widest sk- first
 _SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_TOKEN_SHAPES) + rb")")
 
 WASTED_WAKE_CACHE_MIN = 100_000
