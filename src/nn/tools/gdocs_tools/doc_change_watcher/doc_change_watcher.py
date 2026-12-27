@@ -251,7 +251,7 @@ class DocChangeWatcher:
                 changed_meanwhile |= link.changed_meanwhile
                 results.append(link)
             if doc_id not in failed | changed_meanwhile:
-                comments = self._close_finished_threads(doc_id)
+                comments = self._check_comments(doc_id)
                 failed |= comments.failed
                 results.append(comments)
         for doc_id in docs:
@@ -309,9 +309,10 @@ class DocChangeWatcher:
             reasons=output.get("reasons") or [],
         )
 
-    def _close_finished_threads(self, doc_id: str) -> CheckResult:
+    def _check_comments(self, doc_id: str) -> CheckResult:
+        """Close the finished threads, and tell the doc's owner what the user decided on suggestions. Without --apply, the check does neither."""
         command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", *([] if self._dry_run else ["--apply"])]
-        command += ["--account", self._account, "--doc", doc_id]
+        command += ["--tell_decisions", "--account", self._account, "--doc", doc_id]
         try:
             result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
             output = _read_json(result)
