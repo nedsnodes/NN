@@ -264,11 +264,5 @@
       "applied_suggestion_ids": []
     }
   },
-  "pending_suggestions_mode": {
-    "accepted_only_files": [
-      "AGENTS.md"
-    ],
-    "docs": "apply"
-  },
   "version": 1
 }
