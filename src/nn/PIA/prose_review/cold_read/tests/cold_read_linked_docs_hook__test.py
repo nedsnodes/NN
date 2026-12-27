@@ -17,6 +17,7 @@ from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_r
 
 READ_AT = "2026-12-24T19:00:00+00:00"
 AGENT = "trial_manager"
+DOC1_URL = "https://docs.google.com/document/d/DOC1/edit"
 REPO_ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 
 
@@ -177,16 +178,16 @@ def test_a_reply_that_links_to_no_google_doc_goes_through(home, message):
 
 
 @pytest.mark.parametrize(
-    "message",
+    "form",
     [
         "https://docs.google.com/document/d/DOC1",
-        "See [the page](https://docs.google.com/document/d/DOC1/edit).",
+        "[the page](https://docs.google.com/document/d/DOC1/edit).",
         "https://docs.google.com/document/u/0/d/DOC1/edit#heading=h.1",
         "<https://docs.google.com/document/d/DOC1/edit>",
     ],
 )
-def test_forms_of_a_link(home, message):
-    assert "DOC1" in home.stop(message)
+def test_forms_of_a_link(home, form):
+    assert "DOC1" in home.stop(f"Please read {form}")
 
 
 def test_a_doc_linked_twice_is_checked_once(home):
@@ -231,6 +232,61 @@ def test_a_link_on_a_line_about_a_suggestion_does_not_count_but_one_on_another_l
     about = f"{link('DOC1')}: accept the suggestion.\nSuggestions to reject: {link('DOC2')}"
     assert home.stop(about) is None and home.calls == []
     text = home.stop(f"{about}\n{link('DOC2')}")
+    assert "DOC2" in text and "DOC1" not in text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Could you read URL today?",
+        "Please REREAD URL",
+        "URL is ready.",
+        "[Read the plan](URL)",
+        "Another page to read: URL",
+        "I cold-read it, so please read URL",
+        "I have not changed the rest. Please read URL",
+        "It is not long: read URL",
+        "I did not change the rest; read URL",
+        "I could not find any other page about how the merge queue works so please read URL",
+        "Please review URL",
+        "If you haven't already, please read URL",
+        "Why not? Read URL",
+        "Do not wait! Read URL",
+        "It hasn't been cold-read yet and is ready: URL",
+        "You have not read it and it is ready: URL",
+    ],
+)
+def test_a_line_that_asks_the_user_to_read_the_doc_stops_the_reply(home, line):
+    assert home.stop(line.replace("URL", DOC1_URL))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "I updated URL",
+        "Readers were already reading URL",
+        "I updated URL?note=read",
+        "I ran a cold read of URL",
+        "Cold-read: URL",
+        "No need to read URL",
+        "Not ready yet: URL",
+        "URL isn't ready.",
+        "You never have to reread URL",
+        "URL isn't ready to read.",
+        "URL is not ready for you to read.",
+        "I made a read-only copy of URL",
+        "I will review URL",
+        "Please review the suggestions in URL",
+        "Please read this:\nURL",
+        "URL\nPlease read it.",
+    ],
+)
+def test_a_line_that_does_not_ask_the_user_to_read_the_doc_lets_the_reply_through(home, line):
+    assert home.stop(line.replace("URL", DOC1_URL)) is None
+
+
+def test_only_the_docs_on_the_lines_that_ask_are_named(home):
+    text = home.stop(f"I updated {DOC1_URL}\n{link('DOC2')}")
     assert "DOC2" in text and "DOC1" not in text
 
 
