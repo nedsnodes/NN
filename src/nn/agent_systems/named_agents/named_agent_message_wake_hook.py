@@ -208,7 +208,7 @@ def wake_named_agent(
         )
     return WakeResult(
         refusal=f"{name} couldn't receive a message within {WAKE_DEADLINE_S} s of being asked to start. "
-        f"Send again once; if that fails too, tell agent_systems_manager, and look at it with: tmux capture-pane -p -t ={name}:"
+        f"Send again once; if that fails too, tell agent_systems_manager, and look at it on ned-box with: tmux capture-pane -p -t ={name}:"
     )
 
 

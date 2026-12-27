@@ -681,6 +681,36 @@ def test_a_test_manager_owns_only_the_test_plan(sweep: Sweep) -> None:
     assert "its folder says test_systems_manager" in difference(sweep.run("--field", "owner")[1], "b__HLD", "owner")["why"]
 
 
+def add_guides(drive: Drive, **areas: str) -> None:
+    """The folder tools/guides, whose main page is guides__AA, and these live agents with their areas in the roster."""
+    drive.texts["agents_roster"] += "".join(f"| {agent} | {area} | yes |\n" for agent, area in areas.items())
+    drive.add("guides__AA", page("docs_manager"), "tools/guides")
+
+
+@pytest.mark.parametrize(
+    "areas, title, owner",
+    [
+        ({"docs_manager": r"Guides (guides\_\_AA)."}, "b__HLD", "docs_manager"),
+        ({"docs_manager": "Guides ([guides__AA](https://docs.google.com/document/d/id-guides__AA/edit))."}, "b__HLD", "docs_manager"),
+        ({"docs_manager": "guides__AA", "docs_test_manager": "Tests of guides__AA"}, "b__HLD", "docs_manager"),
+        ({"docs_manager": "guides__AA", "docs_test_manager": "Tests"}, "b__test_plan", "docs_test_manager"),
+        ({"docs_manager": "guides__AA"}, "b__test_plan", "docs_manager"),
+        ({"docs_manager": "guides__AA", "guides_manager": "Guides"}, "b__HLD", "guides_manager"),
+        ({"docs_manager": "guides__AA", "other_manager": "Not guides__AA"}, "b__HLD", "tools_manager"),
+        ({"docs_manager": "other_guides__AA"}, "b__HLD", "tools_manager"),
+    ],
+)
+def test_a_manager_not_named_after_the_folder_owns_it_if_its_roster_row_names_the_main_page(
+    sweep: Sweep, areas: dict[str, str], title: str, owner: str
+) -> None:
+    add_guides(sweep.drive, **areas)
+    sweep.drive.add(title, page(owner, parent="guides__AA"), "tools/guides/docs")
+    assert title not in {doc for doc, _ in differing(sweep.run("--field", "owner")[1])}
+    sweep.drive.add(title, page("nn-leader", parent="guides__AA"), "tools/guides/docs")
+    entry = difference(sweep.run("--field", "owner")[1], title, "owner")
+    assert owner in (entry.get("value"), entry.get("best_guess"))
+
+
 def test_a_settled_owner_wins_over_the_folder(sweep: Sweep) -> None:
     sweep.paths["settled_owners"].write_text('{"a__HLD": {"owner": "agy"}}')
     entry = difference(sweep.run()[1], "a__HLD", "owner")

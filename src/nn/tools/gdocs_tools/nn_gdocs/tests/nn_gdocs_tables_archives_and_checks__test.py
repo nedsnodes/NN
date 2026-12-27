@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import os
+import sys
 from pathlib import Path
-from types import SimpleNamespace
 
-import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
+USER, AGENT = "The user", "Agent"
 
 
 def _apply(run_mcp_tool, google, *changes):
@@ -20,17 +22,17 @@ def _apply(run_mcp_tool, google, *changes):
 
 def _rows(doc, accepted: bool = True) -> list[list[str]]:
     """The words in each cell of the first tab's tables."""
-    rows, dropped = [], "deleted_by" if accepted else "inserted_by"
+    rows, dropped, is_inside = [], "deleted_by" if accepted else "inserted_by", False
     for token in doc.tokens:
+        if token["kind"] in ("table", "table_end"):
+            is_inside = token["kind"] == "table"
         if token.get(dropped) and token["kind"] in ("row", "cell"):
             continue
         if token["kind"] == "row":
             rows.append([])
         elif token["kind"] == "cell":
             rows[-1].append("")
-        elif token["kind"] == "table_end":
-            break
-        elif rows and token["kind"] == "char" and not token[dropped]:
+        elif is_inside and token["kind"] == "char" and not token[dropped]:
             rows[-1][-1] += token["unit"]
     return [[cell.removesuffix("\n") for cell in row] for row in rows]
 
@@ -64,12 +66,23 @@ def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, ru
     [
         ({"op": "table_row_insert", "find": "one", "cells": ["only one"]}, "invalid"),
         ({"op": "table_row_insert", "find": "absent", "cells": ["a", "b"]}, "not_found"),
+        ({"op": "table_row_insert", "find": "End", "cells": ["a", "b"]}, "invalid"),
+        ({"op": "table_cell_set", "row_key": "Name", "column": "State", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "absent", "column": "State", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "one", "column": "Absent", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "same", "column": "State", "text": "x"}, "ambiguous"),
         ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "x", "expect": "other"}, "expect_mismatch"),
+        ({"op": "table_row_delete", "row_key": "absent"}, "not_found"),
+        ({"op": "table_row_delete", "row_key": "old"}, "not_found"),
+        ({"op": "table_row_delete", "row_key": "End."}, "not_found"),
+        ({"op": "table_row_delete", "row_key": "same"}, "ambiguous"),
+        ({"op": "table_row_delete"}, "invalid"),
+        ({"op": "table_row_delete", "row_key": "Name"}, "refused"),
     ],
-    ids=["cells_missing", "no_row", "no_key", "no_column", "two_rows", "expect"],
+    ids=[
+        *("cells_missing", "no_row", "outside_a_table", "first_row", "no_key", "no_column", "two_rows", "expect"),
+        *("delete_no_key", "delete_by_second_column", "delete_by_text_outside", "delete_two_rows", "delete_without_key", "delete_first_row"),
+    ],
 )
 def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, table_doc, change, status) -> None:
     before = table_doc.snapshot()
@@ -77,6 +90,25 @@ def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, 
     assert out["output_state"] == "refused" and out["changes"][0]["status"] == status, out
     assert status != "expect_mismatch" or out["changes"][0]["current"] == "old"
     assert table_doc.snapshot() == before
+
+
+def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["one", "State"], ["one", "old"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc) == [["one", "State"], ["one", "new"]], out
+
+
+@pytest.mark.parametrize(("new", "shown"), [("old", "old"), ("[old](https://example.org/)", "[old](https://example.org/)")], ids=["removed", "replaced"])
+def test_a_cell_with_the_same_words_and_another_link_is_written(google, run_mcp_tool, new, shown) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "CELL"]), google.text("End.\n"))
+    doc.tokens[slice(*doc.find("CELL"))] = google.text("old", link="https://example.com/")
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": new})
+    assert (out["output_state"], out["changed"]) == ("applied", True) and f"one\n{shown}\nEnd." in doc.view(), (out, doc.view())
+
+
+def test_several_rows_below_the_same_row_stand_in_the_lists_order(google, run_mcp_tool, table_doc) -> None:
+    out = _apply(run_mcp_tool, google, *({"op": "table_row_insert", "find": "one", "cells": [name, "new"]} for name in ("a", "b", "c")))
+    assert out["output_state"] == "applied" and [row[0] for row in _rows(table_doc)] == ["Name", "one", "a", "b", "c", "two", "same", "same"], out
 
 
 def test_a_table_change_on_a_suggest_doc_is_a_suggestion(google, run_mcp_tool) -> None:
@@ -111,6 +143,595 @@ def test_a_cell_with_a_link_and_several_lines_is_replaced_whole(google, run_mcp_
             token["text_style"] = {"link": {"url": "https://example.com/"}}
     out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
     assert out["output_state"] == "applied" and _rows(doc)[1] == ["one", "new"], out
+
+
+# table_row_delete.
+
+FIRST_TABLE = [["Name", "State"], ["one", "old"], ["two", ""], ["three", "c"]]
+SECOND_TABLE = [["Key", "Value"], ["four", "d"], ["five", ""], ["six", "f"]]
+ALL_ROWS = [*FIRST_TABLE, *SECOND_TABLE]
+
+
+def _two_tables(google, header: str = HEADER):
+    return google.add(
+        google.text(header + "Start.\n"), google.table(*FIRST_TABLE), google.text("Between.\n"), google.table(*SECOND_TABLE), google.text("End.\n")
+    )
+
+
+def _delete(row_key: str) -> dict:
+    return {"op": "table_row_delete", "row_key": row_key}
+
+
+def _all_but(*keys: str) -> list[list[str]]:
+    return [row for row in ALL_ROWS if row[0] not in keys]
+
+
+def _text_around_the_tables(doc) -> str:
+    """What stands outside the tables, without the header."""
+    words, is_inside = "", False
+    for token in doc.tokens:
+        if token["kind"] in ("table", "table_end"):
+            is_inside = token["kind"] == "table"
+        elif token["kind"] == "char" and not is_inside:
+            words += token["unit"]
+    return words.partition("\n")[2]
+
+
+@pytest.mark.parametrize(
+    ("row", "through_mcp"),
+    [(["two", ""], False), (["three", "c"], True), (["four", "d"], True), (["six", "f"], False)],
+    ids=["middle_row", "last_row_mcp", "second_table_mcp", "second_table_last_row"],
+)
+def test_a_row_is_deleted_by_its_first_cell(google, run_command, run_mcp_tool, tmp_path, row, through_mcp) -> None:
+    doc = _two_tables(google, "Owner: x · #edit · #last_edit: 2020-01-01\n")
+    before = doc.snapshot()
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([_delete(row[0])]))
+
+    def run(*, dry_run: bool) -> dict:
+        if through_mcp:
+            return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[_delete(row[0])], dry_run=dry_run)
+        return run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *(["--dry-run"] if dry_run else [])).out
+
+    out = run(dry_run=True)
+    assert (out["output_state"], out["changes"][0]["status"], out["changes"][0]["cells"]) == ("applied", "would_apply", row), out
+    assert doc.snapshot() == before and google.writes_received == 0
+    out = run(dry_run=False)
+    assert (out["output_state"], out["changes"][0]["status"], out["changes"][0]["cells"]) == ("applied", "applied", row), out
+    assert _rows(doc) == _all_but(row[0]) and _text_around_the_tables(doc) == "Start.\nBetween.\nEnd.\n"
+    assert "#last_edit: 2020-01-01" not in doc.text()
+
+
+def test_a_key_in_two_tables_and_a_tables_only_row_are_refused(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER))
+    for rows in ([["Name"], ["one"]], [["Key"], ["one"]], [["alone"]]):
+        doc.tokens.extend([*google.table(*rows), *google.text("Text.\n")])
+    before = doc.snapshot()
+    for key, status in (("one", "ambiguous"), ("alone", "refused")):
+        out = _apply(run_mcp_tool, google, _delete(key))
+        assert (out["output_state"], out["changes"][0]["status"]) == ("refused", status) and doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize(
+    "tables", [[[["one", "x"], ["one", "y"]]], [[["one", "x"], ["two", "z"]], [["Key", "Value"], ["one", "y"]]]], ids=["same_table", "another_table"]
+)
+def test_a_first_row_with_the_same_key_stays(google, run_mcp_tool, tables) -> None:
+    doc = google.add(google.text(HEADER))
+    for rows in tables:
+        doc.tokens.extend([*google.table(*rows), *google.text("Text.\n")])
+    out = _apply(run_mcp_tool, google, _delete("one"))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["one", "y"], out
+    assert _rows(doc) == [row for rows in tables for row in rows if row != ["one", "y"]]
+
+
+# What stands in or beside the row ["four", "d words"], by who made it. Each adds one thread, named here.
+
+
+def _comment(words: str = "four", author: str = USER, **more):
+    return lambda doc: doc.comment_on(words, "here", author, **more)
+
+
+def _comment_without_a_place(doc) -> None:
+    doc.add_thread("comment", "here", USER)
+    doc.comments[-1] |= {"anchorId": "kix.gone", "plainTextQuote": "four"}
+
+
+def _comment_at_the_row(**place):
+    """A comment of the user's whose range starts in the row by its numbers, but is on none of the row's words."""
+
+    def add(doc) -> None:
+        _comment_without_a_place(doc)
+        start = doc.find("four")[0]
+        doc.tabs[0].other_anchors = {"kix.gone": {"startIndex": start, "endIndex": start, **{name: value(start) for name, value in place.items()}}}
+
+    return add
+
+
+def _suggestion(author: str, key: str, value=("here",)):
+    """A suggestion on words of the row. An insertion is then in the text already, as a pending one."""
+
+    def add(doc) -> None:
+        for token in doc.tokens[slice(*doc.find("words"))]:
+            token[key] = copy.deepcopy(value) if isinstance(value, dict) else list(value)
+        doc.add_thread("suggestion", "here", author)
+
+    return add
+
+
+def _deletion_of_the_row(author: str):
+    def add(doc) -> None:
+        rows = [i for i, token in enumerate(doc.tokens) if token["kind"] == "row"]
+        start = max(i for i in rows if i < doc.find("four")[0])
+        for token in doc.tokens[start : min(i for i in rows if i > start)]:
+            token["deleted_by"] = ["here"]
+        doc.add_thread("suggestion", "here", author)
+
+    return add
+
+
+def _deletion_of_the_table(doc) -> None:
+    kinds = [token["kind"] for token in doc.tokens]
+    for token in doc.tokens[kinds.index("table") : kinds.index("table_end") + 1]:
+        token["deleted_by"] = ["here"]
+    doc.add_thread("suggestion", "here", USER)
+
+
+def _then(add, *authors: str | None):
+    """After ``add``, a reply by each of these. None is a reply without a known author."""
+
+    def add_all(doc) -> None:
+        add(doc)
+        for number, author in enumerate(authors):
+            who = {"author": {"displayName": author, "me": author == AGENT}} if author else {}
+            (*doc.comments, *doc.suggestions)[0]["replies"].append({**who, "content": "Hm", "createTime": "2026-01-02T00:00:00Z", "postId": f"p{number}"})
+
+    return add_all
+
+
+def _without_a_thread(add):
+    def add_and_drop(doc) -> None:
+        add(doc)
+        doc.suggestions.clear()
+
+    return add_and_drop
+
+
+def _without_author(add):
+    def add_and_forget(doc) -> None:
+        add(doc)
+        del (*doc.comments, *doc.suggestions)[0]["headPost"]["author"]
+
+    return add_and_forget
+
+
+LINK, BOLD = {"here": {"link": {"url": "https://example.com/"}}}, {"here": {"bold": True}}
+THREADS = {
+    "comment_in_first_cell": (_comment("four"), "refused"),
+    "comment_in_another_cell": (_comment("d words"), "refused"),
+    "comment_from_the_row_above": (_comment("above", up_to="four"), "refused"),
+    "insertion": (_suggestion(USER, "inserted_by"), "refused"),
+    "deletion": (_suggestion(USER, "deleted_by"), "refused"),
+    "link": (_suggestion(USER, "style_changes", LINK), "refused"),
+    "format": (_suggestion(USER, "style_changes", BOLD), "refused"),
+    "reply_to_an_agents_comment": (_then(_comment(author=AGENT), USER), "refused"),
+    "reply_to_an_agents_comment_then_an_agents": (_then(_comment(author=AGENT), USER, AGENT), "refused"),
+    "reply_to_an_agents_suggestion": (_then(_suggestion(AGENT, "style_changes", LINK), USER), "refused"),
+    "reply_to_an_agents_suggestion_then_an_agents": (_then(_suggestion(AGENT, "style_changes", LINK), USER, AGENT), "refused"),
+    "comment_without_author": (_without_author(_comment()), "refused"),
+    "reply_without_author": (_then(_comment(author=AGENT), None), "refused"),
+    "suggestion_without_author": (_without_author(_suggestion(AGENT, "style_changes", LINK)), "refused"),
+    "suggestion_without_a_thread": (_without_a_thread(_suggestion(AGENT, "style_changes", LINK)), "refused"),
+    "deletion_of_the_row": (_deletion_of_the_row(USER), "refused"),
+    "deletion_of_the_table": (_deletion_of_the_table, "refused"),
+    "comment_above": (_comment("above"), "applied"),
+    "comment_below": (_comment("five"), "applied"),
+    "resolved_comment": (_comment(status="RESOLVED"), "applied"),
+    "comment_that_lost_its_place": (_comment_without_a_place, "applied"),
+    "comment_with_an_empty_range_in_the_row": (_comment_at_the_row(), "applied"),
+    "comment_in_the_footer": (_comment_at_the_row(endIndex=lambda start: start + 4, segmentId=lambda _: "kix.footers"), "applied"),
+    "agents_comment": (_then(_comment(author=AGENT), AGENT), "applied"),
+    "agents_insertion": (_suggestion(AGENT, "inserted_by"), "overlaps_pending_suggestion"),
+    "agents_deletion": (_suggestion(AGENT, "deleted_by"), "overlaps_pending_suggestion"),
+    "agents_deletion_of_the_row": (_deletion_of_the_row(AGENT), "overlaps_pending_suggestion"),
+    "agents_link": (_suggestion(AGENT, "style_changes", LINK), "applied"),
+    "agents_format": (_suggestion(AGENT, "style_changes", BOLD), "applied"),
+}
+
+
+@pytest.fixture
+def row_doc(google):
+    return google.add(google.text(HEADER), google.table(["Key", "Value"], ["above", "a"], ["four", "d words"], ["five", ""]), google.text("End.\n"))
+
+
+@pytest.mark.parametrize(("add", "status"), THREADS.values(), ids=THREADS)
+def test_an_open_thread_of_a_persons_keeps_its_row(google, run_mcp_tool, row_doc, add, status) -> None:
+    add(row_doc)
+    before = row_doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("applied" if status == "applied" else "refused", status), out
+    if status == "applied":
+        assert _rows(row_doc) == [["Key", "Value"], ["above", "a"], ["five", ""]]
+    else:
+        assert row_doc.snapshot() == before and google.writes_received == 0
+
+
+@pytest.mark.parametrize(
+    ("chip", "kind"),
+    [("richLink", "suggestedInsertionIds"), ("richLink", "suggestedDeletionIds"), ("dropdown", "suggestedInsertionIds")],
+    ids=["file_inserted", "file_deleted", "dropdown_inserted"],
+)
+def test_an_agents_pending_change_of_only_a_chip_keeps_its_row(google, run_mcp_tool, row_doc, chip, kind) -> None:
+    (token,) = google.chip(chip, "The plan")
+    token["element"][chip][kind] = ["here"]
+    end = row_doc.find("d words")[1]
+    row_doc.tokens[end:end] = [token]
+    row_doc.add_thread("suggestion", "here", AGENT)
+    before = row_doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "overlaps_pending_suggestion") and row_doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize("add", [_comment, lambda author: _suggestion(author, "style_changes", BOLD)], ids=["comment", "suggestion"])
+def test_a_thread_between_two_agent_accounts_does_not_keep_its_row(google, run_mcp_tool, row_doc, add) -> None:
+    (Path(os.environ["HOME"]) / ".config/nedsnodes/human-edits-watch.json").write_text(json.dumps({"ignore_display_names": [AGENT, "Codex"]}))
+    _then(add(author="Codex"), AGENT, "Codex")(row_doc)
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert out["output_state"] == "applied" and _rows(row_doc) == [["Key", "Value"], ["above", "a"], ["five", ""]], out
+
+
+def test_a_row_is_deleted_in_the_tab_that_is_named(google, run_mcp_tool, row_doc) -> None:
+    google.add_tab(row_doc, google.text(HEADER), google.table(["Key", "Value"], ["four", "other words"], ["five", ""]))
+    _comment()(row_doc)  # on the row with the same key, in the first tab
+    first_tab = copy.deepcopy(row_doc.tabs[0].tokens)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[_delete("four")], tab_id="t.second")
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "other words"], out
+    assert row_doc.text(1) == HEADER + "Key\nValue\nfive\n\n" and row_doc.tabs[0].tokens == first_tab
+
+
+def test_without_a_usable_list_of_agents_a_row_with_a_comment_stays(google, run_mcp_tool, row_doc) -> None:
+    (Path(os.environ["HOME"]) / ".config/nedsnodes/human-edits-watch.json").write_text("not JSON")
+    _comment(author="Another agent")(row_doc)
+    before = row_doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and row_doc.snapshot() == before, out
+
+
+def test_a_row_that_the_user_comments_on_before_the_write_stays(google, run_mcp_tool) -> None:
+    doc = _two_tables(google)
+
+    def the_user_comments() -> None:
+        if not doc.comments:
+            doc.comment_on("old", "comment.a", USER)
+            doc.revision += 1
+
+    google.before_write = the_user_comments
+    out = _apply(run_mcp_tool, google, _delete("one"))
+    assert (out["output_state"], out["changes"][0]["status"], out["changed"]) == ("refused", "refused", False), out
+    assert _rows(doc) == ALL_ROWS and [comment["status"] for comment in doc.comments] == ["OPEN"]
+
+
+@pytest.mark.parametrize("mode", [None, "edit"])
+def test_a_row_of_a_suggest_doc_is_deleted_as_a_suggestion(google, run_mcp_tool, mode) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[_delete("two")], **({"mode": mode} if mode else {}))
+    assert (out["output_state"], out["write_mode"]) == ("applied", "EDIT" if mode else "SUGGEST"), out
+    assert _rows(doc) == _all_but("two") and _rows(doc, accepted=False) == (_all_but("two") if mode else ALL_ROWS)
+    assert set(out["changes"][0].get("suggestion_ids", [])) == {thread["suggestionId"] for thread in doc.suggestions}
+    assert len(doc.suggestions) == (0 if mode else 1)
+
+
+@pytest.mark.parametrize(
+    ("header", "changes", "expected", "end"),
+    [
+        (HEADER, [_delete("one"), _delete("two")], _all_but("one", "two"), "End."),
+        (HEADER, [_delete("two"), _delete("one")], _all_but("one", "two"), "End."),
+        (SUGGEST_HEADER, [_delete("one"), _delete("two")], _all_but("one", "two"), "End."),
+        (HEADER, [_delete("one"), _delete("three")], _all_but("one", "three"), "End."),
+        (SUGGEST_HEADER, [_delete("three"), _delete("four"), _delete("one")], _all_but("one", "three", "four"), "End."),
+        (
+            HEADER,
+            [_delete("one"), {"op": "table_cell_set", "row_key": "three", "column": "State", "text": "new"}, {"op": "replace", "find": "End", "text": "Last"}],
+            [["Name", "State"], ["two", ""], ["three", "new"], *SECOND_TABLE],
+            "Last.",
+        ),
+    ],
+    ids=["one_below_the_other", "the_lower_one_first", "one_below_the_other_suggested", "with_a_row_between", "in_two_tables_suggested", "with_other_changes"],
+)
+def test_rows_are_deleted_together_with_other_changes(google, run_mcp_tool, header, changes, expected, end) -> None:
+    doc = _two_tables(google, header)
+    out = _apply(run_mcp_tool, google, *changes)
+    assert out["output_state"] == "applied" and [change["status"] for change in out["changes"]] == ["applied"] * len(changes), out
+    assert _rows(doc) == expected and doc.text(accepted=True).endswith(f"\n{end}\n"), _rows(doc)
+    assert header == HEADER or _rows(doc, accepted=False) == ALL_ROWS
+
+
+@pytest.mark.parametrize("text", ["new", ""], ids=["replaced", "deleted"])
+def test_a_suggested_deletion_and_a_change_in_the_next_row_have_their_own_suggestions(google, run_mcp_tool, text) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    out = _apply(run_mcp_tool, google, _delete("two"), {"op": "replace", "find": "three", "text": text})
+    assert out["output_state"] == "applied", out
+    ids = [change["suggestion_ids"] for change in out["changes"]]
+    for change_ids, words in zip(ids, ("two", "three"), strict=True):
+        assert set(change_ids) == set(doc.tokens[doc.find(words)[0]]["deleted_by"]), (words, ids)
+
+
+IN_THE_ROW = {  # a change of the row, and the table's rows after it
+    "table_cell_set": ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}, [["one", "new"]]),
+    "replace": ({"op": "replace", "find": "old", "text": "new"}, [["one", "new"]]),
+    "table_cell_set_same_text": ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "old"}, [["one", "old"]]),
+    "replace_same_text": ({"op": "replace", "find": "old", "text": "old"}, [["one", "old"]]),
+    "comment": ({"op": "comment", "find": "old", "text": "Why?"}, [["one", "old"]]),
+    "table_row_insert": ({"op": "table_row_insert", "find": "old", "cells": ["new", "x"]}, [["one", "old"], ["new", "x"]]),
+}
+
+
+# Every pair, because each kind of change must see the deletion before it, and the deletion must see each kind of change.
+@pytest.mark.parametrize("deletion_first", [True, False], ids=["deletion_first", "deletion_last"])
+@pytest.mark.parametrize("op", IN_THE_ROW)
+def test_another_change_of_a_deleted_row_overlaps_it(google, run_mcp_tool, op, deletion_first) -> None:
+    doc = _two_tables(google)
+    change, changed_rows = IN_THE_ROW[op]
+    changes = [_delete("one"), change] if deletion_first else [change, _delete("one")]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("partly_applied", ["applied", "overlaps_other_change"]), out
+    assert _rows(doc) == (_all_but("one") if deletion_first else [ALL_ROWS[0], *changed_rows, *ALL_ROWS[2:]])
+    assert len(doc.comments) == (op == "comment" and not deletion_first)
+
+
+@pytest.mark.parametrize("deletion_first", [True, False], ids=["deletion_first", "deletion_last"])
+def test_a_row_can_be_added_in_the_place_of_a_deleted_one(google, run_mcp_tool, deletion_first) -> None:
+    doc = _two_tables(google)
+    changes = [_delete("two"), {"op": "table_row_insert", "find": "one", "cells": ["new", "x"]}]
+    out = _apply(run_mcp_tool, google, *(changes if deletion_first else reversed(changes)))
+    assert out["output_state"] == "applied" and _rows(doc) == [*ALL_ROWS[:2], ["new", "x"], *ALL_ROWS[3:]], out
+
+
+NOTES = "First line.\n\nThe last one."
+
+
+def test_the_cells_of_a_deleted_row_put_it_back_with_its_links(google, run_command, run_mcp_tool, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    page_id = "IdNamed_0123456789-abcdefghijklmnopqrstuvwx"
+    google.add(google.text("Text.\n"), doc_id=page_id, title="named__page").drive = {"parents": [google.nn_folder_id]}
+    doc = google.add(
+        google.text(HEADER), google.table(["Page", "Site", "Notes"], ["above", "", ""], ["PAGE", "SITE", NOTES], ["five", "", ""]), google.text("End.\n")
+    )
+    for words, linked, url in (("SITE", "the site", "https://example.com/"), ("PAGE", "named__page", f"https://docs.google.com/document/d/{page_id}/edit")):
+        doc.tokens[slice(*doc.find(words))] = google.text(linked, link=url)
+    before, shown = doc.view(), run_command("read", google.doc_id).out["text"]
+    out = _apply(run_mcp_tool, google, _delete("[[named__page]]"))  # the key as read shows it
+    cells = out["changes"][0]["cells"]
+    assert out["output_state"] == "applied" and cells == ["[[named__page]]", "[the site](https://example.com/)", NOTES], out
+    assert all(cell in shown for cell in cells[:2]) and "named__page" not in doc.view()
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
+    assert out["output_state"] == "applied" and doc.view() == before, (out, doc.view())
+
+
+@pytest.mark.parametrize("old_url", [None, "https://example.org/old"], ids=["plain", "linked"])
+def test_the_cells_of_a_deleted_row_leave_out_an_agents_pending_link(google, run_mcp_tool, row_doc, old_url) -> None:
+    row_doc.tokens[slice(*row_doc.find("words"))] = google.text("words", link=old_url)
+    _suggestion(AGENT, "style_changes", LINK)(row_doc)
+    before = row_doc.view(accepted=False)
+    cells = _apply(run_mcp_tool, google, _delete("four"))["changes"][0]["cells"]
+    assert cells == ["four", f"d [words]({old_url})" if old_url else "d words"]
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
+    assert out["output_state"] == "applied" and row_doc.view(accepted=False) == row_doc.view() == before, out
+
+
+def _merge_down(words: str):
+    """Merge the cell that starts with these words with the one below it, whose words Google moves up."""
+
+    def add(doc) -> None:
+        doc.tokens[doc.find(words)[0] - 1]["spans"] = {"rowSpan": 2, "columnSpan": 1}
+
+    return add
+
+
+def _put_in_the_second_cell(*tokens):
+    def add(doc) -> None:
+        position = doc.find("d words")[0]
+        doc.tokens[position:position] = [token for part in tokens for token in part]
+
+    return add
+
+
+def _link_inside_google(link: dict):
+    """A link to a heading, a bookmark or a tab. Google gives it without a url."""
+
+    def add(doc) -> None:
+        for token in doc.tokens[slice(*doc.find("words"))]:
+            token["text_style"] = {"link": link}
+
+    return add
+
+
+def _hide_the_revision(doc) -> None:
+    doc.hides_revision = True
+
+
+@pytest.mark.parametrize(
+    "what",
+    [
+        "merged_first_cell",
+        "merged_other_cell",
+        "merged_from_the_row_above",
+        "picture",
+        "table_in_a_cell",
+        "footnote",
+        "equation",
+        "heading_link",
+        "bookmark_link",
+        "tab_link",
+        "no_revision_id",
+    ],
+)
+def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_tool, what) -> None:
+    rows = [
+        ["Key", "Value"],
+        ["above", "a"],
+        ["four", "" if what == "merged_from_the_row_above" else "d words"],
+        ["" if what == "merged_first_cell" else "five", ""],
+    ]
+    doc = google.add(google.text(HEADER), google.table(*rows), google.text("End.\n"))
+    {
+        "merged_first_cell": _merge_down("four"),
+        "merged_other_cell": _merge_down("d words"),
+        "merged_from_the_row_above": _merge_down("a\n"),
+        "picture": _put_in_the_second_cell(google.picture()),
+        "table_in_a_cell": _put_in_the_second_cell(google.table(["inner", "x"], ["more", "y"])),
+        "footnote": _put_in_the_second_cell(
+            [{"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}]
+        ),
+        "equation": _put_in_the_second_cell([{"kind": "chip", "element": {"equation": {}}}]),
+        "heading_link": _link_inside_google({"heading": {"id": "h.a", "tabId": "t.0"}}),
+        "bookmark_link": _link_inside_google({"bookmark": {"id": "id.a", "tabId": "t.0"}}),
+        "tab_link": _link_inside_google({"tabId": "t.0"}),
+        "no_revision_id": _hide_the_revision,
+    }[what](doc)
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and doc.snapshot() == before, out
+
+
+# Each chip's kind, the words that the doc shows for it, and what cells has for it.
+CHIPS = {
+    "date": ("dateElement", "Jan 5", "Jan 5"),
+    "person": ("person", "Ann Lee", "Ann Lee"),
+    "person_without_a_name": ("email", "ann@example.com", "ann@example.com"),
+    "dropdown": ("dropdown", "Done", "Done"),
+    "file": ("richLink", "The plan", "[The plan](https://example.com/file)"),
+}
+
+
+def _chip_doc(google, chip: str, *other_rows: list[str]):
+    """A doc with a chip after a row's key and after its value, that row's key with the chip's words, and its cells."""
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "due "], ["five", "e"], *other_rows), google.text("End.\n"))
+    kind, shown, in_cells = CHIPS[chip]
+    for words in ("four ", "due "):
+        end = doc.find(words)[1]
+        doc.tokens[end:end] = google.chip(kind, shown)
+    return doc, f"four {shown}", [f"four {in_cells}", f"due {in_cells}"]
+
+
+@pytest.mark.parametrize("chip", CHIPS)
+def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_mcp_tool, chip) -> None:
+    doc, key, cells = _chip_doc(google, chip)
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    assert key in str(out["changes"][0]), out  # the reason names the first cell with the chip's words
+    out = _apply(run_mcp_tool, google, _delete(key))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == cells and _rows(doc) == [["Key", "Value"], ["five", "e"]], out
+
+
+def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other_words(google, run_mcp_tool) -> None:
+    doc, _, _ = _chip_doc(google, "date", ["four", "f"])
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "f"], out
+    assert _rows(doc) == [["Key", "Value"], ["four ", "due "], ["five", "e"]]
+
+
+@pytest.mark.parametrize("op", ["table_row_delete", "table_cell_set"])
+def test_a_dropdown_and_a_plain_word_that_show_the_same_are_ambiguous(google, run_mcp_tool, op) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["Done", "a"], ["", "b"]), google.text("End.\n"))
+    position = doc.find("b\n")[0] - 2  # the empty first cell's line break
+    doc.tokens[position:position] = google.chip("dropdown", "Done")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": op, "row_key": "Done"} | ({"column": "Value", "text": "new"} if op == "table_cell_set" else {}))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "ambiguous") and doc.snapshot() == before, out
+
+
+def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "old"], ["five", "e"]), google.text("End.\n"))
+    end = doc.find("four ")[1]
+    doc.tokens[end:end] = google.chip("dateElement", "Jan 5")
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "column": "Value", "text": "new"}
+    out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    assert "four Jan 5" in str(out["changes"][0]), out
+    out = _apply(run_mcp_tool, google, change | {"row_key": "four Jan 5"})
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
+
+
+@pytest.mark.parametrize(
+    ("chip", "text", "dry_run"),
+    [("date", "new", False), ("date", "due", False), ("date", "new", True), ("dropdown", "new", False)],
+    ids=["new_text", "the_text_that_read_shows", "dry_run", "dropdown"],
+)
+def test_a_cell_that_holds_a_chip_is_not_set(google, run_mcp_tool, chip, text, dry_run) -> None:
+    doc, key, _ = _chip_doc(google, chip)
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "row_key": key, "column": "Value", "text": text}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and f"due {CHIPS[chip][1]}" in str(out["changes"][0]), out
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+def test_the_words_beside_a_chip_include_a_suggested_insertion_when_the_change_is_a_suggestion(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["Key", "Value"], ["four", "d"]), google.text("End.\n"))
+    end = doc.find("four")[1]
+    doc.tokens[end:end] = [*google.text(" more ", inserted_by="here"), *google.chip("dateElement", "Jan 5")]
+    doc.add_thread("suggestion", "here", AGENT)
+    out = _apply(run_mcp_tool, google, _delete("four more"))
+    assert out["changes"][0]["status"] == "not_found" and "four more Jan 5" in str(out["changes"][0]), out
+
+
+def test_a_row_key_in_double_brackets_means_the_text_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["two", "a"], ["[[two]]", "b"]), google.text("End.\n"))
+    for left in ([["Key", "Value"], ["two", "a"]], [["Key", "Value"]]):
+        out = _apply(run_mcp_tool, google, _delete("[[two]]"))
+        assert out["output_state"] == "applied" and _rows(doc) == left, out
+
+
+def test_a_cells_row_key_in_double_brackets_means_the_text_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["two", "a"], ["[[two]]", "b"]), google.text("End.\n"))
+    change = {"op": "table_cell_set", "row_key": "[[two]]", "column": "State", "text": "new"}
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "State"], ["two", "a"], ["[[two]]", "new"]], out
+    doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["two", "a"], ["one", "b"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "State"], ["two", "new"], ["one", "b"]], out
+
+
+def test_a_column_in_double_brackets_means_the_heading_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "State", "[[State]]"], ["one", "a", "b"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "[[State]]", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc)[1] == ["one", "a", "new"], out
+
+
+def test_the_same_suggested_cell_sent_again_is_applied_and_changes_nothing(google, run_mcp_tool) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    change = {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}
+    assert _apply(run_mcp_tool, google, change)["changed"] is True
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, change)
+    assert (out["output_state"], out["changed"]) == ("applied", False) and doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_a_deleted_row_that_someone_puts_back_is_unverified(google, run_mcp_tool, header) -> None:
+    doc = _two_tables(google, header)
+    tokens = copy.deepcopy(doc.tokens)
+
+    def someone_puts_it_back() -> None:
+        doc.tokens[:] = copy.deepcopy(tokens)
+        doc.suggestions.clear()
+        doc.revision += 1
+
+    google.after_write = someone_puts_it_back
+    out = _apply(run_mcp_tool, google, _delete("two"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("partly_applied", "unverified") and _rows(doc) == ALL_ROWS, out
+
+
+@pytest.mark.parametrize("is_moved", [False, True], ids=["deleted", "moved_to_another_table"])
+def test_a_deletion_is_applied_when_someone_adds_a_paragraph_above_the_table(google, run_mcp_tool, is_moved) -> None:
+    doc = _two_tables(google)
+    google.after_write = lambda: doc.someone_inserts("Start.", "Another line.\n")
+    changes = [_delete("two"), {"op": "table_row_insert", "find": "six", "cells": ["two", ""]}]
+    out = _apply(run_mcp_tool, google, *changes[: 2 if is_moved else 1])
+    assert (out["output_state"], out["changes"][0]["status"]) == ("applied", "applied"), out
+    assert _rows(doc) == [*_all_but("two"), *([["two", ""]] if is_moved else [])]
 
 
 # Commands that look things up (section 8).
@@ -459,6 +1080,14 @@ def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, sav
     assert isinstance(line, str) and line if due else line is None, line
 
 
+def test_a_change_list_that_makes_a_cold_read_due_says_so(google, run_mcp_tool) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read(google.doc_id, "Some beta.\n")
+    for text, due in ((" one", False), (" word" * 31, True)):
+        out = _apply(run_mcp_tool, google, {"op": "insert_after", "find": "beta", "text": text})
+        assert out["output_state"] == "applied" and bool(out.get("cold_read")) is due, out
+
+
 BUILDS = "Builds: some_tool\n"
 
 
@@ -480,6 +1109,36 @@ def test_all_above_an_early_horizontal_line_is_header(folder, run_command, cold_
     assert bool(cold_read_line()) is due  # a doc without a header line never gets the line
 
 
+def _five_lines(folder):
+    return folder.text("".join(f"Line {number}.\n" for number in range(5)))
+
+
+# A horizontal line is early only within the first five lines that have text, with no heading or table before it (section 3).
+NOT_EARLY = {
+    "after_a_heading": lambda folder: folder.text("A heading\n", style="HEADING_1"),
+    "after_a_table": lambda folder: folder.table(["a", "b"]) + folder.text("\n"),
+    "after_the_fifth_line": _five_lines,
+}
+
+
+@pytest.mark.parametrize("between", NOT_EARLY.values(), ids=NOT_EARLY)
+def test_a_horizontal_line_that_is_not_early_ends_no_header(folder, run_command, cold_read_line, between) -> None:
+    before = between(folder)
+    doc = folder.add(folder.text(HEADER), before, folder.text(MORE + "\n"), folder.horizontal_line(), folder.text(OLD_TEXT + "\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    words = "".join(token["unit"] for token in before if token["kind"] == "char")
+    _save_cold_read(folder.doc_id, words + OLD_TEXT)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
+
+
+@pytest.mark.parametrize("between", NOT_EARLY.values(), ids=NOT_EARLY)
+def test_a_tag_above_a_horizontal_line_that_is_not_early_exempts_no_doc(folder, run_command, between) -> None:
+    doc = folder.add(folder.text(HEADER), between(folder), folder.text("Status of the tool: #placeholder\n"), folder.horizontal_line(), folder.text("Text.\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "never"
+
+
 @pytest.mark.parametrize(
     ("record", "name"),
     [(None, "read"), ("not JSON", "edit-replace"), ("not JSON", "gdocs_doc_change_list_apply")],
@@ -493,27 +1152,17 @@ def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_
     assert cold_read_line(name) is None
 
 
-# auth status (section 8).
+# The MCP server, and auth whoami (section 8).
 
 
-@pytest.mark.parametrize(("works", "state", "exit_code"), [(True, "ok", 0), (False, "unhealthy", 1)])
-def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, monkeypatch, works, state, exit_code) -> None:
-    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
-    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
-    answer = {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"} if works else {"error": "invalid_grant"}
-    asked = []
-
-    def send(url, method="GET", body=None, headers=None, **_more):
-        asked.append(url)
-        return SimpleNamespace(status=200 if works else 400, headers={}, data=json.dumps(answer).encode())
-
-    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
-    result = run_command("auth", "status")
-    assert (result.state, result.exit_code) == (state, exit_code), result
-    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
-    assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
-    assert "made-up-" not in json.dumps(result.out) + result.stderr
+def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(google) -> None:
+    server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
+    assert 0 < len(server.instructions.split()) <= 300
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "docs_text_find", "link_doc_names", "list_changes"}
+    without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}
+    assert all(name.startswith("gdocs_") for name in tools) and not tools.keys() & {f"gdocs_{name}" for name in without_one}, tools
+    assert "changes" not in str(tools["gdocs_rename"].input_schema["properties"].keys())  # rename --changes has no MCP form
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:

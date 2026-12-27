@@ -19,6 +19,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_own_session
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_standing_text import build_standing_text, find_shared_texts
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths
@@ -43,14 +44,6 @@ def run_standing_text_hook(
     if event == "PreCompact" and is_head_detached(paths.worktree(name), run):
         refresh_named_agent_worktree(paths.worktree(name), run)
     return None
-
-
-def is_own_session(session_id: object, session_record: Path) -> bool:
-    """Whether this is NAME's own session: a claude that NAME runs, such as a mini-agent, inherits NN_AGENT_NAME."""
-    try:
-        return bool(session_id) and json.loads(session_record.read_text(encoding="utf-8"))["session_id"] == session_id
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
 
 
 def is_head_detached(worktree: Path, run: Runner) -> bool:

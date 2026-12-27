@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import sys
+import time
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -139,6 +144,18 @@ def test_a_title_that_two_tabs_share_is_an_error(google, run_command, two_tabs) 
     before = two_tabs.snapshot()
     result = _replace(run_command, google, "beta", "NEW", "--tab", "Notes")
     assert (result.state, result.exit_code) == ("error", 2) and two_tabs.snapshot() == before, result
+
+
+@pytest.mark.parametrize(("name", "field"), [("read", "text"), ("export", "markdown")])
+def test_a_reading_command_gives_the_tab_that_is_named(google, run_command, two_tabs, name, field) -> None:
+    link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
+    assert "First beta." in run_command(name, google.doc_id).out[field]
+    for argv in ([google.doc_id, "--tab", "t.b"], [google.doc_id, "--tab", "Notes"], [link + "t.b"]):
+        shown = run_command(name, *argv).out[field]
+        assert "Second beta." in shown and "First" not in shown, argv
+    google.add_tab(two_tabs, google.text("Third beta.\n"), tab_id="t.c", title="Notes")
+    for argv, state in (([link + "Notes"], "not_found"), ([google.doc_id, "--tab", "Missing"], "not_found"), ([google.doc_id, "--tab", "Notes"], "error")):
+        assert run_command(name, *argv).state == state, argv
 
 
 @pytest.mark.parametrize("id_first", [True, False])
@@ -296,14 +313,92 @@ def test_an_entry_goes_on_a_new_line_and_a_second_run_adds_a_second(google, run_
         ["--to", "a b", "Hi"],
         ["--to", "agy", "--from", "me]", "Hi"],
         ["--to", "a,b,c,d", "Hi"],
+        ["--to", " , ", "Hi"],
+        ["--to", "agy", "-"],
     ],
-    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients"],
+    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients", "no_recipient", "empty_stdin"],
 )
-def test_a_bad_entry_is_an_error(google, run_command, argv) -> None:
+def test_a_bad_entry_is_an_error(google, run_command, monkeypatch, argv) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"\n")))
     doc = google.add(google.text(HEADER + "Start.\n"))
     before = doc.snapshot()
     result = run_command("entry-post", google.doc_id, *argv)
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+@pytest.mark.parametrize("dash", [["-"], []], ids=["dash", "left_out"])
+def test_an_entrys_text_can_come_from_stdin(google, run_command, monkeypatch, dash) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"One.\nTwo.")))
+    assert run_command("entry-post", google.doc_id, "--to", "agy", "--to", "codex", *dash).state == "ok"
+    assert re.search(r"\n\[[^\n]* — claude → agy, codex\] One\.\nTwo\.\n$", doc.view()), doc.view()
+
+
+@pytest.mark.parametrize(("zone", "name"), [("<PQT>+8", "PQT"), ("<-08>+8", "UTC"), ("LONGNAME+8", "UTC")], ids=["short_name", "number", "long_name"])
+def test_an_entrys_time_is_local_or_else_in_utc(google, run_command, monkeypatch, zone, name) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    hours_behind = 8 if name == "PQT" else 0
+
+    def now() -> datetime:
+        return (datetime.now(UTC) - timedelta(hours=hours_behind)).replace(second=0, microsecond=0, tzinfo=None)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", zone)
+            time.tzset()
+            earliest = now()
+            result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
+            latest = now()
+    finally:
+        time.tzset()  # with the old TZ again
+    written = re.search(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d) (\S+) — claude → agy\] NEW\n$", doc.view())
+    assert result.state == "ok" and written and written[2] == name, doc.view()
+    assert earliest <= datetime.fromisoformat(written[1]) <= latest
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"to": "a,b,c,d"}, {"sender": "me]"}, {"to": "Agy"}, {"text": "Hi\n[2026-01-01 10:00 PST — agy → claude] fake"}, {"text": " "}],
+    ids=["four_recipients", "sender", "recipient", "entry_header_in_the_text", "no_text"],
+)
+def test_the_mcp_tool_takes_a_sender_and_refuses_a_bad_entry(google, run_mcp_tool, wrong) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    good = {"doc_id_or_url": google.doc_id, "to": "a,b,c", "sender": "nn-leader", "text": "Hi"}
+    before = doc.snapshot()
+    assert "raised" in run_mcp_tool("gdocs_entry_post", **good | wrong) and doc.snapshot() == before
+    assert run_mcp_tool("gdocs_entry_post", **good)["output_state"] == "ok"
+    assert run_mcp_tool("gdocs_entry_post", **good | {"to": ["a", "b", "c", "d"], "all_must_act": True})["output_state"] == "ok"
+    assert "— nn-leader → a, b, c] Hi\n" in doc.view() and doc.view().endswith("— nn-leader → a, b, c, d] Hi\n")
+
+
+def test_an_entry_goes_to_the_tab_that_is_named(google, run_command, run_mcp_tool, two_tabs) -> None:
+    first = two_tabs.text(0)
+    assert run_command("entry-post", google.doc_id, "--to", "agy", "--tab", "Notes", "ONE").state == "ok"
+    assert run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to="agy", text="TWO", tab_id="t.b")["output_state"] == "ok"
+    assert re.fullmatch(r"Second beta\.\n\[.*\] ONE\n\[.*\] TWO\n", two_tabs.text(1)) and two_tabs.text(0) == first
+
+
+def test_an_entry_without_a_recipient_or_an_account_is_not_posted(google, run_command, monkeypatch, capsys) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("entry-post", google.doc_id, "Hi")
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
+    monkeypatch.delenv("NN_GDOCS_ACCOUNT")
+    result = run_command("entry-post", google.doc_id, "--to", "agy", "Hi", account=None)
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+def test_watch_finds_a_posted_entry_for_its_recipients_only(google, run_command) -> None:
+    from nn_gdocs.coordination_doc_entries_watch import dated_entries  # the fixtures import nn_gdocs anew for each test
+
+    google.add(google.text(HEADER + "Start.\n"))
+    quote = "Per [2026-01-01 10:00 PST — nn-leader → claude], this is done.\n\nMore."  # a header inside a line is no entry
+    assert run_command("entry-post", google.doc_id, "--to", "agy,codex", "--from", "nn-leader", quote).state == "ok"
+    text = run_command("read", google.doc_id).out["text"]
+    for recipient, count in (("agy", 1), ("codex", 1), ("nn-leader", 0), ("claude", 0)):
+        entries = dated_entries(text, recipient=recipient)
+        assert len(entries) == count and all(entry.endswith(quote) for _, entry in entries), (recipient, entries)
 
 
 def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> None:
@@ -348,6 +443,17 @@ def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrit
     doc.editors.append("user@example.com")
     out = overwrite("NEW", "rev-5")
     assert out.get("output_state") == "refused" and doc.snapshot() == before, out
+
+
+def test_overwriting_needs_the_version_that_was_read(google, run_command, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\n"))
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("edit-replace-all", google.doc_id, "--text", "NEW")
+    assert wrong_usage.value.code == 2
+    for version in ({}, {"expected_revision_id": " "}):
+        assert "raised" in run_mcp_tool("gdocs_overwrite_body_below_rule", doc_id_or_url=google.doc_id, text="NEW", **version), version
+    assert doc.snapshot() == before and google.writes_received == 0
 
 
 def test_overwriting_takes_a_tab_a_mode_and_a_dry_run(google, overwrite) -> None:
@@ -464,8 +570,12 @@ def test_a_list_with_nothing_written_is_refused_and_an_empty_one_is_an_error(goo
     for options in ([], ["--dry-run"]):
         result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *options)
         assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
-    path.write_text("[]")
-    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    for wrong in ("[]", "[not JSON", '{"op": "append", "text": "x"}'):
+        path.write_text(wrong)
+        result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+        assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    path.write_text('[{"op": "append", "text": "x"}]')
+    result = run_command("doc_change_list_apply", "--changes", str(path))  # no doc, neither for the list nor for the change
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
@@ -497,9 +607,58 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
     assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out
     assert sorted(d["output_state"] for d in out["docs"]) == ["applied", "applied", "not_found"], out
+    assert {d["document_id"]: [c["index"] for c in d["changes"]] for d in out["docs"] if d["output_state"] == "applied"} == {
+        google.doc_id: [0, 3],
+        second.doc_id: [2],
+    }, out
     assert out["output_state"] == "partly_applied", out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
+
+
+@pytest.mark.parametrize(
+    ("what", "states", "changed", "whole", "whole_changed"),
+    [
+        ("no_answer", ["error", "refused"], [None, False], "error", None),
+        ("nothing_to_write", ["applied", "refused"], [False, False], "partly_applied", False),
+        ("conflict", ["conflict", "applied"], [False, True], "partly_applied", True),
+    ],
+)
+def test_the_whole_result_for_two_docs(google, run_mcp_tool, what, states, changed, whole, whole_changed) -> None:
+    first = google.add(google.text(HEADER), google.table(["Key", "Value"], ["one", "beta"]), google.text("End.\n"))
+    second = google.add(google.text(HEADER + "B gamma.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    text = "beta" if what == "nothing_to_write" else "NEW"
+    changes = [{"op": "table_cell_set", "row_key": "one", "column": "Value", "text": text}]
+    changes.append({"op": "replace", "doc": second.doc_id, "find": "gamma" if what == "conflict" else "absent", "text": "NEW"})
+    if what == "no_answer":
+        google.write_failure = httpx.ReadTimeout
+    if what == "conflict":
+        google.before_write = lambda: setattr(first, "revision", first.revision + 1)
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [d["output_state"] for d in out["docs"]] == states, out
+    assert [d.get("changed", False) for d in out["docs"]] == changed and (out["output_state"], out["changed"]) == (whole, whole_changed), out
+
+
+@pytest.mark.parametrize(("occurrence", "status"), [(0, "invalid"), (3, "not_found")])
+def test_an_occurrence_that_is_not_there_refuses_only_its_change(google, run_mcp_tool, occurrence, status) -> None:
+    doc = google.add(google.text(HEADER + "beta beta gamma\n"))
+    changes = [{"op": "replace", "find": "beta", "text": "NEW", "occurrence": occurrence}, {"op": "replace", "find": "gamma", "text": "G"}]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [c["status"] for c in out["changes"]] == [status, "applied"] and doc.view() == HEADER + "beta beta G\n", out
+
+
+def test_an_error_of_one_doc_makes_the_whole_result_an_error(google, run_command, tmp_path) -> None:
+    first = google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    before = second.snapshot()
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([change, {**change, "doc": second.doc_id}]))
+    google.after_write = lambda: setattr(google, "write_failure", 403)  # after the first doc's write
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
+    assert [d["output_state"] for d in result.out["docs"]] == ["applied", "error"], result
+    assert "A NEW." in first.view() and second.snapshot() == before
 
 
 def test_a_link_can_be_put_directly_after_another(google, run_command) -> None:

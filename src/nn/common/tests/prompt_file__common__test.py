@@ -33,6 +33,7 @@ REAL_PROMPT_FILES = {
     },
     named_agent_standing_text.AFTER_COMPACTION_PROMPT_FILE: {"instructions": "/x/trial-manager__instructions.md"},
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
+    named_agent_context_handoff_hook.PARK_WAITS_FILE: {"helper": "trial-manager-quiet-park", "note": "/x/note.md"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},

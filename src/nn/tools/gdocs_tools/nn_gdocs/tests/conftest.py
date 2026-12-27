@@ -198,11 +198,12 @@ def picture() -> list[Token]:
 
 
 def chip(kind: str, words: str) -> list[Token]:
-    """A smart chip: a person, a link to a file (richLink) or a date (dateElement), which shows ``words``."""
+    """A smart chip: a person, a link to a file (richLink), a dropdown or a date (dateElement), which shows ``words``."""
     properties = {
         "person": {"personProperties": {"name": words, "email": "someone@example.com"}},
         "email": {"personProperties": {"email": words}},
         "richLink": {"richLinkProperties": {"title": words, "uri": "https://example.com/file"}},
+        "dropdown": {"dropdownProperties": {"displayValue": words}},
         "dateElement": {"dateElementProperties": {"displayText": words, "timestamp": "2026-01-05T12:00:00Z"}},
     }[kind]
     return [{"kind": "chip", "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
@@ -270,7 +271,7 @@ class FakeTab:
     document_style: dict[str, Any] = field(default_factory=lambda: {"documentFormat": {"documentMode": "PAGELESS"}})
     parent: str | None = None  # the ID of the tab that this one is under
     segments: dict[str, str] = field(default_factory=dict)  # the words of its headers, footers and footnotes, by those three names
-    empty_anchors: list[str] = field(default_factory=list)  # comment anchors that Google still lists, with a range that holds nothing
+    other_anchors: dict[str, dict[str, Any]] = field(default_factory=dict)  # the ranges of comments that aren't on any words of tokens, by anchor
 
     def segments_as_json(self) -> dict[str, Any]:
         out = {}
@@ -357,7 +358,10 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._pending(cell_start))
+                cells.append(
+                    {"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": dict(self.tokens[cell_start].get("spans", {}))}
+                    | self._pending(cell_start)
+                )
             rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         # Google can keep widths for columns that were removed, so the cells say how many columns there are.
@@ -377,6 +381,7 @@ class FakeDoc:
     new_ids: int = 0
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
+    hides_revision: bool = False  # as Google does for an account that may not edit the doc
     revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
 
     @property
@@ -470,12 +475,17 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
-    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN") -> None:
-        """Add a comment thread on the first ``words`` in the first tab."""
+    def find(self, words: str) -> tuple[int, int]:
+        """Where the first ``words`` in the first tab start and end."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
         start = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
+        return start, start + len(wanted)
+
+    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN", *, up_to: str | None = None) -> None:
+        """Add a comment thread on the first ``words`` in the first tab, or on all from there to the end of the first ``up_to``."""
+        start, end = self.find(words)
         self.add_thread("comment", thread_id, author, status=status)
-        self._anchor_last_comment(self.tabs[0], start, start + len(wanted))
+        self._anchor_last_comment(self.tabs[0], start, self.find(up_to)[1] if up_to else end)
 
     def _anchor_last_comment(self, tab: FakeTab, start: int, end: int) -> None:
         thread = self.comments[-1]
@@ -490,8 +500,8 @@ class FakeDoc:
         for position, token in enumerate(tab.tokens):
             for anchor in token.get("anchors", []):
                 places.setdefault(anchor, []).append(position)
-        ranges = {anchor: (found[0], found[-1] + 1) for anchor, found in places.items()} | dict.fromkeys(tab.empty_anchors, (1, 1))
-        return {anchor: {"anchorId": anchor, "ranges": [{"startIndex": a, "endIndex": b, "tabId": tab.tab_id}]} for anchor, (a, b) in ranges.items()}
+        ranges = {anchor: {"startIndex": found[0], "endIndex": found[-1] + 1} for anchor, found in places.items()} | tab.other_anchors
+        return {anchor: {"anchorId": anchor, "ranges": [{**place, "tabId": tab.tab_id}]} for anchor, place in ranges.items()}
 
     # What Google does with a write.
 
@@ -673,6 +683,25 @@ class FakeDoc:
             new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
+    def _do_deleteTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
+        cell = arguments["tableCellLocation"]
+        tokens = self._tab(cell["tableStartLocation"]).tokens
+        start = cell["tableStartLocation"]["index"]
+        if tokens[start]["kind"] != "table":
+            raise BadRequest("No table starts there.")
+        rows = [i for i in range(start, _part_end(tokens, start)) if tokens[i]["kind"] == "row"]
+        if cell.get("rowIndex", 0) >= len(rows):
+            raise BadRequest("No such table cell.")
+        row = rows[cell.get("rowIndex", 0)]
+        end = _part_end(tokens, row)
+        if suggestion:
+            for token in tokens[row:end]:
+                token["deleted_by"] = [*token.get("deleted_by", []), suggestion]
+        elif len(rows) == 1:  # a table goes with its last row
+            del tokens[start : _part_end(tokens, start)]
+        else:
+            del tokens[row:end]
+
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         place = arguments["tableStartLocation"]
         token = self._tab(place).tokens[place["index"]]
@@ -767,7 +796,9 @@ class FakeDoc:
             shown._settle_all(*settled[view], accept=view == "PREVIEW_SUGGESTIONS_ACCEPTED")
             return shown.as_json(parameters.remove("suggestionsViewMode"))
         assert view in ("DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), f"the fake Google can't show the view {view}"
-        out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title, "revisionId": self.revision_id}
+        out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title}
+        if not self.hides_revision:
+            out["revisionId"] = self.revision_id
         tabs = []
         for index, tab in enumerate(self.tabs):
             bullets = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}, {"glyphSymbol": "○", "glyphFormat": "%1"}]}}
@@ -1180,9 +1211,9 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> Callable[..., CommandResult]:
     """Run nn-gdocs with the given arguments, and check that the exit code and stderr fit the state as section 1 says."""
 
-    def run(*argv: str) -> CommandResult:
+    def run(*argv: str, account: str | None = ACCOUNT) -> CommandResult:
         capsys.readouterr()
-        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", ACCOUNT, *argv])
+        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*(["--account", account] if account else []), *argv])
         captured = capsys.readouterr()
         result = CommandResult(exit_code, json.loads(captured.out), captured.err)
         if result.state in ("not_found", "conflict", "refused", "error") and "changes" not in result.out and "docs" not in result.out:
@@ -1220,6 +1251,10 @@ def run_mcp_tool(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]])
         except ToolError as error:
             return {"raised": str(error)}
         words = "".join(block.text for block in result.content)
-        return {"raised": words} if result.is_error else json.loads(words)
+        if result.is_error:
+            return {"raised": words}
+        out = json.loads(words)
+        assert result.structured_content == out, "the two forms of the result differ"
+        return out
 
     return run

@@ -1,7 +1,7 @@
-"""The session handoff note: the last message of a named agent's session, which its next new session gets.
+"""The session handoff note: a file that a named agent writes when it parks or hands off, for its next new session.
 
-named_agent_park tells the agent to end with it, so nothing has to store it. The first prompt of the agent's next new
-session holds the note, the path of the old session's dialog, and what this module looks up: the worktree's state,
+named_agent_park tells the agent the file's path, which holds the session's ID. If the session wrote none, as after a crash,
+its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's dialog, and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
 NAME_sessions.jsonl lists the sessions of every agent. named_agent_start adds a
@@ -74,6 +74,7 @@ def build_session_handoff_note_first_prompt(
     *,
     session: SessionPlan,
     worktree: Path,
+    note_file: Path | None,
     dialog_file: Path,
     config: Path,
     nn_gdocs: Path,
@@ -96,7 +97,7 @@ def build_session_handoff_note_first_prompt(
         except Exception as error:  # noqa: BLE001 - a failed lookup must never stop an agent from starting
             return f"Not read ({type(error).__name__}: {error}). Look it up yourself."
 
-    note, dialog_prompt = read_session_handoff_note(session.previous_transcript, dialog_file)
+    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, dialog_file)
     crashed = session.crashed_transcript
     parts = [
         opening,
@@ -104,7 +105,7 @@ def build_session_handoff_note_first_prompt(
         read_prompt_file(SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE if name == NN_LEADER else SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
         "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, environment)),
-        "## Your session handoff note: the last message of your previous session\n" + cut_section(note),
+        build_session_handoff_note_section(note_file, last_message),
         "## Your worktree (git status)\n"
         + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(worktree), "status", "--short", "--branch"], run, environment)),
         "## Your open pull requests\n" + look_up(lambda: find_open_pull_requests(name, run, environment)),
@@ -130,7 +131,9 @@ def join_first_prompt(parts: list[str], at_the_start: str, instructions: Path) -
     return join(heading + cut_to_utf8_bytes(at_the_start, max(0, room))[0] + cut_notice)
 
 
-def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, opening: str, at_the_start: str, instructions: Path, provenance: str) -> str:
+def build_session_handoff_note_fallback_prompt(
+    name: str, session: SessionPlan, note_file: Path | None, opening: str, at_the_start: str, instructions: Path, provenance: str
+) -> str:
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
         "Your scratch folder is emptied 90 minutes after your session closes. "
@@ -144,9 +147,14 @@ def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, 
         parts = [
             opening,
             (
-                "Your start-up reads could not be preloaded, so do them yourself. Your session handoff note is "
-                f"the last message in your previous session's transcript, {session.previous_transcript or 'which is not recorded'}. "
-                "Read that, look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
+                "Your start-up reads could not be preloaded, so do them yourself. "
+                + (
+                    f"Your session handoff note is {note_file}. If that file is missing or empty, the last message in your previous session's "
+                    f"transcript, {session.previous_transcript}, stands in for it. Read it, "
+                    if note_file
+                    else "No earlier session is recorded, so there is no session handoff note. "
+                )
+                + "Look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
             ),
         ]
         if name == NN_LEADER:
@@ -159,16 +167,39 @@ def cut_section(text: str) -> str:
     return f"{text}\n(Cut at {SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES} bytes.)" if was_cut else text
 
 
-def read_session_handoff_note(transcript: Path | None, dialog_file: Path) -> tuple[str, str]:
-    """(the session's last message, the prompt text that tells the new session to read the dialog)."""
+def build_session_handoff_note_section(note_file: Path | None, last_message: str) -> str:
+    """The previous session's note with its time, or its last message if it wrote none."""
+    heading, missing = "## Your session handoff note", ""
+    if note_file:
+        try:
+            note = note_file.read_text(encoding="utf-8", errors="replace").strip()
+            written = datetime.fromtimestamp(note_file.stat().st_mtime, PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
+            if note:
+                return f"{heading}, written {written}\n{cut_section(note)}"
+            missing = f"Your previous session's note file, {note_file}, is empty."
+        except FileNotFoundError:
+            missing = "Your previous session wrote no note."
+        except OSError as error:
+            missing = f"Your previous session's note file could not be read ({type(error).__name__}: {error})."
+        missing += " Its last message stands in for the note:\n"
+    return f"{heading}\n{missing}{cut_section(last_message)}"
+
+
+def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Path) -> tuple[str, str]:
+    """(the session's last message, the prompt text that tells the new session to read the dialog, or why it can't)."""
     if transcript is None:
         return "None: no earlier session is recorded.", ""
     try:
         dialog, characters = write_previous_dialog(transcript, dialog_file)
-        note = next((turn.text for turn in reversed(dialog.turns) if turn.speaker == "AGENT"), "None: that session wrote no message.")
-        return note, read_prompt_file(SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript)
+        last_message = next((turn.text for turn in reversed(dialog.turns) if turn.speaker == "AGENT"), "None: that session wrote no message.")
+        return last_message, read_prompt_file(
+            SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript
+        )
     except Exception as error:  # noqa: BLE001 - the new session must start all the same
-        return f"Not read ({type(error).__name__}: {error}). Search your previous session's transcript for its last messages: {transcript}", ""
+        failure = (
+            f"Your previous session's dialog could not be written ({type(error).__name__}: {error}). Search its transcript for its last messages: {transcript}"
+        )
+        return "Not read.", failure
 
 
 def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, str]) -> str:

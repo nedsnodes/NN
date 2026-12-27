@@ -312,7 +312,8 @@ class DocChangeWatcher:
         )
 
     def _check_comments(self, doc_id: str) -> CheckResult:
-        """Close the finished threads, and tell the doc's owner what the user decided on suggestions. Without --apply, the check does neither."""
+        """Close the finished threads, tell the doc's owner and the agents in its header entry what the user decided and wrote, and remove that entry
+        when no agent waits any more. Without --apply, the check does none of it."""
         command = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep", *([] if self._dry_run else ["--apply"])]
         command += ["--tell_decisions", "--account", self._account, "--doc", doc_id]
         try:
@@ -324,7 +325,7 @@ class DocChangeWatcher:
             return CheckResult(COMMENT_CHECK, None, failed={doc_id}, reasons=[f"stopped after {CHECK_TIMEOUT_S:.0f} seconds"])
         except (OSError, ValueError, KeyError, TypeError) as error:
             return CheckResult(COMMENT_CHECK, 2, failed={doc_id}, reasons=[f"no usable output ({type(error).__name__}: {error})"])
-        would_write = output.get("candidates") if self._dry_run else output.get("closed")
+        would_write = output.get("candidates" if self._dry_run else "closed") or output.get("entries_removed")
         failed = set() if result.returncode in (0, 1) else {doc_id}
         return CheckResult(COMMENT_CHECK, result.returncode, [doc_id] if would_write else [], told, failed, reasons=reasons)
 

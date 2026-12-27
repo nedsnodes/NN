@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import build_park_waits_reminder
 from nn.agent_systems.named_agents.named_agent_create import NAMED_AGENT_NAME_PATTERN
 
 LIMITS = {
@@ -187,3 +189,90 @@ def test_a_broken_reminder_file_fails_open_and_keeps_the_sessions_reminder(home,
     assert "missing__prompt.md" in (state / "errors.log").read_text()
     monkeypatch.undo()
     assert "40% of the 1M window" in run(home, transcript)
+
+
+# --- While a park waits: the second promise in section 11 of agent_systems__contract
+
+NAME, SESSION_ID = "trial", "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
+REPOSITORY = Path(__file__).parents[5]
+
+
+@pytest.fixture
+def remind(box_without_git):
+    """What the hook says about a waiting park at a prompt in trial's session, or with other input."""
+    box = box_without_git
+    box.record.write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
+    box.tmux.add(NAME)
+
+    def build(environment=None, session_id=SESSION_ID):
+        environment = {"NN_AGENT_NAME": NAME} if environment is None else environment
+        return build_park_waits_reminder({"session_id": session_id}, environment, box.start_paths, run=box.run)
+
+    return build
+
+
+@pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-park"])
+def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, remind, helper):
+    box_without_git.tmux.add(helper)
+    text = remind()
+    assert re.search(r"\bpark\b", text) and re.search(r"\b(by itself|on its own)\b[^.]*\bthis turn\b", text)
+    assert re.search(r"\bcancel\b", text) and re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", text)
+    assert re.search(r"\bnote\b", text) and str(box_without_git.note_file(SESSION_ID)) in text
+    assert remind() == text
+
+
+def fails(**result):
+    def respond(command):
+        if command[0] != "tmux":
+            return None
+        if "error" in result:
+            raise result["error"]
+        return subprocess.CompletedProcess(command, 2, "", "it failed")
+
+    return respond
+
+
+NOTHING_TO_SAY = {
+    "no park": (lambda box: None, {}),
+    "a cancelled park": (lambda box: box.tmux.add(f"{NAME}-cancelled-park"), {}),
+    "another agent's park": (lambda box: box.tmux.update({f"{NAME}2-quiet-park", f"{NAME}_coder-park"}), {}),
+    "another session": (lambda box: box.tmux.add(f"{NAME}-quiet-park"), {"session_id": "11111111-2222-4333-8444-555555555555"}),
+    "no session record": (lambda box: (box.tmux.add(f"{NAME}-quiet-park"), box.record.unlink()), {}),
+    "no agent": (lambda box: box.tmux.add(f"{NAME}-quiet-park"), {"environment": {}}),
+    "tmux fails": (lambda box: box.answers.append(fails()), {}),
+    "tmux hangs": (lambda box: box.answers.append(fails(error=subprocess.TimeoutExpired("tmux", 2))), {}),
+    "no tmux": (lambda box: box.answers.append(fails(error=FileNotFoundError("tmux"))), {}),
+}
+
+
+@pytest.mark.parametrize(("change", "options"), NOTHING_TO_SAY.values(), ids=NOTHING_TO_SAY)
+def test_without_a_waiting_park_of_this_session_the_hook_says_nothing_about_one(box_without_git, remind, change, options):
+    change(box_without_git)
+    assert remind(**options) is None
+
+
+@pytest.mark.parametrize("tmux_works", [True, False])
+def test_claude_code_prints_both_texts_and_later_only_the_one_about_the_park(home, tmux_works):
+    """Runs the command in .claude/settings.json, which hides errors, so that only its output shows whether it worked."""
+    agent, state_folder, project = "trial-manager", home / ".local/state/nn-agents", home / "NN-worktrees" / "trial-manager"
+    state_folder.mkdir(parents=True)
+    (state_folder / f"{agent}-session.json").write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
+    (home / "NN").mkdir()
+    for link, target in ((home / "NN/.venv", Path(sys.prefix)), (home / "NN/src", REPOSITORY / "src"), (project / "src", REPOSITORY / "src")):
+        link.symlink_to(target)
+    (home / "bin").mkdir()
+    works = f'[ "$1 $2 $3" = "has-session -t ={agent}-quiet-park" ]'
+    (home / "bin/tmux").write_text(f"#!/bin/sh\n{works if tmux_works else 'exit 3'}\n")
+    (home / "bin/tmux").chmod(0o755)
+    groups = json.loads((REPOSITORY / ".claude" / "settings.json").read_text())["hooks"]["UserPromptSubmit"]
+    [command] = [each["command"] for group in groups for each in group["hooks"] if "named_agent_context_handoff_hook" in each["command"]]
+    environment = {"HOME": str(home), "PATH": f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(project), "NN_AGENT_NAME": agent}
+    hook_input = json.dumps({"session_id": SESSION_ID, "transcript_path": str(write_transcript(home, assistant(420_000))), "cwd": str(project)})
+
+    def prompt():
+        result = subprocess.run(["sh", "-c", command], env=environment, input=hook_input, capture_output=True, text=True, check=False)
+        assert result.returncode == 0
+        text = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+        return "42%" in text, f"{agent}-quiet-park" in text
+
+    assert [prompt(), prompt()] == ([(True, True), (False, True)] if tmux_works else [(True, False), (False, False)])
