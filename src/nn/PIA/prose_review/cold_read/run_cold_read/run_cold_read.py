@@ -73,6 +73,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -256,19 +257,17 @@ def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAb
 
 def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> dict:
     """The JSON object an nn-gdocs command printed; an error naming the command if its `needs` field isn't text."""
-    shown = f"nn-gdocs --account {args.account} {' '.join(command)}"
+    failure = ""
     try:
-        proc = runner([str(nn_gdocs_bin), "--account", args.account, *command], capture_output=True, text=True, timeout=120, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RunColdReadError(f"{shown} failed to run: {exc}; check {nn_gdocs_bin} and try once more") from exc
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        data = None
-    if not isinstance(data, dict) or not isinstance(data.get(needs), str):
+        data = run_nn_gdocs(command, account=args.account, nn_gdocs=nn_gdocs_bin, run=runner)
+    except NnGdocsError as error:
+        if error.exit_code is None:
+            raise RunColdReadError(f"{error}; check {nn_gdocs_bin} and try once more") from error
         # check_cold_read exits 1 or 2 when a doc is due or has no snapshot yet, so only the output tells whether it worked.
-        tail = (proc.stderr.strip().splitlines() or ["(no stderr)"])[-1]
-        raise RunColdReadError(f"{shown} exited {proc.returncode}: {tail}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok")
+        data, failure = error.output or {}, str(error)
+    if not isinstance(data.get(needs), str):
+        cause = failure or f"nn-gdocs {' '.join(command)} gave no {needs}"
+        raise RunColdReadError(f"{cause}; check the doc ID and that `nn-gdocs --account {args.account} auth status` is ok")
     return data
 
 

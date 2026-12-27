@@ -14,7 +14,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -25,6 +24,7 @@ from typing import Any
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 WAIT = timedelta(hours=2)
 # The job runs daily, but not at exactly the same second: a full day here would skip every other run.
@@ -54,7 +54,7 @@ def read_owner(doc: dict[str, Any]) -> str:
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
     # Until a suggested Owner is accepted, the present one stands.
-    return parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]|\[-SUGGESTED_DEL:([^\]]*)\]", r"\1", text)).owner
+    return parse_doc_header(remove_suggestion_markers(text)).owner
 
 
 def build_question_on_gone_text(doc: dict[str, Any], doc_id: str, doc_title: str, comment: dict[str, Any], last_post: dict[str, Any]) -> dict[str, str]:
@@ -64,7 +64,7 @@ def build_question_on_gone_text(doc: dict[str, Any], doc_id: str, doc_title: str
         "owner": read_owner(doc),
         "kind": QUESTION_ON_GONE_TEXT,
         "id": comment["commentId"],
-        "on": " ".join(html.unescape(comment.get("plainTextQuote") or "").split()),
+        "on": " ".join(html.unescape(comment.get("plainTextQuote") or "").split())[:200],
         "last_message": last_post.get("content") or "",
         "time": last_post["createTime"],
     }
@@ -85,6 +85,12 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, hu
         for thread in doc.get("threads_awaiting_agent") or []
         if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and now - datetime.fromisoformat(post["createTime"]) > WAIT
     ]
+
+
+def find_recipient(owner: str, agents: dict[str, Any]) -> str:
+    """Who gets a message about a doc with this Owner. agents has a key for each live agent."""
+    owner = normalize_agent_name(owner)
+    return LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
 
 
 def build_message(threads: list[dict[str, str]]) -> str:
@@ -147,8 +153,7 @@ def tell_owners_of_unanswered_threads(
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
         if ages.get(build_told_key(thread), FORGET_AFTER) >= (FORGET_AFTER if thread["kind"] == QUESTION_ON_GONE_TEXT else REPEAT_AFTER):
-            owner = normalize_agent_name(thread["owner"])
-            recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
+            recipient = find_recipient(thread["owner"], agents)
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
 
     reported, errors = [], []

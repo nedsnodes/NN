@@ -5,7 +5,7 @@ saved to a file before nn-gdocs delete-dead-threads deletes it. That command rea
 longer dead. If it fails or gives no clear result, the run stops there.
 
 The rules and promises are in prose_info__contract, section 10. It is separate from comment_thread_sweep, which promises
-never to touch a thread that an agent started.
+never to touch a thread that an agent started and whose text is still in the doc.
 
     uv run python -m nn.PIA.prose_info.dead_thread_sweep --doc ID_OR_URL --apply
 """
