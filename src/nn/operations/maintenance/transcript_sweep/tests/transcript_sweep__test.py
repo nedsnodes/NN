@@ -533,6 +533,46 @@ def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_pa
     assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
 
 
+@pytest.mark.parametrize(
+    ("command", "flagged"),
+    [
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --x", True),
+        ("cd ~/NN && uv run --project ~/NN python -m nn.design_to_main.git_and_github.task_to_pull_request open --x 2>&1 | tail -5", True),
+        ("task_to_pull_request open --x", False),
+        ("python -m other.task_to_pull_request open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.pull_request_merge open --x", False),
+        ("uv run python -m nn.design_to_main.git_and_github.task_to_pull_request_list open --x", False),
+    ],
+    ids=["nn module", "nn module in a longer command", "no module", "module of another program", "another nn module", "nn module with a longer name"],
+)
+def test_a_usage_line_with_only_the_short_name_counts_if_the_call_names_the_nn_module(tmp_path, capsys, command, flagged):
+    result = "usage: task_to_pull_request open [-h]\n       [--base BASE]\n       TITLE\ntask_to_pull_request: error: unrecognized arguments: --x"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": command})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+def test_the_excerpt_of_a_usage_error_names_what_was_wrong_after_a_usage_text_of_many_lines(tmp_path, capsys):
+    options = "".join(f"       [--option-{number:02} VALUE]\n" for number in range(40))
+    results = {
+        "whole name": f"usage: uv run {MODULE} [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-one",
+        "short name": f"usage: transcript_search [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-two",
+        "real": command_failure.usage_error(capsys),
+    }
+    records = []
+    for name, result in results.items():
+        records.append(_assistant(f"m-{name}", content=[_tool_use(name, "Bash", {"command": f"uv run {MODULE} TEXT"})]))
+        records.append(_result(name, f"Exit code 2\n{result}", is_error=True))
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    excerpts = [flag["excerpt"] for flag in out["flags"] if flag["kind"] == CLI_USAGE_ERROR]
+    assert len(excerpts) == 3
+    for wrong, excerpt in zip(("--wrong-one", "--wrong-two", "--nope"), excerpts, strict=True):
+        assert wrong in excerpt
+
+
 def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_not_flagged(tmp_path, capsys):
     command = "uv run python -m nn.x.y"
     records = [
