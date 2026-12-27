@@ -34,13 +34,14 @@ def test_claude_version() -> None:
 
 
 def test_claude_takes_the_flags_nn_passes(tmp_path: Path) -> None:
+    # A coder's name makes named_agent_start add --effort, so one command has one and the other doesn't.
     session_id = "00000000-0000-4000-8000-000000000000"
     commands = {
         "named_agent_start": build_named_agent_claude_command(
             "outside-dependency-trial", tmp_path / "instructions.md", "Start up.", session=SessionPlan(session_id)
         ),
         "named_agent_start (resume)": build_named_agent_claude_command(
-            "outside-dependency-trial", tmp_path / "instructions.md", "Start up.", session=SessionPlan(session_id, is_resume=True)
+            "outside_dependency_trial_coder", tmp_path / "instructions.md", "Start up.", session=SessionPlan(session_id, is_resume=True)
         ),
         "mini_agent_start": _mini_agent_command(tmp_path / "pack.txt"),
     }
