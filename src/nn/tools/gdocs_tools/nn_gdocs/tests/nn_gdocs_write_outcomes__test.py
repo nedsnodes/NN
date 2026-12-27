@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -492,43 +493,130 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
 
 
 @pytest.fixture
-def limit_reads(google, doc, monkeypatch):
-    """Answer reads with 429 until the command has waited this many times. Returns the list of its waits, in seconds."""
+def limit(google, monkeypatch):
+    """Answer reads or writes with 429 until the command has waited this many times, and then do what then says. Returns the list of its waits, in seconds."""
     waits: list[float] = []
 
-    def start(ends_after: int) -> list[float]:
+    def start(kind: str, ends_after: int, then: Callable[[], None] = lambda: None) -> list[float]:
         def sleep(seconds: float) -> None:
             waits.append(seconds)
             if len(waits) == ends_after:
-                google.read_failure = None
+                setattr(google, f"{kind}_failure", None)
+                then()
 
         # Without raising=False, code that never waits would fail for the missing name, not for what it does.
         monkeypatch.setattr("nn_gdocs.google_docs_client.sleep", sleep, raising=False)
-        google.read_failure = 429 if ends_after else None
+        setattr(google, f"{kind}_failure", 429)
         return waits
 
     return start
 
 
-def test_a_read_at_the_rate_limit_is_sent_again(google, run_command, limit_reads) -> None:
-    waits = limit_reads(ends_after=1)
+def _are_the_three_waits(waits: list[float]) -> bool:
+    return len(waits) == 3 and all(least <= wait <= least + 2 for wait, least in zip(waits, (5, 15, 25), strict=True))
+
+
+def test_a_read_at_the_rate_limit_is_sent_again(google, run_command, doc, limit) -> None:
+    waits = limit("read", ends_after=1)
     result = run_command("read", google.doc_id)
     assert (result.state, result.exit_code) == ("ok", 0) and "First words." in result.out["text"], result
     assert len(waits) == 1 and 5 <= waits[0] <= 7
 
 
-def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, limit_reads) -> None:
-    waits = limit_reads(ends_after=99)
+def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, doc, limit) -> None:
+    waits = limit("read", ends_after=99)
     result = run_command("read", google.doc_id)
     assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 429), result
-    assert google.requests_received == 4 and len(waits) == 3
-    assert all(least <= wait <= least + 2 for wait, least in zip(waits, (5, 15, 25), strict=True)), waits
+    assert google.requests_received == 4 and _are_the_three_waits(waits), waits
 
 
-def test_a_write_at_the_rate_limit_is_not_sent_again(google, run_command, doc, limit_reads) -> None:
-    waits = limit_reads(ends_after=0)
+def _is_one_first_wait(waits: list[float]) -> bool:
+    return len(waits) == 1 and 5 <= waits[0] <= 7
+
+
+# The fake makes no part of a write that it answers with 429, so with two writes received, the change was made once.
+@each_writing_command
+def test_a_write_at_the_rate_limit_is_sent_again(google, run_command, doc, command, limit) -> None:
     before = doc.snapshot()
-    google.write_failure = 429
-    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "gamma")
-    assert (result.state, result.exit_code) == ("error", 2), result
-    assert google.writes_received == 1 and waits == [] and doc.snapshot() == before
+    waits = limit("write", ends_after=1)
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert result.exit_code == 0 and result.out["changed"] is True, result
+    assert doc.snapshot() != before and google.writes_received == 2 and _is_one_first_wait(waits), waits
+
+
+def test_a_doc_change_list_at_the_rate_limit_is_sent_again(google, run_mcp_tool, doc, limit) -> None:
+    waits = limit("write", ends_after=1)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out["output_state"] == "applied" and doc.view().count("NEW") == 1, out
+    assert google.writes_received == 2 and _is_one_first_wait(waits), waits
+
+
+def test_create_at_the_rate_limit_is_sent_again(google, run_command, doc, limit) -> None:
+    waits = limit("write", ends_after=1)
+    result = run_command("create", "--title", "Fresh page")
+    assert result.state == "ok" and [d.title for d in google.docs.values()].count("Fresh page") == 1, result
+    assert _is_one_first_wait(waits), waits
+
+
+def test_the_sweep_at_the_rate_limit_is_sent_again(google, run_sweep_resolve, settled_doc, limit) -> None:
+    waits = limit("write", ends_after=1)
+    result = _sweep(google, run_sweep_resolve)
+    assert result.state == "ok" and settled_doc.comments[0]["status"] == "RESOLVED" and len(settled_doc.comments[0]["replies"]) == 2, result
+    assert google.writes_received == 2 and _is_one_first_wait(waits), waits
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
+@pytest.mark.parametrize("ends_after", [3, 99], ids=["succeeds_at_the_fourth_request", "never_succeeds"])
+def test_a_write_is_sent_four_times_at_most(google, run_command, run_mcp_tool, doc, limit, ends_after, through_mcp) -> None:
+    before = doc.snapshot()
+    waits = limit("write", ends_after)
+    if through_mcp:
+        out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="beta", replace="NEW")
+        succeeded, reason = out.get("output_state") == "ok", out.get("raised", "")
+    else:
+        result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+        assert result.exit_code == (0 if ends_after == 3 else 2), result
+        succeeded, reason = result.state == "ok", "" if result.state == "ok" else result.reasons
+    assert google.writes_received == 4 and _are_the_three_waits(waits), waits
+    if ends_after == 3:
+        assert succeeded and doc.view().count("NEW") == 1, reason
+    else:
+        assert not succeeded and _names_the_cause(reason, 429) and not MAY_HAVE_LANDED.search(reason) and doc.snapshot() == before, reason
+
+
+def test_create_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, doc, limit) -> None:
+    waits = limit("write", ends_after=99)
+    result = run_command("create", "--title", "Fresh page")
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 429), result
+    assert not MAY_HAVE_LANDED.search(result.reasons) and list(google.docs) == [google.doc_id], result
+    assert google.writes_received == 4 and _are_the_three_waits(waits), waits
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=_name)
+def test_a_write_that_landed_without_an_answer_after_the_rate_limit_is_not_sent_again(google, run_command, doc, limit, failure) -> None:
+    def land_without_an_answer() -> None:
+        google.write_failure, google.write_lands = failure, True
+
+    waits = limit("write", ends_after=1, then=land_without_an_answer)
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert result.state == "error" and MAY_HAVE_LANDED.search(result.reasons) and _names_the_cause(result.reasons, failure), result
+    assert google.writes_received == 2 and len(waits) == 1 and doc.view().count("NEW") == 1, waits
+
+
+def test_someone_elses_change_during_the_wait_is_a_conflict(google, run_command, doc, limit) -> None:
+    waits = limit("write", ends_after=1, then=lambda: doc.someone_inserts("First", "Another line.\n"))
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert (result.state, result.exit_code) == ("conflict", 1) and len(waits) == 1, result
+    assert "Another line.\n" in doc.view() and "beta" in doc.view() and "NEW" not in doc.view()
+
+
+def test_the_second_write_of_a_doc_change_list_at_the_rate_limit_is_sent_again(google, run_mcp_tool, limit) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("A beta here.\n"))
+    waits = limit("write", ends_after=1)
+    google.write_failure = None
+    google.after_write = lambda: setattr(google, "write_failure", 429)  # the limit starts after the first write
+    header_change = {"op": "replace", "find": "Owner: x", "text": "Owner: y"}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[header_change, *CHANGES])
+    assert (out["output_state"], out["write_mode"]) == ("applied", "MIXED") and [c["status"] for c in out["changes"]] == ["applied"] * 2, out
+    assert "Owner: y" in doc.view(accepted=False) and "beta" in doc.view(accepted=False) and doc.view().count("NEW") == 1
+    assert google.writes_received == 3 and _is_one_first_wait(waits), waits
