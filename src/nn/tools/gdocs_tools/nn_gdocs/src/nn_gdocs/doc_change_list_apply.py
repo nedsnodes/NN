@@ -877,7 +877,7 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             beside = loc.settled.items_beside if loc.settled and loc.settle_again else []
             lost = {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}
             if loc.settled and loc.settle_again:  # a number in front of words that become a heading or a bullet is a part of them
-                lost |= loc.settled.items_filled & {o.sets_kind_at for o in others if o.kind}
+                lost |= loc.settled.items_filled & {start for o in others for start in (o.sets_kind_at, o.sets_last_kind_at)}
             if lost:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
