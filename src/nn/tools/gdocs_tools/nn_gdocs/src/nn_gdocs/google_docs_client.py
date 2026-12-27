@@ -666,18 +666,55 @@ def build_list_paragraph_requests(
         # New bullets on a list item would keep its numbers and its level.
         is_rebulleted = n in list_lines and (place.numbered or (place.nested and n != old_line))
         starts_list = n in list_lines and (is_rebulleted or (place.below_nested and not place.bulleted))
-        fields = ["spaceBelow"]
-        if not bulleted or is_rebulleted:
-            reqs.append({"deleteParagraphBullets": {"range": rng}})
-        if not bulleted or is_rebulleted:
-            fields += ["indentStart", "indentFirstLine"]  # the deleted bullet leaves its indent behind
-        paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
-        if n in headings or place.in_heading:
-            paragraph_style, fields = {"namedStyleType": style, **paragraph_style}, ["namedStyleType", *fields]
-        reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": paragraph_style, "fields": ",".join(fields)}})
-        if bulleted and (is_rebulleted or not place.bulleted):  # on a bullet it would only leave an unused list, as a suggestion that nobody sees
-            reqs += _bullet_requests(rng, starts_list=starts_list)
+        leaves_list = not bulleted or is_rebulleted
+        # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
+        bullets = _bullet_requests(rng, starts_list=starts_list) if bulleted and (is_rebulleted or not place.bulleted) else []
+        is_restyled = (n in headings or place.in_heading) and (last or style != place.named_style)
+        reqs += _paragraph_requests(
+            rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
+        )
     return reqs
+
+
+def _paragraph_requests(
+    rng: dict[str, Any], *, named_style: str | None, leaves_list: bool, keeps_indent: bool, is_item: bool, bullets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Give a paragraph a new kind. ``named_style`` is None when it has that style already.
+
+    As a suggestion, all of this is one suggestion only in this order, and only if a named style is set where it changes. Otherwise Google makes
+    two that both set the indent, and the result depends on which one is accepted first.
+    """
+    requests = _named_style_requests(rng, named_style) if named_style else []
+    if leaves_list:
+        requests.append({"deleteParagraphBullets": {"range": rng}})
+    spacing = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if is_item else {}
+    fields = "spaceBelow" if keeps_indent else "spaceBelow,indentStart,indentFirstLine"  # a deleted bullet leaves its indent behind
+    requests.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": spacing, "fields": fields}})
+    return requests + bullets
+
+
+def order_suggested_requests(requests: list[dict[str, Any]], place: ParagraphPlace) -> list[dict[str, Any]]:
+    """Reorder the requests of a suggestion that inserts text at ``place`` and then styles it, so that its parts can be accepted in any order.
+
+    When the text breaks a heading in two, the heading's old line break ends up behind the last new line, which is another kind. The text and
+    that line break's new style are then two suggestions, and Google drops the style if the text is accepted first. So here the style is set
+    before the text goes in: the new line breaks take it over, and the one that now ends the heading gets the heading's style back.
+    """
+    insert, *styles = requests
+    text, location = insert["insertText"]["text"], insert["insertText"]["location"]
+    start = location["index"]
+    last_line = start + utf16_len(text[: text.rfind("\n") + 1])
+    updates = [r["updateParagraphStyle"] for r in styles if "updateParagraphStyle" in r]
+    new_styles = {u["range"]["startIndex"]: u["paragraphStyle"]["namedStyleType"] for u in updates if "namedStyleType" in u["paragraphStyle"]}
+    if not place.in_heading or last_line == start or last_line not in new_styles:
+        return requests
+    rng = _api_range(start, start + 1, location.get("tabId"))
+    back = [] if start in new_styles else _named_style_requests(rng, place.named_style)
+    return [*_named_style_requests(rng, new_styles[last_line]), *requests, *back]
+
+
+def _named_style_requests(rng: dict[str, Any], named_style: str) -> list[dict[str, Any]]:
+    return [{"updateParagraphStyle": {"range": rng, "paragraphStyle": {"namedStyleType": named_style}, "fields": "namedStyleType"}}]
 
 
 def _bullet_requests(rng: dict[str, Any], *, starts_list: bool) -> list[dict[str, Any]]:
@@ -917,6 +954,8 @@ def build_replace_requests(
                 tab_id=target.tab_id,
             )
         )
+        if write_mode == "SUGGEST":
+            requests = order_suggested_requests(requests, place)
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
     tabbed = target.text.rpartition("\n")[2][:60]
     if tabbed.startswith("\t") and any(
@@ -1190,19 +1229,14 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
     new = place_of_kind(place, kind)
     rng = _api_range(start, start + 1, tab_id)
     keeps_bullet = kind == "bullet" and place.bulleted and not place.numbered  # its nesting would go with it
-    style: dict[str, Any] = {"namedStyleType": new.named_style}
-    fields = ["namedStyleType", "spaceBelow"]
-    if kind == "bullet":
-        style["spaceBelow"] = {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}
-    if not keeps_bullet:
-        fields += ["indentStart", "indentFirstLine"]
-    reqs: list[dict[str, Any]] = []
-    if place.bulleted and not keeps_bullet:  # new bullets on a numbered item would keep its numbers
-        reqs.append({"deleteParagraphBullets": {"range": rng}})
-    reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": style, "fields": ",".join(fields)}})
-    if kind == "bullet" and not keeps_bullet:
-        reqs += _bullet_requests(rng, starts_list=place.below_nested)
-    return reqs
+    return _paragraph_requests(
+        rng,
+        named_style=new.named_style if new.named_style != place.named_style else None,
+        leaves_list=place.bulleted and not keeps_bullet,  # new bullets on a numbered item would keep its numbers
+        keeps_indent=keeps_bullet,
+        is_item=kind == "bullet",
+        bullets=_bullet_requests(rng, starts_list=place.below_nested) if kind == "bullet" and not keeps_bullet else [],
+    )
 
 
 def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
@@ -1274,6 +1308,8 @@ def build_insert_after_requests(
             tab_id=anchor.tab_id,
         )
     )
+    if write_mode == "SUGGEST":
+        requests = order_suggested_requests(requests, place)
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
@@ -1346,6 +1382,8 @@ def build_append_requests(
                 tab_id=tab_id,
             )
         )
+        if write_mode == "SUGGEST":
+            requests = order_suggested_requests(requests, place)
         return {"requests": requests, "writeControl": write_control}
 
     end_loc: dict[str, Any] = {}
