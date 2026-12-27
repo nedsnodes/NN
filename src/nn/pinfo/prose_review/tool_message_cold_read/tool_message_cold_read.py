@@ -41,7 +41,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
     count_decisions,
     record_decision,
 )
-from nn.pinfo.prose_review.tool_message_cold_read.message_calls import CALLS, MISLED, AskModel, BatchReading, prompt_file, read_batch, setup_file
+from nn.pinfo.prose_review.tool_message_cold_read.message_calls import MISLED, PROMPT_FILES, SETUP_FILES, AskModel, BatchReading, read_batch
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program, build_batches, is_program, read_program
 from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
     DAYS_COUNTED,
@@ -179,9 +179,9 @@ def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict
 
 def build_ask(outside: Outside, main: Main) -> AskModel:
     """Reads every file that the calls need, so that a missing or broken one stops the run before any model runs."""
-    setups = {call: read_mini_agent_setup(setup_file(call)) for call in CALLS}
-    for call in CALLS:
-        read_prompt_file(prompt_file(call), programs="", pieces="", messages="")
+    setups = {call: read_mini_agent_setup(file) for call, file in SETUP_FILES.items()}
+    for file in PROMPT_FILES.values():
+        read_prompt_file(file, programs="", pieces="", messages="")
     with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as folder:
         for name in {name for setup in setups.values() for name in setup.files}:
             file = Path(folder) / name
@@ -310,7 +310,9 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
 
         folder.change(note)
         if problem:
-            output["reasons"].append(f"the notice to {owner} with {len(findings)} finding(s) couldn't be sent: {problem}. The next run sends it again.")
+            output["reasons"].append(
+                f"the notice to {owner} with {len(findings)} finding(s) may not have arrived: {problem}. The next run sends it again, which can repeat it."
+            )
         else:
             output["findings"] += findings
 
@@ -321,6 +323,7 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
 def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> dict[str, Any]:
     output: dict[str, Any] = {
         "output_state": "error",
+        "changed": False,
         "reasons": [],
         "warnings": [],
         "findings": [],
@@ -356,6 +359,7 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
         else:
             output["output_state"] = "findings_listed" if output["findings"] else "clean"
         output["cost_usd"] = round(output["cost_usd"], 4)
+        output["changed"] = folder.was_changed
         if not dry_run:
             counts = {key: output[key] for key in ("output_state", "pieces_read", "new_pieces_left", "old_pieces_left", "cost_usd")}
             try:
@@ -529,7 +533,7 @@ def main(
                 reason = f"unknown finding IDs: {', '.join(unknown)}. Nothing was saved. Copy the IDs from the notice, and run this again with all of them."
                 output = {"output_state": "not_found", "unknown_ids": unknown, "reasons": [reason]}
             else:
-                output = {"output_state": "recorded"}
+                output = {"output_state": "recorded", "changed": folder.was_changed}
         else:
             output = {"output_state": "reported", **count_decisions(folder, DECISIONS, args.days, now())}
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

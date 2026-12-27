@@ -66,6 +66,7 @@ class RecordsFolder:
         self.records_file = self.folder / "records.json"
         self.runs_file = self.folder / "runs.jsonl"
         self.run_lock_file = self.folder / "run.lock"
+        self.was_changed = False  # whether change has saved anything new
 
     def check_writable(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -79,13 +80,16 @@ class RecordsFolder:
         return Records(**{**data, "findings": [Finding(**finding) for finding in data["findings"]]})
 
     def change(self, change: Callable[[Records], Changed]) -> Changed:
-        """Apply a change to the newest records and save them, or save nothing if it raises."""
+        """Apply a change to the newest records and save them, or save nothing if it raises or changes nothing."""
         self.folder.mkdir(parents=True, exist_ok=True)
         with (self.folder / "records.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             records = self.read()
+            before = asdict(records)
             result = change(records)
-            write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n", mode=0o600)
+            if asdict(records) != before:
+                write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n", mode=0o600)
+                self.was_changed = True
         return result
 
     def add_run(self, run: dict[str, Any]) -> None:

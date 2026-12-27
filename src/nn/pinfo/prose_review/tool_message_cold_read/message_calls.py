@@ -17,7 +17,16 @@ from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, P
 from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting, find_rarest_sighting
 
 FOLDER = Path(__file__).parent
-CALLS = ("list", "read", "compare")
+SETUP_FILES = {
+    "list": FOLDER / "tool_message_list__mini_agent_setup.json",
+    "read": FOLDER / "tool_message_read__mini_agent_setup.json",
+    "compare": FOLDER / "tool_message_compare__mini_agent_setup.json",
+}
+PROMPT_FILES = {
+    "list": FOLDER / "tool_message_list__prompt.md",
+    "read": FOLDER / "tool_message_read__prompt.md",
+    "compare": FOLDER / "tool_message_compare__prompt.md",
+}
 MISLED, GUESSED = "misled", "guessed"
 VERDICTS = ("ok", MISLED, GUESSED)
 
@@ -69,19 +78,11 @@ class BatchReading:
     model_answered: bool = False  # whether any call gave an answer, usable or not
 
 
-def setup_file(call: str) -> Path:
-    return FOLDER / f"tool_message_{call}__mini_agent_setup.json"
-
-
-def prompt_file(call: str) -> Path:
-    return FOLDER / f"tool_message_{call}__prompt.md"
-
-
 def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping[str, Sighting], ask: AskModel) -> BatchReading:
     reading = BatchReading(batch)
 
     def ask_and_note(call: str, **fields: str) -> Any:
-        record = ask(call, read_prompt_file(prompt_file(call), **fields))
+        record = ask(call, read_prompt_file(PROMPT_FILES[call], **fields))
         reading.cost_usd += record.get("cost_usd") or 0.0
         reading.model_answered |= record["output_state"] in ("answered", "unparsed_answer")
         if record["output_state"] != "answered":

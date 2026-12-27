@@ -38,7 +38,8 @@ _NN_PROGRAM = re.compile(
     re.MULTILINE,
 )
 _MCP_TOOL_START = "mcp__nn-gdocs__"
-_OWN_RUN = re.compile(r"-m\s+nn\.(?:\w+\.)*tool_message_cold_read\b")  # its reports quote the messages of other programs
+# These print what other programs told agents: this one, and those that search the transcripts.
+_MESSAGE_QUOTER = re.compile(r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|transcript_sweep|root_cause_signs|failed_calls_digest)\b")
 _HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|-m\s+nn\.test_systems\.|__test\.py\b")
 _GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
 _COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
@@ -96,9 +97,9 @@ def find_rarest_sighting(pieces: Collection[str], sightings: Mapping[str, Sighti
 
 
 def is_counted_command(command: str) -> bool:
-    """Whether a shell command ran an NN program other than this one, and neither asked for --help, ran tests, nor printed files or Git history."""
+    """Whether a shell command ran an NN program that doesn't quote the messages of others, and neither asked for --help, ran tests, nor printed files or Git history."""
     command = _HEREDOC.sub(r"\1", command)
-    if not _NN_PROGRAM.search(command) or _OWN_RUN.search(command) or _HELP_OR_TEST.search(command):
+    if not _NN_PROGRAM.search(command) or _MESSAGE_QUOTER.search(command) or _HELP_OR_TEST.search(command):
         return False
     bare = _QUOTED.sub("Q", command)
     if _GIT_HISTORY.search(bare):

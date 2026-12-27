@@ -18,7 +18,7 @@ MIN_WORDS = 4
 MAX_BATCH_PIECES = 40
 MAX_SHARED_BATCH_LINES = 4000  # of code, for small programs that share a batch
 
-_TEST_FILE = re.compile(r"__test\.py$|^conftest\.py$|_test__common\.py$|__outside_dependency_test\.py$")
+_TEST_FILE = re.compile(r"__test\.py$|^conftest\.py$|_test__common\.py$|__outside_dependency_test\.py$|_end_to_end_test\.py$")
 _HELP_CALL = re.compile(r"add_argument|add_parser|add_subparsers|add_argument_group|\w*ArgumentParser")
 _REGEX_MARK = re.compile(r"\\[bBdDsSwW]|\(\?[:=!<P]")
 _PERCENT_FIELD = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[sdrfx]")
