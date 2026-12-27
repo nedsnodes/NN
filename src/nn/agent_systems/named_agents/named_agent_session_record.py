@@ -38,10 +38,10 @@ class SessionPlan:
     was_parked: bool = False  # resumed session only: it was parked and didn't crash
 
     def claude_arguments(self) -> list[str]:
-        if not self.is_resume:
-            return [f"--session-id={self.session_id}"]
-        # By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
-        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}"]
+        # Off, because by default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
+        # Off in a new session too, because Claude Code orders the start of the prompt differently with it: a session that was started
+        # without it would lose its whole prompt cache when it is resumed.
+        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}" if self.is_resume else f"--session-id={self.session_id}"]
 
     def launch_arguments(self) -> list[str]:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
