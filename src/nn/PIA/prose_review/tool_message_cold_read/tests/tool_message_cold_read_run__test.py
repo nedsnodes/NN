@@ -1,0 +1,454 @@
+"""Tests of the command run of tool_message_cold_read (prose_review__contract, section 3): when a piece counts as read, what is sent and when, what a
+failure leaves behind, trials and dry runs, and two commands at once."""
+
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
+    CALL_COST,
+    COMPARE,
+    LIST,
+    NO_ANSWER,
+    READ,
+    UNPARSED_ANSWER,
+    give_one_twice,
+    in_batches,
+    is_one_more_line,
+    read_tree,
+    run_git,
+    source,
+    texts,
+    tool_path,
+)
+
+REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
+COMMAND = "nn.PIA.prose_review.tool_message_cold_read record_decision"
+SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
+
+
+def messages(answer):
+    return [finding["message"] for finding in answer["findings"]]
+
+
+def leave_one_out(answer):
+    answer["messages"].pop()
+
+
+def invent_one(answer):
+    answer["messages"].append(answer["messages"][0] | {"id": "m99"})
+
+
+def change_first(**fields):
+    return lambda answer: answer["messages"][0].update(fields)
+
+
+# When a piece counts as read
+
+
+def test_pieces_with_three_usable_answers_are_not_read_again(world):
+    world.add(a=2)
+    ran = world.run()
+    assert ran.code == 0 and ran["findings"] == [] and ran["pieces_read"] == 2 and ran["new_pieces_left"] == 0
+    assert [call.kind for call in world.calls] == [LIST, READ, COMPARE] and world.batches() == [texts("a", 2)]
+    assert ran["cost_usd"] == pytest.approx(3 * CALL_COST)
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 0 and world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "change"),
+    [
+        pytest.param(LIST, NO_ANSWER, id="call 1 fails"),
+        pytest.param(READ, NO_ANSWER, id="call 2 fails"),
+        pytest.param(COMPARE, NO_ANSWER, id="call 3 fails"),
+        pytest.param(LIST, leave_one_out, id="a piece in no list"),
+        pytest.param(LIST, lambda answer: answer["not_for_agents"].append(1), id="a piece in both lists"),
+        pytest.param(LIST, lambda answer: answer["not_for_agents"].append(99), id="a number that isn't in the batch"),
+        pytest.param(LIST, lambda answer: answer["messages"][0].pop("right_step"), id="a message without right_step"),
+        pytest.param(LIST, lambda answer: answer["messages"][1].update(id=answer["messages"][0]["id"]), id="two messages with one id"),
+        pytest.param(READ, leave_one_out, id="call 2 leaves a message out"),
+        pytest.param(READ, invent_one, id="call 2 invents a message"),
+        pytest.param(READ, give_one_twice, id="call 2 gives a message twice"),
+        pytest.param(COMPARE, leave_one_out, id="call 3 leaves a message out"),
+        pytest.param(COMPARE, invent_one, id="call 3 invents a message"),
+        pytest.param(COMPARE, give_one_twice, id="call 3 gives a message twice"),
+        pytest.param(COMPARE, change_first(verdict="unsure"), id="an unknown verdict"),
+        pytest.param(COMPARE, change_first(verdict="misled", reason="It misleads.", better_wording=None), id="misled without a better wording"),
+    ],
+)
+def test_a_batch_with_a_missing_or_unusable_answer_is_read_again_and_the_other_batch_counts(world, kind, change):
+    world.add(a=2, b=40)
+    misleading = texts("b", 40)[6]
+    world.verdicts[misleading] = "misled"
+    world.spoil(kind, "a", change)
+    ran = world.run()
+    assert ran.code == 2 and ran["pieces_read"] == 40 and messages(ran) == [misleading] and len(world.notices) == 1
+    world.spoiled.clear()
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)] and world.notices == []
+
+
+def test_a_piece_may_be_in_two_messages(world):
+    first, second = texts("a", 2)
+    world.add(a=2)
+    world.messages = [(first, second), (second,)]
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 2
+    assert [list(call.given.values()) for call in world.calls if call.kind != LIST] == [[f"{first} {second}", second]] * 2
+    assert world.run().code == 0 and world.calls == []
+
+
+def test_a_batch_without_a_message_for_agents_counts_as_read_after_one_call(world):
+    world.add(a=2)
+    world.not_for_agents = set(texts("a", 2))
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 2 and [call.kind for call in world.calls] == [LIST]
+    assert world.run().code == 0 and world.calls == []
+
+
+@pytest.mark.parametrize("age", ["new", "old"])
+@pytest.mark.parametrize("change", [leave_one_out, UNPARSED_ANSWER], ids=["unusable", "unparsed"])
+def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
+    if age == "new":
+        fresh.settle()
+    fresh.add(a=23)
+    fresh.spoil(LIST, "a", change)
+    for _ in range(3):
+        ran = fresh.run()
+        assert ran.code == 2 and fresh.batches() == [texts("a", 23)]
+    fresh.spoiled.clear()
+    ran = fresh.run()
+    assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0
+    assert any(re.search(r"\b23\b", warning) for warning in ran["warnings"])
+    assert fresh.run("--program", tool_path("a"))["pieces_read"] == 23 and fresh.batches() == [texts("a", 23)]
+
+
+@pytest.mark.parametrize(("kind", "with_another_batch"), [(LIST, True), (READ, False)], ids=["another batch got answers", "its own call 1 got an answer"])
+def test_a_missing_answer_counts_against_a_piece_if_another_call_of_the_run_got_one(world, kind, with_another_batch):
+    world.add(a=2)
+    world.spoil(kind, "a", NO_ANSWER)
+    for number in range(3):
+        if with_another_batch:
+            world.add(**{f"b{number}": 40})
+        assert world.run().code == 2 and texts("a", 2) in world.batches()
+    world.spoiled.clear()
+    assert world.run().code == 0 and world.calls == []
+
+
+def test_an_outage_counts_against_no_piece(world):
+    world.add(a=2, b=40)
+    for program in ("a", "b"):
+        world.spoil(LIST, program, NO_ANSWER)
+    for _ in range(4):
+        ran = world.run()
+        assert ran.code == 2 and ran["pieces_read"] == 0 and ran["new_pieces_left"] == 42
+    world.spoiled.clear()
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 42
+
+
+def test_failed_trials_count_against_no_piece(world):
+    world.add(a=2)
+    world.spoil(LIST, "a", leave_one_out)
+    for _ in range(3):
+        assert world.run("--program", tool_path("a")).code == 2
+    world.spoiled.clear()
+    assert world.run()["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
+
+
+def test_a_moved_or_copied_program_has_no_unread_piece_but_a_changed_text_is_one(world):
+    world.add(a=3)
+    world.run()
+    world.commit({tool_path("a"): None, tool_path("b"): source(texts("a", 3))})
+    ran = world.run()
+    assert ran.code == 0 and world.calls == [] and ran["new_pieces_left"] == 0
+    world.commit({tool_path("c"): source(texts("a", 3))})
+    assert world.run().code == 0 and world.calls == []
+    changed = [*texts("a", 3)[:2], "Message 1 of a was changed after that"]
+    world.commit({tool_path("b"): source(changed)})
+    assert world.run()["pieces_read"] == 1 and world.batches() == [changed[2:]]
+
+
+# Nothing is sent twice, and nothing is lost
+
+
+def test_a_misled_finding_is_sent_once(world):
+    world.add(a=2)
+    world.verdicts[texts("a", 2)[1]] = "misled"
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == [texts("a", 2)[1]] and [owner for owner, _ in world.notices] == ["tools_manager"]
+    for _ in range(2):
+        ran = world.run()
+        assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+
+
+def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(world):
+    first, second = texts("a", 2)
+    world.add(a=2)
+    world.messages = [(first, second)]
+    world.verdicts[f"{first} {second}"] = "misled"
+    world.send_failures["tools_manager"] = "no such session"
+    assert world.run().code == 2 and len(world.notices) == 1
+    world.send_failures.clear()
+    world.commit({tool_path("a"): source([first])})
+    ran = world.run()
+    assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+
+
+def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world):
+    first, shared, last = texts("a", 3)
+    world.add(a=3)
+    world.messages = [(first, shared), (shared, last)]
+    world.verdicts = {f"{first} {shared}": "misled", f"{shared} {last}": "misled"}
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == [f"{first} {shared}"] and len(world.notices) == 1
+    for _ in range(2):
+        assert world.run().code == 0 and world.notices == []
+
+
+def test_each_owner_gets_one_notice_with_all_that_it_needs(world):
+    far_down = "\n" * 7000  # so that no line number stands in the notice by chance
+    world.add(b=1)
+    world.commit({tool_path("a"): far_down + source(texts("a", 2)), "src/nn/elsewhere/c.py": far_down + source(texts("c", 1))})
+    world.verdicts = dict.fromkeys(texts("a", 2) + texts("b", 1) + texts("c", 1), "misled")
+    ran = world.run()
+    assert ran.code == 1 and len(ran["findings"]) == 4
+    assert sorted(owner for owner, _ in world.notices) == ["prose_review_system_manager", "tools_manager"]
+    notices = {owner: " ".join(text.split()) for owner, text in world.notices}
+    for finding in ran["findings"]:
+        owner = "prose_review_system_manager" if finding["program"] == "src/nn/elsewhere/c.py" else "tools_manager"
+        assert [field for field in SENT_FIELDS if str(finding[field]) not in notices[owner]] == []
+        assert [name for name, text in notices.items() if finding["id"] in text] == [owner]
+
+
+def test_the_record_decision_command_in_the_notice_works(world):
+    world.add(a=2)
+    world.verdicts = dict.fromkeys(texts("a", 2), "misled")
+    ids = {finding["id"] for finding in world.run()["findings"]}
+    [(_, notice)] = world.notices
+    [line] = [line for line in notice.splitlines() if COMMAND in line]
+    words = shlex.split(line[line.index(COMMAND) + len(COMMAND) :].replace("`", " "))
+    given = [word for word in words if word in ids]
+    assert given, line
+    assert world.command("record_decision", *given, "--decision", "accepted").code == 0
+    assert world.command("decisions_report")["accepted"] == len(given)
+
+
+# A failed call or a failed send
+
+
+@pytest.mark.parametrize("with_new_findings", [True, False])
+def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_findings):
+    world.add(a=1)
+    world.verdicts = dict.fromkeys(texts("a", 1) + texts("b", 1), "misled")
+    world.send_failures["tools_manager"] = "no such session"
+    ran = world.run()
+    assert ran.code == 2 and ran["findings"] == [] and ran["pieces_read"] == 1 and len(world.notices) == 1
+    world.send_failures.clear()
+    expected = texts("a", 1)
+    if with_new_findings:
+        world.add(b=1)
+        expected += texts("b", 1)
+    ran = world.run()
+    assert ran.code == 1 and sorted(messages(ran)) == expected
+    [(owner, notice)] = world.notices
+    assert owner == "tools_manager" and all(finding["id"] in notice for finding in ran["findings"])
+    assert bool(world.calls) == with_new_findings
+    assert world.run().code == 0 and world.notices == []
+
+
+def test_a_notice_that_fails_for_one_owner_holds_up_no_other(world):
+    world.add(a=1)
+    world.commit({"src/nn/elsewhere/c.py": source(texts("c", 1))})
+    world.verdicts = dict.fromkeys(texts("a", 1) + texts("c", 1), "misled")
+    world.send_failures["tools_manager"] = "no such session"
+    ran = world.run()
+    assert ran.code == 2 and messages(ran) == texts("c", 1) and len(world.notices) == 2
+    world.send_failures.clear()
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == texts("a", 1) and [owner for owner, _ in world.notices] == ["tools_manager"]
+
+
+@pytest.mark.parametrize("options", [(), ("--dry_run",), ("--program", tool_path("a"))], ids=["run", "dry run", "trial"])
+def test_without_a_fetch_nothing_is_read_or_sent(world, options):
+    world.add(a=1)
+    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    away = world.origin.rename(world.origin.with_name("away"))
+    ran = world.run(*options)
+    assert ran.code == 2 and world.calls == [] and world.notices == []
+    away.rename(world.origin)
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == texts("a", 1) and len(world.notices) == 1
+
+
+def test_without_its_folder_a_run_reads_and_sends_nothing(fresh):
+    fresh.add(a=1)
+    fresh.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    fresh.tool_folder.parent.mkdir(parents=True)
+    fresh.tool_folder.write_text("in the way")
+    assert fresh.run().code == 2 and fresh.calls == [] and fresh.notices == []
+
+
+def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, tmp_path):
+    world.add(a=2)
+    child = (
+        "import pathlib, sys; from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
+        "World(pathlib.Path(sys.argv[1])).run_killed()"
+    )
+    killed = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60)
+    assert killed.returncode == -9, killed.stderr[-300:]
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md"])
+def test_without_a_context_file_on_main_no_model_is_called(world, name):
+    world.add(a=1)
+    world.commit({name: None})
+    ran = world.run()
+    assert ran.code == 2 and world.calls == [] and Path(name).name in " ".join(ran["reasons"])
+
+
+@pytest.fixture(scope="module")
+def source_copy(tmp_path_factory):
+    """A copy of the repo's src folder, from which a test may take a file away."""
+    return shutil.copytree(REPO / "src", tmp_path_factory.mktemp("copy") / "src", ignore=shutil.ignore_patterns("__pycache__", ".venv", "marketing"))
+
+
+@pytest.mark.parametrize("name", [f"tool_message_{call}__{kind}" for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")])
+def test_without_a_setup_or_prompt_file_no_model_is_called(source_copy, world, tmp_path, monkeypatch, name):
+    world.add(a=1)
+    child = (
+        "import pathlib, sys; from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
+        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run'); print(); print(code, len(world.calls))"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(source_copy))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    [target] = source_copy.rglob(name)
+    away = target.rename(target.with_name("away"))
+    try:
+        done = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60)
+    finally:
+        away.rename(target)
+    assert "Traceback" not in done.stderr, done.stderr[-300:]
+    shown, _, last = done.stdout.strip().rpartition("\n")
+    answer = json.loads(shown)
+    assert last == "2 0" and answer["output_state"] == "error" and name in " ".join(answer["reasons"])
+
+
+# Trials and dry runs
+
+
+def test_a_trial_sends_and_saves_nothing_but_a_line_in_the_log_of_runs(world):
+    world.add(a=3)
+    world.run()
+    misled, guessed, _ = texts("a", 3)
+    world.verdicts = {misled: "misled", guessed: "guessed"}
+    before = read_tree(world.tool_folder)
+    ran = world.run("--program", tool_path("a"))
+    assert ran.code == 1 and messages(ran) == [misled, guessed] and [found["verdict"] for found in ran["findings"]] == ["misled", "guessed"]
+    assert world.notices == []
+    after = read_tree(world.tool_folder)
+    assert set(after) == set(before)
+    [changed] = [name for name in after if after[name] != before[name]]
+    assert is_one_more_line(before[changed], after[changed])
+    answer = world.command("record_decision", ran["findings"][0]["id"], "--decision", "accepted")
+    assert answer.code == 1 and answer["unknown_ids"] == [ran["findings"][0]["id"]]
+
+
+def test_a_trial_reads_all_pieces_of_its_program_and_marks_none_as_read(world):
+    everything = texts("a", 13 * 40 + 1)
+    world.add(a=len(everything))
+    assert world.run()["pieces_read"] == 400
+    ran = world.run("--program", tool_path("a"))
+    assert ran.code == 0 and ran["findings"] == [] and ran["pieces_read"] == len(everything) and world.batches() == sorted(in_batches(everything))
+    ran = world.run()
+    assert ran["pieces_read"] == 121 and world.batches() == sorted(in_batches(everything)[10:])
+
+
+def test_a_trial_reads_the_programs_that_it_is_given_and_no_other(world):
+    world.add(a=1, b=1, c=1)
+    assert world.run("--program", tool_path("c"), "--program", tool_path("a")).code == 0
+    assert sorted(text for batch in world.batches() for text in batch) == texts("a", 1) + texts("c", 1)
+
+
+@pytest.mark.parametrize("name", ["src/nn/tools/missing.py", "src/nn/tools/only_here.py", "src/nn/tools/tests/a__test.py", "src/nn/tools/tools__AA.md"])
+@pytest.mark.parametrize("beside_a_good_one", [False, True])
+def test_a_trial_of_what_is_no_program_on_main_calls_no_model(world, name, beside_a_good_one):
+    world.add(a=1)
+    world.commit({"src/nn/tools/tests/a__test.py": source(texts("t", 1))})
+    (world.repo / "src/nn/tools/only_here.py").write_text(source(texts("h", 1)))
+    good = ("--program", tool_path("a")) if beside_a_good_one else ()
+    assert world.run(*good, "--program", name).code == 2 and world.calls == []
+
+
+def test_a_dry_run_plans_what_the_next_run_reads_and_writes_nothing(world):
+    world.add(a=2, b=3, c=37, d=1, e=401)
+    world.verdicts = dict.fromkeys(texts("a", 2), "misled")
+    before = read_tree(world.home)
+    planned = world.run("--dry_run")
+    assert planned.code == 0 and world.calls == [] and world.notices == [] and read_tree(world.home) == before
+    world.run()
+    assert sorted((sorted(batch["programs"]), batch["pieces"]) for batch in planned["batches"]) == world.programs_and_sizes()
+
+
+def test_a_dry_run_of_a_trial_plans_all_its_batches(world):
+    world.add(a=521, b=1)
+    planned = world.run("--dry_run", "--program", tool_path("a"))
+    assert planned.code == 0 and world.calls == [] and all(batch["programs"] == [tool_path("a")] for batch in planned["batches"])
+    assert sorted(batch["pieces"] for batch in planned["batches"]) == [1] + [40] * 13
+
+
+def test_a_trial_or_a_dry_run_does_not_settle_which_pieces_are_old(fresh):
+    fresh.add(a=1)
+    assert fresh.run("--program", tool_path("a")).code == 0 and fresh.run("--dry_run").code == 0
+    fresh.add(b=160)
+    ran = fresh.run()
+    assert ran["pieces_read"] == 81 and ran["old_pieces_left"] == 80 and ran["new_pieces_left"] == 0
+
+
+# Two at once
+
+
+def test_during_a_run_a_second_one_is_refused_and_every_other_command_works(world):
+    world.add(a=1)
+    world.verdicts = dict.fromkeys(texts("a", 1) + texts("b", 1), "misled")
+    [earlier] = world.run()["findings"]
+    world.add(b=1)
+    during = {}
+
+    def run_the_others(kind):
+        world.during_call = None
+        for name, argv in {
+            "run": ("run",),
+            "trial": ("run", "--program", tool_path("a")),
+            "dry run": ("run", "--dry_run"),
+            "decision": ("record_decision", earlier["id"], "--decision", "accepted"),
+        }.items():
+            during[name] = world.command(*argv).code
+
+    world.during_call = run_the_others
+    ran = world.run()
+    assert during == {"run": 2, "trial": 1, "dry run": 0, "decision": 0}
+    assert ran.code == 1 and messages(ran) == texts("b", 1) and len(world.notices) == 1
+    report = world.command("decisions_report")
+    assert report["accepted"] == 1 and report["undecided"] == 1
+
+
+def test_a_run_leaves_the_clone_as_it_was(world):
+    (world.repo / "src/nn/tools/tools__AA.md").write_text("changed here\n")
+    world.add(a=1)
+
+    def state():
+        files = {name: text for name, text in read_tree(world.repo).items() if not name.startswith(".git/")}
+        return files, run_git("-C", world.repo, "rev-parse", "HEAD"), run_git("-C", world.repo, "status", "--porcelain")
+
+    before = state()
+    assert world.run()["pieces_read"] == 1 and state() == before
