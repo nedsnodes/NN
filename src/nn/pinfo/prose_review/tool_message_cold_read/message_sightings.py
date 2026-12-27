@@ -39,7 +39,7 @@ _NN_PROGRAM = re.compile(
 )
 _MCP_TOOL_START = "mcp__nn-gdocs__"
 _OWN_RUN = re.compile(r"-m\s+nn\.(?:\w+\.)*tool_message_cold_read\b")  # its reports quote the messages of other programs
-_HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|__test\.py\b")
+_HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|-m\s+nn\.test_systems\.|__test\.py\b")
 _GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
 _COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
 _FILE_PRINTER = re.compile(r"(?:cat|head|tail|less|more|nl|bat|grep|egrep|rg|awk|diff|sed(?!\s+-i))\s+(?!\s*[<>])")
@@ -131,10 +131,14 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
     found: dict[str, Sighting] = {}
     if not parts_by_start:
         return {}
-    for when, command, text in _list_texts_that_count(home, now):
-        text = normalize_text(text)
-        starts = {text[at : at + MIN_PART_CHARS] for at in range(len(text) - MIN_PART_CHARS + 1)} & parts_by_start.keys()
-        for part in (part for start in starts for part in parts_by_start[start] if part in text):
+    for when, texts in _list_records_that_count(home, now):
+        held: dict[str, tuple[str, str]] = {}  # by part, the first command and text of the record that hold it
+        for command, text in texts.items():
+            text = normalize_text(text)
+            starts = {text[at : at + MIN_PART_CHARS] for at in range(len(text) - MIN_PART_CHARS + 1)} & parts_by_start.keys()
+            for part in (part for start in starts for part in parts_by_start[start] if part in text):
+                held.setdefault(part, (command, text))
+        for part, (command, text) in held.items():
             sighting = found.setdefault(part, Sighting(part, 0, when, command, text))
             sighting.count += 1
             if when >= sighting.newest_time:
@@ -142,8 +146,8 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
     return {piece: sighting for part, sighting in found.items() for piece in pieces_by_part[part]}
 
 
-def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, str, str]]:
-    """The time, the command and the text of each result of an NN program, and of each text from a hook, with "" as its command.
+def _list_records_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, dict[str, str]]]:
+    """The time of each record that holds results of NN programs or texts from a hook, with these texts by their command, "" for a hook.
 
     The command of an nn-gdocs MCP tool is its name and its input.
     """
@@ -168,7 +172,7 @@ def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime
                 elif event.kind in (EventKind.RESULT, EventKind.FAILED) and event.call_id in commands:
                     texts[commands[event.call_id]].append(event.text)
             if not is_copy:
-                yield from ((when, command, "\n".join(parts)) for command, parts in texts.items())
+                yield when, {command: "\n".join(parts) for command, parts in texts.items()}
 
 
 if __name__ == "__main__":
