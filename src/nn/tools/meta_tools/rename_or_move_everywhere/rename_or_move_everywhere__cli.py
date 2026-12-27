@@ -185,11 +185,11 @@ def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     for step in steps:
         if problem := machine_rename.undo_machine_step(machine, step, job):
             left.append(problem)
-            if step["kind"] == machine_rename.WORKTREE:
-                left.append(machine_rename.WAITS_FOR_WORKTREE)
+            if step["kind"] in (machine_rename.WORKTREE, machine_rename.MOVE):
+                left.append(machine_rename.WAITS_FOR_MOVE)
                 break
     if machine_rename.renamed_agents(machine, steps):
-        left += machine_rename.files_of_new_names(machine, job)
+        machine.warnings += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
         "changed": machine.journal.entries > entries,
