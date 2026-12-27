@@ -23,12 +23,20 @@ DURABLE_HEADING = "Durable"
 AT_THE_START_HEADING = "At the Start"
 MARKDOWN_HEADING_PATTERN = re.compile(r"(#{1,6})\s+(.*?)[\s#]*")
 SHARED_TEXT_FOR_ALL = "named_agent_standing_text__prompt.md"
-# The first that fits the end of the name counts, so test_coder comes before coder.
-SHARED_TEXTS_FOR_KINDS = (
-    (re.compile(r".*_test_coder(?:_\d+)?"), "test_coder_standing_text__prompt.md"),
-    (re.compile(r".*_coder(?:_\d+)?"), "coder_standing_text__prompt.md"),
-    (re.compile(r".*_test_manager"), "test_manager_standing_text__prompt.md"),
-)
+# The first that fits the name counts, so test_manager comes before manager, and test_coder before coder.
+AGENT_KIND_PATTERNS = {
+    "nn-leader": re.compile("nn-leader"),
+    "test_manager": re.compile(r".*_test_manager"),
+    "test_coder": re.compile(r".*_test_coder(?:_\d+)?"),
+    "coder": re.compile(r".*_coder(?:_\d+)?"),
+    "manager": re.compile(r".*_manager"),
+}
+OTHER_AGENT_KIND = "other"
+SHARED_TEXTS_FOR_KINDS = {
+    "test_manager": "test_manager_standing_text__prompt.md",
+    "test_coder": "test_coder_standing_text__prompt.md",
+    "coder": "coder_standing_text__prompt.md",
+}
 AFTER_COMPACTION_PROMPT_FILE = Path(__file__).with_name("named_agent_standing_text_after_compaction__prompt.md")
 
 
@@ -59,9 +67,13 @@ def read_at_the_start_part(instructions_file: Path) -> str:
     return find_instructions_part(instructions, AT_THE_START_HEADING) or ""
 
 
+def find_agent_kind(name: str) -> str:
+    return next((kind for kind, pattern in AGENT_KIND_PATTERNS.items() if pattern.fullmatch(name)), OTHER_AGENT_KIND)
+
+
 def find_shared_texts(name: str, shared_texts: Path) -> list[Path]:
     """The files that NAME's standing text takes in after its own part "Durable"."""
-    kind_text = next((file for pattern, file in SHARED_TEXTS_FOR_KINDS if pattern.fullmatch(name)), None)
+    kind_text = SHARED_TEXTS_FOR_KINDS.get(find_agent_kind(name))
     return [shared_texts / file for file in (kind_text, SHARED_TEXT_FOR_ALL) if file]
 
 
