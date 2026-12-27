@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T03:16Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T04:15Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -92,7 +92,7 @@ Groups: when a run gets the lock, other PRs may be waiting for it. The run takes
 - If the run's own PR is no longer ready, that PR is blocked and nothing is merged. The others wait on, and the next run may take them as a group.
 - One gap is accepted: the PRs of a group reach main one after another, within seconds, and only the last of these commits was tested. If GitHub refuses a merge in the middle, or a PR is no longer ready then, the run stops merging the group. The PRs already merged were then tested only together with the rest, and the rest are tested again on the new main.
 - GitHub can refuse a merge that comes seconds after another one ("Base branch was modified"), so the run tries that up to 5 times, 2 seconds apart, and checks the PR again before each new try.
-- merge\_runs.jsonl, in \~/.local/state/NN\_logs/design\_to\_main/merge/ of nn-merge-gate, has a line for each real run whose PR passed the first checks, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
+- merge\_runs.jsonl, in /var/lib/nn-merge-gate/merge/ on ned-box, which every agent can read, has a line for each real run whose PR passed the first checks, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
 
 What the author sees when the PR doesn't merge:
 

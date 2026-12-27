@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T00:38Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T04:19Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 `PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -55,7 +55,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only): add it yourself, as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
 | A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
-| What a named agent must remember between sessions | What it is in the middle of, and the next step: its `session_handoff_note`, the last message it writes in a session. Its other open jobs: agent\_tasks\_\_list (Drive only). nn-leader keeps a handoff doc instead, nn-leader\_\_handoff (Drive only) |
+| What a named agent must remember between sessions | What it is in the middle of, and the next step: its `session_handoff_note`, a file it writes when it parks or hands off. Its other open jobs: agent\_tasks\_\_list (Drive only). nn-leader keeps a handoff doc instead, nn-leader\_\_handoff (Drive only) |
 | A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |
 | Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
 | A fact about something that others own and can change, such as an API, a tool, a model, a price or a limit | The page it is about, followed by when it was checked and on which version: (checked DATE, VERSION), or (checked DATE) if it has no version. Don't guess a missing date or version: whoever next checks the fact adds it. If one of our outside\_dependency\_tests checks the fact every day, name that test instead |
@@ -64,8 +64,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What some research found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. Delete the rest |
 | What a test found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. The rest stays in the logs |
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |
-| A doc we no longer use, but may want to look up | The archived/ directory at the top of the NN folder in Google Drive, under the same path the doc had: a doc from PIA/docs/ goes in archived/PIA/docs/ |
-| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first |
+| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first. Use nn-gdocs trash with --junk: it refuses while other docs link to the doc, and it first saves a copy of the text in \~/.local/state/NN\_logs/tools/gdocs\_tools/trashed\_docs/ on ned-box |
 
 If you still can't tell, ask documentation\_expert.
 
