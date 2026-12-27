@@ -879,6 +879,14 @@ def test_a_place_has_the_whole_name_that_it_stands_in(trial: RenameTrial) -> Non
     assert "take my_red_car home" in place["context"]
 
 
+@pytest.mark.parametrize("name", ["my-red-car", "nn-my-red-car-2"])
+def test_a_place_has_the_whole_name_when_hyphens_join_it(trial: RenameTrial, name: str) -> None:
+    trial.write_names([{"old": "red-car", "new": "blue-van", "kind": "name"}])
+    trial.commit({"notes.txt": f"take {name} home\n", MANIFEST: '{"files": {}}'})
+    [place] = _plan(trial, "plan", exit_code=1)[1]["undecided"]
+    assert place["longer_name"] == name
+
+
 def test_plan_names_two_files_that_would_get_one_path(checkout: RenameTrial) -> None:
     checkout.commit({"src/blue_van/main.py": "another file\n"})
     _, plan = _plan(checkout, "plan", exit_code=None)
