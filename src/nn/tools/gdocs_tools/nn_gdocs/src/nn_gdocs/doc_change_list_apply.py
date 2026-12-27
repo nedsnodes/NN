@@ -890,7 +890,8 @@ def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: 
             return False
         is_behind = not loc.is_append and o.start == o.end == loc.start  # an append at the same place
         is_between = found.start < o.end < found.end and not is_behind if is_above else loc.end <= o.start == o.end <= found.start
-        if is_between and new_breaks > old_breaks and not (o.settled and o.settled.adds_only_items_of(item.list_id)):
+        continues_list = is_above and o.build_off_list is not None  # lines without a mark below an item are items too
+        if is_between and new_breaks > old_breaks and not continues_list and not (o.settled and o.settled.adds_only_items_of(item.list_id)):
             return False
     return True
 
