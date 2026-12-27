@@ -24,17 +24,18 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("before", ["", "./", "src/../", "{repo}/"])
+@pytest.mark.parametrize("before", ["", "./", "src/../", "{repo}/", "{repo}_linked/"])
 def test_a_wrong_path_gets_its_rules_and_the_right_path(repo: Path, capsys: pytest.CaptureFixture, before: str) -> None:
     path = "src/nn/tools/sort-lines__test.py"
+    Path(f"{repo}_linked").symlink_to(repo)
     assert main(["check_path", before.format(repo=repo) + path], repo / "src/nn") == 1
     output = json.loads(capsys.readouterr().out)
     assert (output["output_state"], output["path"], output["right_path"]) == ("findings", path, "src/nn/tools/tests/sort_lines__test.py")
     assert [(finding["rule"], finding["owner"]) for finding in output["findings"]] == [
-        ("path_rules.snake_case", "directory_structure_manager"),
+        ("path_rules.file_name", "directory_structure_manager"),
         ("path_rules.tests_folder", "directory_structure_manager"),
     ]
-    assert "Tests go in the tests/" in output["reasons"][1]
+    assert "goes in the tests/" in output["reasons"][1]
 
 
 def test_a_right_path_passes_and_nothing_is_written(repo: Path, capsys: pytest.CaptureFixture) -> None:

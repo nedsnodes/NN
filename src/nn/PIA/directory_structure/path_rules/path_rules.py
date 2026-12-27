@@ -50,7 +50,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     rules = []
     certain = True  # whether one path alone can be right
     if folder == REPO_CODE_FOLDER and name not in TOP_NAMES:
-        rules.append("nothing_loose_at_the_top")
+        rules.append("files_directly_in_src_nn")
         certain = False
     if "-" in folder or " " in folder or "__" in folder:
         rules.append("directory_name")
@@ -61,14 +61,14 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     if re.search(r"--|-_|_-|___", stem):  # which underscores were meant to mark a subtype?
         certain = False
     if extension in UNIT_EXTENSIONS and not stem.startswith("nn-"):
-        rules.append("unit_name")
+        rules.append("job_file_name")
         certain = False
     elif extension not in UNIT_EXTENSIONS or " " in stem:
         without_agents = stem
         for agent in agent_names:
             without_agents = without_agents.replace(agent, "")
         if "-" in without_agents or " " in stem:
-            rules.append("snake_case")
+            rules.append("file_name")
             certain = certain and extension in OWN_EXTENSIONS and without_agents == stem and " " not in stem and not DATE.search(stem)
             stem = stem.replace("-", "_")
     base, *parts = stem.split("__")
@@ -89,7 +89,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
         rules.append("docs_folder")
         certain = False
     if extension == "md" and "docs" in folders and subtype in NOT_DOCS_SUBTYPES and not stem.endswith(RISKY_CASES_LIST):
-        rules.append("not_in_docs")
+        rules.append("kept_out_of_docs")
         certain = False
     if not rules:
         return None

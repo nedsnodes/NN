@@ -23,7 +23,8 @@ TIME_LIMIT_S = 5
 
 def check_path(path: str, folder: Path) -> dict:
     top = Path(run_git(folder, "rev-parse", "--show-toplevel").decode().strip())
-    path = os.path.relpath(top / path, top)  # also without ./ and the like
+    given = Path(path).resolve() if Path(path).is_absolute() else top / path  # Git gives top without links
+    path = os.path.relpath(given, top)  # also without ./ and the like
     if path.startswith(".."):
         raise ValueError(f"{path} is outside {top}; run this in the worktree that the file is for")
     findings = []
