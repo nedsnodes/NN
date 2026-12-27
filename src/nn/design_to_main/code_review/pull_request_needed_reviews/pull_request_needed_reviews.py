@@ -5,10 +5,11 @@ Usage (only through the merge gate's launcher):
 
 It reads the PR's reviews from GitHub, and decides by code_review__runbook who must review the head:
   - First round: Claude, codex and agy, except the one that wrote the PR.
-  - After a new commit: Claude, and each of codex and agy whose latest review requested changes. If neither did, codex,
-    or agy if codex wrote the PR.
-  - Tie-break: when all of those have reviewed the head, and codex or agy has requested changes on an earlier commit and
-    again on the head, the other of the two decides on the head. The author starts it by running this command again.
+  - After a new commit: Claude and codex (agy if codex wrote the PR), and agy if its latest review requested changes.
+  - Tie-break: when all of those have reviewed the head, and codex has requested changes on an earlier commit and again on
+    the head, agy decides on the head. The author starts it by running this command again.
+It waits for agy only if codex wrote the PR or can't review, and in a tie-break. Otherwise agy runs on after the answer,
+and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_review_alert tells the author if agy requests changes.
 Whoever has already reviewed the head isn't run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that fails is run once more. If codex or agy still can't review, the other one
 reviews in its place, unless it has already reviewed the head or wrote the PR. An approval settles the other's repeated
@@ -17,7 +18,7 @@ request only as a tie-break, never when both reviewed in the same round.
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
 Output is one JSON object on stdout: reviews (each reviewer's verdict on the head), findings (of the reviews it ran, each
-with its reviewer), couldnt_review, still_running, reasons and next_step. output_state approve (exit 0: the head has the
+with its reviewer), couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
 approvals it needs, and no request for changes is open), planned (exit 0, --dry-run), request_changes, incomplete (a
 review is missing or still running), not_open or too_large (exit 1), or error (exit 2).
 """
@@ -28,9 +29,12 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
@@ -57,6 +61,9 @@ MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
 REVIEW_COMMANDS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
 SECOND_FAMILY_TOOLS = {"codex": PULL_REQUEST_CODEX_REVIEW_TOOL, "agy": PULL_REQUEST_AGY_REVIEW_TOOL}
 STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same review of this PR was started elsewhere
+# One line for each commit whose author got the answer before agy's review. late_agy_review_alert reads it.
+AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
+AGY_NOT_AWAITED_NOTE = " agy is still reviewing this commit. Don't wait for it: if it requests changes, you get a message that says what to do."
 VERDICTS = ("approve", "request_changes")
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "not_open": 1, "too_large": 1, "error": 2}
 
@@ -69,6 +76,7 @@ CLAUDE_FAILED_STEP = (
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
+Starter = Callable[..., subprocess.Popen]
 
 
 @dataclass(frozen=True)
@@ -93,8 +101,21 @@ class NeededReviewsResult:
     findings: list[dict] = field(default_factory=list)
     couldnt_review: list[dict] = field(default_factory=list)
     still_running: list[str] = field(default_factory=list)
+    not_awaited: list[str] = field(default_factory=list)  # agy, if it was still reviewing when this answer was given
     reasons: list[str] = field(default_factory=list)
     next_step: str | None = None
+
+    def add_answer(self, name: str, answer: dict) -> None:
+        said = answer["output_state"]
+        if said == "still_running":
+            self.still_running.append(name)
+        elif said == "error":
+            self.couldnt_review.append({"reviewer": name, "reasons": answer.get("reasons") or []})
+            self.reasons.append(f"{name} couldn't review: {'; '.join(answer.get('reasons') or ['no reason given'])}")
+        elif said not in VERDICTS:
+            self.reasons += [f"{name}: {reason}" for reason in answer.get("reasons") or [said]]
+        self.changed = self.changed or bool(answer.get("changed"))
+        self.findings += [{"reviewer": name, **finding} for finding in answer.get("findings") or []]
 
 
 def read_posted_reviews(reviews: list[dict]) -> dict[str, list[PostedReview]]:
@@ -137,7 +158,9 @@ class ReviewState:
             return ["claude", *self.seconds]
         asked_for_changes = [n for n in self.seconds if self.before.get(n) == "request_changes"]
         already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
-        return ["claude", *(asked_for_changes or already_looked[:1] or self.seconds[:1])]
+        if not asked_for_changes:
+            return ["claude", *(already_looked[:1] or self.seconds[:1])]
+        return ["claude", *(n for n in self.seconds if n in asked_for_changes or n == self.seconds[0])]
 
     def repeats(self, name: str) -> bool:
         """Whether name requested changes in its latest review of an earlier commit, and again on the head."""
@@ -155,9 +178,11 @@ class ReviewState:
     @property
     def undecided(self) -> list[str]:
         """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
-        their place: only a reviewer that wasn't needed in this round itself may."""
+        their place. For agy, codex's review of the head is enough. For codex, only agy's approval is, and only if agy
+        wasn't needed in this round itself."""
         approved = any(n not in self.needed and n in self.on_head and self.on_head[n].verdict == "approve" for n in self.seconds)
-        return [n for n in self.seconds if self.before.get(n) == "request_changes" and n not in self.on_head and not approved]
+        missing = [n for n in self.seconds if self.before.get(n) == "request_changes" and n not in self.on_head and not approved]
+        return [n for n in missing if n == "codex" or "codex" not in self.on_head]
 
     @property
     def open_requests(self) -> list[str]:
@@ -201,6 +226,46 @@ def run_review(reviewer: str, repo: str, number: int, run: Runner) -> dict:
     return answer
 
 
+class UnawaitedReview:
+    """agy's review, started in a session of its own so that it outlives this command. Its output goes to an unnamed file,
+    since a pipe would break when this command ends."""
+
+    def __init__(self, repo: str, number: int, start: Starter) -> None:
+        self.output = tempfile.TemporaryFile("w+", encoding="utf-8")  # noqa: SIM115 - the review writes to it after this command
+        command = [MERGE_GATE_LAUNCHER, REVIEW_COMMANDS["agy"], str(number), "--repo", repo]
+        # The folder that this command runs in is deleted when it ends.
+        self.process = start(command, stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.DEVNULL, start_new_session=True, cwd=Path.home())
+
+    def finish(self, repo: str, number: int, run: Runner) -> dict:
+        """Wait for it and return its JSON, as run_review does. A second try goes through run."""
+
+        def run_started_first(command: list[str], **options) -> subprocess.CompletedProcess:
+            if self.output.closed:
+                return run(command, **options)
+            code = self.process.wait()
+            with self.output:
+                self.output.seek(0)
+                return subprocess.CompletedProcess(command, code, self.output.read(), "")
+
+        return run_review("agy", repo, number, run_started_first)
+
+
+def is_agy_awaited(state: ReviewState) -> bool:
+    """Whether this run needs agy's verdict from the start: codex wrote the PR, or agy breaks a tie."""
+    return "codex" not in state.seconds or "agy" not in state.needed
+
+
+def has_reviewed(name: str, reviews: list[dict], head: str) -> bool:
+    return any(review.head_sha == head for review in read_posted_reviews(reviews)[name])
+
+
+def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
+    line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "repo": repo, "number": pr["number"], "head_sha": head, "branch": pr["head"]["ref"]}
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write(json.dumps(line) + "\n")
+
+
 def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner) -> dict[str, dict]:
     with ThreadPoolExecutor(max_workers=max(len(reviewers), 1)) as pool:
         return dict(zip(reviewers, pool.map(lambda name: run_review(name, repo, number, run), reviewers), strict=True))
@@ -238,6 +303,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
                 steps.append(
                     f"But if only findings of {name} that you declined before are left, push nothing and run this command again: {decider} then decides."
                 )
+            elif name == "agy" and state.repeats(name) and "codex" in state.on_head and state.on_head["codex"].verdict == "approve":
+                steps.append(
+                    "But if only findings of agy that you declined before are left, push nothing: codex has approved this commit, which settles them. "
+                    "Merge with the merge skill once Claude has approved it too and CI is green."
+                )
             elif state.repeats(name):
                 steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
         return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
@@ -250,7 +320,13 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
     return "Do what the reasons say, then run this command again."
 
 
-def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = subprocess.run) -> None:
+def run_needed_reviews(
+    result: NeededReviewsResult,
+    gh: GhRunner,
+    run: Runner = subprocess.run,
+    start: Starter = subprocess.Popen,
+    not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
+) -> None:
     """Fill in result as it goes, so that a failure after the reviews still shows what they posted."""
     repo, number = result.repo, result.number
     pr, reviews = read_pull_request(gh, repo, number)
@@ -266,24 +342,25 @@ def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = 
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
         return
 
-    answers = run_reviews(needed, repo, number, run)
-    failed = [n for n in needed if answers[n]["output_state"] == "error"]
-    if any(n in state.seconds for n in failed):
-        answers |= run_reviews([n for n in state.seconds if n not in answers and n not in state.on_head], repo, number, run)
-
+    agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
+    awaited = [n for n in needed if n != "agy" or agy is None]
+    answers = run_reviews(awaited, repo, number, run)
+    if any(answers[n]["output_state"] == "error" for n in awaited if n in state.seconds):
+        if agy:
+            answers["agy"] = agy.finish(repo, number, run)
+        else:
+            answers |= run_reviews([n for n in state.seconds if n not in answers and n not in state.on_head], repo, number, run)
     for name, answer in answers.items():
-        said = answer["output_state"]
-        if said == "still_running":
-            result.still_running.append(name)
-        elif said == "error":
-            result.couldnt_review.append({"reviewer": name, "reasons": answer.get("reasons") or []})
-            result.reasons.append(f"{name} couldn't review: {'; '.join(answer.get('reasons') or ['no reason given'])}")
-        elif said not in VERDICTS:
-            result.reasons += [f"{name}: {reason}" for reason in answer.get("reasons") or [said]]
-        result.changed = result.changed or bool(answer.get("changed"))
-        result.findings += [{"reviewer": name, **finding} for finding in answer.get("findings") or []]
+        result.add_answer(name, answer)
 
     pr, reviews = read_pull_request(gh, repo, number)
+    if agy and "agy" not in answers:
+        if has_reviewed("agy", reviews, head):
+            answers["agy"] = agy.finish(repo, number, run)  # it has posted, so it is about to end
+            result.add_answer("agy", answers["agy"])
+        else:
+            result.not_awaited.append("agy")
+            log_agy_not_awaited(not_awaited_log, repo, pr, head)
     if pr.get("state") != "open":
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} became {pr.get('state')} during the reviews")
@@ -309,7 +386,7 @@ def run_needed_reviews(result: NeededReviewsResult, gh: GhRunner, run: Runner = 
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    result.next_step = build_next_step(result, state)
+    result.next_step = build_next_step(result, state) + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
 
 
 def build_pull_request_needed_reviews_gh() -> GhRunner:
@@ -318,7 +395,12 @@ def build_pull_request_needed_reviews_gh() -> GhRunner:
 
 
 def run_pull_request_needed_reviews_cli(
-    argv: list[str] | None = None, *, build_gh: Callable[[], GhRunner] = build_pull_request_needed_reviews_gh, run: Runner = subprocess.run
+    argv: list[str] | None = None,
+    *,
+    build_gh: Callable[[], GhRunner] = build_pull_request_needed_reviews_gh,
+    run: Runner = subprocess.run,
+    start: Starter = subprocess.Popen,
+    not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.design_to_main.code_review.pull_request_needed_reviews", description=__doc__.split("\n\n")[0] + EXIT_CODE_HELP
@@ -329,7 +411,7 @@ def run_pull_request_needed_reviews_cli(
     args = parser.parse_args(argv)
     result = NeededReviewsResult("error", args.repo, args.number, dry_run=args.dry_run)
     try:
-        run_needed_reviews(result, build_gh(), run)
+        run_needed_reviews(result, build_gh(), run, start, not_awaited_log)
     except (SecondFamilyReviewError, PullRequestReviewError) as exc:
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

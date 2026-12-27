@@ -1,0 +1,138 @@
+"""Tell the author of a pull request when agy requests changes after pull_request_needed_reviews has answered.
+
+Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.late_agy_review_alert [--dry-run]
+
+needed-reviews doesn't wait for agy, and logs each commit that agy was still reviewing (AGY_NOT_AWAITED_LOG_PATH). This tool looks for agy's
+answer on those commits in the review log, and messages the agent that the pull request's branch is named for. It reads only files on ned-box,
+where a systemd timer starts it every 2 minutes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+
+LATE_AGY_REVIEW_ALERT_TOOL_NAME = "late_agy_review_alert"
+OWNER = "code_review_system_manager"
+GATE_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")  # where the merge gate's account keeps the logs of the review tools
+STATE_FILE = Path.home() / ".local/state/nn-agents/late_agy_review_alert.json"
+GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
+SERIOUS = ("blocking", "important")
+
+MESSAGE = """agy requests changes on your pull request {number}, commit {head}, which it finished reviewing after needed-reviews had answered.
+https://github.com/{repo}/pull/{number}
+
+{findings}
+
+Judge each finding by code_review__runbook, step 5.
+- If the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
+- If it is merged, fix a real bug in a new pull request, and leave the rest.
+Nobody waits for an answer."""
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass(frozen=True)
+class AlertPaths:
+    not_awaited_log: Path = GATE_LOG_FOLDER / "agy_not_awaited.jsonl"
+    review_log: Path = GATE_LOG_FOLDER / "pull_request_review.jsonl"
+    state_file: Path = STATE_FILE
+
+
+def read_log(path: Path) -> list[dict]:
+    """The log's lines. A last line without its line break is still being written, so it is left for the next run."""
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines(keepends=True) if line.endswith("\n")]
+
+
+def find_commit(entry: dict) -> str:
+    return f"{entry['repo']}#{entry['number']}@{entry['head_sha']}"
+
+
+def build_message(commit: dict, findings: list[dict]) -> str:
+    lines = [f"- {f['severity']}, {f['file']}{':' + str(f['line']) if f.get('line') else ''}: {f['summary']}" for f in findings]
+    return MESSAGE.format(number=commit["number"], repo=commit["repo"], head=commit["head_sha"][:7], findings="\n".join(lines))
+
+
+def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry_run: bool) -> dict:
+    output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "sent": [], "reasons": []}
+    # Commits that are done with, each with the time of its line in the log.
+    done: dict[str, str] = json.loads(paths.state_file.read_text(encoding="utf-8")) if paths.state_file.exists() else {}
+    recent = [c for c in read_log(paths.not_awaited_log) if now - datetime.fromisoformat(c["at"]) < GIVE_UP_AFTER]
+    waiting = {find_commit(c): c for c in recent if find_commit(c) not in done}
+    if not waiting:
+        return output
+    answers = {
+        find_commit(review): review
+        for review in read_log(paths.review_log)
+        if review["family"] == "gemini" and review["output_state"] in ("approve", "request_changes")
+    }
+    for key in waiting.keys() & answers.keys():
+        commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
+        if findings:
+            author, _, task = commit["branch"].partition("/")
+            recipient = author if task else OWNER
+            if dry_run:
+                output |= {"output_state": "planned", "changed": True, "sent": [*output["sent"], {"to": recipient, "number": commit["number"]}]}
+                continue
+            outcome = run_send_named_agent_message(LATE_AGY_REVIEW_ALERT_TOOL_NAME, recipient, build_message(commit, findings), run)
+            if not outcome.reached:
+                output["reasons"].append(f"agy's late findings on PR {commit['number']} didn't reach {recipient}: {outcome.problem}")
+                continue  # the next run tries again
+            output["sent"].append({"to": recipient, "number": commit["number"]})
+        if not dry_run:
+            done[key] = commit["at"]
+            save_state(paths.state_file, done, now)
+            output["changed"] = True
+    if output["reasons"]:
+        output["output_state"] = "error"
+    elif output["sent"] and not dry_run:
+        output["output_state"] = "sent"
+    return output
+
+
+def save_state(state_file: Path, done: dict[str, str], now: datetime) -> None:
+    """Keep only the commits that the log's window still covers."""
+    kept = {key: at for key, at in done.items() if now - datetime.fromisoformat(at) < GIVE_UP_AFTER}
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps(kept, indent=1) + "\n", encoding="utf-8")
+
+
+def main(
+    arguments: Sequence[str],
+    paths: AlertPaths = AlertPaths(),
+    run: Runner = subprocess.run,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog=f"uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_REVIEW_ALERT_TOOL_NAME}",
+        description="Exit 0 if every late request for changes by agy has reached its author, or there is none. Exit 2 if one couldn't be sent.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--dry-run", action="store_true", help="say who would get a message; send and save nothing")
+    options = parser.parse_args(arguments)
+    try:
+        output = alert_late_agy_reviews(paths, run, clock(), dry_run=options.dry_run)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch
+        output = {"output_state": "error", "dry_run": options.dry_run, "changed": None, "reasons": [f"unexpected {type(error).__name__}: {error}"]}
+    if output["output_state"] == "error":
+        print(f"{LATE_AGY_REVIEW_ALERT_TOOL_NAME}: {' '.join('; '.join(output['reasons']).split())}", file=sys.stderr)
+    print(json.dumps(output, indent=2))
+    return 2 if output["output_state"] == "error" else 0
+
+
+if __name__ == "__main__":
+    print(
+        f"{LATE_AGY_REVIEW_ALERT_TOOL_NAME}: run uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_REVIEW_ALERT_TOOL_NAME}",
+        file=sys.stderr,
+    )
+    sys.exit(2)

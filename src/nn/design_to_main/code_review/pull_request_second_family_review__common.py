@@ -6,7 +6,8 @@ SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh
      (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
   2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
   3. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
-  4. Reads the PR again, and posts nothing if it closed or its head or base changed. Otherwise it posts APPROVE,
+  4. Reads the PR again, and posts nothing if it closed or its head or base changed. But it does post a request for
+     changes if the PR only got a new commit or was merged, since its author can still act on the findings. It posts APPROVE,
      or COMMENT when the verdict is request_changes, pinned to the reviewed head, with a marker line naming that
      head, the base, the verdict and the model. A merge never gates on these reviewers' verdicts, so they never post
      a change request: an approval counts as the other family's, and findings still appear on the PR.
@@ -228,11 +229,13 @@ def review_pull_request_with_second_family(
     body = build_second_family_review_body(tool, answer, head, base)
 
     now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
-    if now.get("state") != "open":
+    # A request for changes is still worth its author's time after a new commit or the merge. An approval isn't.
+    is_late_request = answer["output_state"] == "request_changes" and now["base"]["ref"] == base and (now.get("state") == "open" or now.get("merged"))
+    if now.get("state") != "open" and not is_late_request:
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} became {now.get('state')} during the review, so nothing was posted")
         return result
-    if (now["head"]["sha"], now["base"]["ref"]) != (head, base):
+    if (now["head"]["sha"], now["base"]["ref"]) != (head, base) and not is_late_request:
         result.output_state = "head_moved"
         result.reasons.append(
             f"the PR moved from {head[:7]} on {base} to {now['head']['sha'][:7]} on {now['base']['ref']} during the review; nothing was posted, so run this again"
