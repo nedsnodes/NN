@@ -89,7 +89,7 @@ def build_environment(empty_folder: Path, session: str) -> dict[str, str]:
     dropped = ("GIT_", "GH_", "GITHUB_", "SSH_", "NN_", "CLAUDE_REMOTE_CONTROL_", "CLAUDE_PROJECT_DIR", "CLAUDECODE")
     environment = {name: value for name, value in os.environ.items() if not name.startswith(dropped)}
     no_github = {"GH_CONFIG_DIR": str(empty_folder), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "false"}
-    return environment | no_github | {"CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX": session}
+    return environment | no_github | {"NN_AGENT_NAME": session}
 
 
 def check_refused(session: str) -> bool:

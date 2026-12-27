@@ -15,7 +15,7 @@ from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import cop
 ME = "tools_manager"
 MODULE = "nn.design_to_main.git_and_github.task_to_pull_request"
 SCRIPT = Path(__file__).parents[1] / "task_to_pull_request.py"
-SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+SESSION_NAME = "NN_AGENT_NAME"
 URL = "https://github.com/nedsnodes/NN/pull/7"
 
 LIST_ALL = ["gh", "pr", "list", "--limit", "100", "--json", "number,title,headRefName"]
