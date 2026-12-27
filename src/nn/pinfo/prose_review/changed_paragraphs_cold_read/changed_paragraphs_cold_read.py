@@ -227,14 +227,14 @@ def place_findings(findings: Sequence[dict[str, Any]], share: Sequence[range], c
     placed = []
     for finding in findings:
         anchor = finding["anchor"] if isinstance(finding.get("anchor"), str) else None
-        quote = _plain(anchor or "").strip(ANCHOR_TRIM)
-        found = bool(quote) and quote in text
-        if found:
+        whole_quote = _plain(anchor or "")  # tried first, because its last dot can tell it from an earlier place
+        quote = next((quote for quote in (whole_quote, whole_quote.strip(ANCHOR_TRIM)) if quote and quote in text), None)
+        if quote:
             index = bisect.bisect_right(starts, text.index(quote)) - 1
             where, section = (shown[index], text.index(quote) - starts[index]), change.lines[shown[index]].heading
         else:
             where, section = (shown[-1], math.inf), find_first_heading(share[0], change)
-        placed.append((where, {"section": section, "anchor": anchor, "problem": finding["problem"].strip(), "anchor_found": found}))
+        placed.append((where, {"section": section, "anchor": anchor, "problem": finding["problem"].strip(), "anchor_found": quote is not None}))
     return placed
 
 
