@@ -667,6 +667,22 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]
 
 
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_without_pageless_a_doc_keeps_its_pages(google, run_command, run_mcp_tool, through_mcp) -> None:
+    def run(name: str, *options: str, **arguments) -> dict:
+        if through_mcp:
+            return run_mcp_tool("gdocs_" + name.replace("-", "_"), pageless=False, **arguments)
+        return run_command(name, *options, "--no-pageless").out
+
+    new = google.docs[run("create", "--title", "Fresh", title="Fresh")["document_id"]]
+    assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
+    doc = google.add(google.text(HEADER), google.table(["n" * 16] * 5 + ["Notes"], ["x"] * 5 + ["word " * 60]), google.text("End.\n"))
+    doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
+    assert run("format-tables", google.doc_id, doc_id_or_url=google.doc_id)["changed"] is True
+    widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert 0 < sum(widths) <= 468 and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
+
+
 def test_create_whose_layout_fails_gives_the_new_docs_id(google, run_command) -> None:
     google.after_write = lambda: setattr(google, "write_failure", 403)
     result = run_command("create", "--title", "Fresh")
