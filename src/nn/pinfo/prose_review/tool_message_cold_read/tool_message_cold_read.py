@@ -110,12 +110,15 @@ class Main:
                 self.warnings.append(f"{path} was left out, because Python can't parse it: {error}")
 
     def read(self, path: str) -> str:
-        return self._git("show", f"{self.commit}:{path}")
+        try:
+            return self._git("show", f"{self.commit}:{path}")
+        except UnicodeDecodeError as error:
+            raise ValueError(f"{path} on origin/main isn't UTF-8 text: {error}") from error
 
     def _git(self, *arguments: str) -> str:
         command = ["git", "-C", str(self.outside.repo), *arguments]
         try:
-            done = self.outside.runner(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S)
+            done = self.outside.runner(command, capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ColdReadError(f"{' '.join(command)} couldn't run: {error}") from error
         if done.returncode != 0:
