@@ -25,7 +25,8 @@ IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_d
 SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
 # Only the value goes: the one unbroken string after the label. The bare word "token" is no label, because decisions use it.
-LABELED_SECRET_PATTERN = re.compile(r"""((?:password|passwd|pwd)["']?[ \t]*[:=][ \t]*|\bbearer[ \t]+)\S+""", re.IGNORECASE)
+_MARKS = r"""["'*_`]*"""  # quotation marks and Markdown's marks may stand around the label
+LABELED_SECRET_PATTERN = re.compile(rf"((?:password|passwd|pwd){_MARKS}\s*[:=]{_MARKS}\s*|\bbearer\s+)\S+", re.IGNORECASE)
 NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
