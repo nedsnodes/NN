@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import shutil
@@ -34,7 +35,7 @@ class World:
         self.now = 1_000_000
         self.pytest_seconds = 30
         self.branches: dict[str, str | None] = {}
-        self.github_silent = False
+        self.github_error: Exception | None = None
         self.fails_everywhere: set[str] = set()
         self.fails_once: set[str] = set()
         self.no_verdict: dict[str, object] = {}
@@ -64,8 +65,8 @@ class World:
         found = re.fullmatch(r"/commits/([0-9a-f]{40})/pulls", path)
         if not found:
             self.surprises.append(path)
-        if self.github_silent:
-            raise OSError("zoo: no answer")
+        if self.github_error:
+            raise self.github_error
         sha = found[1]
         number, branch = list(self.branches).index(sha) + 1, self.branches[sha]
         pull = {"number": 900 + number, "title": f"Zoo change {number}", "head": {"ref": branch}, "base": {"ref": "main"}}
@@ -359,10 +360,11 @@ def test_the_report_names_the_merge_the_tests_and_what_to_do(world):
         assert f"tells {MANAGER}" in text or f"tell {MANAGER}" in text, text
 
 
-@pytest.mark.parametrize("why", ["no pull request", "no answer from GitHub"])
+@pytest.mark.parametrize("why", ["no pull request", "no answer from GitHub", "an answer that is cut off"])
 def test_without_an_author_only_the_manager_gets_the_report(world, why):
     fault = world.merge(A, branch=None if why == "no pull request" else "zoo_coder/task")
-    world.github_silent = why == "no answer from GitHub"
+    errors = {"no answer from GitHub": OSError("zoo: no answer"), "an answer that is cut off": http.client.IncompleteRead(b"[")}
+    world.github_error = errors.get(why)
     assert world.later()["output_state"] == "failed"
     assert world.breaks() == [(fault, [A], [MANAGER])]
     assert [name for name, _ in world.messages] == [MANAGER]
