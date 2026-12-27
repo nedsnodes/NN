@@ -640,4 +640,4 @@ def test_a_missing_or_broken_setup_or_system_prompt_file_reaches_no_reader(repo_
     finally:
         target.write_bytes(good)
     assert (code, result["output_state"], claude_ran) == (2, "error", False)
-    assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
+    assert f"{FOLDER}/{name}" in " ".join(result["reasons"])
