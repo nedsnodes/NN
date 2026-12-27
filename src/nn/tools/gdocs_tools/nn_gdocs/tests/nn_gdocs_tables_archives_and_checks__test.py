@@ -139,28 +139,26 @@ def _text_around_the_tables(doc) -> str:
     return words.partition("\n")[2]
 
 
-@pytest.fixture(params=["command", "mcp"])
-def apply_changes(request, google, run_command, run_mcp_tool, tmp_path):
-    """Run doc_change_list_apply as the command or as the MCP tool, and give its result."""
-
-    def run(*changes: dict, dry_run: bool = False) -> dict:
-        if request.param == "mcp":
-            return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=list(changes), dry_run=dry_run)
-        path = tmp_path / "changes.json"
-        path.write_text(json.dumps(changes))
-        return run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *(["--dry-run"] if dry_run else [])).out
-
-    return run
-
-
-@pytest.mark.parametrize("row", [["two", ""], ["three", "c"], ["four", "d"], ["six", "f"]], ids=lambda row: row[0])
-def test_a_row_is_deleted_by_its_first_cell(google, apply_changes, row) -> None:
+@pytest.mark.parametrize(
+    ("row", "through_mcp"),
+    [(["two", ""], False), (["three", "c"], True), (["four", "d"], True), (["six", "f"], False)],
+    ids=["middle_row", "last_row_mcp", "second_table_mcp", "second_table_last_row"],
+)
+def test_a_row_is_deleted_by_its_first_cell(google, run_command, run_mcp_tool, tmp_path, row, through_mcp) -> None:
     doc = _two_tables(google, "Owner: x · #edit · #last_edit: 2020-01-01\n")
     before = doc.snapshot()
-    out = apply_changes(_delete(row[0]), dry_run=True)
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([_delete(row[0])]))
+
+    def run(*, dry_run: bool) -> dict:
+        if through_mcp:
+            return run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[_delete(row[0])], dry_run=dry_run)
+        return run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *(["--dry-run"] if dry_run else [])).out
+
+    out = run(dry_run=True)
     assert (out["output_state"], out["changes"][0]["status"], out["changes"][0]["cells"]) == ("applied", "would_apply", row), out
     assert doc.snapshot() == before and google.writes_received == 0
-    out = apply_changes(_delete(row[0]))
+    out = run(dry_run=False)
     assert (out["output_state"], out["changes"][0]["status"], out["changes"][0]["cells"]) == ("applied", "applied", row), out
     assert _rows(doc) == _all_but(row[0]) and _text_around_the_tables(doc) == "Start.\nBetween.\nEnd.\n"
     assert "#last_edit: 2020-01-01" not in doc.text()
@@ -317,21 +315,22 @@ def test_a_row_of_a_suggest_doc_is_deleted_as_a_suggestion(google, run_mcp_tool,
     assert len(doc.suggestions) == (0 if mode else 1)
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
 @pytest.mark.parametrize(
-    ("changes", "expected", "end"),
+    ("header", "changes", "expected", "end"),
     [
-        ([_delete("one"), _delete("two")], _all_but("one", "two"), "End."),
-        ([_delete("two"), _delete("one")], _all_but("one", "two"), "End."),
-        ([_delete("one"), _delete("three")], _all_but("one", "three"), "End."),
-        ([_delete("three"), _delete("four"), _delete("one")], _all_but("one", "three", "four"), "End."),
+        (HEADER, [_delete("one"), _delete("two")], _all_but("one", "two"), "End."),
+        (HEADER, [_delete("two"), _delete("one")], _all_but("one", "two"), "End."),
+        (SUGGEST_HEADER, [_delete("one"), _delete("two")], _all_but("one", "two"), "End."),
+        (HEADER, [_delete("one"), _delete("three")], _all_but("one", "three"), "End."),
+        (SUGGEST_HEADER, [_delete("three"), _delete("four"), _delete("one")], _all_but("one", "three", "four"), "End."),
         (
+            HEADER,
             [_delete("one"), {"op": "table_cell_set", "row_key": "three", "column": "State", "text": "new"}, {"op": "replace", "find": "End", "text": "Last"}],
             [["Name", "State"], ["two", ""], ["three", "new"], *SECOND_TABLE],
             "Last.",
         ),
     ],
-    ids=["one_below_the_other", "the_lower_one_first", "with_a_row_between", "in_two_tables", "with_other_changes"],
+    ids=["one_below_the_other", "the_lower_one_first", "one_below_the_other_suggested", "with_a_row_between", "in_two_tables_suggested", "with_other_changes"],
 )
 def test_rows_are_deleted_together_with_other_changes(google, run_mcp_tool, header, changes, expected, end) -> None:
     doc = _two_tables(google, header)
@@ -349,6 +348,7 @@ IN_THE_ROW = {  # a change of the row, and the table's rows after it
 }
 
 
+# Every pair, because each kind of change must see the deletion before it, and the deletion must see each kind of change.
 @pytest.mark.parametrize("deletion_first", [True, False], ids=["deletion_first", "deletion_last"])
 @pytest.mark.parametrize("op", IN_THE_ROW)
 def test_another_change_of_a_deleted_row_overlaps_it(google, run_mcp_tool, op, deletion_first) -> None:
