@@ -151,6 +151,8 @@ def answer_first_wrong(answer):
         pytest.param(lambda answer: answer["answers"].pop(), id="leaves out an id"),
         pytest.param(lambda answer: answer["answers"].append(answer["answers"][0]), id="repeats an id"),
         pytest.param(lambda answer: answer["answers"].append(answer["answers"][0] | {"id": "99"}), id="invents an id"),
+        pytest.param(lambda answer: answer["answers"][0].update(id=1), id="an id is a number"),
+        pytest.param(lambda answer: answer["answers"][0].pop("unclear"), id="unclear is missing"),
         pytest.param(lambda answer: answer["answers"][0].update(covered="yes"), id="covered is a text"),
         pytest.param(lambda answer: answer["answers"][0].pop("covered"), id="covered is missing"),
         pytest.param(lambda answer: answer.update(answers="all covered"), id="answers is a text"),
@@ -207,6 +209,15 @@ def test_a_group_comes_whole(tool, word):
     assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
 
 
+def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
+    tool.text = glossary(ROWS | {"state": "How far a page is. one_of: #raw.", "#raw": "Nobody has read it yet."})
+    briefs = tool.plan(case("state"), *fillers(7), case("#kept", "It is no longer changed. one_of state.", new=True))
+    assert len(briefs) == 2
+    for brief in briefs:  # the group is in the first one, and its new member's own wording in the second
+        lines = brief.splitlines()
+        assert lines.count("- #kept: It is no longer changed. one_of state.") == 1 and lines.count("- #raw: Nobody has read it yet.") == 1
+
+
 @pytest.mark.parametrize(
     ("wording", "rows"),
     [
@@ -221,6 +232,9 @@ def test_a_group_comes_whole(tool, word):
         ("Look at the __HLD of it.", {"__HLD"}),
         ("Look at the HLD of it.", set()),
         ("Start with a deep_check of it.", {"deep_check"}),
+        ("Start with a Cold_Read of it.", set()),
+        ("Look at the cold_read_tier of it.", set()),
+        ("Find a cold reader for it.", set()),
         ("A cosmetic change to a page that is #live.", {"cosmetic_change, #cosmetic_change", "#live"}),
     ],
 )
@@ -234,9 +248,12 @@ def test_a_row_that_two_terms_use_is_there_once(tool):
     assert tool.rows_in(brief) == {"cold_read", "deep_check"}
 
 
-def test_a_new_wording_stands_wherever_its_term_appears(tool):
-    [brief] = tool.plan(case("deep_check"), case("cold_read", "A review by a stranger."))
-    assert tool.rows_in(brief) == {"deep_check"} and brief.splitlines().count("- cold_read: A review by a stranger.") == 1
+@pytest.mark.parametrize("terms_between", [0, 7], ids=["in its own batch", "in another batch"])
+def test_a_new_wording_stands_wherever_its_term_is_used(tool, terms_between):
+    briefs = tool.plan(case("deep_check"), *fillers(terms_between), case("cold_read", "A review by a stranger."))
+    assert len(briefs) == (2 if terms_between else 1) and set().union(*(tool.rows_in(brief) for brief in briefs)) == {"deep_check"}
+    for brief in briefs:
+        assert brief.splitlines().count("- cold_read: A review by a stranger.") == 1
 
 
 # How the glossary is read
@@ -248,16 +265,18 @@ def test_how_the_glossary_is_read(tool):
         "edited": "It is [-SUGGESTED_DEL:never ]read[+SUGGESTED_INS: often] and kept.",
         "linked": "Read[+SUGGESTED_INS: [[other_page]] and then] this.",
     }
+    rows["[-SUGGESTED_DEL:old_page]"] = "It is gone from here."
     tool.text = glossary(ROWS | rows) + "\n## More\n| Term | Meaning |\n| --- | --- |\n| second_table | It stands further down. |\n"
-    [brief] = tool.plan(case("#small_change"), case("edited"), case("linked"), case("topic", "Every term in a second table.", new=True))
+    [brief] = tool.plan(case("#small_change"), case("edited"), case("linked"), case("topic", "Every term in a second table of an old_page.", new=True))
     lines = [line for line in brief.splitlines() if line.startswith(("- small", "- edited", "- linked", "- second", "- topic", "- Term", "- ---"))]
     assert sorted(lines) == [
         "- edited: It is read often and kept.",
         "- linked: Read other_page and then this.",
         "- second_table: It stands further down.",
         "- small_change, #small_change: A change to some_page only.",
-        "- topic: Every term in a second table.",
+        "- topic: Every term in a second table of an old_page.",
     ]
+    assert "It is gone from here." not in brief
 
 
 # Batches and examples
@@ -312,6 +331,17 @@ def test_an_unclear_example_is_a_finding_even_if_every_answer_is_right(tool):
     [finding] = result["findings"]
     assert code == 1 and finding["example"] == read_examples(tool.briefs[0])["2"]["example"]
     assert (finding["wrong"], finding["answers"], sorted(finding["unclear"])) == (0, 3, ["Reader 1 is unsure.", "Reader 3 is unsure."])
+
+
+def test_an_empty_unclear_counts_as_null(tool):
+    tool.changes = {2: lambda answer: answer["answers"][0].update(unclear="")}
+    code, result = tool.run(case("#live"))
+    assert code == 0 and result["findings"] == []
+
+
+def test_the_output_of_a_dry_run(tool):
+    code, result = tool.run(case("#live"), case("cold_read", examples=4), options=["--dry_run"])
+    assert code == 0 and result["dry_run"] is True and (result["terms"], result["examples"], len(result["briefs"])) == (2, 6, 1)
 
 
 # Errors, and what it writes
