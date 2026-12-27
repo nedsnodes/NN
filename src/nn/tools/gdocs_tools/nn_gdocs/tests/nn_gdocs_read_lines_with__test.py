@@ -68,6 +68,7 @@ def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, 
     ]
     assert lines("beta") == lines("bEtA") == expected
     assert set(expected) <= set(run_command("read", google.doc_id).out["text"].split("\n"))
+    assert lines("beta", options=("--link_addresses",)) == [expected[0].replace("[[some_page]]", f"[some_page]({PAGE_URL})"), *expected[1:]]
 
 
 def test_each_hit_stands_below_its_nearest_heading_which_comes_once(google, lines) -> None:
@@ -129,12 +130,13 @@ def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -
     assert wrong_usage.value.code == 2 and out == "" and "usage:" in err and google.requests_received == 0, (out, err)
 
 
-def test_nothing_found_and_a_doc_or_tab_that_is_not_there_are_told_apart_on_stderr(google, read) -> None:
+def test_nothing_found_and_a_doc_tab_or_section_that_is_not_there_are_told_apart_on_stderr(google, read) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
     for missing, run in (
         ("no such words", lambda: read("no such words")),
         (r"document.*(404|not.found)", lambda: read("beta", doc_id="MissingDoc_0123456789_abcdefghijklmnopqrs")),
         (r"\btab\b.*Missing one|Missing one.*\btab\b", lambda: read("beta", options=("--tab", "Missing one"))),
+        ("Missing part", lambda: read("beta", options=("--section", "Missing part"))),
     ):
         exit_code, out, err = run()
         assert (exit_code, out) == (1, "") and re.search(missing, err, re.IGNORECASE), (missing, out, err)
