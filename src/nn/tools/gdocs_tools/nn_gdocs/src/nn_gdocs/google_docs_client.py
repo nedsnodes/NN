@@ -42,6 +42,7 @@ from nn_gdocs.doc_header_edit import (
     suggestion_is_header_only,
 )
 from nn_gdocs.doc_name_links import (
+    CodeFontVerdict,
     DocNameLinker,
     InlineLinkSpan,
     NameFinder,
@@ -1110,6 +1111,7 @@ class Replacement:
     headings: dict[int, int]
     numbers: NumberMarks
     settled: SettledText
+    verdict: CodeFontVerdict | None = None  # on the font, if this is one of several changes that replace lines of code together
 
     @property
     def marked_lines(self) -> frozenset[int]:
@@ -1126,6 +1128,8 @@ class Replacement:
         A line that becomes a list item or a heading, when none of the paragraphs was one, shows that the text is no code: it drops the font.
         Any other text keeps it, but another number of lines can be a longer example as well as prose, so the caller is told.
         """
+        if self.verdict:
+            return self.verdict.code_font
         first, last = self.first, self.last
         if self.is_same or not self.plain_text.strip() or first.fence or first.in_code_block or last.in_code_block:
             return None
@@ -1154,21 +1158,10 @@ class Replacement:
 
     @property
     def font_warning(self) -> str:
-        if not self.code_font:
+        """What to tell the caller about the font. With a verdict, only if the text lands in code."""
+        if not self.code_font or self.verdict and not self._lands_in_code(self.target.start_index, self.target.end_index):
             return ""
-        start = next(line for line in self.plain_text.split("\n") if line.strip())
-        start = f"{start[:40]}..." if len(start) > 40 else start
-        if self.code_font == "kept":
-            return (
-                f"The new text that starts with {start!r} has the code font of the lines that it replaced. If it is code, do nothing. Otherwise give it the "
-                "ordinary font with one doc_change_list_apply of two changes: a replace of these lines, with the line break above them, by an empty text; "
-                "and an insert_after the last words above them that have the ordinary font, whose text is a line break and the new lines."
-            )
-        return (
-            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
-            "a heading. If it is no code, do nothing. If it is code, put a line with ``` above and below it: then - and # stay as typed there. "
-            "Text that is sent that way in the first place also keeps the font."
-        )
+        return (self.verdict or CodeFontVerdict(self.code_font, self.plain_text)).warning
 
     @property
     def restyles_last_paragraph(self) -> bool:
@@ -1404,8 +1397,10 @@ class Replacement:
     def _around(self, start: int, end: int, fence: str | None) -> TextAround:
         """What new text for that range lands in. Text that drops the font of code there counts as ordinary text."""
         around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
-        drops_font = self.code_font == "dropped" and around.is_code and self.names is not None and not self.names.takes_green(around)
-        return replace(around, is_code=False, drops_font=True) if drops_font else around
+        return self.names.without_code_font(around) if self.names and self.code_font == "dropped" else around
+
+    def _lands_in_code(self, start: int, end: int) -> bool:
+        return self.names is not None and self.names.takes_code_font(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end))
 
 
 def _index_after(requests: Iterable[dict[str, Any]], index: int, write_mode: WriteMode) -> int:
@@ -1474,6 +1469,7 @@ def plan_replacement(
     tab_id: str | None = None,
     tab_id_only: bool = False,
     without_items: Collection[int] = (),
+    verdict: CodeFontVerdict | None = None,
 ) -> Replacement:
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link. ``without_items``: see ``settle_insertion``."""
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
@@ -1504,6 +1500,7 @@ def plan_replacement(
         headings=headings,
         numbers=numbers,
         settled=settled,
+        verdict=verdict,
     )
     if not names or is_same:
         return planned

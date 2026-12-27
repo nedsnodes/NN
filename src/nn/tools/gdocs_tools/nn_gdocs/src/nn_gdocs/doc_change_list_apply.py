@@ -34,7 +34,7 @@ from typing import Any, Self
 
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
-from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
+from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
@@ -437,6 +437,9 @@ def plan_doc_changes(
     def find_names_at(start: int, end: int) -> NameFinder:
         return names.at(text_around(body, start, end)) if names else find_no_names
 
+    def find_names_off_code_at(start: int, end: int) -> NameFinder:
+        return names.at(names.without_code_font(text_around(body, start, end))) if names else find_no_names
+
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
         mode_reason = HEADER_DIRECT_REASON
@@ -562,6 +565,7 @@ def plan_doc_changes(
                     continue
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
+                verdict = verdict if isinstance(verdict := change.get("code_font_verdict"), CodeFontVerdict) else None  # only doc_draft gives one
                 if op in ("insert_after", "insert_before"):
                     if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts; no link beside it spreads to it
                         target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=True)
@@ -570,7 +574,10 @@ def plan_doc_changes(
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
-                    text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
+                    around, drops_font = text_around(body, *span), bool(verdict and verdict.code_font == "dropped")
+                    tells_font = verdict and names and names.takes_code_font(around)
+                    if names:
+                        text = names.write_out_short_links(text, around=names.without_code_font(around) if drops_font else around)
                     loc = _locate_insertion(
                         raw,
                         target,
@@ -578,15 +585,16 @@ def plan_doc_changes(
                         [i],
                         pos + match_len,
                         write_mode=write_mode,
-                        find_names_at=find_names_at,
+                        find_names_at=find_names_off_code_at if drops_font else find_names_at,
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
                     )
+                    loc.font_warning = verdict.warning if verdict and tells_font else ""
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
                     plan_it = partial(plan_replacement, raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names)
-                    plan_it = partial(plan_it, tab_id=tab_id, tab_id_only=tab_id_only)
+                    plan_it = partial(plan_it, tab_id=tab_id, tab_id_only=tab_id_only, verdict=verdict)
                     loc = _locate_replacement(plan_it, [i], pos, match_len, full_text[pos + match_len : pos + match_len + 1], write_mode)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
@@ -885,6 +893,7 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             if lost:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
+                settled_again.font_warning = loc.font_warning
                 if any(o.kind and _clash(settled_again, o) for o in others):  # then it stays typed
                     settled_again = replace(loc, settle_again=None)
                 located[n], is_settled = settled_again, False
@@ -1404,7 +1413,7 @@ def _apply_in_one_mode(
     if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    warnings += [*plan.number_warnings(numbers_now), *(loc.font_warning for loc in plan.located if loc.font_warning)]
+    warnings += [*plan.number_warnings(numbers_now), *dict.fromkeys(loc.font_warning for loc in plan.located if loc.font_warning)]
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)
     return {

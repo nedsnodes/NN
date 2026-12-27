@@ -14,10 +14,10 @@ import re
 import sys
 import tempfile
 from collections.abc import Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from nn_gdocs.doc_text_index import (
     SHORT_LINK_RE,
@@ -76,6 +76,30 @@ class NamesFound:
 
     def __bool__(self) -> bool:
         return bool(self.links or self.green or self.clears_font)
+
+
+@dataclass(frozen=True)
+class CodeFontVerdict:
+    """What new text does with the monospaced font of whole lines that it replaces."""
+
+    code_font: Literal["kept", "dropped"]
+    new_text: str
+
+    @property
+    def warning(self) -> str:
+        start = next((line for line in self.new_text.split("\n") if line.strip()), "")
+        start = f"{start[:40]}..." if len(start) > 40 else start
+        if self.code_font == "kept":
+            return (
+                f"The new text that starts with {start!r} has the code font of the lines that it replaced. If it is code, do nothing. Otherwise give it the "
+                "ordinary font with one doc_change_list_apply of two changes: a replace of these lines, with the line break above them, by an empty text; "
+                "and an insert_after the last words above them that have the ordinary font, whose text is a line break and the new lines."
+            )
+        return (
+            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
+            "a heading. If it is no code, do nothing. If it is code, put a line with ``` above and below it: then - and # stay as typed there. "
+            "Text that is sent that way in the first place also keeps the font."
+        )
 
 
 # Given the plain text of a write, the links typed in it and the numbers of its lines that will be in a heading or title, says what to do with its names.
@@ -391,6 +415,14 @@ class DocNameLinker:
         if not around.green_run:  # an empty paragraph, such as a new cell below a green one, shows no term to tell
             return around.green_run is not None and bool(self._terms)
         return all(part in self._terms for part in re.split(r",\s*", around.green_run))
+
+    def takes_code_font(self, around: TextAround) -> bool:
+        """Whether text there would take the font of code, or stands in one of Google's code blocks."""
+        return around.is_code and not self.takes_green(around)
+
+    def without_code_font(self, around: TextAround) -> TextAround:
+        """The same place, for text that counts as ordinary text and must not take the font of code there."""
+        return replace(around, is_code=False, drops_font=True) if self.takes_code_font(around) else around
 
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
