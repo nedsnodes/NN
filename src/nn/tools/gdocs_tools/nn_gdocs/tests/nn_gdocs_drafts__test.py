@@ -2310,20 +2310,25 @@ def test_an_item_added_in_the_middle_of_a_list_is_all_that_is_written(google, ru
         assert doc.lines(accepted=False) == old
 
 
+STEP, NEXT_STEP = "Change the contract.", "Then message the coder with the job, and the test manager with the promises that changed."
+
+
 @pytest.mark.parametrize(
-    ("first", "old", "new", "items"),
+    ("first", "rest", "old", "new", "items", "warnings"),
     [
-        ({}, "1. one\n2. two\n3. three\n", "3. three\n1. one\n2. two\n", ["three", "one", "two"]),
-        (GONE, "2. two\n", "2. new\n3. two more\n", ["new", "two more", "three"]),
+        (("one", {}), "two\nthree", "1. one\n2. two\n3. three\n", "3. three\n1. one\n2. two\n", ["three", "one", "two"], 1),
+        (("one", GONE), "two\nthree", "2. two\n", "2. new\n3. two more\n", ["new", "two more", "three"], 0),
+        ((f"{STEP} {NEXT_STEP}", {}), "low", f"{STEP} {NEXT_STEP}\n2. low\n", f"{STEP}\n2. {NEXT_STEP}\n3. low\n", [STEP, NEXT_STEP, "low"], 0),
     ],
-    ids=["moved", "added_between_one_pending_deletion_and_a_changed_one"],
+    ids=["moved", "added_between_one_pending_deletion_and_a_changed_one", "split_in_two"],
 )
-def test_an_item_that_is_moved_or_added_is_in_the_list(google, run_command, draft, first, old, new, items) -> None:
-    numbered = [google.text("one\n", bullet="number", **first), google.text("two\nthree\n", bullet="number")]
+def test_an_item_that_is_moved_added_or_split_is_in_the_list(google, run_command, draft, first, rest, old, new, items, warnings) -> None:
+    numbered = [google.text(f"{first[0]}\n", bullet="number", **first[1]), google.text(f"{rest}\n", bullet="number")]
     doc = google.add(google.text(HEADER + "Steps:\n"), *numbered, google.text("End.\n"))
     file = draft()
     _edit(file, (old, new))
-    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and len(result.out["warnings"]) == warnings, result
     assert doc.lines()[2:] == [*(("number", words) for words in items), ("text", "End.")], doc.lines()
     assert set(doc.lists().values()) == {"kix.numbers"} and not doc.wrong_indents()
 
