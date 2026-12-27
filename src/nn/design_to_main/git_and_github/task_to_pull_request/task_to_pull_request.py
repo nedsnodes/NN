@@ -50,7 +50,8 @@ NOT_TESTS = ":!*/tests/*"
 # A changed line that runs git or gh, as a list of arguments or as text. git diff -G reads it.
 GIT_COMMAND = (
     r"""["'](git|gh)["'], ?["']|"""
-    r"(git (push|merge|rebase|worktree|switch|checkout|branch|commit|fetch|pull|clone|reset|stash|clean)|gh (pr|api|run|workflow|auth))([^a-z-]|$)"
+    r"(git( +(-[Cc] +[^ ]+|--?[a-z-]+(=[^ ]+)?))* +(push|merge|rebase|worktree|switch|checkout|branch|commit|fetch|pull|clone|reset|stash|clean|config)"
+    r"|gh (pr|api|run|workflow|auth|repo))([^a-z-]|$)"
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -170,7 +171,7 @@ class Task:
             return []
 
         def changed(*arguments: str) -> list[str]:
-            return self.git("diff", "--name-only", *arguments, NOT_TESTS).splitlines()
+            return self.git("-c", "core.quotePath=false", "diff", "--name-only", *arguments, NOT_TESTS).splitlines()
 
         branch_changes = f"origin/{base}...HEAD"
         by_path = changed(branch_changes, "--", *GIT_PATHS)
