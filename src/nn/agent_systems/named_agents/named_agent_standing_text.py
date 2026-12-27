@@ -68,7 +68,7 @@ def build_standing_text(name: str, instructions_file: Path, shared_texts: Path) 
     kind_text = next((file for pattern, file in SHARED_TEXTS_FOR_KINDS if pattern.fullmatch(name)), None)
     pieces = [
         durable,
-        read_prompt_file(shared_texts / kind_text) if kind_text else "",
+        read_prompt_file(shared_texts / kind_text, name=name) if kind_text else "",
         read_prompt_file(shared_texts / SHARED_TEXT_FOR_ALL, name=name),
         read_prompt_file(AFTER_COMPACTION_PROMPT_FILE, instructions=instructions_file),
     ]
