@@ -24,7 +24,7 @@ COMPACTS_SOON = {"hook_event_name": "PreCompact", "trigger": "auto"}
 def session(box):
     """trial's session, as a real start leaves it: its session record, its standing text and a worktree on main."""
     box.instruct(INSTRUCTIONS)
-    box.session_id = start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run).session.session_id
+    box.session_id = start_named_agent(box.name, ACCOUNT, box.start_paths, run=box.run).session.session_id
     box.commands.clear()
     return box
 
@@ -34,7 +34,7 @@ def hook(session):
     """Runs the hook as Claude Code does in trial's session, or with other input."""
 
     def run_hook(event, environment=None, **changes):
-        environment = {"NN_AGENT_NAME": NAME} if environment is None else environment
+        environment = {"NN_AGENT_NAME": session.name} if environment is None else environment
         return run_standing_text_hook({"session_id": session.session_id, **event, **changes}, environment, session.start_paths, run=session.run)
 
     return run_hook
@@ -45,7 +45,7 @@ def standing_text_of_a_new_start(box):
     old = box.standing_text.read_text() if box.standing_text.exists() else None
     box.tmux.clear()
     record = box.record.read_text()
-    start_named_agent(NAME, ACCOUNT, box.start_paths, run=box.run, fresh=True)
+    start_named_agent(box.name, ACCOUNT, box.start_paths, run=box.run, fresh=True)
     text = box.standing_text.read_text()
     box.record.write_text(record)
     box.standing_text.unlink() if old is None else box.standing_text.write_text(old)
@@ -92,6 +92,29 @@ def test_after_each_compaction_changed_instructions_are_printed_whole(session, h
     assert "THE CHANGED PART." in text and text != before
     for each in printed:
         assert_replaces(each, text)
+
+
+@pytest.mark.parametrize("agent_name", ["trial_coder"])
+@pytest.mark.parametrize("kind", ["named_agent", "coder"])
+def test_after_each_compaction_a_changed_shared_text_counts_as_changed_instructions(session, hook, kind):
+    session.shared_text(kind).write_text("THIS IS NEW, {name}.\n")
+    before = session.standing_text.read_text()
+    printed = [hook(COMPACTED), hook(COMPACTED)]
+    assert session.standing_text.read_text() == before
+    text = standing_text_of_a_new_start(session)
+    assert "THIS IS NEW, trial_coder." in text
+    for each in printed:
+        assert_replaces(each, text)
+
+
+def test_an_older_sessions_standing_text_does_not_count_as_what_is_in_the_system_prompt(session, hook):
+    """The new session's shared text is missing, so its system prompt holds the instructions file itself."""
+    text, shared = session.standing_text.read_text(), session.shared_text("named_agent").read_text()
+    session.shared_text("named_agent").unlink()
+    session.tmux.clear()
+    session.session_id = start_named_agent(NAME, ACCOUNT, session.start_paths, run=session.run, fresh=True).session.session_id
+    session.shared_text("named_agent").write_text(shared)
+    assert_replaces(hook(COMPACTED), text)
 
 
 def test_without_the_file_with_the_standing_text_the_text_is_printed(session, hook):

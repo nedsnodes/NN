@@ -527,16 +527,19 @@ def test_an_instructions_file_that_is_already_right_is_not_written_again(box, st
     assert (box.instructions.stat().st_mtime_ns, box.instructions.stat().st_ino) == before
 
 
-@pytest.mark.parametrize("doc_changed", [True, False])
-def test_a_start_that_fails_in_tmux_counts_a_new_instructions_file_as_a_change(box, start, doc_changed):
-    start()  # makes every other change, so that only the instructions file can still change
+@pytest.mark.parametrize("changed", ["the instructions doc", "a shared text", None])
+def test_a_start_that_fails_in_tmux_counts_new_instructions_and_a_new_standing_text_as_a_change(box, start, changed):
+    box.instruct(WITH_BOTH_PARTS)
+    start()  # makes every other change, so that only these two files can still change
     box.tmux.clear()
-    if doc_changed:
+    if changed == "the instructions doc":
         box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."
+    if changed == "a shared text":
+        box.shared_text("named_agent").write_text("THIS IS NEW, {name}.")
     box.answers.append(answer(is_new_session))
     code, output, _ = start()
-    assert (code, output["output_state"], output["changed"]) == (2, "error", doc_changed)
-    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID]
+    assert (code, output["output_state"], output["changed"]) == (2, "error", changed is not None)
+    assert box.instructions.read_text().strip() == box.docs[INSTRUCTIONS_ID].strip()
 
 
 def test_the_instructions_file_is_replaced_in_one_step(box, start):
@@ -623,7 +626,7 @@ def assert_is_standing_text(box, text, kind=None, durable=DURABLE):
         assert text.lstrip().startswith(part), text
         text = text.lstrip()[len(part) :]
     [line] = text.strip().splitlines()
-    assert re.search(r"\bcompaction\b", line) and re.search(r"\bunchanged\b", line) and re.search(r"\bread", line)
+    assert re.search(r"\bcompaction\b", line) and re.search(r"\bunchanged\b", line) and re.search(r"\bread", line) and box.instructions.name in line
 
 
 @pytest.mark.parametrize(("agent_name", "kind"), KINDS.items())
@@ -1991,6 +1994,21 @@ def test_after_an_unexpected_failure_the_prompt_still_holds_the_part_for_the_sta
     build_fails(box, is_gdocs)
     text = prompt()
     assert re.search(r"\bpreloaded\b", text) and (AT_THE_START in text) is ("THE FIRST READS" in text) is is_told
+
+
+@FAILS
+def test_a_part_for_the_start_is_cut_only_when_the_prompt_would_reach_48000_bytes(box, prompt, fails):
+    if fails:
+        build_fails(box, is_gdocs)
+
+    def prompt_with(letters):
+        box.instruct(WITH_BOTH_PARTS.replace(AT_THE_START, "x" * letters + " THE LAST READ."))
+        return prompt()
+
+    fitting = 100 + 47_999 - len(prompt_with(100).encode())
+    longest = prompt_with(fitting)
+    assert len(longest.encode()) == 47_999 and "x" * fitting + " THE LAST READ." in longest
+    assert "THE LAST READ." not in prompt_with(fitting + 1)
 
 
 def test_after_an_unexpected_failure_a_part_for_the_start_that_is_too_long_is_cut(box, prompt):
