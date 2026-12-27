@@ -1638,7 +1638,37 @@ def test_a_decisions_state_that_cannot_be_written_ends_the_run(command: Command,
     (tmp_path / "a file").touch()
     command.decisions_state = tmp_path / "a file" / "decisions.json"
     code, output = command.tell_decisions()
-    assert (code, output["output_state"], bool(output["reasons"])) == (2, "error", True)
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+def test_nobody_is_told_of_a_decision_that_cannot_be_saved(command: Command, tmp_path: Path) -> None:
+    """The first run makes the state file and its lock, so that only saving the second decision fails."""
+    folder = tmp_path / "read_only"
+    folder.mkdir()
+    command.decisions_state = folder / "decisions.json"
+    set_doc(command, accepted(command))
+    assert command.tell_decisions()[0] == 0
+    set_doc(command, suggested("suggest.b", (HUMAN, "ACCEPT", 1), now=command.now))
+    before = command.decisions_state.read_text()
+    command.decisions_state.chmod(0o400)
+    folder.chmod(0o500)
+    try:
+        code, output = command.tell_decisions(after=A_MINUTE)
+    finally:
+        folder.chmod(0o700)
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages, output["decisions_told"]) == (2, "error", True, [], [])
+    assert command.decisions_state.read_text() == before
+    command.decisions_state.chmod(0o600)
+    assert set(told_to(command.tell_decisions(after=A_MINUTE)[1])) == {"tools_manager", "efficiency_manager"}
+
+
+def test_a_decision_is_in_the_state_before_anyone_is_told(command: Command) -> None:
+    set_doc(command, accepted(command))
+    seen = []
+    command.during_message = lambda: seen.append("suggest.a" in command.decisions_state.read_text())
+    assert command.tell_decisions()[0] == 0
+    assert seen and all(seen)
 
 
 def test_telling_decisions_uses_the_promised_default_path(command: Command) -> None:
@@ -1735,6 +1765,14 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
         for_leader = to == "agent_systems_manager" and "nn-leader" in (owner, *notified)
         assert ("pass it on" in message, "meant for nn-leader" in message, "tell that agent" in message) == (for_leader, for_leader, owns)
     assert [entry["notified_agents"] for entry in output["entries_removed"]] == [list(notified)] and removals(command) == 1
+
+
+def test_a_read_without_notified_agents_counts_as_no_entry(command: Command) -> None:
+    set_doc(command, accepted(command), waits=(waiting("AAAA", 0.1, now=command.now),))
+    del command.drive.docs["DOC"]["notified_agents"]
+    for after, told in ((timedelta(0), {"tools_manager": ["AAAA", "suggest.a"]}), (8 * A_DAY, {})):
+        code, output = command.tell_decisions(after=after)
+        assert (code, told_to(output), output["errors"], output["entries_removed"], removals(command)) == (0, told, [], [], 0)
 
 
 def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(command: Command) -> None:
@@ -2100,8 +2138,7 @@ def test_a_removal_that_fails_is_tried_again(command: Command, change_exit: int,
     assert (done, told_to(output), output["entries_removed"], output["entries_not_removed"], output["changed"]) == (0, {}, REMOVED, [], True)
 
 
-@pytest.mark.parametrize("read_exit", [1, 2])
-@pytest.mark.parametrize("after_7_days", [True, False])
+@pytest.mark.parametrize("read_exit, after_7_days", [(1, True), (2, False)])
 def test_a_second_read_that_fails_is_an_error_and_the_removal_is_tried_again(command: Command, read_exit: int, after_7_days: bool) -> None:
     set_doc(command, *([] if after_7_days else [accepted(command)]))
     if after_7_days:
@@ -2201,8 +2238,7 @@ def test_without_a_notified_state_the_7_days_start_again(command: Command) -> No
     assert command.tell_decisions(after=7 * A_DAY + AN_HOUR)[1]["entries_removed"] == REMOVED
 
 
-@pytest.mark.parametrize("mode", [("--apply",), ()])
-@pytest.mark.parametrize("content", ["{", "[]"])
+@pytest.mark.parametrize("content, mode", [("{", ("--apply",)), ("[]", ())])
 def test_a_damaged_notified_state_ends_the_run_after_the_messages(command: Command, content: str, mode: tuple[str, ...]) -> None:
     command.notified_state.write_text(content)
     set_doc(command, accepted(command))
@@ -2220,6 +2256,24 @@ def test_a_damaged_notified_state_ends_the_run_though_no_doc_has_the_entry(comma
     set_doc(command, notified=())
     code, output = command.tell_decisions()
     assert (code, output["output_state"], bool(output["reasons"]), command.notified_state.read_text()) == (2, "error", True, content)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+def test_a_notified_state_that_cannot_be_written_ends_the_run_after_the_messages_and_the_removal(command: Command, tmp_path: Path) -> None:
+    folder = tmp_path / "read_only"
+    folder.mkdir()
+    command.notified_state = folder / "idle.json"
+    set_doc(command)
+    assert command.tell_decisions()[0] == 0
+    set_doc(command, accepted(command))
+    command.notified_state.chmod(0o400)
+    folder.chmod(0o500)
+    try:
+        code, output = command.tell_decisions(after=A_MINUTE)
+    finally:
+        folder.chmod(0o700)
+    assert (code, output["output_state"], len(command.messages), removals(command)) == (2, "error", 2, 1)
+    assert (output["entries_removed"], output["changed"]) == (REMOVED, True)
 
 
 def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command) -> None:

@@ -692,6 +692,21 @@ def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None
     assert sorted(doc_id for call in world.checks() for doc_id in call.docs) == [A, B] and world.messages == []
 
 
+@pytest.mark.parametrize("outage", OUTAGES)
+def test_a_doc_that_is_due_waits_unprobed_until_google_answers_again(world, outage) -> None:
+    world.edit(A)
+    world.run_ok(MINUTE)  # A is due now, but its change is too young for the checks
+    world.now += 2 * MINUTE  # and now it is old enough
+    probed = probes(world, A)
+    world.list_changes = OUTAGES[outage]
+    world.run(MINUTE, "--once")
+    assert world.checks() == [] and probes(world, A) == probed
+    world.list_changes = World.list_changes
+    (report,) = world.run_ok(MINUTE, "--once")  # the next round, sooner than the 10 minutes that a failure would cost
+    assert len(report["results"]) == len(CHECKS) and all(result["failed"] == [] for result in report["results"])
+    assert world.linked() == world.commented() == [A]
+
+
 @pytest.mark.parametrize("outage", ["exit_2", "not_found"])
 def test_an_hour_out_of_reach_gives_one_message_in_24_hours(world, outage) -> None:
     world.list_changes = OUTAGES[outage]

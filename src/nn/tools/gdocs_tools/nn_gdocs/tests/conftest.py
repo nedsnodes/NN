@@ -19,8 +19,10 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from email import message_from_bytes
+from html.entities import codepoint2name
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -209,6 +211,10 @@ def chip(kind: str, words: str) -> list[Token]:
     return [{"kind": "chip", "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
 
 
+def table_of_contents(*lines: list[Token]) -> list[Token]:
+    return [{"kind": "contents"}, *(token for line in lines for token in line), {"kind": "contents_end"}]
+
+
 def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     by = {"inserted_by": [inserted_by]} if inserted_by else {}
     tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
@@ -290,11 +296,16 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table"):
-            read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table", "contents"):
+            read = {"table": self._table_from, "contents": self._contents_from}.get(self.tokens[position]["kind"], self._paragraph_from)
             element, position = read(position)
             elements.append(element)
         return elements, position
+
+    def _contents_from(self, start: int) -> tuple[dict[str, Any], int]:
+        content, end = self._content_from(start + 1)
+        assert self.tokens[end]["kind"] == "contents_end"
+        return {"startIndex": start, "endIndex": end + 1, "tableOfContents": {"content": content}}, end + 1
 
     def _paragraph_from(self, start: int) -> tuple[dict[str, Any], int]:
         elements: list[dict[str, Any]] = []
@@ -864,7 +875,9 @@ class FakeDoc:
     def as_html(self) -> str:
         """Drive's HTML export: the words of all tabs and then of the open comments, but nothing that is only suggested.
 
-        A link's address is in an href, in Google's wrapping. An address in a comment is only words.
+        A link's address is in an href, in Google's wrapping. An address in a comment is only words. Each stretch of text with a look of its own
+        has a tag, also in the middle of a word, and a letter outside ASCII and the second of two spaces are entities. A mark such as [a]
+        stands where the words of an open comment end.
         """
         parts: list[str] = []
 
@@ -873,8 +886,10 @@ class FakeDoc:
                 for part in node:
                     show(part)
             elif isinstance(node, dict) and "textRun" in node:
-                words, link = html.escape(node["textRun"]["content"]), node["textRun"]["textStyle"].get("link", {}).get("url")
+                words, link = _html_words(node["textRun"]["content"]), node["textRun"]["textStyle"].get("link", {}).get("url")
                 parts.append(_html_link(link, words) if link else f"<span>{words}</span>")
+            elif isinstance(node, dict) and "inlineObjectElement" in node:
+                parts.append('<span><img alt="" src="images/image1.png"></span>')
             elif isinstance(node, dict) and "richLink" in node:
                 chip_properties = node["richLink"]["richLinkProperties"]
                 parts.append(_html_link(chip_properties["uri"], html.escape(chip_properties["title"])))
@@ -882,14 +897,29 @@ class FakeDoc:
                 for part in node.values():
                     show(part)
 
-        show(self.as_json(httpx.QueryParams({"includeTabsContent": "true", "suggestionsViewMode": "PREVIEW_WITHOUT_SUGGESTIONS"}))["tabs"])
+        marked = copy.deepcopy(self)
+        for number, thread in enumerate(thread for thread in self.comments if thread["status"] == "OPEN" and "anchorId" in thread):
+            for tab in marked.tabs:
+                ends = [i for i, token in enumerate(tab.tokens) if thread["anchorId"] in token.get("anchors", []) and token.get("unit", "\n") != "\n"]
+                if ends:
+                    tab.tokens.insert(ends[-1] + 1, tab.tokens[ends[-1]] | {"unit": chr(COMMENT_MARK + number)})
+        show(marked.as_json(httpx.QueryParams({"includeTabsContent": "true", "suggestionsViewMode": "PREVIEW_WITHOUT_SUGGESTIONS"}))["tabs"])
         posts = [post for thread in self.comments if thread["status"] == "OPEN" for post in (thread["headPost"], *thread["replies"])]
         parts += [f'<div><p><a href="#cmnt_ref{i}">[{i}]</a><span>{html.escape(post["content"])}</span></p></div>' for i, post in enumerate(posts, 1)]
         return f"<html><body>{''.join(parts)}</body></html>"
 
 
+COMMENT_MARK = 0xE000  # in as_html, this character and those after it stand for the marks of the comments
+
+
+def _html_words(words: str) -> str:
+    named = "".join(f"&{codepoint2name[ord(c)]};" if ord(c) > 127 and ord(c) in codepoint2name else c for c in html.escape(words))
+    named = named.replace("  ", " &nbsp;")
+    return re.sub("[\ue000-\ue0ff]", lambda mark: f'<sup><a href="#cmnt{ord(mark[0]) - COMMENT_MARK + 1}">[a]</a></sup>', named)
+
+
 def _html_link(url: str, words: str) -> str:
-    return f'<a href="https://www.google.com/url?q={html.escape(url)}&amp;sa=D&amp;source=editors&amp;ust=1&amp;usg=x">{words}</a>'
+    return f'<a href="https://www.google.com/url?q={quote(url, safe=":/")}&amp;sa=D&amp;source=editors&amp;ust=1&amp;usg=x">{words}</a>'
 
 
 def _field_mask(fields: str) -> dict[str, Any]:
@@ -928,7 +958,7 @@ class FakeGoogle:
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
-    chip, picture = staticmethod(chip), staticmethod(picture)
+    chip, picture, table_of_contents = staticmethod(chip), staticmethod(picture), staticmethod(table_of_contents)
     code_style = CODE_STYLE
 
     def __init__(self) -> None:

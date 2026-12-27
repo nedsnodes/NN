@@ -132,6 +132,41 @@ def test_a_doc_change_list_gives_the_id_of_each_suggestion_it_makes(google, run_
     assert [(words("deleted_by", i), words("inserted_by", i)) for (i,) in ids] == [("", " and"), (" five", ""), ("two", "2")], out
 
 
+@pytest.mark.parametrize("joins", [True, False], ids=["joined_to_it", "apart_from_it"])
+def test_a_change_beside_an_older_suggestion_gives_the_ids_of_all_that_hold_it(google, run_mcp_tool, joins) -> None:
+    doc = google.add(google.text("Owner: x · #suggest\nOne"), google.text(" and", inserted_by="suggest.old"), google.text(" two.\n"))
+    doc.add_thread("suggestion", "suggest.old", USER)
+
+    def google_joins_the_deletion_to_the_older_one() -> None:
+        for token in doc.tokens:
+            if token.get("deleted_by"):
+                token["deleted_by"] = ["suggest.old"]
+
+    if joins:
+        google.after_write = google_joins_the_deletion_to_the_older_one
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": " two", "text": " 2"}])
+    new_ids = {i for token in doc.tokens for i in token.get("inserted_by", [])} - {"suggest.old"}
+    assert out["output_state"] == "applied" and len(new_ids) == 1, out
+    assert set(out["changes"][0]["suggestion_ids"]) == new_ids | ({"suggest.old"} if joins else set()), out
+
+
+@pytest.mark.parametrize("joins", [True, False], ids=["joined_to_an_older_one", "right_before_a_chip"])
+def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, joins) -> None:
+    beside = google.text(" and", inserted_by="suggest.old") if joins else []
+    doc = google.add(google.text("Owner: x · #suggest\nAsk"), beside, google.text(" two"), google.chip("person", "Ann Lee"), google.text(" today.\n"))
+    if joins:
+        doc.add_thread("suggestion", "suggest.old", USER)
+
+        def google_joins_them() -> None:
+            for token in doc.tokens[slice(*doc.find(" two"))]:
+                token["deleted_by"] = ["suggest.old"]
+
+        google.after_write = google_joins_them
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": " two", "text": ""}])
+    ids = doc.tokens[doc.find(" two")[0]]["deleted_by"]
+    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids, out
+
+
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     for thread in ("comment.user", "comment.gone"):
@@ -145,6 +180,20 @@ def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, 
     _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "OK", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
     assert run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Done", "--resolve").state == "ok"
     assert _thread(doc, "comment.agent")["status"] == "RESOLVED"
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "real_run"])
+def test_a_doc_change_list_closes_only_an_agents_thread(google, run_mcp_tool, doc, dry_run) -> None:
+    before = doc.snapshot()
+    changes = [{"op": "reply", "comment_id": thread, "text": "Done", "resolve": True} for thread in ("comment.user", "comment.agent")]
+    changes.append({"op": "reply", "comment_id": "comment.user", "text": "Done"})
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, dry_run=dry_run)
+    made = "would_apply" if dry_run else "applied"
+    assert out["output_state"] == "partly_applied" and [c["status"] for c in out["changes"]] == ["refused", made, made], out
+    if dry_run:
+        assert doc.snapshot() == before
+    else:
+        assert {c["commentId"]: (c["status"], len(c["replies"])) for c in doc.comments} == {"comment.user": ("OPEN", 1), "comment.agent": ("RESOLVED", 1)}
 
 
 def test_a_thread_without_an_author_can_not_be_closed(google, run_command, doc) -> None:
@@ -353,10 +402,12 @@ def test_only_an_agents_suggestions_are_accepted_all_or_none(google, run_command
     assert doc.view(accepted=False) == HEADER + "Text agent's.\n"
 
 
-def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_command) -> None:
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_command, run_mcp_tool, through_mcp) -> None:
     doc = google.add(
         google.text("Owner: x"),
-        google.text(" and y", inserted_by="suggest.header"),
+        google.text(" old", deleted_by="suggest.header"),
+        google.text(" and y", inserted_by="suggest.header", link="https://example.com/"),
         google.text(" · #suggest"),
         google.text(" · #edit", inserted_by="suggest.tag"),
         google.text("\nRelated: z", inserted_by="suggest.line"),
@@ -366,13 +417,16 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
     )
     for name in ("header", "tag", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
+
+    def accept(suggestion: str) -> str:
+        if through_mcp:
+            return run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=[suggestion])["output_state"]
+        return run_command("accept-suggestion", google.doc_id, "--suggestion-id", suggestion).state
+
     before = doc.snapshot()
-    for name in ("tag", "line", "body"):
-        result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", f"suggest.{name}")
-        assert (result.state, result.exit_code) == ("refused", 1), result
-    assert doc.snapshot() == before
-    assert run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.header").state == "ok"
-    assert doc.view(accepted=False) == "Owner: x and y · #suggest\nBody.\n"
+    assert [accept(f"suggest.{name}") for name in ("tag", "line", "body")] == ["refused"] * 3 and doc.snapshot() == before
+    assert accept("suggest.header") == "ok"
+    assert doc.view(accepted=False) == "Owner: x[ and y](https://example.com/) · #suggest\nBody.\n"
 
 
 @pytest.mark.parametrize("what", ["line_break", "field_name", "link_in_the_text"])
@@ -432,10 +486,11 @@ def test_delete_suggestion_withdraws_only_the_accounts_own(google, run_command, 
 # Section 7: rename and trash.
 
 
-def test_rename_checks_first_and_changes_only_the_title(google, run_command, doc) -> None:
+def test_rename_checks_first_and_changes_only_the_title(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     result = run_command("rename", google.doc_id, "--title", "New", "--expect-title", "Another")
     assert (result.state, result.exit_code) == ("refused", 1), result
+    assert run_mcp_tool("gdocs_rename", doc_id_or_url=google.doc_id, title="New", expect_title="Another")["output_state"] == "refused"
     assert run_command("rename", google.doc_id, "--title", "New", "--dry-run").state == "would_rename"
     for change in ({"trashed": True}, {"capabilities": {"canRename": False}}):
         doc.drive = change
@@ -547,6 +602,16 @@ def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google
     assert again["changed"] is False and "copy" not in again and len(_log().read_text().splitlines()) == 1
 
 
+def test_the_mcp_tool_trashes_a_doc_that_the_user_approved(google, run_mcp_tool, own_doc) -> None:
+    own_doc.drive = {"parents": ["deep"]}
+    trash = {"doc_id_or_url": google.doc_id, "approved_by_user": "Yes, trash it"}
+    assert run_mcp_tool("gdocs_trash", **trash, expect_title="Another")["output_state"] == "refused" and not own_doc.drive.get("trashed")
+    out = run_mcp_tool("gdocs_trash", **trash, expect_title="Test doc")
+    line = json.loads(_log().read_text())
+    assert out["output_state"] == "trashed" and own_doc.drive["trashed"] is True
+    assert line["approved_by_user"] == "Yes, trash it" and line["copy"] == out["copy"] and Path(out["copy"]).read_text(), line
+
+
 def test_a_doc_that_is_restored_and_trashed_again_gets_a_second_copy(google, run_command, own_doc) -> None:
     own_doc.tokens[-1:-1] = google.text("Old words.")
     first = Path(run_command("trash", google.doc_id, *APPROVED).out["copy"])
@@ -625,6 +690,21 @@ def test_format_tables_keeps_a_table_of_long_words_within_the_limit(google, run_
     assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
     widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
     assert len(widths) == 6 and sum(widths) <= limit, widths
+
+
+@pytest.mark.parametrize(
+    ("words", "options", "limits"),
+    [(["n" * 20] * 3, [], (0, 468)), (["n" * 16] * 5, [], (468, 648)), (["n" * 14] * 2, ["--max-width", "300"], (0, 300))],
+    ids=["within_468", "wider_than_468", "max_width"],
+)
+def test_format_tables_splits_no_word_when_the_words_fit_side_by_side(google, run_command, words, options, limits) -> None:
+    text = "Some short words that go on and on for a while here. " * 8
+    doc = google.add(google.text(HEADER), google.table([*("Key" for _ in words), "Notes"], [*words, text]), google.text("End.\n"))
+    assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
+    *widths, last = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert limits[0] < sum(widths) + last <= limits[1], (widths, last)
+    # An n in Arial 11 is 0.556 times 11 points wide, and Google leaves 5 points free on each side of a cell. Notes has no longer word than itself.
+    assert min(widths) >= len(words[0]) * 0.556 * 11 + 10 and last >= 2.6 * 11 + 10, (widths, last)
 
 
 # Section 8: commands that change nothing.
@@ -771,7 +851,7 @@ def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when
     folder.mkdir()
     monkeypatch.setenv("NN_GDOCS_EXPORT_DIR", str(folder))
     (folder / "old.md").write_text("old")
-    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md")).get("output_state") != "ok"
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md"))["output_state"] == "refused"
     run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "outside.md"))
     assert (folder / "old.md").read_text() == "old" and not (tmp_path / "outside.md").exists()
     assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md"), overwrite=True)["output_state"] == "ok"
@@ -792,6 +872,14 @@ def test_export_can_apply_the_pending_suggestions(google, run_command, doc) -> N
     assert "Old new." in run_command("export", google.doc_id, "--pending-suggestions", "apply").out["markdown"]
 
 
+def test_export_counts_what_markdown_can_not_hold(google, run_command) -> None:
+    footnote = {"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}
+    doc = google.add(google.text(HEADER + "Text"), google.text(".\n"))
+    assert not run_command("export", google.doc_id).out["dropped_elements"]
+    doc.tokens[-2:-2] = [*google.picture(), footnote, *google.picture()]
+    assert sorted(run_command("export", google.doc_id).out["dropped_elements"].values()) == [1, 2]
+
+
 # Section 1: results and errors.
 
 
@@ -800,6 +888,7 @@ def test_a_doc_that_is_not_there_is_not_found_everywhere(google, run_command, ru
     for argv in (["read"], ["export"], ["probe-doc"], ["edit-append", "--text", "x"], ["comment", "--quote", "a", "--text", "b"], ["rename", "--title", "x"]):
         result = run_command(argv[0], missing, *argv[1:])
         assert (result.state, result.exit_code) == ("not_found", 1), (argv, result)
+        assert "account" in result.reasons, result  # Google doesn't tell a missing doc from one that the account can't open
     assert run_mcp_tool("gdocs_read", doc_id_or_url=missing).get("output_state") == "not_found"
 
 

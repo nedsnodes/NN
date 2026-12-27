@@ -183,6 +183,15 @@ def test_a_closing_agent_is_not_messaged_though_its_session_is_live(sender):
     assert sender.wake().session and 40 <= sender.box.now <= 45
 
 
+def test_a_closing_agent_that_gets_a_new_turn_can_receive_again(sender):
+    """Its park goes back to waiting for quiet, so the agent needs no start."""
+    sender.run_daemon()
+    sender.box.start_session()
+    sender.box.tmux.add(f"{NAME}-park")
+    sender.box.at(20, lambda: (sender.box.tmux.discard(f"{NAME}-park"), sender.box.tmux.add(f"{NAME}-quiet-park")))
+    assert sender.wake().session and 20 <= sender.box.now <= 25 and sender.leftovers() == []
+
+
 def test_an_agent_that_is_still_starting_is_waited_for(sender):
     sender.run_daemon()
     sender.box.tmux.add(NAME)

@@ -5,8 +5,7 @@ and the new session's first prompt tells it to read that file (named_agent_sessi
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
 SendMessage texts. Queued messages that the old session never read come last. It leaves out tool calls and results,
-thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts. One line replaces every
-session handoff note but the last, because an agent writes a whole new note each time a message cancels its park.
+thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts.
 
 It is a helper of named_agent_start, not a command.
 """
@@ -18,7 +17,7 @@ import os
 import re
 import sys
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -30,10 +29,6 @@ LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__pro
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
-PARK_COMMAND_PATTERN = re.compile(r"python\s+-m\s+nn\.[\w.]*named_agent_park\s+([^\n;|&]*)")
-# The output may be cut, by head for example, or hold only the state's value, as from jq.
-PARK_WENT_THROUGH_PATTERN = re.compile(r'"output_state":\s*"(?:parking|handing_off)"|^"?(?:parking|handing_off)\b', re.MULTILINE)
-LEFT_OUT_NOTE = "(session handoff note, left out: a later one follows)"
 # Openings of text that Claude Code, not the user, puts into a user record or the message queue.
 INJECTED_TEXT_OPENINGS = (
     "<task-notification",
@@ -58,49 +53,8 @@ class Turn:
 class SessionDialog:
     turns: list[Turn] = field(default_factory=list)
     unread: list[Turn] = field(default_factory=list)  # queued and not taken back, but no later record shows the session reading them
-    notes: list[int] = field(default_factory=list)  # the indexes in turns of the session handoff notes
     subagent_calls: int = 0
     unreadable_lines: int = 0
-
-
-@dataclass
-class NoteFinder:
-    """Finds the session handoff notes: the agent's last text of a turn, after a park or hand-off that went through.
-
-    A text that may be something else isn't a note, such as one from a turn in which the user wrote, which may answer them.
-    """
-
-    dialog: SessionDialog
-    park_calls: set[str] = field(default_factory=set)
-    has_parked: bool = False
-    user_wrote: bool = False
-    last_text: int | None = None  # the index in dialog.turns of the agent's text that nothing of its own has followed yet
-
-    def read_agent_message(self, content: object, first_turn: int) -> None:
-        """first_turn: the index in dialog.turns of the first turn that this message added, if it added any."""
-        tool_calls = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_use"] if isinstance(content, list) else []
-        if tool_calls:
-            self.last_text = None
-        elif self.has_parked and len(self.dialog.turns) > first_turn:
-            self.last_text = first_turn
-        self.park_calls |= {str(call.get("id")) for call in tool_calls if call.get("name") == "Bash" and is_park_command(call.get("input"))}
-
-    def read_tool_results(self, results: list[dict]) -> None:
-        for result in results:
-            if result.get("tool_use_id") in self.park_calls:  # a second park in the turn cancels the first, even if it is refused
-                self.has_parked = bool(PARK_WENT_THROUGH_PATTERN.search(join_text(result.get("content"))))
-
-    def end_turn(self) -> None:
-        if self.last_text is not None and not self.user_wrote:
-            self.dialog.notes.append(self.last_text)
-        self.has_parked, self.user_wrote, self.last_text = False, False, None
-
-
-def is_park_command(tool_input: object) -> bool:
-    """Whether a Bash call parks or hands off for real; the flag tells, because the output may be cut before its dry_run."""
-    command = str(tool_input.get("command")) if isinstance(tool_input, dict) else ""
-    runs = PARK_COMMAND_PATTERN.findall(command.replace("\\\n", " "))
-    return bool(runs) and not any("--dry-run" in arguments for arguments in runs)
 
 
 def join_text(content: object) -> str:
@@ -132,7 +86,6 @@ def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, *, is_
 def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
     launch_provenance = read_prompt_file(LAUNCH_PROVENANCE_PROMPT_FILE)
-    note_finder = NoteFinder(dialog)
     peer_names: dict[str, str] = {}  # a reply goes to the sender's address, so this turns it back into a name
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -148,9 +101,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             content = message.get("content") if isinstance(message, dict) else None
             if kind == "assistant" and isinstance(message, dict):
                 if message.get("model") != "<synthetic>":  # Claude Code's own text, such as an API error
-                    first_turn = len(dialog.turns)
                     add_agent_turns(dialog, content, timestamp, peer_names)
-                    note_finder.read_agent_message(content, first_turn)
                 continue
             if kind == "queue-operation":
                 if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
@@ -163,27 +114,19 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 content, origin = attachment.get("prompt"), attachment.get("origin")
             elif kind == "user":
                 origin = record.get("origin")
-                results = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"] if isinstance(content, list) else []
-                note_finder.read_tool_results(results)
             else:
                 continue
             origin = origin if isinstance(origin, dict) else {}
-            if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder; the turn goes on
+            if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
-            if kind == "user" and not results:  # what the user or a program sends an idle agent starts its next turn
-                note_finder.end_turn()
             turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
             if turn:
                 dialog.turns.append(turn)
-                note_finder.user_wrote |= turn.speaker == "USER"
                 delivered = next((queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)), None)
                 if delivered:
                     dialog.unread.remove(delivered)
                 if origin.get("kind") == "peer" and origin.get("name"):
                     peer_names[str(origin.get("from"))] = str(origin["name"])
-    note_finder.end_turn()
-    # What the user says next may answer the text, so such a text isn't taken for a note.
-    dialog.notes = [index for index in dialog.notes if [turn.speaker for turn in dialog.turns[index + 1 : index + 2]] != ["USER"]]
     return dialog
 
 
@@ -218,8 +161,7 @@ def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
         + (f" {dialog.unreadable_lines} transcript lines could not be read." if dialog.unreadable_lines else "")
         + "\n"
     ]
-    earlier_notes = set(dialog.notes[:-1])
-    parts += [format_turn(replace(turn, text=LEFT_OUT_NOTE) if index in earlier_notes else turn) for index, turn in enumerate(dialog.turns)]
+    parts += [format_turn(turn) for turn in dialog.turns]
     if dialog.unread:
         parts.append("=== NEVER READ: queued messages that no record shows the old session reading ===\n")
         parts += [format_turn(turn) for turn in dialog.unread]

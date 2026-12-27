@@ -14,7 +14,8 @@ from nn.design_to_main.merge.merge_gate.merge_gate_install import MergeGateInsta
 
 GATE, TESTER = "nn-merge-gate", "nn-merge-test"
 KEY_FOLDER = Path(".config/nedsnodes/github-apps")
-LOGS_IN_HOME = Path(".local/state/nn-agents/code-review")
+# Each link in the gate's home, and the shared folder that it leads to.
+LOG_LINKS = {Path(".local/state/nn-agents/code-review"): "code-review", Path(".local/state/NN_logs/design_to_main/merge"): "merge"}
 FAILURES = (MergeGateInstallError, OSError)
 OLD_RULE = "# the old rule\n"
 
@@ -44,7 +45,7 @@ class FakeMachine:
         self.folder = folder
         self.caller, self.gate, self.test = folder / "caller", folder / "gate", folder / "test"
         self.launcher, self.sudoers = folder / "bin" / "nn-merge-gate", folder / "sudoers.d" / "nn-merge-gate"
-        self.logs = folder / "shared" / "code-review"
+        self.shared = folder / "shared"
         self.users: set[str] = set()
         self.owners: dict[Path, str] = {}
         self.calls: list[tuple[list[str], dict]] = []
@@ -71,7 +72,7 @@ class FakeMachine:
             gate_home=self.gate,
             launcher_path=self.launcher,
             sudoers_path=self.sudoers,
-            review_log_folder=self.logs,
+            shared_folder=self.shared,
             test_home=self.test,
             is_user_present=lambda user: user in self.users,
         )
@@ -119,9 +120,16 @@ class FakeMachine:
             path.chmod(int(new_mode, 8) if new_mode.isdigit() else apply_symbolic_mode(path, new_mode))
 
     def do_ln(self, args, user):
-        target, link = args[-2:]
-        Path(link).symlink_to(target)
-        self.owners[Path(link)] = user
+        *options, target, link = args
+        letters = set("".join(options)) - {"-"}
+        assert "s" in letters <= {"s", "T"}, args
+        path = Path(link)
+        if "T" not in letters and path.is_dir():  # the real ln then puts the link inside that folder
+            path /= Path(target).name
+        if os.path.lexists(path):
+            return f"ln: failed to create symbolic link '{path}': Already exists"
+        path.symlink_to(target)
+        self.owners[path] = user
 
     def do_mv(self, args, _user):
         source, target = Path(args[-2]), Path(args[-1])
@@ -134,6 +142,7 @@ class FakeMachine:
     def do_install(self, args, user):
         values = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ("-m", "-o", "-g")}
         target = Path(args[-1])
+        # The umask decides the mode of missing parent folders, as with ned-box's install. GNU's gives them 755.
         if "-d" in args:
             target.mkdir(parents=True, exist_ok=True)
         else:
@@ -144,6 +153,14 @@ class FakeMachine:
             target.write_bytes(content)
         target.chmod(int(values.get("-m", "755"), 8))
         self.owners[target] = values.get("-o", user)
+
+
+@pytest.fixture(autouse=True)
+def usual_umask():
+    """The umask that sudo gives the installer, unless the caller's own is stricter."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
 
 
 @pytest.fixture
@@ -177,8 +194,11 @@ def assert_installed(machine):
     rules = [line for line in machine.sudoers.read_text().splitlines() if line.strip() and not line.startswith("#")]
     assert rules == [f"agentuser ALL=({GATE}) NOPASSWD: {machine.launcher}", f"{GATE} ALL=({TESTER}) NOPASSWD: ALL"]
     assert mode(machine.sudoers) == 0o440 and list(machine.sudoers.parent.iterdir()) == [machine.sudoers]
-    assert (machine.gate / LOGS_IN_HOME).resolve() == machine.logs.resolve()
-    assert machine.owners[machine.logs] == GATE and mode(machine.logs) == 0o755
+    assert mode(machine.shared) & 0o055 == 0o055 and not mode(machine.shared) & 0o022
+    for link, name in LOG_LINKS.items():
+        logs = machine.shared / name
+        assert (machine.gate / link).is_symlink() and (machine.gate / link).resolve() == logs.resolve()
+        assert machine.owners[logs] == GATE and mode(logs) == 0o755
 
 
 def test_install_sets_everything_up_and_leaves_the_keys_alone(machine):
@@ -210,6 +230,22 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
     again.install()
     assert len(again.done) == (2 if changed == "uv" else 1)  # both users have a copy of uv
     assert_installed(machine)
+
+
+@pytest.mark.parametrize("link", LOG_LINKS)
+def test_a_folder_where_a_log_link_belongs_is_an_error_and_stays(machine, link):
+    machine.installer().install()
+    path = machine.gate / link
+    path.unlink()
+    path.mkdir()
+    (path / "old.jsonl").write_text("an old line\n")
+    before = snapshot(machine.folder)
+    for dry_run in (True, False):
+        with pytest.raises(FAILURES) as error:
+            machine.installer(dry_run).install()
+        # The reader must move what is at the first path into the second.
+        assert str(path) in str(error.value) and str(machine.shared) in str(error.value)
+        assert snapshot(machine.folder) == before
 
 
 @pytest.mark.parametrize("program", ["uv", "claude", "agy"])
