@@ -9,7 +9,7 @@ messy context, often 200K tokens or more) and costs little, because its prefix
 matches the source's prompt cache. The source session and its transcript are
 never changed. Steps:
   1. picks the source transcript: with --agent NAME, the newest one Claude Code
-     wrote in ~/NN-worktrees/NAME; with --transcript, that file;
+     wrote in ~/NN-worktrees/NAME, but not of a session that claude -p started; with --transcript, that file;
   2. adds a throwaway worktree of ~/NN at the source worktree's HEAD (origin/main
      if it has none) under ~/.local/state/nn-agents/forks/, so the fork's edits
      never touch the source agent's worktree;
@@ -91,7 +91,9 @@ def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Pat
     transcript = find_newest_session_transcript(paths.claude_projects, worktree)
     if transcript is None:
         folder = paths.project_dir(worktree)
-        raise AgentSessionForkError(f"no transcripts in {folder}: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead.")
+        raise AgentSessionForkError(
+            f"no transcripts in {folder}, except of sessions that claude -p started: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead."
+        )
     return transcript
 
 
@@ -316,7 +318,7 @@ def build_agent_session_fork_parser() -> argparse.ArgumentParser:
         ),
     )
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--agent", metavar="NAME", help="fork NAME's newest session (from ~/NN-worktrees/NAME)")
+    source.add_argument("--agent", metavar="NAME", help="fork NAME's newest session (from ~/NN-worktrees/NAME), but not one that claude -p started")
     source.add_argument("--transcript", type=Path, metavar="PATH", help="fork the session in this .jsonl transcript")
     parser.add_argument("--prompt", required=True, help="the prompt the fork runs; '-' reads it from stdin")
     parser.add_argument("--label", help="the throwaway worktree's folder name (default fork-SOURCE8-TIME)")
