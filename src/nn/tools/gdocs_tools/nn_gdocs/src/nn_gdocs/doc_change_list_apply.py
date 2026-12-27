@@ -668,12 +668,13 @@ def plan_doc_changes(
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
 
     for new_lines in (o for o in plan.located if o.heading_end and o.build_below_heading) if not is_edit else ():
-        # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on.
+        # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on,
+        # and not above lines that another change puts there, whose kind they would take.
         heading_end, others = new_lines.heading_end, [o for o in plan.located if o is not new_lines and not o.kind]
         next_kind = next((o.becomes for o in plan.located if o.becomes and o.requests and heading_end.paragraph_end in (o.start, o.sets_kind_at)), "")
-        is_cut = any(o.start <= new_lines.end < o.end for o in others)
-        if is_cut or next_kind:
-            below = None if is_cut else place_of_kind(heading_end.below, next_kind)
+        is_taken = any(o.start <= new_lines.end < o.end or o.start == o.end == heading_end.paragraph_end for o in others)
+        if is_taken or next_kind:
+            below = None if is_taken else place_of_kind(heading_end.below, next_kind)
             new_lines.requests = new_lines.build_below_heading(replace(heading_end, below=below))
 
     text_changes = [o for o in plan.located if o.text_pos is not None]

@@ -749,16 +749,10 @@ def _build_text_requests(
             place=replace(place.below, starts_list=place.below.bulleted),
             tab_id=tab_id,
         )
-        own_words = build_list_paragraph_requests(
-            base_index=base_index,
-            plain_text=first_line,
-            list_lines=list_lines & {0},
-            headings={n: level for n, level in headings.items() if not n},
-            last_line_ends_paragraph=True,
-            place=place,
-            tab_id=tab_id,
-        )
-        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *text_styles, *new_lines, *own_words]
+        # The first line stays in the heading's own paragraph.
+        is_same_style = base_index in named and named[base_index]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"] == place.named_style
+        own_line = [r for r in styles if next(iter(r.values()))["range"]["startIndex"] == base_index and not (is_same_style and r is named[base_index])]
+        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *text_styles, *new_lines, *own_line]
 
     spare = _api_range(break_index, break_index + 1, tab_id)
     last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
@@ -770,8 +764,8 @@ def _build_text_requests(
         *insert_at(break_index + 1, f"\n{lines}"),
         *([] if base_index in named else _named_style_requests(spare, place.named_style)),
         {"deleteContentRange": {"range": spare}},
-        *text_styles,
         *(r for r in styles if r is not named[last_line]),
+        *text_styles,
     ]
 
 
