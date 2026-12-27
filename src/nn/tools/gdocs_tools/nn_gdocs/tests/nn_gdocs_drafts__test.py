@@ -1439,8 +1439,9 @@ def test_a_heading_whose_words_start_with_another_mark_is_refused(google, run_co
     _apply_refused(run_command, doc, file, "start with another mark")
 
 
-def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, monkeypatch) -> None:
-    doc = google.add(google.text(HEADER + "Ask "), google.text("Anna", link="https://example.com/anna"), google.text(" today.\nEnd.\n"))
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
+def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, monkeypatch, header) -> None:
+    doc = google.add(google.text(header + "Ask "), google.text("Anna", link="https://example.com/anna"), google.text(" today.\nEnd.\n"))
     as_json = doc.as_json
 
     def with_suggestion(parameters):
@@ -1660,6 +1661,18 @@ def test_a_warning_names_each_comment_that_loses_all_its_words(google, run_comma
     for more in (["--dry-run"], []):
         result = run_command("doc_draft_apply", str(file), *more)
         assert any("open comment on 'forty'" in w for w in result.out["warnings"]) == is_warned, result
+
+
+@pytest.mark.parametrize("mode, is_warned", [("auto", True), ("suggest", False)])
+def test_a_comment_on_a_header_that_is_edited_directly_is_named_too(google, run_command, draft, mode, is_warned) -> None:
+    doc = google.add(google.text("Owner: anna · #suggest\nBody.\n"))
+    doc.comment_on("anna", "comment.user", "The user")
+    file = draft()
+    _edit(file, ("anna", "berta"))
+    for more in (["--dry-run"], []):
+        result = run_command("doc_draft_apply", str(file), "--mode", mode, *more)
+        assert result.state == "applied", result
+        assert any("open comment on 'anna'" in w for w in result.out["warnings"]) == is_warned, result
 
 
 @pytest.mark.parametrize("kind", ["suggestedParagraphStyleChanges", "suggestedBulletChanges"])

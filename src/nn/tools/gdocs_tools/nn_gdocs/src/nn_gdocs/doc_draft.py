@@ -75,7 +75,7 @@ _MERGED_CELL = "A cell of the row above reaches over several rows, so a new row 
 _PINNED_ROW = "The row above is a pinned header, and a new row right below it would become one too. Put it below another row."
 _NO_SUCH_LINE = "A horizontal line, a picture and the like can't be added or moved this way. Leave it where it was, or out of the draft."
 _CODE_BLOCK_GONE = (
-    "This is the whole of one of Google's code blocks, whose frame would stay behind. Put its first line back, and delete the block with doc_change_list_apply."
+    "This is the whole of one of Google's code blocks, whose frame would stay behind. Put its first line back. Only Google Docs itself can delete the block."
 )
 _ANCHOR_LENGTH = 60
 _LONG_LINE = 120
@@ -382,7 +382,7 @@ class _ChangeFinder:
     New text is collected by its doc index first, because several changes can add some at one place.
     """
 
-    def __init__(self, raw: dict[str, Any], lines: list[DraftLine], *, is_edit: bool, tab_id: str | None, tab_id_only: bool) -> None:
+    def __init__(self, raw: dict[str, Any], lines: list[DraftLine], *, is_edit: bool, edits_header: bool, tab_id: str | None, tab_id_only: bool) -> None:
         doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
         body = doc_tab.get("body", {}).get("content", [])
         self.text, self.starts, *_, self.links = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
@@ -391,8 +391,9 @@ class _ChangeFinder:
         self.bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
         self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         self.is_edit = is_edit
-        self.restyled_runs = _runs_with_style_suggestion(body) if is_edit else []
-        self.comments = _open_comments(raw, doc_tab) if is_edit else []
+        self.edits_header = edits_header  # directly, also where the rest is suggested
+        self.restyled_runs = _runs_with_style_suggestion(body)
+        self.comments = _open_comments(raw, doc_tab)
         self.removed: set[int] = set()  # the doc indexes of the characters that go or are typed again
         blocks = [el for el in body if "sectionBreak" not in el or el.get("startIndex")]
         self.above_block = {el["endIndex"] - 1 for el, below in itertools.pairwise(blocks) if "paragraph" in el and "paragraph" not in below}
@@ -751,7 +752,8 @@ class _ChangeFinder:
         elif any(start <= index < end for index in at for start, end in self.restyled_runs):
             self.found.refuse(line, "A pending suggestion changes the format, link or kind of this text, and it would be lost. Leave the text as it was.")
         else:
-            self.removed.update(at)
+            if self.is_edit or self.edits_header and is_header_only(self.body, at[0], at[-1] + 1, text):
+                self.removed.update(at)
             self._change("replace", pos, pos + len(at), line, text=text, **more)
 
     def comments_without_words(self) -> list[str]:
@@ -920,8 +922,8 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     )
     if base.get("applied"):
         raise ValueError(
-            f"{draft} was sent already. If that run ended without a clear answer, its changes may or may not be in the doc. Save a new draft for more changes, "
-            f"or to check for the old ones and make those that are missing: {save_again}"
+            f"{draft} was sent already. If that run ended without a clear answer, its changes may or may not be in the doc: nn-gdocs --account {client.account} "
+            f"read {base['document_id']} shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
         )
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
@@ -953,7 +955,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             )
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
-        finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only)
+        finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
         found = finder.find(merged)
         for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=before != [line.text for line in lines]):
             found.refuse(line, reason)
