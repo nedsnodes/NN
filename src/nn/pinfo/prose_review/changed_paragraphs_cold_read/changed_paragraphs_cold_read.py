@@ -151,7 +151,7 @@ def count_words(place: range, change: Change) -> int:
 
 
 def split_place(place: range, change: Change) -> list[range]:
-    """The place in parts that fit into WORDS_PER_READER, though a paragraph is never split. A part without a changed paragraph is left out."""
+    """The place in parts that fit into WORDS_PER_READER, though a paragraph is never split. Like a place, each part goes from its first changed paragraph to its last."""
     parts = [range(place.start, place.start + 1)]
     for number in place[1:]:
         longer = range(parts[-1].start, number + 1)
@@ -159,7 +159,8 @@ def split_place(place: range, change: Change) -> list[range]:
             parts[-1] = longer
         else:
             parts.append(range(number, number + 1))
-    return [part for part in parts if any(number in part for number in change.changed)]
+    changed_in_parts = [[number for number in part if number in change.changed] for part in parts]
+    return [range(numbers[0], numbers[-1] + 1) for numbers in changed_in_parts if numbers]
 
 
 def share_out(parts: Sequence[range], change: Change) -> list[list[range]]:
