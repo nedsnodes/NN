@@ -1,6 +1,7 @@
 """Tests of prose_review__contract, section 4, through the command and the fakes that the contract names."""
 
 import copy
+import functools
 import io
 import json
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.PIA.prose_review.glossary_definition_check.glossary_definition_check import main
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
@@ -20,6 +22,7 @@ UNPARSED_ANSWER = {"output_state": "unparsed_answer", "reasons": ["the answer is
 INTRO = "This page is for everyone who writes here."
 ROWS = {
     "cold_read": "A review by a reader who sees only the text.",
+    "cold_read_tier": "How thorough such a review is.",
     "#live": "The user approved it and it is running.",
     "$cost": "What a job takes in dollars.",
     "__HLD": "A page that says how something works.",
@@ -142,7 +145,6 @@ def answer_first_wrong(answer):
 # A lost answer is never a pass
 
 
-@pytest.mark.parametrize("another_is_wrong", [False, True])
 @pytest.mark.parametrize(
     "change",
     [
@@ -153,17 +155,47 @@ def answer_first_wrong(answer):
         pytest.param(lambda answer: answer["answers"].append(answer["answers"][0] | {"id": "99"}), id="invents an id"),
         pytest.param(lambda answer: answer["answers"][0].update(id=1), id="an id is a number"),
         pytest.param(lambda answer: answer["answers"][0].pop("unclear"), id="unclear is missing"),
+        pytest.param(lambda answer: answer["answers"][0].update(unclear=False), id="unclear is no text"),
         pytest.param(lambda answer: answer["answers"][0].update(covered="yes"), id="covered is a text"),
         pytest.param(lambda answer: answer["answers"][0].pop("covered"), id="covered is missing"),
         pytest.param(lambda answer: answer.update(answers="all covered"), id="answers is a text"),
         pytest.param(lambda answer: answer.pop("answers"), id="answers is missing"),
+        pytest.param(lambda answer: answer["answers"][0].update(note="x"), id="an unknown field in an entry"),
+        pytest.param(lambda answer: answer.update(note="x"), id="an unknown field"),
+        pytest.param(lambda answer: answer.update(output_state="unsure"), id="another output_state"),
     ],
 )
-def test_a_lost_answer_is_never_a_pass(tool, change, another_is_wrong):
-    tool.changes = {2: change} | ({3: answer_first_wrong} if another_is_wrong else {})
+def test_a_lost_answer_is_never_a_pass(tool, change):
+    tool.changes = {2: change}
     code, result = tool.run(case("#live"))
-    assert code == 2 and len(tool.briefs) == 3
-    assert [(found["wrong"], found["answers"]) for found in result["findings"]] == ([(1, 2)] if another_is_wrong else [])
+    assert code == 2 and len(tool.briefs) == 3 and result["findings"] == []
+
+
+def test_the_findings_of_the_readers_that_answered_are_listed_beside_a_lost_answer(tool):
+    def is_large(answer):
+        return len(answer["answers"]) == 16
+
+    def first(answer):
+        answer["answers"][0 if is_large(answer) else 1].update(unclear="Reader 1 is unsure.")
+        second(answer)
+
+    def second(answer):
+        wrong = answer["answers"][0 if is_large(answer) else 1]
+        wrong["covered"] = not wrong["covered"]
+
+    def third(answer):
+        if not is_large(answer):
+            answer["answers"].pop()
+
+    tool.changes = {1: first, 2: second, 3: third}
+    code, result = tool.run(*fillers(9))
+    large, small = sorted({brief: read_examples(brief) for brief in tool.briefs}.values(), key=len, reverse=True)
+    expected = [
+        {**shown, "covered": tool.right[shown["term"], shown["example"]], "wrong": 2, "answers": answers, "unclear": ["Reader 1 is unsure."]}
+        for shown, answers in ((large["1"], 3), (small["2"], 2))
+    ]
+    assert code == 2 and sorted(result["findings"], key=str) == sorted(expected, key=str)
+    assert result["cost_usd"] == pytest.approx(0.6)
 
 
 def test_without_any_answer_the_exit_is_2(tool):
@@ -199,14 +231,14 @@ def test_a_group_comes_whole(tool, word):
         "#late": f"It should have been read. {word} state.",
     }
     tool.text = glossary(ROWS | group)
-    for one in (case("topic", f"Something to read. {word} state.", new=True), case("state"), case("#late")):
+    for one in (case("topic", f"Something to read. {word} state.", new=True), case("state"), case("#late"), case("#raw"), case("#done")):
         [brief] = tool.plan(one)
         assert tool.rows_in(brief, ROWS | group) == set(group)
     new = "It has no reader so far."
     briefs = tool.plan(case("topic", f"Something to read. {word} state.", new=True), *fillers(7), case("#raw", new))
-    assert not any(group["#raw"] in brief for brief in briefs)
-    [brief] = [brief for brief in briefs if "Something to read." in brief]
-    assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
+    assert len(briefs) == 2
+    for brief in briefs:  # topic is in the first one, and #raw in the second
+        assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
 
 
 def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
@@ -233,7 +265,9 @@ def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
         ("Look at the HLD of it.", set()),
         ("Start with a deep_check of it.", {"deep_check"}),
         ("Start with a Cold_Read of it.", set()),
-        ("Look at the cold_read_tier of it.", set()),
+        ("Look at the cold_read_tier of it.", {"cold_read_tier"}),
+        ("Look at the cold read tier of it.", {"cold_read_tier"}),
+        ("Look at the cold_read_list of it.", set()),
         ("Find a cold reader for it.", set()),
         ("A cosmetic change to a page that is #live.", {"cosmetic_change, #cosmetic_change", "#live"}),
     ],
@@ -342,6 +376,36 @@ def test_an_empty_unclear_counts_as_null(tool):
 def test_the_output_of_a_dry_run(tool):
     code, result = tool.run(case("#live"), case("cold_read", examples=4), options=["--dry_run"])
     assert code == 0 and result["dry_run"] is True and (result["terms"], result["examples"], len(result["briefs"])) == (2, 6, 1)
+
+
+# With the real program that starts a reader
+
+
+@pytest.mark.parametrize("too_slow", [False, True])
+def test_a_reader_is_a_run_of_claude(tool, too_slow):
+    module = "nn.PIA.prose_review.glossary_definition_check.glossary_definition_check"
+    setup = json.loads((REPO / "src" / module.replace(".", "/")).with_name("glossary_definition_check__mini_agent_setup.json").read_text(encoding="utf-8"))
+    commands = []
+
+    def claude(cmd, **kwargs):
+        with tool.lock:
+            commands.append(cmd)
+            is_first = len(commands) == 1
+        assert kwargs["timeout"] == setup["timeout_s"]
+        prompt = Path(cmd[cmd.index("--system-prompt-file") + 1])
+        assert prompt.is_relative_to(tool.home / ".local/state/nn-agents/mini-agent-packs") and prompt.read_text(encoding="utf-8").strip()
+        if too_slow and is_first:
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        answers = [
+            {"id": key, "covered": tool.right[shown["term"], shown["example"]], "unclear": None} for key, shown in read_examples(kwargs["input"]).items()
+        ]
+        reply = json.dumps({"output_state": "answered", "answers": answers})
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": reply, "total_cost_usd": 0.1}), "")
+
+    tool.job_runner = functools.partial(run_mini_agent_job, runner=claude)
+    code, result = tool.run(case("#live"))
+    assert code == (2 if too_slow else 0) and result["findings"] == []
+    assert len(commands) == 3 and all(cmd[0] == "claude" and "haiku" in cmd[cmd.index("--model") + 1] for cmd in commands)
 
 
 # Errors, and what it writes
