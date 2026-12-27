@@ -68,6 +68,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
@@ -102,7 +103,7 @@ BRIEF_RULES_START = "What to look for, per your standing context"
 BRIEF_RULES_END = "Answer with exactly one JSON object"
 # The NN checkout this file is in: src/nn/design_to_main/code_review/pull_request_mini_agent_review/ is five folders below it.
 PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[5]
-PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
+PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT = "origin/main"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
 # it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The setup's
 # standing docs always come from origin/main too, so a PR can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
@@ -382,7 +383,7 @@ def build_review_job(
     folder: Path,
     repo_dir: Path,
     nn_dir: Path,
-    pack_ref: str = PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
+    rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
 ) -> ReviewJob:
     """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last two parameters."""
@@ -390,15 +391,16 @@ def build_review_job(
     head_dir.mkdir()
     base_dir.mkdir()
     extract_git_tree(runner, repo_dir, head_sha, head_dir)
-    extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
+    extract_git_tree(runner, nn_dir, rules_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
     try:
         setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
-        extract_git_tree(runner, nn_dir, pack_ref, base_dir, list(setup.files))
+        extract_git_tree(runner, nn_dir, rules_commit, base_dir, list(setup.files))
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
-        raise PullRequestMiniAgentReviewError(f"the code_review setup on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
+        raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
     description = (pr.get("body") or "").strip() or "(none)"
-    template = (prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name).read_text(encoding="utf-8")
+    prompt_path = prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
+    template = prompt_path.read_text(encoding="utf-8")
     brief_fields = {
         "number": pr["number"],
         "repo": repo,
@@ -415,7 +417,8 @@ def build_review_job(
         "diff": diff.rstrip(),
         "diff_fence": build_code_fence(diff),
     }
-    return ReviewJob(setup, pack, build_find_brief_template(template, prompts).format(**brief_fields), template.format(**brief_fields), head_dir)
+    brief = read_pull_request_mini_agent_review_prompt(prompt_path, **brief_fields)  # first, because its error names the file and the fault
+    return ReviewJob(setup, pack, build_find_brief_template(template, prompts).format(**brief_fields), brief, head_dir)
 
 
 def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> dict:
@@ -517,7 +520,7 @@ def review_pull_request_with_mini_agent(
             f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
             "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
         ) from exc
-    check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF)
+    check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT)
 
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
         job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir)
@@ -622,14 +625,6 @@ def review_pull_request_with_mini_agent(
     return result
 
 
-class PullRequestMiniAgentReviewArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: error: {message}\n")
-
-
 def print_pull_request_mini_agent_review_stderr(message: str) -> None:
     print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
@@ -653,14 +648,14 @@ def run_pull_request_mini_agent_review_cli(
     mint_token: Callable[..., GitHubToken] = mint_github_token,
     **kwargs,
 ) -> int:
-    parser = PullRequestMiniAgentReviewArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME,
         prog=PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND,
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
             "an approval, which every merge needs besides codex's or agy's, or a change request."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--repo", default=PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO, help="owner/repo (default nedsnodes/NN)")
@@ -710,13 +705,9 @@ def run_pull_request_mini_agent_review_cli(
             f"unexpected {type(exc).__name__}: {exc}. A review may already be posted; check before running this again: "
             f"gh pr view {args.number} --repo {args.repo} --comments"
         )
-    if result.output_state == "error":
-        print_pull_request_mini_agent_review_stderr(f"error: {result.reasons[0] if result.reasons else 'unknown'}")
     for warning in result.warnings:
         print_pull_request_mini_agent_review_stderr(f"warning: {warning}")
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES[result.output_state]
+    return print_tool_output(PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME, result.to_json(), PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES)
 
 
 if __name__ == "__main__":

@@ -787,8 +787,7 @@ def test_any_other_worktree_stays_as_it_was_and_the_agent_starts(box, start, cha
 
 
 def test_a_record_that_cannot_be_written_is_only_a_warning(box, start):
-    box.start_paths.state_folder.rmdir()
-    box.start_paths.state_folder.write_text("a file where the folder should be")
+    box.record.mkdir()  # nothing else in the state folder fails
     code, output, _ = start()
     assert (code, output["output_state"]) == (0, "started") and output["warnings"]
 

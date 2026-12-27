@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -334,12 +336,16 @@ def test_an_open_thread_of_a_persons_keeps_its_row(google, run_mcp_tool, row_doc
         assert row_doc.snapshot() == before and google.writes_received == 0
 
 
-@pytest.mark.parametrize("kind", ["suggestedInsertionIds", "suggestedDeletionIds"])
-def test_an_agents_pending_change_of_only_a_chip_keeps_its_row(google, run_mcp_tool, row_doc, kind) -> None:
-    (chip,) = google.chip("richLink", "The plan")
-    chip["element"]["richLink"][kind] = ["here"]
+@pytest.mark.parametrize(
+    ("chip", "kind"),
+    [("richLink", "suggestedInsertionIds"), ("richLink", "suggestedDeletionIds"), ("dropdown", "suggestedInsertionIds")],
+    ids=["file_inserted", "file_deleted", "dropdown_inserted"],
+)
+def test_an_agents_pending_change_of_only_a_chip_keeps_its_row(google, run_mcp_tool, row_doc, chip, kind) -> None:
+    (token,) = google.chip(chip, "The plan")
+    token["element"][chip][kind] = ["here"]
     end = row_doc.find("d words")[1]
-    row_doc.tokens[end:end] = [chip]
+    row_doc.tokens[end:end] = [token]
     row_doc.add_thread("suggestion", "here", AGENT)
     before = row_doc.snapshot()
     out = _apply(run_mcp_tool, google, _delete("four"))
@@ -510,12 +516,35 @@ def _put_in_the_second_cell(*tokens):
     return add
 
 
+def _link_inside_google(link: dict):
+    """A link to a heading, a bookmark or a tab. Google gives it without a url."""
+
+    def add(doc) -> None:
+        for token in doc.tokens[slice(*doc.find("words"))]:
+            token["text_style"] = {"link": link}
+
+    return add
+
+
 def _hide_the_revision(doc) -> None:
     doc.hides_revision = True
 
 
 @pytest.mark.parametrize(
-    "what", ["merged_first_cell", "merged_other_cell", "merged_from_the_row_above", "picture", "table_in_a_cell", "footnote", "equation", "no_revision_id"]
+    "what",
+    [
+        "merged_first_cell",
+        "merged_other_cell",
+        "merged_from_the_row_above",
+        "picture",
+        "table_in_a_cell",
+        "footnote",
+        "equation",
+        "heading_link",
+        "bookmark_link",
+        "tab_link",
+        "no_revision_id",
+    ],
 )
 def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_tool, what) -> None:
     rows = [
@@ -535,6 +564,9 @@ def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_
             [{"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}]
         ),
         "equation": _put_in_the_second_cell([{"kind": "chip", "element": {"equation": {}}}]),
+        "heading_link": _link_inside_google({"heading": {"id": "h.a", "tabId": "t.0"}}),
+        "bookmark_link": _link_inside_google({"bookmark": {"id": "id.a", "tabId": "t.0"}}),
+        "tab_link": _link_inside_google({"tabId": "t.0"}),
         "no_revision_id": _hide_the_revision,
     }[what](doc)
     before = doc.snapshot()
@@ -547,6 +579,7 @@ CHIPS = {
     "date": ("dateElement", "Jan 5", "Jan 5"),
     "person": ("person", "Ann Lee", "Ann Lee"),
     "person_without_a_name": ("email", "ann@example.com", "ann@example.com"),
+    "dropdown": ("dropdown", "Done", "Done"),
     "file": ("richLink", "The plan", "[The plan](https://example.com/file)"),
 }
 
@@ -579,6 +612,16 @@ def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other
     assert _rows(doc) == [["Key", "Value"], ["four ", "due "], ["five", "e"]]
 
 
+@pytest.mark.parametrize("op", ["table_row_delete", "table_cell_set"])
+def test_a_dropdown_and_a_plain_word_that_show_the_same_are_ambiguous(google, run_mcp_tool, op) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["Done", "a"], ["", "b"]), google.text("End.\n"))
+    position = doc.find("b\n")[0] - 2  # the empty first cell's line break
+    doc.tokens[position:position] = google.chip("dropdown", "Done")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": op, "row_key": "Done"} | ({"column": "Value", "text": "new"} if op == "table_cell_set" else {}))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "ambiguous") and doc.snapshot() == before, out
+
+
 def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "old"], ["five", "e"]), google.text("End.\n"))
     end = doc.find("four ")[1]
@@ -592,13 +635,17 @@ def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(g
     assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
 
 
-@pytest.mark.parametrize(("text", "dry_run"), [("new", False), ("due", False), ("new", True)], ids=["new_text", "the_text_that_read_shows", "dry_run"])
-def test_a_cell_that_holds_a_chip_is_not_set(google, run_mcp_tool, text, dry_run) -> None:
-    doc, key, _ = _chip_doc(google, "date")
+@pytest.mark.parametrize(
+    ("chip", "text", "dry_run"),
+    [("date", "new", False), ("date", "due", False), ("date", "new", True), ("dropdown", "new", False)],
+    ids=["new_text", "the_text_that_read_shows", "dry_run", "dropdown"],
+)
+def test_a_cell_that_holds_a_chip_is_not_set(google, run_mcp_tool, chip, text, dry_run) -> None:
+    doc, key, _ = _chip_doc(google, chip)
     before = doc.snapshot()
     change = {"op": "table_cell_set", "row_key": key, "column": "Value", "text": text}
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
-    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and "due Jan 5" in str(out["changes"][0]), out
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and f"due {CHIPS[chip][1]}" in str(out["changes"][0]), out
     assert doc.snapshot() == before and google.writes_received == 0
 
 
@@ -1069,6 +1116,38 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
     assert "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, run_command, monkeypatch) -> None:
+    (first,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    made_up = json.loads(first.read_text())
+    for name in ("codex", "agy"):
+        first.with_name(f"{name}.json").write_text(json.dumps(made_up | {"refresh_token": f"made-up-{name}"}))
+
+    def send(url, method="GET", body=None, headers=None, **_more):
+        is_bad = "made-up-codex" in str(body)
+        answer = {"error": "invalid_grant"} if is_bad else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+        return SimpleNamespace(status=400 if is_bad else 200, headers={}, data=json.dumps(answer).encode())
+
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
+    # NN_GDOCS_ACCOUNT, which the fixtures set to a good account, doesn't count.
+    for account, state, exit_code in ((None, "unhealthy", 1), ("codex", "unhealthy", 1), ("agy", "ok", 0)):
+        result = run_command("auth", "status", account=account)
+        assert (result.state, result.exit_code) == (state, exit_code), (account, result)
+    for path in first.parent.iterdir():
+        path.unlink()
+    result = run_command("auth", "status", account=None)
+    assert (result.state, result.exit_code) == ("unhealthy", 1), result
+
+
+def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(google) -> None:
+    server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
+    assert 0 < len(server.instructions.split()) <= 300
+    tools = {tool.name for tool in asyncio.run(server.list_tools())}
+    without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "link_doc_names", "list_changes"}
+    without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}
+    assert all(name.startswith("gdocs_") for name in tools) and not tools & {f"gdocs_{name}" for name in without_one}, tools
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:
