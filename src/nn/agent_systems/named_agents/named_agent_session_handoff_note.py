@@ -186,7 +186,7 @@ def build_session_handoff_note_section(note_file: Path | None, last_message: str
 
 
 def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Path) -> tuple[str, str]:
-    """(the session's last message, the prompt text that tells the new session to read the dialog)."""
+    """(the session's last message, the prompt text that tells the new session to read the dialog, or why it can't)."""
     if transcript is None:
         return "None: no earlier session is recorded.", ""
     try:
@@ -196,7 +196,10 @@ def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Pat
             SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript
         )
     except Exception as error:  # noqa: BLE001 - the new session must start all the same
-        return f"Not read ({type(error).__name__}: {error}). Search your previous session's transcript for its last messages: {transcript}", ""
+        failure = (
+            f"Your previous session's dialog could not be written ({type(error).__name__}: {error}). Search its transcript for its last messages: {transcript}"
+        )
+        return "Not read.", failure
 
 
 def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, str]) -> str:
