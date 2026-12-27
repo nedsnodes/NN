@@ -27,13 +27,12 @@ SHOWN_BESIDE_MATCH = 100  # characters on each side
 SHOWN_OF_MATCH = 300
 MAX_DAYS = 36_500
 OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
-# A variable that holds a credential. A password has no shape of its own, so redact can't know it. env prints one on each line, without quotes
-# around spaces; elsewhere, the value is quoted or ends at a space.
-_CREDENTIAL_NAME = r"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)="
-CREDENTIAL = re.compile(
-    rf"""^({_CREDENTIAL_NAME})(?!["'$<({{]).+$|\b({_CREDENTIAL_NAME})(?:"(?!\$)(?:[^"\\\n]|\\.)+"|'(?!\$)[^'\n]+'|(?!["'$<({{])[^\s"']+)""",
-    re.MULTILINE,
-)
+# A variable or a field that holds a credential, by its name: a password has no shape of its own, so redact can't know it. What a command works
+# out, such as "$(cat FILE)", is no secret.
+_CREDENTIAL_NAME = r"""([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)["']?(?:=|:[ ]?))(?!"?\$)"""
+_SHELL_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+"""  # quoted and unquoted parts can stand side by side
+CREDENTIAL = re.compile(rf"\b{_CREDENTIAL_NAME}{_SHELL_VALUE}", re.DOTALL)
+CREDENTIAL_LINE = re.compile(rf"^{_CREDENTIAL_NAME}.+$", re.MULTILINE)  # env prints a value with spaces without quotes
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 
@@ -64,6 +63,13 @@ def build_pattern(text: str, is_regex: bool) -> re.Pattern[str]:
     return re.compile(text if is_regex else r"\s+".join(map(re.escape, text.split())), re.IGNORECASE)
 
 
+def hide_credentials(text: str, *, is_call: bool) -> str:
+    """In a call, a command can follow the value on the same line. This hides the usual forms; whoever searches can read the transcripts anyway."""
+    if not is_call:
+        text = CREDENTIAL_LINE.sub(r"\1[REDACTED]", text)
+    return CREDENTIAL.sub(r"\1[REDACTED]", text)
+
+
 def show_match(text: str, match: re.Match[str]) -> str:
     start, end = max(0, match.start() - SHOWN_BESIDE_MATCH), min(len(text), match.end() + SHOWN_BESIDE_MATCH)
     found = match.group() if len(match.group()) <= SHOWN_OF_MATCH else match.group()[:SHOWN_OF_MATCH] + "…"
@@ -79,9 +85,10 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
         for number, event in enumerate(list_record_events(record)):
             if event.tool == "Bash" and OWN_COMMAND.search(event.text):
                 own_calls.add(event.call_id)
-            if event.kind not in kinds or (event.call_id and event.call_id in own_calls):
+            if event.kind not in kinds or (event.call_id and event.call_id in own_calls) or not pattern.search(event.text):
                 continue
-            text = CREDENTIAL.sub(lambda found: f"{found[1] or found[2]}[REDACTED]", redact(event.text))
+            # Only now, because hiding secrets in every text is slow. What is found only in a secret isn't a hit.
+            text = hide_credentials(redact(event.text), is_call=event.kind == EventKind.CALL)
             if match := pattern.search(text):
                 shown = show_match(text, match)
                 hits.append(Hit(when, path, line, number, agent, event.kind, event.speaker or event.tool, shown, str(record.get("uuid") or "")))
@@ -91,10 +98,14 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
 def search_transcripts(home: Path, pattern: re.Pattern[str], kinds: frozenset[str], agent: str, start: datetime, end: datetime, limit: int) -> dict[str, Any]:
     roots = default_roots(home)
     transcripts = [(path, label) for path, label in list_transcripts(roots, start) if agent.casefold() in label.casefold()]
+    warnings = [
+        f"{root.path} is missing, so no session of {root.machine} was searched: run this on ned-box, or ask maintenance_manager why mac_files_push stopped"
+        for root in roots
+        if not root.path.is_dir()
+    ]
     if agent and not transcripts:
-        raise ValueError(
-            f"no transcript of an agent whose name holds {agent!r} was changed in that time; names look like ned-box:tools_manager or mac:nn-leader"
-        )
+        nobody = f"no transcript of an agent whose name holds {agent!r} was changed in that time; names look like ned-box:tools_manager or mac:nn-leader"
+        raise ValueError("; ".join([nobody, *warnings]))
     search = partial(search_transcript, pattern=pattern, kinds=kinds, start=start, end=end)
     with ProcessPoolExecutor(min(WORKERS, len(transcripts) or 1)) as pool:
         found = [hit for hits in pool.map(search, transcripts, chunksize=4) for hit in hits]
@@ -104,7 +115,6 @@ def search_transcripts(home: Path, pattern: re.Pattern[str], kinds: frozenset[st
         unique.setdefault((hit.uuid or (hit.path, hit.line), hit.number), hit)
     hits = sorted(unique.values())
     shown = hits[-limit:]
-    warnings = [f"{root.path} is missing, so no session of {root.machine} was searched" for root in roots if not root.path.is_dir()]
     if len(hits) > limit:
         warnings.append(f"only the newest {limit} of {len(hits)} hits are shown; narrow the search with --kinds or --agent, or raise --limit")
     return {

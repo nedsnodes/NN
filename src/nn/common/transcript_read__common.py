@@ -28,9 +28,10 @@ _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.D
 _PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
 _COMMAND = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
-_NN_FOLDER = re.compile(r"-.*?-NN(-worktrees(-.*)?)?")  # of ~/NN and ~/NN-worktrees, and not of another project such as ~/NN-notes
+_NN_FOLDER = re.compile(r"-(?:(?!-NN).)*-NN(-worktrees(-.*)?)?")  # of ~/NN and ~/NN-worktrees, and not of another project such as ~/NN-notes
 # The hook's shapes, but any of them from 20 characters on: a false alarm costs nothing here, a leak does. The widest sk- comes first.
 _SECRET_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL)  # one cut off has no end
 _SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_SECRET_SHAPES) + rb")")
 
 
@@ -118,7 +119,8 @@ def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[i
 
 
 def redact(text: str) -> str:
-    return _SECRET.sub(b"[REDACTED]", text.encode(errors="replace")).decode(errors="replace")
+    without_keys = _PRIVATE_KEY.sub("[REDACTED]", text)
+    return _SECRET.sub(b"[REDACTED]", without_keys.encode(errors="replace")).decode(errors="replace")
 
 
 def join_text(content: Any) -> str:
