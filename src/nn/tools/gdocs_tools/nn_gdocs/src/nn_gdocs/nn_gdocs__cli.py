@@ -37,6 +37,7 @@ from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
+from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -479,7 +480,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
@@ -1132,6 +1133,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
     )
 
+    # docs_text_save
+    ts = sub.add_parser(
+        "docs_text_save",
+        help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
+        description=(
+            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
+            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
+            "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
+            "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
+            "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
+        ),
+    )
+    ts.add_argument("file", type=Path, metavar="FILE", help="The JSON file to write. Its folder must be there.")
+
     # notified_agents_change
     na = sub.add_parser(
         "notified_agents_change",
@@ -1327,8 +1342,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files = client.list_folder(folder)
-            _print_json({"output_state": "ok", "folder_id": folder, "files": files})
+            files, paths = client.list_folder_tree(folder)
+            _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
             if not folder:
@@ -1542,6 +1557,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if report["reasons"]:
                 print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
             return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
+        elif args.command == "docs_text_save":
+            report = save_docs_text(client, args.file)
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
+            return 0 if report["output_state"] == "saved" else 1
         elif args.command == "rename":
             if args.changes is not None:
                 if args.doc or args.title is not None or args.expect_title is not None:

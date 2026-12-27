@@ -2150,8 +2150,12 @@ class GoogleDocsClient:
         """List all non-trashed files in a Drive folder and every folder below it, newest first.
 
         Each file gets ``folder``, its path below the listed folder ("" at the top, ``merge/docs`` deeper).
-        Folders themselves are not listed.
+        Folders themselves are not listed; list_folder_tree gives them too.
         """
+        return self.list_folder_tree(folder_id_or_url, page_size=page_size)[0]
+
+    def list_folder_tree(self, folder_id_or_url: str, *, page_size: int = 100) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID."""
         paths = {extract_folder_id(folder_id_or_url): ""}
         level = list(paths)
         files: list[dict[str, Any]] = []
@@ -2167,7 +2171,7 @@ class GoogleDocsClient:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
                         next_level.append(item["id"])
             level = next_level
-        return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True)
+        return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True), {folder: path for folder, path in paths.items() if path}
 
     def _list_folder_children(self, folder_ids: list[str], page_size: int) -> list[dict[str, Any]]:
         """Every non-trashed file and folder directly inside any of ``folder_ids`` (paginated)."""
