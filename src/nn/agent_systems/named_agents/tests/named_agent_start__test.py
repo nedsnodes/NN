@@ -598,6 +598,133 @@ def test_the_export_gets_ten_seconds_in_all(box):
     assert all(called - calls[0][0] + timeout <= 10.04 for called, timeout in calls)
 
 
+# --- the standing text, which goes into claude's system prompt
+
+DURABLE = "THE LASTING PART, with {name} and {another} brace.\n\n### A lower heading\n\nTHE END OF THE LASTING PART."
+AT_THE_START = "THE FIRST READS, with {name} and {another} brace.\n\n### A lower heading\n\nTHE END OF THE FIRST READS."
+START_PART, DURABLE_PART = f"## At the Start\n\n{AT_THE_START}\n\n", f"## Durable\n\n{DURABLE}\n\n"
+INTRODUCTION, LAST_PART = "THE INTRODUCTION.\n\n", "## More\n\nTHE REST.\n"
+WITH_BOTH_PARTS = INTRODUCTION + START_PART + DURABLE_PART + LAST_PART
+KINDS = {
+    "trial_test_manager": "test_manager",
+    "trial_tester": "test_manager",
+    "trial_coder": "coder",
+    "trial_coder_2": "coder",
+    "trial_test_coder": "test_coder",
+    "trial_test_coder_2": "test_coder",
+    "trial_manager": None,
+}
+
+
+def assert_is_standing_text(box, text, kind=None, durable=DURABLE):
+    """The parts follow each other with only blank space between them, and then comes the line about the hook."""
+    shared = [box.shared_text(each).read_text().strip().replace("{name}", box.name) for each in (kind, "named_agent") if each]
+    for part in (durable, *shared):
+        assert text.lstrip().startswith(part), text
+        text = text.lstrip()[len(part) :]
+    [line] = text.strip().splitlines()
+    assert re.search(r"\bcompaction\b", line) and re.search(r"\bunchanged\b", line) and re.search(r"\bread", line)
+
+
+@pytest.mark.parametrize(("agent_name", "kind"), KINDS.items())
+def test_the_standing_text_is_the_durable_part_and_the_shared_texts_for_the_agents_kind(box, start, kind):
+    box.instruct(WITH_BOTH_PARTS)
+    assert start()[1]["warnings"] == []
+    assert_is_standing_text(box, box.standing_text.read_text(), kind)
+
+
+@pytest.mark.parametrize("after", ["", LAST_PART, "# A higher heading\n\nTHE REST.\n"], ids=["the file's end", "the same level", "a higher level"])
+def test_the_durable_part_ends_at(box, start, after):
+    box.instruct(INTRODUCTION + DURABLE_PART + after)
+    start()
+    assert_is_standing_text(box, box.standing_text.read_text())
+
+
+def test_without_a_durable_part_the_standing_text_is_the_whole_instructions_file(box, start):
+    box.instruct(INTRODUCTION + START_PART + LAST_PART)
+    assert start()[1]["warnings"] == []
+    assert box.standing_text.read_text().strip() == box.instructions.read_text().strip()
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["new", "resumed"])
+def test_the_standing_text_is_brought_up_to_date_before_the_session_starts(box, start, resumed):
+    box.instruct(WITH_BOTH_PARTS)
+    box.write_transcript(start()[1]["session_id"])
+    box.tmux.clear()
+    box.docs[INSTRUCTIONS_ID] = WITH_BOTH_PARTS.replace("LASTING", "CHANGED")
+    seen = []
+    box.answers.append(lambda command: seen.append(box.standing_text.read_text()) if is_new_session(command) else None)
+    assert start(*([] if resumed else ["--fresh"]))[1]["resumed"] is resumed
+    [text] = seen
+    assert_is_standing_text(box, text, durable=DURABLE.replace("LASTING", "CHANGED"))
+
+
+def test_when_the_export_fails_the_standing_text_is_made_from_the_old_instructions_file(box, start):
+    box.instruct(WITH_BOTH_PARTS)
+    box.answers.append(answer(is_export))
+    assert start()[1]["warnings"]
+    assert_is_standing_text(box, box.standing_text.read_text())
+
+
+def system_prompt_file(command):
+    assert command.count("--append-system-prompt-file") == 1
+    return Path(command[command.index("--append-system-prompt-file") + 1])
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["new", "resumed"])
+def test_claude_gets_the_standing_text(box, start, read_command, resumed):
+    box.instruct(WITH_BOTH_PARTS)
+    if resumed:
+        crash(box)
+    output = start()[1]
+    assert output["resumed"] is resumed and system_prompt_file(read_command(output["tmux_command"])) == box.standing_text
+
+
+def put_a_folder_there(file):
+    file.unlink()
+    file.mkdir()
+
+
+UNUSABLE_TEXTS = {
+    "no text for all agents": lambda box: box.shared_text("named_agent").unlink(),
+    "no text for its kind": lambda box: box.shared_text("coder").unlink(),
+    "a folder in a shared text's place": lambda box: put_a_folder_there(box.shared_text("named_agent")),
+    "the standing text can't be written": lambda box: put_a_folder_there(box.standing_text),
+}
+
+
+@pytest.mark.parametrize("agent_name", ["trial_coder"])
+@pytest.mark.parametrize("breaking", UNUSABLE_TEXTS.values(), ids=UNUSABLE_TEXTS)
+def test_without_a_usable_standing_text_claude_gets_the_instructions_file(box, start, read_command, breaking):
+    box.instruct(WITH_BOTH_PARTS)
+    assert start()[1]["warnings"] == []  # and it leaves a standing text, which would now be an old one
+    box.tmux.clear()
+    breaking(box)
+    code, output, _ = start("--fresh")
+    assert (code, output["output_state"]) == (0, "started") and output["warnings"]
+    assert system_prompt_file(read_command(output["tmux_command"])) == box.instructions
+
+
+@pytest.mark.parametrize(
+    ("instructions", "resumed", "is_told"),
+    [
+        (WITH_BOTH_PARTS, False, True),
+        (WITH_BOTH_PARTS, True, False),
+        (INTRODUCTION + START_PART + LAST_PART, False, False),
+        (INTRODUCTION + DURABLE_PART + LAST_PART, False, False),
+    ],
+    ids=["new", "resumed", "no durable part", "no part for the start"],
+)
+def test_only_a_new_sessions_first_prompt_holds_the_part_for_the_start(box, start_and_read_prompt, instructions, resumed, is_told):
+    box.instruct(instructions)
+    if resumed:
+        crash(box)
+    output, text = start_and_read_prompt()
+    assert output["resumed"] is resumed
+    assert (AT_THE_START in text) is ("THE FIRST READS" in text) is is_told
+    assert not any(other in text for other in ("THE INTRODUCTION", "LASTING PART", "THE REST"))
+
+
 def test_a_new_session_moves_the_worktree_to_the_newest_main(box, start):
     newest = box.move_main()
     assert start()[0] == 0
@@ -866,12 +993,11 @@ def prompt(launch):
 
 
 @pytest.mark.parametrize(("is_resume", "flag"), [(False, f"--session-id={NEW_ID}"), (True, f"--resume={NEW_ID}")])
-def test_claude_gets_its_name_instructions_and_session(box, launch, is_resume, flag):
+def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
     assert f"--name={NAME}" in command and flag in command
-    assert command[command.index("--append-system-prompt-file") + 1] == str(box.instructions)
     assert sum(part.startswith(("--session-id", "--resume")) for part in command) == 1
-    assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest instructions
+    assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest standing text
 
 
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
@@ -1039,22 +1165,29 @@ def test_the_session_after_a_repeated_crash_is_told_where_the_last_transcript_is
 
 
 @pytest.fixture
-def read_prompt(box, monkeypatch):
-    """Runs the command that a start gave tmux, up to claude. Returns claude's first prompt."""
+def read_command(box, monkeypatch):
+    """Runs the command that a start gave tmux, up to claude. Returns claude's arguments."""
 
     def run_inside(tmux_command):
         monkeypatch.chdir(box.worktree)  # where the tmux session starts
         calls, launched = [], []
         with monkeypatch.context() as patch:
-            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append(keywords["session"]))
+            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append((arguments, keywords)))
             main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
-        exec_named_agent_claude(
-            box.name, ACCOUNT, box.start_paths, environment={"PATH": "/bin"}, execvpe=lambda *call: launched.append(call), run=box.run, session=calls[0]
-        )
+        [(arguments, keywords)] = calls
+        assert arguments[:2] == (box.name, ACCOUNT)
+        fakes = {"environment": {"PATH": "/bin"}, "execvpe": lambda *call: launched.append(call), "run": box.run}
+        exec_named_agent_claude(box.name, ACCOUNT, box.start_paths, **{**keywords, **fakes})
         [(_, command, _)] = launched
-        return command[-1]
+        return list(command)
 
     return run_inside
+
+
+@pytest.fixture
+def read_prompt(read_command):
+    """Claude's first prompt, which is its last argument."""
+    return lambda tmux_command: read_command(tmux_command)[-1]
 
 
 @pytest.fixture
