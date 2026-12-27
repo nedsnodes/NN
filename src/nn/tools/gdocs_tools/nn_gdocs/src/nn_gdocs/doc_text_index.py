@@ -590,6 +590,7 @@ class ParagraphPlace:
     in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
+    below: ParagraphPlace | None = None  # at the end of a heading: the start of the paragraph right below it, if new lines can go in front of that
 
     @property
     def in_heading(self) -> bool:
@@ -628,6 +629,12 @@ def paragraph_at(
             blocks = _code_block_ranges(body)
             # A code block's closing edge can start the paragraph below the block; that paragraph's text starts after it.
             at_start = index == start or (index == start + 1 and any(last == start for _, last in blocks))
+            below = None
+            # A line break that is only suggested, or pending deletion, may go, and lines below it would then join the heading.
+            line_break = (el["paragraph"].get("elements") or [{}])[-1].get("textRun") or {}
+            is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
+            if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
+                below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
@@ -644,6 +651,7 @@ def paragraph_at(
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not in_code_block,
                 fence=_open_fence_at(body, index),
+                below=below if below and below.paragraph_start == end else None,  # a table or the doc's end can be there instead
             )
     return ParagraphPlace()
 
