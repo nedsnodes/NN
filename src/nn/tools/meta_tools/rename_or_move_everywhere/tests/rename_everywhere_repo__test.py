@@ -76,6 +76,24 @@ def test_a_new_name_that_is_another_spelling_of_the_old_one_is_no_old_name(trial
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
+def test_a_spelling_that_would_stay_the_same_needs_no_decision(trial: RenameTrial) -> None:
+    trial.write_names([{"old": "red__car", "new": "red_car", "kind": "name"}])
+    trial.commit({"notes.txt": "red__car RED_CAR_FILE\n", MANIFEST: '{"files": {}}'})
+    assert _plan(trial, "plan", exit_code=0)[1]["undecided"] == []
+    result = trial.run("apply_repo")
+    assert (result["output_state"], result["left"]) == ("applied", [])
+    assert _files(trial)["notes.txt"] == "red_car RED_CAR_FILE\n"
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_the_exact_old_name_in_a_longer_one_needs_a_decision_when_only_joints_change(trial: RenameTrial) -> None:
+    trial.write_names([{"old": "red-car", "new": "red_car", "kind": "name"}])
+    trial.commit({"notes.txt": "my-red-car-2\n", MANIFEST: '{"files": {}}'})
+    result, plan = _plan(trial, "plan", exit_code=1)
+    assert result["output_state"] == "needs_decisions"
+    assert [(place["path"], place["unsure"]) for place in plan["undecided"]] == [("notes.txt", "in_longer_name")]
+
+
 def test_a_new_name_that_extends_the_old_one_stands_beside_a_longer_name(trial: RenameTrial) -> None:
     trial.write_names([NAME | {"new": "red_car_tool"}, GREEN_BUS | {"old": "red_car_toolbox"}])
     expected = "red_car_tool and yellow_tram"
