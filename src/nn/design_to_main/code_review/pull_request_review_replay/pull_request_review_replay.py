@@ -2,7 +2,7 @@
 
 Usage, from a clone of the PR's repository:
     uv run python -m nn.design_to_main.code_review.pull_request_review_replay case NUMBER --head SHA [--repo OWNER/REPO] > CASE.json
-    uv run python -m nn.design_to_main.code_review.pull_request_review_replay run CASE.json [--prompts FOLDER] [--pack_ref REF]
+    uv run python -m nn.design_to_main.code_review.pull_request_review_replay run CASE.json [--prompts FOLDER] [--review_rules_commit REF]
         [--effort LEVEL] [--find_only | --candidates FIND.json] > RUN.json
 
 case reads GitHub and the review tool's log once, and prints what the reviewer knew when it reviewed that commit, with the
@@ -13,7 +13,8 @@ the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sh
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review-replay
 instead tests main's code with the gate's own sign-in.
   --prompts FOLDER    holds all five pull_request_mini_agent_review__*prompt.md files.
-  --pack_ref REF      the commit whose rules the second pass gets, instead of origin/main.
+  --review_rules_commit REF    the commit whose rules the second pass gets, instead of origin/main. Its setup file also sets the model,
+                      effort, tools and time limit of both passes.
   --find_only         only the first pass.
   --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
 
@@ -44,8 +45,8 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
-    PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,
     Runner,
     build_check_brief,
@@ -129,7 +130,7 @@ def replay_review(
     nn_dir: Path,
     pack_dir: Path,
     prompts: Path,
-    pack_ref: str,
+    rules_commit: str,
     effort: str | None,
     find_only: bool,
     candidates: list[dict] | None,
@@ -168,7 +169,7 @@ def replay_review(
             folder=Path(folder),
             repo_dir=repo_dir,
             nn_dir=nn_dir,
-            pack_ref=pack_ref,
+            rules_commit=rules_commit,
             prompts=prompts,
         )
         setup = replace(job.setup, effort=effort or job.setup.effort)
@@ -218,7 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="review a case")
     run.add_argument("case", metavar="CASE.json", help="the output of case, or - for stdin")
     run.add_argument("--prompts", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER, metavar="FOLDER", help="default: this checkout's prompts")
-    run.add_argument("--pack_ref", default=PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF, metavar="REF", help="where the rules come from (default origin/main)")
+    run.add_argument(
+        "--review_rules_commit",
+        default=PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
+        metavar="REF",
+        help="where the rules, and the setup of both passes (model, effort, tools, time limit), come from (default origin/main)",
+    )
     run.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="default: a real review's")
     passes = run.add_mutually_exclusive_group()
     passes.add_argument("--find_only", action="store_true", help="only the first pass")
@@ -244,7 +250,10 @@ def run_pull_request_review_replay_cli(
             result["output_state"] = "built"
         else:
             case = read_JSON_argument(args.case)["case"]
-            result |= {key: case[key] for key in ("repo", "number", "head_sha")} | {"prompts": str(args.prompts), "pack_ref": args.pack_ref}
+            result |= {key: case[key] for key in ("repo", "number", "head_sha")} | {
+                "prompts": str(args.prompts),
+                "review_rules_commit": args.review_rules_commit,
+            }
             candidates = read_candidates(args.candidates) if args.candidates else None
             replay_review(
                 runner,
@@ -254,7 +263,7 @@ def run_pull_request_review_replay_cli(
                 nn_dir=nn_dir,
                 pack_dir=pack_dir,
                 prompts=args.prompts,
-                pack_ref=args.pack_ref,
+                rules_commit=args.review_rules_commit,
                 effort=args.effort,
                 find_only=args.find_only,
                 candidates=candidates,

@@ -220,7 +220,7 @@ def test_the_output_holds_a_record_of_each_pass(world):
     world.claude = [FOUND, CHECKED]
     code, result = world.replay_case(case_of(world))
     assert (code, result["output_state"], result["repo"], result["number"], result["head_sha"]) == (0, "replayed", REPO, NUMBER, world.head)
-    assert (result["pack_ref"], result["model"], result["claude_version"]) == ("origin/main", "some-model", CLAUDE_VERSION)
+    assert (result["review_rules_commit"], result["model"], result["claude_version"]) == ("origin/main", "some-model", CLAUDE_VERSION)
     assert {"prompts", "effort", "reasons"} <= set(result)
     for name, given in (("find", FOUND), ("check", CHECKED)):
         record = result[name]
@@ -324,7 +324,7 @@ def test_effort_replaces_the_setups(tmp_path, capsys, argv, effort):
     assert result["effort"] == effort and [call.value("--effort") for call in world.reviews] == [effort] * 2
 
 
-def test_the_rules_and_the_setup_come_from_the_pack_ref_and_never_from_disk(world):
+def test_the_rules_and_the_setup_come_from_the_review_rules_commit_and_never_from_disk(world):
     rules = world.nn_dir / RULES_PATH
     rules.write_text("Rules of another commit.\n")
     setup = world.nn_dir / SETUP_PATH
@@ -333,14 +333,14 @@ def test_the_rules_and_the_setup_come_from_the_pack_ref_and_never_from_disk(worl
     ref = git(world.nn_dir, "rev-parse", "HEAD")
     rules.write_text("Rules on disk.\n")
     setup.write_text("Not a setup.")
-    for argv, wanted, model in (([], RULES, "some-model"), (["--pack_ref", ref], "Rules of another commit.\n", "other-model")):
+    for argv, wanted, model in (([], RULES, "some-model"), (["--review_rules_commit", ref], "Rules of another commit.\n", "other-model")):
         code, result = world.replay_case(case_of(world), *argv)
-        assert (code, result["pack_ref"]) == (0, argv[-1] if argv else "origin/main")
+        assert (code, result["review_rules_commit"]) == (0, argv[-1] if argv else "origin/main")
         assert wanted.strip() in world.reviews[1].rules and "Rules on disk." not in world.reviews[1].rules
         assert result["model"] == model and [call.value("--model") for call in world.reviews] == [model] * 2
         efforts = [call.value("--effort") if "--effort" in call.argv else None for call in world.reviews]
         assert efforts == [result["effort"]] * 2 and (result["effort"] == "high") is bool(argv)
-    assert world.replay_case(case_of(world), "--pack_ref", "no-such-ref")[0] == 2 and world.reviews == []
+    assert world.replay_case(case_of(world), "--review_rules_commit", "no-such-ref")[0] == 2 and world.reviews == []
 
 
 # run: other prompts
