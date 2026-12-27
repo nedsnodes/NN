@@ -61,7 +61,6 @@ class NameMatcher:
         # "__" before a subtype is two joints, so each joint may come twice.
         patterns = [self._pattern_of(key) for key in keys]
         self._keys = keys
-        self._single = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
         self._pattern = re.compile("|".join(f"({pattern})" for pattern in patterns), re.IGNORECASE)
 
     def _pattern_of(self, words: tuple[str, ...]) -> str:
@@ -76,17 +75,12 @@ class NameMatcher:
 
     def hits(self, text: str, *, is_code: bool = False) -> list[Hit]:
         """is_code: a whole quoted string such as "ABC" is a name there, and words in a sentence stand only in comments."""
-        found: list[Hit] = []
-        at = 0
-        while match := self._pattern.search(text, at):
+        found = []
+        for match in self._pattern.finditer(text):
             assert match.lastindex is not None
             hit = self._hit(text, match, self._by_words[self._keys[match.lastindex - 1]], is_code)
-            for n in range(match.lastindex, len(self._keys)):  # red in "red carpet", which isn't red car
-                if hit is None and (shorter := self._single[n].match(text, match.start())):
-                    hit = self._hit(text, shorter, self._by_words[self._keys[n]], is_code)
             if hit:
                 found.append(hit)
-            at = hit.end if hit else match.start() + 1
         return found
 
     def _hit(self, text: str, match: re.Match[str], renames: list[Rename], is_code: bool) -> Hit | None:
