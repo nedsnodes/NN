@@ -30,7 +30,9 @@ def queued(prompt, origin=HUMAN):
 
 
 def agent(*blocks):
-    return {"type": "assistant", "timestamp": "2026-12-23T23:41:00.000Z", "message": {"role": "assistant", "content": list(blocks)}}
+    stop_reason = "tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"
+    message = {"role": "assistant", "content": list(blocks), "stop_reason": stop_reason}
+    return {"type": "assistant", "timestamp": "2026-12-23T23:41:00.000Z", "message": message}
 
 
 def text(value):
