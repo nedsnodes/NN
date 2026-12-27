@@ -1551,7 +1551,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     except RevisionConflictError as exc:
         msg = _one_line(exc)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "conflict", "reasons": [msg]}, compact=compact)
+        _print_json({"output_state": "conflict", "changed": False, "reasons": [msg]}, compact=compact)
         return 1
     except (
         AmbiguousTextError,
