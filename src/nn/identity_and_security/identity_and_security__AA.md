@@ -1,8 +1,8 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/identity\_and\_security/identity\_and\_security\_\_AA.md · Owner: identity\_and\_security\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T18:02Z · #last\_fast\_review: 2026-12-27T18:02Z · #last\_full\_review: 2026-12-26T04:35Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/identity\_and\_security/identity\_and\_security\_\_AA.md · Owner: identity\_and\_security\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T19:47Z · #last\_fast\_review: 2026-12-27T18:02Z · #last\_full\_review: 2026-12-26T04:35Z
+
+Read to change: [github\_accounts\_and\_tokens\_\_HLD](./docs/github_accounts_and_tokens__HLD.md)
 
 ---
-
-Read to change: [github\_accounts\_and\_tokens\_\_HLD](./docs/github_accounts_and_tokens__HLD.md) · identity\_and\_security\_\_test\_plan (Drive only) · identity\_and\_security\_risky\_cases\_\_list (Drive only)
 
 Which accounts, tokens and permissions people, agents and tools use, and how we keep them safe.
 
