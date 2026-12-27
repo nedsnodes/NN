@@ -167,7 +167,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         return LINT, ""
     if _TEST.search(error):
         return TEST, ""
-    if match := _CLI_USAGE.search(error):
+    # print_tool_output starts the line of any other error with "TOOL: error: " too, but without a usage line before it.
+    if (match := _CLI_USAGE.search(error)) and ("usage: " in error[: match.end()] or not re.fullmatch(r"\w+", match.group(1).strip())):
         return CLI_USAGE, normalize(f"{match.group(1).strip()}: error: {match.group(2)}")
     lasts = list(_TRACEBACK_LAST.finditer(error)) if "Traceback" in error or "Error:" in error else []
     if lasts:
