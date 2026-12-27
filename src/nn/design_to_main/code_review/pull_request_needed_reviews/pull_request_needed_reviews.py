@@ -297,17 +297,19 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState) -> str:
                 "Push (an empty commit if you declined everything), then run this command again."
             )
         ]
+        codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
         for name in state.open_requests:
             decider = state.find_tie_breaker(name)
             if decider and decider not in state.on_head and decider not in failed:
                 steps.append(
                     f"But if only findings of {name} that you declined before are left, push nothing and run this command again: {decider} then decides."
                 )
-            elif name == "agy" and state.repeats(name) and "codex" in state.on_head and state.on_head["codex"].verdict == "approve":
-                steps.append(
-                    "But if only findings of agy that you declined before are left, push nothing: codex has approved this commit, which settles them. "
-                    "Merge with the merge skill once Claude has approved it too and CI is green."
-                )
+            elif name == "agy" and codex_approves:
+                if state.open_requests == ["agy"]:
+                    steps.append(
+                        "But if you decline every finding of agy, push nothing: codex has approved this commit, and that settles them. "
+                        "Merge with the merge skill once Claude has approved it too and CI is green."
+                    )
             elif state.repeats(name):
                 steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
         return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
