@@ -1581,6 +1581,7 @@ PARKED = {  # what a park that went through may print, and the command's options
     "the whole output": (park_output(), ""),
     "a hand-off": (park_output("handing_off", hand_off=True), " --hand-off"),
     "some fields, from jq": (json.dumps({"output_state": "parking", "changed": True, "reasons": []}, indent=2), " | jq '{output_state, changed, reasons}'"),
+    "cut off after output_state": (park_output().partition('"name"')[0], " | head -3"),
     "some lines, from grep": ('  "output_state": "parking",\n--\n  "reasons": [],', " | grep -E 'output_state|reasons'"),
 }
 
@@ -1613,6 +1614,9 @@ def test_a_text_after_a_park_that_did_not_go_through_stays_in_the_previous_dialo
     assert "NOT A NOTE" in dialog and NOTE in dialog and says_left_out(dialog) == []
 
 
+USER_WROTE = {"type": "user", "message": {"role": "user", "content": "MESSAGE FROM THE USER"}, "origin": {"kind": "human"}}
+USER_WROTE_MEANWHILE = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "MESSAGE FROM THE USER", "origin": {"kind": "human"}}}
+A_PARK = parks(1, "BEFORE", park_output())
 ONLY_A_TOOL_CALL = says([{"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "A TOOL CALL"}}])
 
 
@@ -1620,6 +1624,21 @@ ONLY_A_TOOL_CALL = says([{"type": "tool_use", "id": "toolu_9", "name": "Bash", "
 def test_the_last_note_stays_in_the_previous_dialog_whatever_follows_it(read_dialog, after):
     dialog, text = read_dialog(hears("MESSAGE"), *parks(1, "BEFORE", park_output()), writes(NOTE), *after)
     assert NOTE in dialog and NOTE in text and "LATER" in dialog and says_left_out(dialog) == []
+
+
+MAYBE_NO_NOTE = {  # the records of a turn in which NAME parked, up to the next message
+    "the user wrote at its start": [USER_WROTE, *A_PARK, writes("THE TEXT"), hears("MESSAGE")],
+    "the user wrote meanwhile": [hears("MESSAGE"), USER_WROTE_MEANWHILE, *A_PARK, writes("THE TEXT"), hears("MESSAGE")],
+    "the user's message follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), USER_WROTE],
+    "it comes only before the park": [hears("MESSAGE"), *parks(1, "THE TEXT", park_output()), hears("MESSAGE")],
+    "a tool call follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), ONLY_A_TOOL_CALL, hears("MESSAGE")],
+}
+
+
+@pytest.mark.parametrize("records", MAYBE_NO_NOTE.values(), ids=MAYBE_NO_NOTE)
+def test_a_text_that_may_be_no_note_stays_in_the_previous_dialog(read_dialog, records):
+    dialog, _ = read_dialog(*records, *parks(2, "BEFORE", park_output()), writes(NOTE))
+    assert "THE TEXT" in dialog and NOTE in dialog and says_left_out(dialog) == []
 
 
 @pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
