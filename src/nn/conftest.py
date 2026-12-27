@@ -43,7 +43,7 @@ def is_outside_dependency_test_run(args: list[str]) -> bool:
 
 
 def protect_machine() -> None:
-    folder = Path(tempfile.mkdtemp(prefix="nn-tests-"))
+    folder = Path(tempfile.mkdtemp(prefix="nn-tests-", dir=os.environ.get("PYTEST_DEBUG_TEMPROOT")))
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
     delete_when_stopped(folder)
     home, programs = folder / "home", folder / "programs"
