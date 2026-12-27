@@ -602,6 +602,7 @@ def build_list_paragraph_requests(
     last_line_ends_paragraph: bool,
     clear_inherited_bullets: bool = False,
     ends_list: bool = False,
+    continues_list: bool = False,
     headings: Mapping[int, int] | None = None,
     place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
@@ -617,6 +618,7 @@ def build_list_paragraph_requests(
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
       list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` ends the list instead, and so does ``ends_list``,
       which also leaves a list item as it is when whole lines are inserted right above it. (An append into an empty last item fills that item.)
+      With ``continues_list``, lines below a list item that is also a heading are items of its list too, without the heading.
 
     ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
@@ -637,7 +639,7 @@ def build_list_paragraph_requests(
     for n, line in enumerate(lines):
         start, end = offset, offset + utf16_len(line) + 1
         offset = end
-        style, bulleted = "NORMAL_TEXT", False
+        style, bulleted = "NORMAL_TEXT", continues_list
         if n in headings:
             style = f"HEADING_{headings[n]}"
         elif n in list_lines:
@@ -826,6 +828,7 @@ def build_replace_requests(
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
     leaves_list: bool = False,
+    continues_list: bool = False,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -836,7 +839,7 @@ def build_replace_requests(
     paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline. ``place`` is the end of
     ``target`` in the doc; without it, ``# `` lines stay as typed. If ``target`` and the new text both have a line break,
     ``Replacement`` splits them first. With ``leaves_list``, the list item that ``target`` is in stops being one in the same
-    write, so new lines without a mark are normal text, not more items.
+    write, so new lines without a mark are normal text, not more items. ``continues_list``: see ``build_list_paragraph_requests``.
     """
     _validate_not_protected_boundary(target, operation="replace")
     plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
@@ -878,6 +881,7 @@ def build_replace_requests(
                 list_lines=list_lines,
                 last_line_ends_paragraph=at_paragraph_end,
                 clear_inherited_bullets=leaves_list,
+                continues_list=continues_list,
                 headings=headings,
                 place=place,
                 tab_id=target.tab_id,
@@ -889,7 +893,7 @@ def build_replace_requests(
     ):
         raise ValueError(
             "a - line would take the place of a paragraph's text that starts with a tab, which Google deletes when it makes a bullet; "
-            "delete the tab first, in a change of its own, and then send this change again"
+            "delete the tab first, in a change of its own, and once it is gone from the doc, send this change again without the tab in the text to find"
         )
     if target.end_index > target.start_index:
         requests.append({"deleteContentRange": {"range": target.to_api_range()}})
@@ -969,13 +973,14 @@ class Replacement:
 
         # A link of old words that are only part of target isn't kept.
         between, below = new_lines[1:-1], new_lines[-1]
-        if between and self.first.bulleted and self.last.bulleted and not (self.is_marked or leaves_list):
+        continues_list = bool(between) and self.first.bulleted and self.last.bulleted and not (self.is_marked or leaves_list)
+        if continues_list:
             above, last = "\n".join([new_lines[0], *between]), replace(self.last, fence=fences[-2])
         else:
             # The lines between are whole lines above the last paragraph, as if that started its list, so they aren't items of it.
             above, below = new_lines[0], "\n".join([*between, below])
             last = replace(self.last, fence=fences[1], at_start=True, starts_list=self.last.bulleted) if between else replace(self.last, fence=fences[1])
-        requests = self._replace_in_paragraph(words[-1], below, last, write_mode, preserve_link=False, is_above=bool(between))
+        requests = self._replace_in_paragraph(words[-1], below, last, write_mode, preserve_link=False, is_above=bool(between) and not continues_list)
         if self.restyles_last_paragraph:
             # Between the new text and the deletion of the old words, where the paragraph's index is the same in an edit and a suggestion.
             start = words[-1].end_index + utf16_len("".join(f"{line}\n" for line in self.plain_text.split("\n")[1:-1]))
@@ -986,7 +991,7 @@ class Replacement:
             requests.append({"deleteContentRange": {"range": _api_range(words[1].start_index, words[-1].start_index, self.target.tab_id)}})
         # The text goes into the first paragraph, also if that is empty, and never above it.
         first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)
-        return requests + self._replace_in_paragraph(words[0], above, first, write_mode, preserve_link=False)
+        return requests + self._replace_in_paragraph(words[0], above, first, write_mode, preserve_link=False, continues_list=continues_list)
 
     def _replace_line_by_line(self, words: list[TextRange], lines: list[str], fences: list[str | None], write_mode: WriteMode) -> list[dict[str, Any]]:
         requests: list[dict[str, Any]] = []
@@ -1014,6 +1019,7 @@ class Replacement:
         preserve_link: bool | None = None,
         leaves_list: bool = False,
         is_above: bool = False,
+        continues_list: bool = False,
     ) -> list[dict[str, Any]]:
         """The requests that put ``text`` in the place of ``words``.
 
@@ -1030,6 +1036,7 @@ class Replacement:
             place=place,
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
             leaves_list=leaves_list,
+            continues_list=continues_list,
         )["requests"]
 
     def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
