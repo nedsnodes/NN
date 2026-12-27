@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-instructions-drift-check.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-instructions-drift-check.timer
 [Unit]
-Description=NN instructions drift check: rewrite drifted ned-box copies and post new findings to maintenance_manager (NN Maintenance__hld §6)
+Description=NN instructions drift check: rewrite drifted ned-box copies and post new findings to maintenance_manager (maintenance__AA, section 6)
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]

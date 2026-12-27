@@ -18,7 +18,6 @@ line to failed-calls-digest.jsonl in the same folder.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import subprocess
@@ -39,6 +38,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
@@ -516,7 +516,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     return result
 
 
-_EXIT_CODES = {"nothing_new": 0, "posted": 1, "error": 2}
+_EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 
 def run_failed_calls_digest_cli(
@@ -526,7 +526,8 @@ def run_failed_calls_digest_cli(
     run: Runner = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
@@ -536,7 +537,6 @@ def run_failed_calls_digest_cli(
             "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
             "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
     parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
@@ -546,13 +546,8 @@ def run_failed_calls_digest_cli(
             raise ValueError(f"--hours must be positive, got {args.hours}")
         result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {'; '.join(result['reasons'])}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return _EXIT_CODES[result["output_state"]]
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":
