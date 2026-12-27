@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -16,7 +17,7 @@ from nn.test_systems.main_test_failure_alert.main_test_failure_alert import main
 MANAGER, AUTHOR = "test_systems_manager", "zoo_coder"
 GOING = None
 REFUSED = json.dumps({"output_state": "not_sent", "sent": [], "refused": {"zoo": "zoo: not running"}, "unknown": {}})
-SENT_LATE = "exit 1, but the name stands under sent"
+NO_ANSWERS = {"no connection": OSError("zoo"), "cut off": http.client.IncompleteRead(b"zoo")}
 NOT_SENT = {"refused": REFUSED, "no JSON": "zoo", "can't start": OSError("zoo"), "too slow": subprocess.TimeoutExpired("zoo", 1)}
 
 
@@ -28,6 +29,7 @@ class World:
         self.runs: dict[int, str | None] = {}
         self.branches: dict[int, str | None] = {}
         self.unreachable = self.nonsense = False
+        self.no_answer: Exception = OSError("zoo: no answer")
         self.silent_commits: set[int] = set()
         self.lost: set[int] = set()
         self.deaf: dict[str, Exception | str] = {}
@@ -35,13 +37,13 @@ class World:
 
     def fetch(self, path: str):
         if self.unreachable:
-            raise OSError("zoo: no answer")
+            raise self.no_answer
         if self.nonsense:
             return {"zoo": 1}
         if path.startswith("/commits/"):
             number = int(path.split("/")[2], 16)
             if number in self.silent_commits:
-                raise OSError("zoo: no answer")
+                raise self.no_answer
             branch = self.branches.get(number, f"{AUTHOR}/task_{number}")
             pull = {"number": 900 + number, "title": f"Zoo change {number}", "head": {"ref": branch}, "merged_at": "2026-12-26T00:00:00Z"}
             return [{**pull, "merge_commit_sha": sha(number), "base": {"ref": "main"}, "state": "closed"}] if branch else []
@@ -73,13 +75,14 @@ class World:
         problem = REFUSED if any(url(number) in text for number in self.lost) else self.deaf.get(name)
         if isinstance(problem, Exception):
             raise problem
-        if problem in (None, SENT_LATE):
-            self.messages.append((name, text))
+        if problem:
+            return subprocess.CompletedProcess(command, 1, problem, "")
+        self.messages.append((name, text))
         answer = {"output_state": "sent", "sent": [name], "refused": {}, "unknown": {}}
-        return subprocess.CompletedProcess(command, 0 if problem is None else 1, json.dumps(answer) if problem in (None, SENT_LATE) else problem, "")
+        return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
 
     def start(self, *arguments: str) -> dict:
-        """One start. changed must say whether it sent a message or saved its state. After a dry run, the tests of --dry-run check it."""
+        """One start. changed must say whether it sent a message or saved its state, and be null after an unexpected error. After a dry run, the tests of --dry-run check it."""
         before = self.kept()
         exit_code = main(list(arguments), self.state_file, self.fetch, self.send)
         captured = self.capsys.readouterr()
@@ -88,8 +91,8 @@ class World:
         assert "Traceback" not in captured.err
         if "--dry-run" in arguments:
             assert self.kept() == before
-        elif not self.nonsense:
-            assert out["changed"] is (self.kept() != before), out
+        else:
+            assert out["changed"] is (None if self.nonsense else self.kept() != before), out
         return out
 
     def kept(self) -> tuple[bytes | None, int]:
@@ -241,7 +244,10 @@ def test_two_breaks_in_one_start_are_both_reported_and_the_output_has_the_last(w
 def test_a_second_break_that_cannot_be_reported_yet_does_not_repeat_the_first(world, problem, state):
     world.runs |= {11: "failure", 12: "success", 13: "failure"}
     setattr(world, problem, {13})
-    assert world.start()["output_state"] == state
+    out = world.start()
+    assert out["output_state"] == state
+    if state == "error":
+        assert url(13) in str(out["reasons"])
     assert world.blamed() == [11]
     setattr(world, problem, set())
     assert world.start()["run_url"] == url(13)
@@ -266,15 +272,11 @@ def test_one_message_that_is_not_sent_gives_a_warning_and_is_not_tried_again(wor
     out = world.start()
     assert (out["output_state"], out["sent_to"]) == ("main_broken", [reached])
     assert deaf in str(out["warnings"])
+    if deaf == AUTHOR:
+        assert_the_manager_must_ask_the_author_or_find_someone(world.text_for(MANAGER), AUTHOR)
     world.deaf = {}
     assert world.start()["output_state"] == "nothing_new"
     assert [name for name, _ in world.messages] == [reached]
-
-
-def test_a_name_under_sent_has_the_message_after_exit_1_too(world):
-    world.runs[11], world.deaf = "failure", {AUTHOR: SENT_LATE}
-    assert world.start()["sent_to"] == [AUTHOR, MANAGER]
-    assert_the_author_acts(world.text_for(MANAGER))
 
 
 def test_a_break_by_the_manager_itself_gives_it_one_message(world):
@@ -298,8 +300,9 @@ def test_when_nobody_has_the_message_the_next_start_tries_again(world, problem):
 # GitHub doesn't answer.
 
 
-def test_the_sixth_time_in_a_row_without_an_answer_is_an_error(world):
-    world.unreachable = True
+@pytest.mark.parametrize("no_answer", NO_ANSWERS.values(), ids=NO_ANSWERS)
+def test_the_sixth_time_in_a_row_without_an_answer_is_an_error(world, no_answer):
+    world.unreachable, world.no_answer = True, no_answer
     assert [world.start()["output_state"] for _ in range(6)] == ["unreachable"] * 5 + ["error"]
 
 
@@ -312,7 +315,9 @@ def test_an_answer_starts_the_count_again_and_no_failure_is_lost(world):
     assert [world.start()["output_state"] for _ in range(5)] == ["unreachable"] * 5
 
 
-def test_no_answer_about_the_pull_request_is_unreachable_and_the_report_comes_later(world):
+@pytest.mark.parametrize("no_answer", NO_ANSWERS.values(), ids=NO_ANSWERS)
+def test_no_answer_about_the_pull_request_is_unreachable_and_the_report_comes_later(world, no_answer):
+    world.no_answer = no_answer
     world.runs[11], world.silent_commits = "failure", {11}
     assert [world.start()["output_state"] for _ in range(6)] == ["unreachable"] * 5 + ["error"]
     assert world.messages == []
@@ -369,6 +374,10 @@ def assert_the_manager_must_find_someone(text: str) -> None:
     assert re.search(rf"{MANAGER}: find who\b", text) and f"tells {MANAGER}" not in text, text
 
 
+def assert_the_manager_must_ask_the_author_or_find_someone(text: str, author: str) -> None:
+    assert re.search(rf"{MANAGER}: ask {author}\b.*\bfind someone else\b", text) and f"tells {MANAGER}" not in text, text
+
+
 def test_the_message_says_what_to_do_and_that_the_author_does_it(world):
     world.runs[11] = "failure"
     world.start()
@@ -380,28 +389,43 @@ def test_the_message_says_what_to_do_and_that_the_author_does_it(world):
         assert "nothing to do with the merge" in text
 
 
-def test_the_command_in_the_message_lists_the_failed_tests_without_their_code(world, tmp_path):
+def test_the_command_in_the_message_lists_only_the_names_of_the_failed_tests(world, tmp_path):
     world.runs[11] = "failure"
     world.start()
     command = re.search(r"gh run view\b.*'", world.text_for(AUTHOR))[0]
-    log = ["zoo_code = 1", "E   assert zoo_code == 2", "FAILED src/zoo__test.py::test_a", "ERROR src/zoo__test.py::test_b", "2 failed"]
+    log = [
+        '    raise ValueError("ERROR zoo_code") if zoo_code else ERROR',
+        "E   AssertionError: assert zoo_code == 2",
+        "src/zoo__test.py:7: AssertionError: ERROR zoo_code",
+        "FAILED src/zoo__test.py::test_a - AssertionError: assert zoo_code == 2",
+        "FAILED src/zoo__test.py::test_b[one] - ValueError: ERROR zoo_code",
+        "ERROR src/zoo_two__test.py - ModuleNotFoundError: No module named 'zoo_code'",
+        "2 failed, 1 error in 0.10s",
+    ]
     (tmp_path / "log").write_text("".join(f"test\tRun pytest\t2026-12-26T00:00:00Z {line}\n" for line in log))
     (tmp_path / "gh").write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/arguments\ncat {tmp_path}/log\n')
     (tmp_path / "gh").chmod(0o755)
     environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     listed = subprocess.run(["bash", "-c", command], check=False, env=environment, capture_output=True, text=True, timeout=20).stdout
-    assert "src/zoo__test.py::test_a" in listed and "src/zoo__test.py::test_b" in listed
-    assert "zoo_code" not in listed
+    assert all(name in listed for name in ("src/zoo__test.py::test_a", "src/zoo__test.py::test_b[one]", "src/zoo_two__test.py"))
+    assert "zoo_code" not in listed and "Error" not in listed, listed
     assert "70011" in (tmp_path / "arguments").read_text().split()
 
 
-@pytest.mark.parametrize("branch", ["codex/zoo", "zoo_without_a_name", None], ids=["not reached", "no agent in the branch", "no pull request"])
-def test_when_the_author_has_no_message_the_manager_must_find_someone(world, branch):
-    world.runs[11], world.branches[11], world.deaf = "failure", branch, {"codex": REFUSED}
-    assert world.start()["sent_to"] == [MANAGER]
+@pytest.mark.parametrize("branch", ["zoo_without_a_name", None], ids=["no agent in the branch", "no pull request"])
+def test_when_the_branch_names_no_author_the_manager_must_find_someone(world, branch):
+    world.runs[11], world.branches[11] = "failure", branch
+    world.start()
     text = world.text_for(MANAGER)
     assert_the_manager_must_find_someone(text)
     assert branch is None or branch in text
+
+
+def test_when_codex_cannot_be_reached_the_manager_must_ask_or_find_someone(world):
+    world.runs[11], world.branches[11], world.deaf = "failure", "codex/zoo", {"codex": REFUSED}
+    assert world.start()["sent_to"] == [MANAGER]
+    assert_the_manager_must_ask_the_author_or_find_someone(world.text_for(MANAGER), "codex")
+    assert "codex/zoo" in world.text_for(MANAGER)
 
 
 @pytest.mark.parametrize(("argument", "exit_code"), [("--zoo", 2), ("--help", 0)])
