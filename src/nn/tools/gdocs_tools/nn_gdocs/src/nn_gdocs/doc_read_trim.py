@@ -207,7 +207,7 @@ def _lines_with_headings(text: str, code_blocks: Sequence[Sequence[int]]) -> lis
     offset = 0
     for whole_line in text.splitlines(keepends=True):
         [line] = whole_line.splitlines()
-        in_code_block = any(start <= offset <= end for start, end in code_blocks)
+        in_code_block = any(start <= offset < end for start, end in code_blocks)
         offset += len(whole_line)
         if in_code_block:
             marked.append((line, False))
