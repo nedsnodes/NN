@@ -765,8 +765,8 @@ class FakeDoc:
     def _do_createParagraphBullets(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         """As the real Google does it. An item that this batch has made takes another preset's list and keeps its level; any other item stays as it is.
 
-        A paragraph whose bullet this batch has taken off joins the list above it, at the level of the item there, if that has the same preset.
-        It keeps the indent that it has."""
+        A paragraph without a bullet joins the list right above it, at the level of the item there, if that has the same preset. When this batch has taken
+        its bullet off, it keeps the indent that it has."""
         tab = self._tab(arguments["range"])
         list_id = LIST_OF_PRESET.get(arguments["bulletPreset"], arguments["bulletPreset"])
         for token in self._paragraph_ends(arguments["range"]):
@@ -776,7 +776,7 @@ class FakeDoc:
             def change(old: dict[str, Any], above=above, was_made=was_made, was_ended=was_ended) -> dict[str, Any]:
                 if old["bullet"]:
                     return {"bullet": old["bullet"] | {"listId": list_id}} if was_made else {}
-                bullet = above if was_ended and above and above["listId"] == list_id else {"listId": list_id}
+                bullet = above if above and above["listId"] == list_id else {"listId": list_id}
                 keeps_indent = was_ended and "indentStart" in old["paragraph_style"]
                 return {"bullet": bullet, "paragraph_style": old["paragraph_style"] | ({} if keeps_indent else _list_indent(bullet))}
 

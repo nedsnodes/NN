@@ -60,6 +60,13 @@ def test_a_paragraph_gets_its_new_kind_and_keeps_its_words_links_and_comments(go
 
 
 @HEADERS
+def test_text_below_a_nested_item_becomes_a_bullet_at_the_top_level(google, apply, header) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet"), google.text("Plan\n"), header=header)
+    assert apply(_set("Plan", "bullet")).state == "applied"
+    assert doc.lines()[2:-1] == [("bullet", "one"), ("nested bullet", "two"), ("bullet", "Plan")] and doc.wrong_indents() == [], doc.lines()
+
+
+@HEADERS
 def test_a_new_kind_goes_with_changes_around_it_and_in_its_words(google, apply, header) -> None:
     doc = _doc(google, google.text("Ask Anna today.\n"), header=header)
     result = apply(
