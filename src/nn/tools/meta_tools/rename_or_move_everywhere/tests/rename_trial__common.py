@@ -84,6 +84,7 @@ class RenameTrial:
         self.calls, self.sessions = folder / "calls.txt", folder / "sessions.txt"
         self.on_uv, self.pull_requests = folder / "on_uv.sh", folder / "pull_requests.json"
         self.on_systemctl = folder / "on_systemctl.sh"
+        self.variables: dict[str, str] = {}  # more of the environment
         self.docs_state, self.programs = folder / "google_docs.json", folder / "programs"
         for path in (self.home, self.repo, self.real_home):
             path.mkdir()
@@ -115,6 +116,8 @@ class RenameTrial:
                 "fail_as": "error",
                 "changed_before_a_write": {},
                 "not_found_by_search": [],
+                "refused_changes": {},
+                "accounts": [],
             }
         )
         self.write_export_config({AGENTS_DOC: "AGENTS.md"})
@@ -266,6 +269,7 @@ class RenameTrial:
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            **self.variables,
         }
         command = [sys.executable, "-m", TOOL, *arguments]
         done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
