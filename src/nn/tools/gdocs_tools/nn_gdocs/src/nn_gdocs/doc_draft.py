@@ -646,7 +646,7 @@ class _ChangeFinder:
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
             if line is None or n not in to.now or line.cells or line.newline_at is None:
                 runs.append(_ChangedRun())
-            elif now is None or _words(line.text) != _words(now):
+            elif now is None or _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now)):
                 runs[-1].numbers.append(n)
                 runs[-1].old.append(line)
                 if self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line):
