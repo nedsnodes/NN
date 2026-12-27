@@ -241,6 +241,15 @@ def test_a_group_comes_whole(tool, word):
         assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
 
 
+@pytest.mark.parametrize("used", ["#raw", "#late"], ids=["listed by the group", "naming the group"])
+def test_a_term_that_a_wording_only_uses_does_not_bring_its_group(tool, used):
+    group = {"state": "How far a page is. one_of: #raw, #done.", "#raw": "Nobody has read it yet.", "#done": "Everybody has read it."}
+    group["#late"] = "It should have been read. one_of state."
+    tool.text = glossary(ROWS | group)
+    [brief] = tool.plan(case("topic", f"A page that is {used} now.", new=True))
+    assert tool.rows_in(brief, ROWS | group) == {used}
+
+
 def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
     tool.text = glossary(ROWS | {"state": "How far a page is. one_of: #raw.", "#raw": "Nobody has read it yet."})
     briefs = tool.plan(case("state"), *fillers(7), case("#kept", "It is no longer changed. one_of state.", new=True))
