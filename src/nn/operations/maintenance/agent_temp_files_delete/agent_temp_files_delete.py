@@ -16,13 +16,13 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 _TOOL_NAME = "agent_temp_files_delete"
@@ -92,10 +92,7 @@ def read_closed(path: Path) -> dict[str, datetime]:
 
 
 def write_closed(path: Path, closed: dict[str, datetime]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1))
-    os.replace(tmp.name, path)
+    write_file_atomically(path, json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1), 0o600)
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:

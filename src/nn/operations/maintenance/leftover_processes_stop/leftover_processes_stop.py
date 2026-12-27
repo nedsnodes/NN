@@ -10,11 +10,9 @@ Without --apply it stops, sends and writes nothing.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -24,6 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import NedBoxProcesses, Process, send_stop_signal
 
@@ -360,10 +359,7 @@ def read_reported(path: Path) -> set[tuple[str, str]]:
 
 
 def write_reported(path: Path, reported: set[tuple[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(json.dumps(sorted(reported), indent=1))
-    os.replace(tmp.name, path)
+    write_file_atomically(path, json.dumps(sorted(reported), indent=1), 0o600)
 
 
 def run_leftover_processes_stop(

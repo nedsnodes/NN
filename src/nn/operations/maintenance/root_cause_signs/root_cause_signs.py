@@ -29,9 +29,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import EventKind, TranscriptRoot, default_roots, list_record_events, list_transcripts, read_records, redact
-from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import write_atomically
 
 TOOL_NAME = "root_cause_signs"
 SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
@@ -240,7 +240,7 @@ def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool)
         if is_worth_fixing(sign, counts[sign.id]):
             counts[sign.id]["cost_reported"] = now.isoformat(timespec="seconds")
     if not dry_run:
-        write_atomically(paths.counts_file, json.dumps(counts, indent=1))
+        write_file_atomically(paths.counts_file, json.dumps(counts, indent=1), 0o600)
     return entry, {name: h.count for name, h in hits.items() if h.count}
 
 
@@ -263,7 +263,7 @@ def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
     count["right" if judgment == "right" else "false_alarms"] += 1
     if judgment == "right" and sign.fixed:
         count["back_after"] = sign.fixed.isoformat()  # quiet until the file has the time of the next fix
-    write_atomically(paths.counts_file, json.dumps(counts, indent=1))
+    write_file_atomically(paths.counts_file, json.dumps(counts, indent=1), 0o600)
 
 
 def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None) -> int:
