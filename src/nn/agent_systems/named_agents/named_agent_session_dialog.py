@@ -33,7 +33,8 @@ SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args
 # Openings of text that Claude Code, not the user, puts into a user record or the message queue.
 INJECTED_TEXT_OPENINGS = (
     "<task-notification",
-    "<agent-message",
+    "<agent-message",  # a subagent's report
+    "Another Claude session sent a message:\n<agent-message",
     "<system-reminder>",
     "<local-command-",
     "<bash-stdout>",
@@ -124,6 +125,8 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
             turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
+            if origin.get("kind") == "peer" and origin.get("name"):  # also from a subagent's report, which is no turn
+                peer_names[str(origin.get("from"))] = str(origin["name"])
             if turn:
                 dialog.turns.append(turn)
                 delivered = [queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)][:1]
@@ -133,8 +136,6 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     delivered += [queued for queued in queued_since_user_turn if f"\n{queued.text}\n" in f"\n{turn.text}\n"]
                     queued_since_user_turn = []
                 dialog.unread = [queued for queued in dialog.unread if not any(queued is read for read in delivered)]  # two may be equal
-                if origin.get("kind") == "peer" and origin.get("name"):
-                    peer_names[str(origin.get("from"))] = str(origin["name"])
     return dialog
 
 
