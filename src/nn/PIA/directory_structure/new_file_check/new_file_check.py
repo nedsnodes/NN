@@ -1,0 +1,79 @@
+"""Whether a new file in the repo has the right place and name, by the rules of directory_structure__AA and naming__AA that code can check.
+
+check_new_path is the only entry point. It reads nothing from disk: the caller passes NN_glossary's subtypes and the
+agents' names, which read_subtypes and read_agent_names take from the text of those pages.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection
+from dataclasses import dataclass
+
+REPO_CODE_FOLDER = "src/nn"
+TEST_SUBTYPES = {"test", "outside_dependency_test"}
+DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
+NOT_DOCS_SUBTYPES = {"AA", "prompt", "list", "instructions"}
+OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
+UNIT_FILE = re.compile(r"nn-.*\.(service|timer|plist)")  # NN_job.conf applies to a service only if its name starts with nn-
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+@dataclass(frozen=True)
+class PathProblem:
+    reasons: tuple[str, ...]
+    right_path: str | None  # None where more than one path could be right
+
+
+def read_subtypes(glossary: str) -> frozenset[str]:
+    """The subtypes that NN_glossary's Markdown export defines, without their __."""
+    terms = [line.split("|")[1].replace("\\", "") for line in glossary.splitlines() if line.startswith("|")]
+    return frozenset(subtype for term in terms for subtype in re.findall(r"(?<!\w)__(\w+)", term))
+
+
+def read_agent_names(roster: str) -> frozenset[str]:
+    return frozenset(re.findall(r"^\| `([\w-]+)`", roster, re.MULTILINE))
+
+
+def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_names: Collection[str]) -> PathProblem | None:
+    """None if folder/name, both relative to the top of the repo, breaks no rule that this module holds."""
+    if folder != REPO_CODE_FOLDER and not folder.startswith(REPO_CODE_FOLDER + "/"):
+        return None
+    if name in OUTSIDE_NAMES or name.startswith("."):
+        return None
+    if folder == REPO_CODE_FOLDER:
+        return PathProblem((f"only directories, __init__.py and conftest.py go directly in {REPO_CODE_FOLDER}/",), None)
+    reasons = []
+    certain = True
+    stem, dot, extension = name.partition(".")
+    if not UNIT_FILE.fullmatch(name):
+        without_agents = stem
+        for agent in agent_names:
+            without_agents = without_agents.replace(agent, "")
+        if "-" in without_agents or " " in stem:
+            reasons.append("names are snake_case, without hyphens or spaces")
+            certain = without_agents == stem and " " not in stem and not DATE.search(stem)
+            stem = stem.replace("-", "_")
+    if "-" in folder or " " in folder:
+        reasons.append("directory names are snake_case, without hyphens or spaces")
+        certain = False
+    base, *parts = stem.split("__")
+    if any(part not in subtypes for part in parts):
+        reasons.append("a double underscore comes only before a subtype that NN_glossary defines")
+        certain = certain and bool(base) and parts[-1] in subtypes
+        stem = base + "".join(f"__{part}" if part in subtypes else f"_{part}" for part in parts)
+    subtype = parts[-1] if parts else ""
+    folders = folder.split("/")
+    right_folder = folder
+    if subtype in TEST_SUBTYPES and "tests" not in folders:
+        reasons.append("tests go in the tests/ of their subsystem")
+        right_folder = f"{folder}/tests"
+    if extension == "md" and subtype in DOCS_SUBTYPES and "docs" not in folders:
+        reasons.append(f"a __{subtype} goes in docs/")
+        certain = False
+    if extension == "md" and subtype in NOT_DOCS_SUBTYPES and folders[-1] == "docs":
+        reasons.append(f"a __{subtype} goes in its subsystem's own directory, not in docs/")
+        certain = False
+    if not reasons:
+        return None
+    return PathProblem(tuple(reasons), f"{right_folder}/{stem}{dot}{extension}" if certain else None)

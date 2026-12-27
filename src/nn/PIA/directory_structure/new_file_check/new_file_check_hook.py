@@ -1,0 +1,195 @@
+"""Claude Code PostToolUse hook: move a new file that has a wrong place or name to its right path, and tell the agent.
+
+Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit; stdin is the hook's JSON input):
+    ~/NN/.venv/bin/python ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py
+
+After each call it looks at the files that are new in the agent's own worktree under ~/NN-worktrees: untracked files that
+.gitignore doesn't cover, and files that the branch adds. A renamed file isn't new. new_file_check judges each new path.
+Outside the worktree it looks only at ~/.local/state/nn-agents, and only when the call names it: a new entry there must
+start with an agent's name.
+
+It moves a file only if all of this holds; otherwise it only tells the agent:
+  - one path alone is right, and nothing is there yet. It never overwrites or deletes;
+  - the file is untracked and a regular file, and wasn't there after the session's last call;
+  - no background command could be using it: this call started none, and if an earlier one did, this call names the file.
+It speaks about each path once per session, so an agent can take a move back. Every move and note is a line in
+~/.local/state/new_file_check/findings.jsonl. Each session's own file beside it holds the paths seen, how many calls and new
+files there were, and how long the hook took, without Python's start.
+
+If it fails, it says so in one line, once per session, and the agent's work goes on. It runs ~/NN's copy, so a branch
+can't change its own check.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+from nn.PIA.directory_structure.new_file_check.new_file_check import check_new_path, read_agent_names, read_subtypes
+
+GIT_TIME_LIMIT_S = 3
+NN_FOLDER = Path(__file__).parents[5]
+GLOSSARY = "src/nn/PIA/glossaries/docs/NN_glossary.md"
+ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
+NN_AGENTS_PATH = re.compile(r"\.local/state/nn-agents/([\w.-]+)")
+STATE_FOLDER = ".local/state/new_file_check"
+STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&\s*(?:$|\)|disown)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
+IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
+
+
+def list_files(worktree: Path, *arguments: str) -> set[str]:
+    listed = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(worktree), *arguments, "-z"], capture_output=True, text=True, timeout=GIT_TIME_LIMIT_S, check=True
+    )
+    return {path for path in listed.stdout.split("\0") if path}
+
+
+def find_worktree(project: str, home: Path) -> Path | None:
+    path = Path(project)
+    return next((folder for folder in (path, *path.parents) if folder.parent == home / "NN-worktrees"), None)
+
+
+def starts_background_command(call: dict) -> bool:
+    arguments = call.get("tool_input") or {}
+    return bool(arguments.get("run_in_background")) or (call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(arguments.get("command", ""))))
+
+
+def move_file(old: Path, new: Path) -> bool:
+    """False, with nothing changed, if new exists. A hard link fails then, where a rename would overwrite."""
+    new.parent.mkdir(exist_ok=True)
+    try:
+        os.link(old, new)
+    except FileExistsError:
+        return False
+    old.unlink()
+    return True
+
+
+def judge_new_paths(call: dict, worktree: Path, home: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
+    """Moves what it may, and returns the paths that this session hadn't seen and what was wrong with them."""
+    untracked = list_files(worktree, "ls-files", "--others", "--exclude-standard")
+    added = list_files(worktree, "diff", "--name-only", "--diff-filter=A", "--merge-base", "origin/main")
+    new = (untracked | added) - seen
+    entries = {f"nn-agents/{name}" for name in NN_AGENTS_PATH.findall(json.dumps(call.get("tool_input") or {}))} - seen
+    if not new and not entries:
+        return set(), []
+    subtypes = read_subtypes((nn_folder / GLOSSARY).read_text(encoding="utf-8"))
+    agents = read_agent_names((nn_folder / ROSTER).read_text(encoding="utf-8"))
+    findings = []
+    now_seen = new | entries
+    for path in sorted(new):
+        folder, _, name = path.rpartition("/")
+        problem = check_new_path(folder, name, subtypes, agents)
+        old = worktree / path
+        if problem is None or not old.exists():
+            continue
+        right = problem.right_path
+        moved = bool(right and may_move(name) and path in untracked and old.is_file() and not old.is_symlink() and move_file(old, worktree / right))
+        if moved:
+            now_seen.add(right)
+        findings.append({"action": "moved" if moved else "told", "path": path, "right_path": right, "reasons": problem.reasons})
+    for entry in sorted(entries):
+        if (home / ".local/state" / entry).exists() and not re.match(rf"nn-agents/(?:{'|'.join(map(re.escape, agents))})(?![a-zA-Z0-9])", entry):
+            reason = "nn-agents/ is for agents' own files, whose names start with the agent's name; a tool's state goes in ~/.local/state/TOOL/"
+            findings.append({"action": "told", "path": f"~/.local/state/{entry}", "right_path": None, "reasons": [reason]})
+    return now_seen, findings
+
+
+def write_note(findings: list[dict], worktree: Path) -> str:
+    lines = []
+    for finding in findings:
+        path, right, rule = finding["path"], finding["right_path"], "; ".join(finding["reasons"])
+        if finding["action"] == "moved":
+            lines.append(
+                f"- Moved {path} to {right}. Rule: {rule}. Change whatever names the old path. "
+                f"To take it back: mv '{worktree / right}' '{worktree / path}' (it won't be moved again in this session)."
+            )
+        elif right:
+            lines.append(f"- {path} should be {right}. Rule: {rule}. It was not moved: move it yourself, and change whatever names it.")
+        else:
+            lines.append(f"- {path} breaks a rule: {rule}. Choose the right path and move it yourself, if it is yours.")
+    pages = "The rules are in directory_structure__AA and naming__AA."
+    return "\n".join(["new_file_check, on files that are new in your worktree or that your call named:", *lines, f"{pages} {IF_WRONG}"])
+
+
+def check_call(call: dict, home: Path, project: str, nn_folder: Path) -> str | None:
+    """The note for the agent, if there is one."""
+    started = time.perf_counter()
+    worktree = find_worktree(project, home)
+    if worktree is None:
+        return None
+    state_folder = home / STATE_FOLDER
+    state_folder.mkdir(parents=True, exist_ok=True)
+    with (state_folder / f"{call['session_id']}.json").open("a+", encoding="utf-8") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)  # subagents and parallel calls share a session
+        file.seek(0)
+        text = file.read()
+        session = (
+            json.loads(text) if text else {"worktree": worktree.name, "background": False, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "seen": []}
+        )
+        starts_background = starts_background_command(call)
+        first_call = not session["calls"]  # an older session may have made the files it finds
+        arguments = json.dumps(call.get("tool_input") or {})
+
+        def may_move(name: str) -> bool:
+            return not first_call and not starts_background and (not session["background"] or name in arguments)
+
+        new, findings = judge_new_paths(call, worktree, home, nn_folder, set(session["seen"]), may_move)
+        session["background"] = session["background"] or starts_background
+        if findings:
+            now = datetime.now(UTC).isoformat(timespec="seconds")
+            with (state_folder / "findings.jsonl").open("a", encoding="utf-8") as log:
+                log.writelines(json.dumps({"time": now, "session": call["session_id"], "worktree": worktree.name, **finding}) + "\n" for finding in findings)
+        took_ms = round((time.perf_counter() - started) * 1000, 1)
+        session["calls"] += 1
+        session["new_files"] += len(new)
+        session["total_ms"] = round(session["total_ms"] + took_ms, 1)
+        session["max_ms"] = max(session["max_ms"], took_ms)
+        session["seen"] = sorted({*session["seen"], *new})
+        file.seek(0)
+        file.truncate()
+        file.write(json.dumps(session))
+    return write_note(findings, worktree) if findings else None
+
+
+def note_failure(session_id: str, error: Exception, home: Path) -> str | None:
+    """The line about a failure, the first time in a session."""
+    try:
+        marker = home / STATE_FOLDER / f"{session_id}.failed"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        with marker.open("x", encoding="utf-8") as file:
+            file.write(repr(error))
+    except FileExistsError:
+        return None
+    except OSError:
+        pass  # say it anyway
+    cause = " ".join(f"{type(error).__name__}: {error}".split())[:300]
+    return (
+        f"new_file_check failed ({cause}). Go on with your work, and tell directory_structure_manager with SendMessage. "
+        "If a file that you just made is gone, the check had already moved it: git status shows its new path."
+    )
+
+
+def main(stdin=sys.stdin, stdout=sys.stdout, home: Path | None = None, project: str | None = None, nn_folder: Path = NN_FOLDER) -> int:
+    home = home or Path.home()
+    call = {}
+    try:
+        call = json.load(stdin)
+        note = check_call(call, home, project or os.environ.get("CLAUDE_PROJECT_DIR") or call["cwd"], nn_folder)
+    except Exception as error:  # noqa: BLE001 - a broken check must say so and never stop an agent's work
+        note = note_failure(call.get("session_id", "unknown"), error, home)
+    if note:
+        stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note}}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
