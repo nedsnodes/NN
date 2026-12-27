@@ -269,6 +269,25 @@ def test_without_a_line_the_header_is_the_first_run_of_header_lines(sweep: Sweep
     assert "owner" not in fields_that_differ(sweep.run()[1])
 
 
+READ_TO_USE = "Read to use: [tools__runbook](https://docs.google.com/document/d/id-tools__runbook/edit)"
+READ_TO_CHANGE = "Read to change: [NN__AA](https://docs.google.com/document/d/id-NN__AA/edit)"
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        "Related: [NN__AA](https://docs.google.com/document/d/id-NN__AA/edit)",
+        READ_TO_USE,
+        READ_TO_CHANGE,
+        READ_TO_USE.replace("Read to use:", "**Read to use:**"),
+    ],
+)
+def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep, links: str) -> None:
+    parent, fields = page().split("\n")[0].split(" · ", 1)
+    sweep.drive.add("a__HLD", f"{parent}\n\n{links}\n\n{fields}\n\nText.\n")
+    assert fields_that_differ(sweep.run()[1]) == {}
+
+
 @pytest.mark.parametrize("above, found", [(8, True), (9, False)])
 def test_without_a_line_at_most_8_lines_stand_above_the_header(sweep: Sweep, above: int, found: bool) -> None:
     sweep.drive.add("a__HLD", "x\n\n" * above + page().split("\n")[0] + "\n\nText.\n")
@@ -900,6 +919,19 @@ def test_without_a_line_only_text_below_the_header_lines_counts_as_an_edit(sweep
         time = sweep.drive.edit("a__HLD", edited, timedelta(days=days))
         assert sweep.run(*LAST_EDIT)[1]["changed"] is True
         assert sweep.drive.texts["a__HLD"] == edited.replace(before, tag(time))
+
+
+@pytest.mark.parametrize("new_lines", [READ_TO_USE, READ_TO_CHANGE, f"{READ_TO_USE}\n\n{READ_TO_CHANGE}"])
+def test_without_a_line_new_lines_of_links_instead_of_related_are_no_edit(sweep: Sweep, new_lines: str) -> None:
+    fields = page().split("\n")[0]
+    sweep.drive.add("a__HLD", f"{fields}\n\nRelated: {DOC_LINK}\n\nText.\n")
+    sweep.run(*LAST_EDIT)
+    edited = f"{fields}\n\n{new_lines}\n\nText.\n"
+    sweep.drive.edit("a__HLD", edited)
+    code, output = sweep.run(*LAST_EDIT)
+    assert (code, output["written"], sweep.drive.texts["a__HLD"]) == (0, [], edited)
+    sweep.drive.edit("a__HLD", edited.replace("Text.", "New."), 2 * DAY)
+    assert titles(sweep.run(*LAST_EDIT)[1]["written"]) == ["a__HLD"]
 
 
 @pytest.mark.parametrize("minutes_later, moves", [(-60, False), (0, False), (1, False), (2, True), (3, True)])
@@ -1949,8 +1981,16 @@ def test_the_time_of_a_run_is_the_time_it_starts(sweep: Sweep, slow_run: str, wa
 
 def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": page()})
-    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f" · Related: {link_to('b__HLD')}"))
-    assert check(sweep, after=SETTLED)[1]["new_docs"]["problems"] == []
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f"\n\nRead to use: {link_to('b__HLD')}"))
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
+
+
+@pytest.mark.parametrize("links", [READ_TO_USE, READ_TO_CHANGE])
+def test_without_a_line_a_new_docs_parent_below_a_line_of_links_is_found(sweep: Sweep, links: str) -> None:
+    sweep.drive.add("tools__AA", page(parent="NN__AA", text=link_to("b__HLD")), "tools")
+    parent, fields = page().split("\n")[0].split(" · ", 1)
+    new_docs(sweep, {"b__HLD": f"{fields}\n\n{links}\n\n{parent}\n\nText.\n"})
+    assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
 def test_a_doc_with_a_missing_or_wrong_parent_is_one_problem_each_and_all_go_in_one_message(sweep: Sweep) -> None:
