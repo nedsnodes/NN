@@ -508,6 +508,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Give each Google Doc drive_values: owner, owner_is_chosen, last_full_review and user_approval (each with time and fingerprint), as Drive holds them. null: Drive has none, but the doc's header may.",
     )
+    lf.add_argument(
+        "--open_to_anyone",
+        action="store_true",
+        help="Give each file open_to_anyone: true if anyone with its link can open it, without signing in as someone it is shared with; else false. null: Drive doesn't say, as for a file that this account can't edit.",
+    )
 
     # check-table-widths
     twc = sub.add_parser(
@@ -553,7 +558,7 @@ def build_parser() -> argparse.ArgumentParser:
         "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
         "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
         "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
-        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
+        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply (conflict), 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -573,6 +578,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Print only the lines that hold WORDS (any case, with or without the [[ and ]] around a doc's name), as plain text: each below its heading, a table's row also below the table's first row. "
         "Give it again for other WORDS: a line needs only one of them. With --section, only that section is searched.",
+    )
+    rd.add_argument(
+        "--pending_suggestions",
+        choices=["mark", "apply"],
+        default="mark",
+        help="'mark' (default) shows pending suggestions in the text as [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. 'apply' gives the text, header and links as if all were accepted, "
+        "without marks, and lists their IDs in applied_suggestion_ids. It doesn't go with --include-suggestions. "
+        "Agents follow a page with its pending suggestions in it, unless anyone with its link can open it (list-folder --open_to_anyone).",
     )
     trim = rd.add_argument_group(
         "trimmed read",
@@ -1440,14 +1453,17 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if not all(words.strip() for words in args.lines_with):
             parser.error("--lines_with needs WORDS that aren't empty.")
         if args.tail_chars is not None or any((args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
-            parser.error("--lines_with goes only with --section, --tab and --link_addresses.")
+            parser.error("--lines_with goes only with --section, --tab, --link_addresses and --pending_suggestions.")
+
+    if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
+        parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
 
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files, paths = client.list_folder_tree(folder, drive_values=args.drive_values)
+            files, paths = client.list_folder_tree(folder, drive_values=args.drive_values, open_to_anyone=args.open_to_anyone)
             _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
@@ -1459,7 +1475,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
             short_links = not (args.link_addresses or args.include_links)
-            result = client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with)
+            result = client.read_doc(
+                doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with, pending_suggestions=args.pending_suggestions
+            )
             if args.lines_with:
                 lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
                 if not lines:
