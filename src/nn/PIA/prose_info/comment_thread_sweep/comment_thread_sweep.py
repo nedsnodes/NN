@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, find_nn_gdocs, run_nn_gdocs
 from nn.PIA.prose_info.comment_thread_sweep.decided_suggestions import find_decided_suggestions, tell_owners_of_decisions
 from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import build_question_on_gone_text, find_unanswered_threads, tell_owners_of_unanswered_threads
 
@@ -58,7 +59,6 @@ DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" /
 DEFAULT_DECISIONS_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("decisions_told.json")
 DEFAULT_MIN_AGE_HOURS = 48.0
 DEFAULT_MAX_CLOSE = 20
-_SUBPROCESS_TIMEOUT_S = 60.0
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
@@ -99,12 +99,10 @@ class SweepConfig:
 
 
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
-    """Resolve the nn-gdocs CLI binary without hardcoding machine-specific paths."""
-    default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    chosen = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.is_file() else None) or shutil.which("nn-gdocs")
-    if not chosen:
-        raise SweepError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
-    return chosen
+    try:
+        return find_nn_gdocs(explicit)
+    except NnGdocsError as exc:
+        raise SweepError(str(exc)) from exc
 
 
 def load_sweep_config(
@@ -138,45 +136,39 @@ def load_sweep_config(
 
 
 def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRunner:
-    """Create a subprocess-backed runner for nn-gdocs CLI commands returning parsed JSON.
+    """Create a runner that takes the arguments of an nn-gdocs command, or of _RESOLVE_COMMAND, and returns the JSON object it printed."""
 
-    _RESOLVE_COMMAND isn't an nn-gdocs command: it runs _RESOLVE_MODULE with the python beside the nn-gdocs binary.
-    """
-
-    def _run(args: list[str]) -> Any:
-        account_args = ["--account", account] if account else []
-        if args and args[0] == _RESOLVE_COMMAND:
-            python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
-            cmd = [str(python), "-m", _RESOLVE_MODULE, *args[1:], *account_args]
-        else:
-            cmd = [nn_gdocs_bin, *account_args, *args]
+    def _run(args: list[str]) -> dict[str, Any]:
+        if args[0] == _RESOLVE_COMMAND:
+            return _run_resolve_module(nn_gdocs_bin, account, args[1:])
         try:
-            done = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=_SUBPROCESS_TIMEOUT_S,
-            )
-        except OSError as exc:
-            raise SweepError(f"Failed to run nn-gdocs executable {nn_gdocs_bin}: {exc}") from exc
-        except subprocess.TimeoutExpired as exc:
-            if args and args[0] == _RESOLVE_COMMAND:
-                raise SweepError(
-                    f"{_RESOLVE_COMMAND} timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
-                    "may have already applied; run dry-run to check the thread before retrying."
-                ) from exc
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s.") from exc
-        if done.returncode != 0:
-            err = (done.stderr or done.stdout).strip().splitlines()
-            tail = err[-1] if err else f"exit code {done.returncode}"
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} failed: {tail}")
-        try:
-            return json.loads(done.stdout)
-        except json.JSONDecodeError as exc:
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} returned invalid JSON: {exc}") from exc
+            return run_nn_gdocs(args, account=account, nn_gdocs=nn_gdocs_bin)
+        except NnGdocsError as exc:
+            raise SweepError(str(exc)) from exc
 
     return _run
+
+
+def _run_resolve_module(nn_gdocs_bin: str, account: str | None, args: list[str]) -> dict[str, Any]:
+    """Run _RESOLVE_MODULE, which isn't an nn-gdocs command, with the python beside the nn-gdocs binary."""
+    python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
+    command = [str(python), "-m", _RESOLVE_MODULE, *args, *([] if account is None else ["--account", account])]
+    try:
+        done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
+    except OSError as exc:
+        raise SweepError(f"Failed to run {python}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise SweepError(
+            f"{_RESOLVE_COMMAND} timed out after {NN_GDOCS_TIMEOUT_S:g}s — the reply/resolve "
+            "may have already applied; run dry-run to check the thread before retrying."
+        ) from exc
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise SweepError(f"{_RESOLVE_COMMAND} {args[0]} failed: {lines[-1] if lines else f'exit code {done.returncode}'}")
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        raise SweepError(f"{_RESOLVE_COMMAND} {args[0]} returned invalid JSON: {exc}") from exc
 
 
 def format_wall_timestamp(dt: datetime) -> str:
