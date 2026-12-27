@@ -589,6 +589,15 @@ def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_parag
     return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
 
 
+def _item_replaced_by(n: int, last: int, place: ParagraphPlace, *, goes_above: bool, last_line_ends_paragraph: bool) -> ParagraphPlace | None:
+    """The old paragraph whose text line ``n`` of the new text takes the place of, or None if the line is a new paragraph."""
+    if goes_above:
+        return None
+    if place.replaced_from is not None:
+        return place.replaced_from if n == 0 else place if n == last else None
+    return place if n == (0 if last_line_ends_paragraph else last) else None
+
+
 def heading_lines_after_write(
     plain_text: str, *, list_lines: Collection[int], headings: Collection[int], place: ParagraphPlace, last_line_ends_paragraph: bool
 ) -> set[int]:
@@ -661,11 +670,14 @@ def build_list_paragraph_requests(
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        # New bullets on a numbered or nested item would keep its numbers or its level.
-        is_old_paragraph = n == (0 if last_line_ends_paragraph else last)
-        is_rebulleted = n in list_lines and (place.numbered or (place.nested and not is_old_paragraph))
-        replaces_nested_bullet = n == 0 and first is not None and first.nested and not first.numbered
-        starts_list = is_rebulleted or (n in list_lines and place.below_nested and not place.bulleted and not replaces_nested_bullet)
+        is_rebulleted = starts_list = False
+        if n in list_lines:
+            old_item = _item_replaced_by(n, last, place, goes_above=goes_above, last_line_ends_paragraph=last_line_ends_paragraph)
+            keeps_level = old_item is not None and old_item.nested and not old_item.numbered
+            # New bullets on a list item would keep its numbers and its level.
+            is_rebulleted = place.numbered or (place.bulleted and place.nested != keeps_level)
+            # To keep its level, the item joins the one that it replaces, which still stands above it.
+            starts_list = not keeps_level and (is_rebulleted or (not place.bulleted and (place.below_nested or (first is not None and first.nested))))
         fields = ["spaceBelow"]
         if not bulleted or is_rebulleted:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
@@ -938,7 +950,9 @@ def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
         return place
     is_bullet = kind == "bullet"
     named_style = f"HEADING_{kind[1]}" if kind in PARAGRAPH_KINDS[:6] else "NORMAL_TEXT"
-    return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, nested=False, starts_list=is_bullet)
+    return replace(
+        place, named_style=named_style, bulleted=is_bullet, numbered=False, nested=is_bullet and place.nested and not place.numbered, starts_list=is_bullet
+    )
 
 
 def build_insert_after_requests(
