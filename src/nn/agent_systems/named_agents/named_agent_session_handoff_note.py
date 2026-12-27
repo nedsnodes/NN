@@ -22,8 +22,8 @@ from pathlib import Path
 from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
     AGENT_TASK_CLOSED_STATES,
     find_open_blockers,
-    parse_agent_tasks_table,
     read_agent_tasks_doc_id,
+    read_agent_tasks_table,
 )
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
@@ -139,7 +139,9 @@ def build_session_handoff_note_fallback_prompt(
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
         "Your scratch folder is emptied 90 minutes after your session closes. "
-        f"Keep anything you'll need later in your worktree or in ~/.local/state/nn-agents/{name}."
+        "Put scripts and drafts there too. Commit what belongs in the repo. "
+        f"Keep any other file, in your worktree or in ~/.local/state/nn-agents/{name}, only if it is a log or a result, "
+        "or if a task row, your session handoff note, a doc or a program names it."
     )
     if session.was_parked:
         parts = ["You had parked, and named_agent_start reopened your session. Check what changed on main meanwhile, then do what the messages ask."]
@@ -214,25 +216,28 @@ def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, st
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:
     text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", read_agent_tasks_doc_id(config), "--link_addresses"], run, environment)["text"]
-    tasks = parse_agent_tasks_table(text)
-    by_id = {task.task_id: task for task in tasks}
-    return fit_task_rows(
-        [
-            (f"- {task.task_id}: {task.title}. Blocked by: {', '.join(find_open_blockers(task, by_id)) or 'nothing'}. Next step: ", task.next_step)
-            for task in tasks
-            if task.owner == name and task.state not in AGENT_TASK_CLOSED_STATES
-        ]
+    table = read_agent_tasks_table(text)
+    by_id = {task.task_id: task for task in table.tasks}
+    rows = [
+        (f"- {task.task_id}: {task.title}. Blocked by: {', '.join(find_open_blockers(task, by_id, table.bad_ids)) or 'nothing'}. Next step: ", task.next_step)
+        for task in table.tasks
+        if task.owner == name and task.state not in AGENT_TASK_CLOSED_STATES
+    ]
+    if not table.errors:
+        return fit_task_rows(rows, SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES)
+    bad_rows = "\n\nThese rows break a rule of the table, so they aren't listed above. If one is yours, correct it:\n" + "\n".join(
+        f"- {error}" for error in table.errors
     )
+    return (fit_task_rows(rows, max(0, SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES - len(bad_rows.encode("utf-8")))) or "None.") + bad_rows
 
 
-def fit_task_rows(rows: list[tuple[str, str]]) -> str:
+def fit_task_rows(rows: list[tuple[str, str]], max_bytes: int) -> str:
     """Every row, as (all but its next step, its next step), with the longest next steps cut to one length, the longest that lets all rows fit."""
 
     def join(length: int) -> str:
         return "\n".join(start + cut_next_step(next_step, length) for start, next_step in rows)
 
-    lengths = range(SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES + 1)
-    too_long = bisect.bisect_right(lengths, SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES, key=lambda length: len(join(length).encode("utf-8")))
+    too_long = bisect.bisect_right(range(max_bytes + 1), max_bytes, key=lambda length: len(join(length).encode("utf-8")))
     return join(max(0, too_long - 1))
 
 
