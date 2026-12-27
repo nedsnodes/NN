@@ -35,6 +35,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
+NO_CONNECTION = (httpx.ConnectError, httpx.ConnectTimeout)  # nothing reaches Google
 Token = dict[str, Any]
 
 
@@ -964,8 +965,8 @@ class FakeGoogle:
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
         self.folders: dict[str, list[str]] = {"root": [], NN_FOLDER_ID: []}  # a folder's ID -> its parents' IDs
-        self.requests_received = 0  # reads and writes
-        self.writes_received = 0
+        self.requests_received = 0  # reads and writes, also those for which no connection came about
+        self.writes_received = 0  # only those that reached Google
         self.lists_received = 0  # reads of what a Drive folder holds
         self.docs_read: list[str] = []  # the ID of each doc that was asked for, once for each read
         self.unexpected: list[str] = []
@@ -977,6 +978,13 @@ class FakeGoogle:
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
+        # How the next reads and writes fail, one failure for each request, before the settings here count.
+        self.next_read_failures: list[int | type[httpx.TransportError]] = []
+        self.next_write_failures: list[int | type[httpx.TransportError]] = []
+        self.timeouts: list[dict[str, float | None]] = []  # each request's limits, in seconds
+        # The waits before a request is sent again, in seconds. The tests skip them, and call after_wait instead.
+        self.waits: list[float] = []
+        self.after_wait: Callable[[], None] | None = None
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
@@ -997,8 +1005,14 @@ class FakeGoogle:
     def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second", parent: str | None = None) -> None:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)], parent=parent))
 
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if self.after_wait:
+            self.after_wait()
+
     def answer(self, request: httpx.Request) -> httpx.Response:
         self.requests_received += 1
+        self.timeouts.append(request.extensions["timeout"])
         sign_in = request.headers.get("Authorization", "")
         if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
@@ -1012,16 +1026,22 @@ class FakeGoogle:
             raise
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
+        is_read = request.method == "GET"
+        next_failures = self.next_read_failures if is_read else self.next_write_failures
+        next_failure = next_failures.pop(0) if next_failures else None
+        no_connection = next_failure or (self.read_failure if is_read else self.write_failure)
+        if no_connection in NO_CONNECTION:
+            return self._fail(no_connection, request)
+        if is_read:
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")
-            if self.read_failure:
-                return self._fail(self.read_failure, request)
-            return self._answer_read(request)
+            failure = next_failure or self.read_failure
+            return self._fail(failure, request) if failure else self._answer_read(request)
         self.writes_received += 1
         if self.before_write:
             self.before_write()
-        if self.write_failure is None:
+        failure = next_failure or self.write_failure  # before_write may have set it
+        if failure is None:
             response = self._carry_out(request)
             if self.after_write:
                 self.after_write()
@@ -1029,7 +1049,7 @@ class FakeGoogle:
         if self.write_lands:
             carried_out = self._carry_out(request)
             assert carried_out.status_code == 200, carried_out.text
-        return self._fail(self.write_failure, request)
+        return self._fail(failure, request)
 
     def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if failure == "FULL":
@@ -1221,6 +1241,10 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 
     for name in MODULES_WITH_A_CLIENT:
         monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+
+    for name in ("google_docs_client", "agent_oauth_tokens"):
+        # Without raising=False, code that never waits would fail for the missing name, not for what it does.
+        monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "sleep", fake.sleep, raising=False)
 
     look_up = socket.getaddrinfo
 
