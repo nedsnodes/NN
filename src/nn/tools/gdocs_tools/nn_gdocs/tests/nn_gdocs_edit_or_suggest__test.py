@@ -113,6 +113,7 @@ HEADERS = {
     "only_tags_below_what_to_read": ([("text", "Read to use: a\n#live · #suggest\n")], True),
     "only_tags_below_a_header_line": ([("text", "Parent: x\n#live · #suggest\n")], True),
     "only_tags_below_a_header_line_and_a_title": ([("text", "Parent: x\nTitle\n#suggest\n")], True),
+    "the_tag_below_only_tags_and_a_title": ([("text", "#live · #edit\nTitle\n#suggest\n")], True),
     "only_tags_on_the_sixth_line": ([("text", "One\nTwo\nThree\nFour\nFive\n#live · #suggest\n")], False),
     "only_tags_below_a_tagged_header_and_a_title": ([("text", "Parent: x · #raw\nTitle\n#suggest\n")], False),
     "only_tags_below_a_header_line_and_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "#suggest\n")], False),
@@ -886,7 +887,7 @@ def test_other_changes_leave_the_time_alone(google, run_command, argv) -> None:
         assert result.out["last_edit"]["action"].startswith("skipped_"), result
 
 
-@pytest.mark.parametrize(("line", "is_stamped"), [("Status: #raw", False), ("Some prose.", True)], ids=["header_line", "text"])
+@pytest.mark.parametrize(("line", "is_stamped"), [("Status: #raw", False), ("#raw", False), ("Some prose.", True)], ids=["header_line", "only_tags", "text"])
 def test_a_new_line_below_the_header_sets_the_time_unless_it_is_a_header_line(google, run_command, line, is_stamped) -> None:
     doc = google.add(google.text(STAMPED_HEADER + "Related: a\n" + BODY))
     assert run_command("edit-insert", google.doc_id, "--after", "Related: a", "--text", f"\n{line}").state == "ok"

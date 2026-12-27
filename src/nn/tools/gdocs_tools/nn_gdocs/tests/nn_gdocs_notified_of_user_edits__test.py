@@ -603,11 +603,11 @@ def test_the_command_changes_a_doc_with_a_test_title_too(run, add_page) -> None:
 # What readers see (cases 10, 12, 19 and 20). human-edits-watch has its tests in human_edits_watch__test.py.
 
 
-def _untagged_header(*names: str) -> str:
+def _header_without_tags(*names: str) -> str:
     return f"Parent: NN\nOwner: {OWNER}{_entry(*names)}\n"
 
 
-@pytest.mark.parametrize("header", [_header, _untagged_header], ids=["tagged", "untagged"])
+@pytest.mark.parametrize("header", [_header, _header_without_tags], ids=["tagged", "untagged"])
 @pytest.mark.parametrize("names", [[], [ONE], [ONE, TWO]], ids=["no_name", "one", "two"])
 def test_read_shows_the_entry_and_export_leaves_it_out(google, run, run_mcp_tool, add_page, tmp_path, header, names) -> None:
     add_page(header())

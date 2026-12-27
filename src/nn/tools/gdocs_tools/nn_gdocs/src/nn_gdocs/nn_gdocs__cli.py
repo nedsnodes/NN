@@ -35,6 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
+from nn_gdocs.doc_drive_values_change import CHANGES_LOG, record_approval, record_full_review, set_doc_owner
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
@@ -502,6 +503,11 @@ def build_parser() -> argparse.ArgumentParser:
         description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
+    lf.add_argument(
+        "--drive_values",
+        action="store_true",
+        help="Give each Google Doc drive_values: owner, owner_is_chosen, last_full_review and user_approval (each with time and fingerprint), as Drive holds them. null: Drive has none, but the doc's header may.",
+    )
 
     # check-table-widths
     twc = sub.add_parser(
@@ -530,6 +536,7 @@ def build_parser() -> argparse.ArgumentParser:
             f"changed (more than {MAX_WORDS_CHANGED} words, counting pending suggestions but not the header), never, exempt (a kind of doc that "
             "needs no cold read, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
             "decided first, before the record is read, and the NN folder is looked up only for changed or never. "
+            "fingerprint stands for the text that this compares; pass it to doc_full_review_record after a full review of that text. "
             f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}) and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "
             "Exit 0 if current or exempt, 1 if changed or never (or the doc isn't found), 2 if unknown or on error."
         ),
@@ -543,7 +550,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read doc text, inline suggestions, links, and open threads.",
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
-        "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
+        "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
+        "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
         "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
     )
@@ -901,7 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
             "Replace body below the first horizontal rule in one live edit. Without such a rule it replaces the whole tab. It is refused if that "
-            "tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless the new text starts with such lines too, with a #tag if the old ones have one. "
+            "tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless the new text starts with such lines too, with a #tag if the old ones have one, and with #suggest if they have that. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -1195,6 +1203,70 @@ def build_parser() -> argparse.ArgumentParser:
     na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
     na.add_argument("--dry-run", action="store_true", help="Say what the entry would be, and write nothing.")
 
+    # doc_owner_set
+    how_values_end = (
+        f"Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the header can't be "
+        "changed directly), conflict (exit 1: the doc changed), not_found (exit 1) or error (exit 2). After an error, part of the work may be done; the reason says how to finish it. header_changes lists the changes of the header, also in a dry run."
+    )
+    old_field = "is changed too if the header still has that field"
+    do = sub.add_parser(
+        "doc_owner_set",
+        help="Set the agent that looks after a doc.",
+        description=f"Set a doc's owner in Drive, where read and other programs find it. Owner in the doc's header {old_field}. {how_values_end}",
+    )
+    do.add_argument("doc", help="Document ID or URL.")
+    do_what = do.add_mutually_exclusive_group(required=True)
+    do_what.add_argument("--owner", type=_non_empty, metavar="AGENT", help="Set this owner on purpose, so that doc_header_sweep leaves it alone.")
+    do_what.add_argument(
+        "--folder_owner",
+        type=_non_empty,
+        metavar="AGENT",
+        help="For doc_header_sweep: set the owner that the doc's folder gives, unless one was set on purpose.",
+    )
+    do_what.add_argument("--release", action="store_true", help="The owner is no longer set on purpose: doc_header_sweep may set the folder's owner again.")
+    do.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+
+    # doc_full_review_record
+    earlier = "UTC, such as 2026-12-24T15:36Z or 2026-12-24. A later one that is on record stays."
+    dr = sub.add_parser(
+        "doc_full_review_record",
+        help="Record a doc's full review: its time, and which text was read.",
+        description=f"Record in Drive when a doc had its last full review, and of which text. #last_full_review {old_field}. {how_values_end}",
+    )
+    dr.add_argument("doc", help="Document ID or URL.")
+    dr.add_argument(
+        "--fingerprint", metavar="F", help="The fingerprint that check_cold_read gave for the text that was read. Without it, only the time is recorded."
+    )
+    dr.add_argument("--time", type=_non_empty, metavar="TIME", help=f"When the review was, if not now: {earlier}")
+    dr.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+
+    # doc_approval_record
+    da = sub.add_parser(
+        "doc_approval_record",
+        help="Record that the user approved a doc, or that they no longer do.",
+        description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #raw or the like, and the time and "
+        f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
+    )
+    da.add_argument("doc", help="Document ID or URL.")
+    da_what = da.add_mutually_exclusive_group(required=True)
+    da_what.add_argument("--tag", choices=("live", "aspirational"), help="What the approved doc is, as NN_glossary defines the two tags.")
+    da_what.add_argument("--withdraw", action="store_true", help="Take the tag and the approval away, as for a doc that nobody uses any more.")
+    da.add_argument(
+        "--approved_by_user",
+        required=True,
+        metavar="WORDS",
+        help="The user's exact words, for the log; with --withdraw, those that end the approval, or why it ends. - reads them from stdin.",
+    )
+    da.add_argument("--said_in", required=True, metavar="PLACE", help="Where those words stand, for the log: the session and time, or the doc and comment.")
+    da.add_argument("--time", type=_non_empty, metavar="TIME", help=f"For an approval from before, which then has no fingerprint: {earlier}")
+    da.add_argument(
+        "--if_revision_id",
+        metavar="ID",
+        type=_non_empty,
+        help="Write only if the doc still has this revision_id, from a read: the version that the user approved.",
+    )
+    da.add_argument("--dry-run", action="store_true", help="Say what would change, and write nothing.")
+
     # rename
     rn = sub.add_parser(
         "rename",
@@ -1373,7 +1445,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files, paths = client.list_folder_tree(folder)
+            files, paths = client.list_folder_tree(folder, drive_values=args.drive_values)
             _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
@@ -1385,7 +1457,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
             short_links = not (args.link_addresses or args.include_links)
-            result = client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links)
+            result = client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with)
             if args.lines_with:
                 lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
                 if not lines:
@@ -1581,6 +1653,30 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json(named)
             if named["output_state"] != "ok":
                 print(f"{_TOOL_NAME}: {_one_line('; '.join(named['reasons']))}", file=sys.stderr)
+                return 1
+        elif args.command in ("doc_owner_set", "doc_full_review_record", "doc_approval_record"):
+            if args.command == "doc_owner_set":
+                report = set_doc_owner(
+                    client, args.doc, owner=args.owner or "", folder_owner=args.folder_owner or "", release=args.release, dry_run=args.dry_run
+                )
+            elif args.command == "doc_full_review_record":
+                report = record_full_review(client, args.doc, fingerprint=args.fingerprint, time=args.time, dry_run=args.dry_run)
+            else:
+                if args.withdraw and args.time:
+                    parser.error("--time goes only with --tag.")
+                report = record_approval(
+                    client,
+                    args.doc,
+                    approved_by_user=sys.stdin.read() if args.approved_by_user == "-" else args.approved_by_user,
+                    said_in=args.said_in,
+                    tag=args.tag,
+                    time=args.time,
+                    if_revision_id=args.if_revision_id,
+                    dry_run=args.dry_run,
+                )
+            _print_json(report)
+            if report["output_state"] != "ok":
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(report['reasons']))}", file=sys.stderr)
                 return 1
         elif args.command == "docs_text_find":
             report = find_text_in_docs(client, args.text, mode=args.mode)

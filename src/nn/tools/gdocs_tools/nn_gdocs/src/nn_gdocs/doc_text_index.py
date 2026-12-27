@@ -1631,33 +1631,44 @@ def is_green_term_style(text_style: dict[str, Any]) -> bool:
 def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
 
+    When several groups of lines fit, it chooses as ``find_header_lines`` does.
+
     ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
     Markdown's emphasis marks around a line or before a field's name, as in "**Owner:** ...", don't count.
     """
 
-    def is_field(line: str) -> bool:
-        return is_field_line(line.strip().strip("*_"))
+    plain = [line.strip().strip("*_") for line in lines]
 
-    start = -1 if in_header else None
-    if start is None:
-        filled = [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]
-        start = next((n for n in filled if is_field(lines[n])), None)
-        if start is None:
-            return range(0)
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip() or is_field(lines[end])):
-        end += 1
-    return range(max(start, 0), end)
+    def group_from(start: int) -> range:
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or is_field_line(plain[end])):
+            end += 1
+        return range(max(start, 0), end)
+
+    def is_whole(group: range) -> bool:
+        return any(_HEADER_LINE_START_RE.match(plain[n]) for n in group) and any(_HEADER_TAG_RE.search(plain[n]) for n in group)
+
+    if in_header:
+        return group_from(-1)
+    first: range | None = None
+    for n in [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]:
+        if first and lines[n].strip() == "---":
+            break
+        if is_field_line(plain[n]):
+            group = group_from(n)
+            if is_whole(group):
+                return group
+            first = first or group
+    return first or range(0)
 
 
 def loses_header_lines(body: list[dict[str, Any]], text: str) -> bool:
-    """Whether a tab with ``body`` would lose its header lines, or all #tags in them, if it held only ``text``."""
+    """Whether a tab with ``body`` would lose its header lines, or all #tags or the #suggest in them, if it held only ``text``."""
     new_body: list[dict[str, Any]] = [{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]
 
-    def has_tag(content: list[dict[str, Any]]) -> bool:
-        return _HEADER_TAG_RE.search(f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}") is not None
-
-    return bool(find_header_lines(body)) and (not find_header_lines(new_body) or (has_tag(body) and not has_tag(new_body)))
+    old_lines, new_lines = (f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}" for content in (body, new_body))
+    loses_tag = any(tag.search(old_lines) and not tag.search(new_lines) for tag in (_HEADER_TAG_RE, _SUGGEST_TAG_RE))
+    return loses_tag or bool(find_header_lines(body) and not find_header_lines(new_body))
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

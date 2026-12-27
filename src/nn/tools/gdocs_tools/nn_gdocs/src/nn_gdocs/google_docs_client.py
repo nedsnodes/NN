@@ -15,6 +15,7 @@ import ssl
 import sys
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
+from nn_gdocs.doc_drive_values import DriveValues, parse_drive_values, shown_doc_values, text_fingerprint
 from nn_gdocs.doc_header_edit import (
     HEADER_DIRECT_REASON,
     drop_notified_entry,
@@ -103,6 +105,8 @@ from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fe
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
+DRIVE_VALUES_TIMEOUT_S = 3.0  # Drive answered in 0.14 s in the median (2026-12-27)
+_PROPERTIES_ONLY = {"fields": "properties", "supportsAllDrives": "true"}
 DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
 USERINFO_API = "https://www.googleapis.com/oauth2/v2/userinfo"
 # Inside the NN folder, trash accepts only docs whose titles mark them as an agent's throwaway.
@@ -2526,8 +2530,11 @@ class GoogleDocsClient:
         """
         return self.list_folder_tree(folder_id_or_url, page_size=page_size)[0]
 
-    def list_folder_tree(self, folder_id_or_url: str, *, page_size: int = 100) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID."""
+    def list_folder_tree(self, folder_id_or_url: str, *, page_size: int = 100, drive_values: bool = False) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID.
+
+        With ``drive_values``, each Google Doc has what its Drive properties hold (see doc_drive_values).
+        """
         paths = {extract_folder_id(folder_id_or_url): ""}
         level = list(paths)
         files: list[dict[str, Any]] = []
@@ -2535,22 +2542,24 @@ class GoogleDocsClient:
             next_level: list[str] = []
             for start in range(0, len(level), FOLDERS_PER_LIST_QUERY):
                 batch = level[start : start + FOLDERS_PER_LIST_QUERY]
-                for item in self._list_folder_children(batch, page_size):
+                for item in self._list_folder_children(batch, page_size, ",properties" if drive_values else ""):
                     parent = next((p for p in item.pop("parents", []) if p in batch), batch[0])
                     if item.get("mimeType") != GOOGLE_FOLDER_MIME_TYPE:
-                        files.append({**item, "folder": paths[parent]})
+                        values = {"drive_values": parse_drive_values(item).as_JSON()} if drive_values and item.get("mimeType") == GOOGLE_DOC_MIME_TYPE else {}
+                        item.pop("properties", None)
+                        files.append({**item, "folder": paths[parent], **values})
                     elif item["id"] not in paths:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
                         next_level.append(item["id"])
             level = next_level
         return sorted(files, key=lambda f: f.get("modifiedTime", ""), reverse=True), {folder: path for folder, path in paths.items() if path}
 
-    def _list_folder_children(self, folder_ids: list[str], page_size: int) -> list[dict[str, Any]]:
+    def _list_folder_children(self, folder_ids: list[str], page_size: int, more_fields: str) -> list[dict[str, Any]]:
         """Every non-trashed file and folder directly inside any of ``folder_ids`` (paginated)."""
         parents = " or ".join(f"'{folder_id}' in parents" for folder_id in folder_ids)
         params: dict[str, Any] = {
             "q": f"({parents}) and trashed = false",
-            "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,parents)",
+            "fields": f"nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,parents{more_fields})",
             "orderBy": "createdTime",  # an order that edits don't change, so no file moves between pages during the listing
             "pageSize": page_size,
             "supportsAllDrives": "true",
@@ -2611,13 +2620,22 @@ class GoogleDocsClient:
             params["commentsViewMode"] = "COMMENTS_VIEW_MODE_INCLUDED"
         return self._request("GET", f"{DOCS_API}/{doc_id}", operation="docs.documents.get", params=params)
 
-    def read_doc(self, doc_id_or_url: str, *, tab_id: str | None = None, short_links: bool = False) -> dict[str, Any]:
+    def read_doc(self, doc_id_or_url: str, *, tab_id: str | None = None, short_links: bool = False, drive_values: bool = False) -> dict[str, Any]:
         """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
 
-        With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out.
+        With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out. With ``drive_values``, the
+        result also has the doc's owner, last full review and approval, which Drive is asked for while Google Docs gives the text.
         """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        raw = self.get_raw_doc(doc_id, include_comments=True)
+        values: dict[str, Any] = {}
+        if drive_values:
+            self._headers()  # renews an old sign-in once, before two threads need it
+            with ThreadPoolExecutor(1) as pool:
+                asked = pool.submit(self._try_drive_values, doc_id)
+                raw = self.get_raw_doc(doc_id, include_comments=True)
+                values = shown_doc_values(raw, *asked.result())
+        else:
+            raw = self.get_raw_doc(doc_id, include_comments=True)
         short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
         out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
         out["comments"] = comments_with_text_gone(raw)
@@ -2627,7 +2645,33 @@ class GoogleDocsClient:
             out["cold_read"] = line
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
         out["notified_agents"] = notified_agents(raw) or []
-        return out
+        return {**out, **values}
+
+    def get_drive_values(self, doc_id: str) -> DriveValues:
+        """What Drive's file properties hold of the doc (see doc_drive_values)."""
+        return parse_drive_values(self._request("GET", f"{DRIVE_API}/{doc_id}", operation="drive.files.get(properties)", params=_PROPERTIES_ONLY))
+
+    def _try_drive_values(self, doc_id: str) -> tuple[DriveValues | None, str | None]:
+        """The same, or None and why not. It is only an extra to a read, so it is asked once, and not for long."""
+        try:
+            resp = self._http.request("GET", f"{DRIVE_API}/{doc_id}", headers=self._headers(), params=_PROPERTIES_ONLY, timeout=DRIVE_VALUES_TIMEOUT_S)
+            if resp.status_code == 200:
+                return parse_drive_values(resp.json()), None
+            why = f"HTTP {resp.status_code}"
+        except (httpx.HTTPError, ValueError) as exc:
+            why = type(exc).__name__
+        return None, f"Drive didn't give the doc's owner, last full review and approval ({why}), so they aren't known. Read again if you need them."
+
+    def set_drive_properties(self, doc_id: str, properties: dict[str, str | None]) -> None:
+        """Set some of the file's Drive properties, and take away those that are None. The others stay."""
+        self._request(
+            "PATCH",
+            f"{DRIVE_API}/{doc_id}",
+            operation="drive.files.update(properties)",
+            if_unconfirmed="",
+            params=_PROPERTIES_ONLY,
+            json={"properties": properties},
+        )
 
     def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
         """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt."""
@@ -2646,6 +2690,7 @@ class GoogleDocsClient:
             "doc_id": doc_id,
             "title": raw.get("title"),
             "revision_id": raw.get("revisionId"),
+            "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
         return {**result, "text": cold_read_text(raw)} if with_text else result
 
@@ -3469,7 +3514,8 @@ class GoogleDocsClient:
 
         Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit that is all PAC.
 
-        Refused (``HeaderLossRefusedError``) on a tab with header lines but no horizontal rule, unless ``text`` starts with header lines.
+        Refused (``HeaderLossRefusedError``) on a tab with header lines but no horizontal rule, unless ``text`` starts with header lines,
+        with a #tag if the old ones have one, and with #suggest if they have that.
 
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
@@ -3517,7 +3563,7 @@ class GoogleDocsClient:
         if _first_horizontal_rule_index(body) is None and loses_header_lines(body, text):
             raise HeaderLossRefusedError(
                 f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Parent: or #live · #suggest, but no horizontal line below them, so "
-                "they would be replaced too, and the new text lacks header lines, or the #tags that the old ones have. Nothing was written. To change "
+                "they would be replaced too, and the new text lacks header lines, or the #tags that the old ones have, above all #suggest. Nothing was written. To change "
                 "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
                 "page's header lines, with any #tags in them, as a read shows them."
             )
