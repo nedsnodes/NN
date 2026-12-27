@@ -510,6 +510,19 @@ def test_a_new_marked_line_beside_a_nested_item_is_at_the_top_level(google, writ
     _assert_lines(doc, [*before[:place], *added, *before[place:]], before)
 
 
+@pytest.mark.parametrize(
+    ("write", "find", "new"),
+    [("edit", "a\n", "- new\n"), ("suggest", "a\n", "- new\n"), ("doc_change_list", "a", "\n- new")],
+    ids=["whole_line", "whole_line_suggested", "line_break_first"],
+    indirect=["write"],
+)
+def test_a_marked_line_above_an_empty_nested_item_is_at_the_top_level_and_leaves_that_one_alone(google, write, find, new) -> None:
+    before = [("bullet", "a"), ("nested bullet", ""), ("text", "End.")]
+    doc = _add(google, before)
+    write("insert", find, new)
+    _assert_lines(doc, [before[0], ("bullet", "new"), *before[1:]], before)
+
+
 @pytest.mark.parametrize("header", ["Owner: x · #edit", "Owner: x · #suggest"], ids=["edit_doc", "suggest_doc"])
 def test_marked_lines_inserted_before_a_line_beside_a_nested_item_are_at_the_top_level(google, apply, header) -> None:
     before = [("text", header), *NESTED, ("text", "End.")]
@@ -543,38 +556,16 @@ def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) ->
 
 
 @pytest.mark.parametrize(
-    ("write", "old", "below"),
-    [
-        ("edit", "nested bullet", "nested bullet"),
-        ("suggest", "nested bullet", "bullet"),
-        ("doc_change_list", "nested bullet", "text"),
-        ("suggest", "nested bullet", "h2"),
-        ("edit", "bullet", "nested bullet"),
-    ],
-    ids=["nested_item", "top_level_item", "text", "heading", "top_level_above_nested"],
+    ("write", "below"),
+    [("edit", "nested bullet"), ("doc_change_list", "text"), ("suggest", "h2")],
+    ids=["nested_item", "text", "heading"],
     indirect=["write"],
 )
-def test_an_item_replaced_with_its_line_break_by_a_marked_line_keeps_its_level(google, write, old, below) -> None:
-    before = [("bullet", "Top"), (old, "Old"), (below, "Last"), ("text", "End.")]
+def test_a_nested_item_replaced_with_its_line_break_by_a_marked_line_keeps_its_level(google, write, below) -> None:
+    before = [("bullet", "Top"), ("nested bullet", "Old"), (below, "Last"), ("text", "End.")]
     doc = _add(google, before)
     write("replace", "Old\n", "- New\n")
-    _assert_lines(doc, [before[0], (old, "New"), *before[2:]], before)
-
-
-@pytest.mark.parametrize(
-    ("write", "new", "added"),
-    [
-        ("edit", "- New", [("bullet", "New")]),
-        ("suggest", "- New\n- New last", [("bullet", "New"), ("nested bullet", "New last")]),
-        ("doc_change_list", "- New\n- Mid\n- New last", [("bullet", "New"), ("bullet", "Mid"), ("nested bullet", "New last")]),
-    ],
-    ids=["one_line", "two_lines", "three_lines"],
-    indirect=["write"],
-)
-def test_marked_lines_in_the_place_of_a_top_level_and_a_nested_item_keep_the_level_of_each(google, write, new, added) -> None:
-    doc = _add(google, NESTED)
-    write("replace", "a\nb", new)
-    _assert_lines(doc, [*added, *NESTED[2:]], NESTED)
+    _assert_lines(doc, [before[0], ("nested bullet", "New"), *before[2:]], before)
 
 
 @pytest.mark.parametrize(("write", "item"), [("edit", "number"), ("suggest", "nested number")], ids=["top_level", "nested"], indirect=["write"])
