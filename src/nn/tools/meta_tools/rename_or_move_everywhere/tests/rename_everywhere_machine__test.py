@@ -363,6 +363,23 @@ def test_another_agent_whose_name_starts_the_same_keeps_everything(machine: Rena
     assert str(machine.home / "NN-worktrees" / other) in git(machine.home / "NN", "worktree", "list")
 
 
+@pytest.mark.parametrize("longer_first", [False, True])
+def test_two_agents_of_which_one_name_starts_like_the_other(machine: RenameTrial, *, longer_first: bool) -> None:
+    names = [AGENT, AGENT | {"old": f"{OLD}_2", "new": f"{NEW}_2"}]
+    machine.write_names(names[::-1] if longer_first else names)
+    machine.add_agents(f"{OLD}_2")
+    before = snapshot(machine.home)
+    machine.run("apply_machine")
+    assert set(json.loads(machine.agents_file.read_text())["agents"]) == {NEW, f"{NEW}_2", "old_helper", "green_manager"}
+    assert {path.name for path in (machine.home / "NN-worktrees").iterdir()} == {NEW, f"{NEW}_2", "old_helper", "green_manager"}
+    for agent in (NEW, f"{NEW}_2"):
+        assert machine.agents_file.with_name(f"{agent}__instructions.md").exists()
+        assert (machine.state_folder / agent / "notes.txt").read_text() == "a note\n"
+    assert machine.run("undo")["output_state"] == "undone"
+    after = snapshot(machine.home)
+    assert {path for path in before if before[path] != after.get(path)} == set()
+
+
 def test_a_kept_file_keeps_its_names(machine: RenameTrial) -> None:
     machine.write_names([AGENT], keep={"~/.claude/settings.json": "stays"})
     before = (machine.home / ".claude/settings.json").read_text()
@@ -638,6 +655,16 @@ def _undecided_name(trial: RenameTrial) -> str:
     return f"my_{OLD}_2"
 
 
+def _undecided_name_beside_a_secret(trial: RenameTrial) -> str:
+    put(trial.home / ".config/nn-agents/notes.txt", f"my_{OLD}_2=hush-hush\n")
+    return f"my_{OLD}_2"
+
+
+def _task_worktree_of_another_agent(trial: RenameTrial) -> str:
+    trial.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    return trial.add_worktree("green_manager-old_shed").name
+
+
 def _undecided_file_name(trial: RenameTrial) -> str:
     return put(trial.home / f".local/bin/my_{OLD}_tool", "nothing\n").name
 
@@ -743,6 +770,8 @@ def _journal_of_another_home(trial: RenameTrial) -> str:
 
 HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
     "undecided_name": _undecided_name,
+    "undecided_name_beside_a_secret": _undecided_name_beside_a_secret,
+    "task_worktree_of_another_agent": _task_worktree_of_another_agent,
     "undecided_file_name": _undecided_file_name,
     "similar_agent": _similar_agent,
     "file_in_the_way": _file_in_the_way,
@@ -775,6 +804,7 @@ def test_a_hindrance_is_found_before_anything_changes(machine: RenameTrial, hind
     result = machine.run("apply_machine", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
     assert named in " ".join(result["reasons"])
+    assert "hush-hush" not in str(result)
     assert snapshot(machine.home) == before
 
 
@@ -819,13 +849,13 @@ def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameT
 
 def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
     old = {AGENTS_DOC: "AGENTS.md", "design": "src/red_car/docs/red_car__HLD.md"}
-    path = trial.write_export_config(old, retired_files=["src/red_car/gone.md"])
+    path = trial.write_export_config(old, retired_files=["src/red_car/gone.md", "src/red_car/j\u00e4ger.md"])
     before = path.read_text()
     result = trial.run("apply_export_config")
     assert (result["output_state"], result["changed"]) == ("applied", True)
     config = json.loads(path.read_text())
     assert config["doc_export_map"] == {AGENTS_DOC: "AGENTS.md", "design": "src/blue_van/docs/blue_van__HLD.md"}
-    assert "src/red_car/gone.md" in config["retired_files"]
+    assert {"src/red_car/gone.md", "src/red_car/j\u00e4ger.md"} <= set(config["retired_files"])
     assert "src/blue_van/gone.md" not in config["retired_files"]
     assert trial.run("apply_export_config")["changed"] is False
     assert trial.run("undo", home_option=False)["output_state"] == "undone"
