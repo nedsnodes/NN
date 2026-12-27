@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -85,6 +86,17 @@ def test_an_item_that_is_suggested_or_pending_deletion_counts(google, read, pend
     items = [google.text(f"{words}\n", bullet="number", **more) for words, more in (("one", {}), ("two", {pending: "suggest.a"}), ("three", {}))]
     google.add(google.text(HEADER), *items, google.text("End.\n")).add_thread("suggestion", "suggest.a", "The user")
     assert read() == ["1. one", f"2. {mark}", "3. three", "End."]
+
+
+def test_text_that_is_only_suggested_to_become_an_item_counts_and_shows_no_number(google, read, find, run_command, tmp_path) -> None:
+    maybe, three = google.text("maybe\n"), google.text("three\n", bullet="number")
+    maybe[-1]["paragraph_changes"] = {"suggest.a": {name: three[-1][name] for name in ("paragraph_style", "bullet")}}
+    doc = google.add(google.text(HEADER), google.text("one\n", bullet="number"), maybe, three, google.text("End.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert read() == ["1. one", "maybe", "3. three", "End."]
+    draft = run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft")).out["draft"]
+    assert Path(draft).read_text(encoding="utf-8") == HEADER + "1. one\nmaybe\n3. three\nEnd.\n"
+    assert [find("comment", words) for words in ("2. three", "2. maybe", "3. three")] == ["not_found", "not_found", "ok"]
 
 
 def test_a_part_of_the_text_has_the_numbers_of_the_whole_doc(google, run_command, run_mcp_tool) -> None:
@@ -175,6 +187,14 @@ def test_lines_with_their_numbers_find_several_items(add, find) -> None:
     assert find("comment", "1. one\n3. two") == "not_found"
     assert find("comment", "1. one\n2. two") == "ok"
     assert doc.view() == f"{HEADER}{{one\ntwo: Why?}}one\ntwo\nthree\nEnd.\n"
+
+
+def test_typed_and_real_numbers_find_several_lines(add, find) -> None:
+    doc = add("1. typed", ("one", "number"), "2. typed too", ("two", "number"), "End.")
+    assert find("comment", "1. typed\n1. one\n2. typed too\n3. two") == "not_found"
+    assert find("comment", "1. typed\n1. one\n2. typed too\n2. two") == "ok"
+    lines = "1. typed\none\n2. typed too\ntwo"
+    assert doc.view() == f"{HEADER}{{{lines}: Why?}}{lines}\nEnd.\n"
 
 
 ITEMS_WITHOUT_THIS_NUMBER = {

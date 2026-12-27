@@ -2189,16 +2189,23 @@ def test_an_item_that_loses_its_number_is_text_or_a_bullet(google, run_command, 
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize("above", ["2. two", "3. three"], ids=["between_two_items", "below_the_last"])
-def test_a_line_without_a_mark_below_a_numbered_item_is_plain_text(google, run_command, draft, header, above) -> None:
-    doc = _numbered_doc(google, header)
+@pytest.mark.parametrize(
+    ("items", "place"),
+    [(["one", "two", "three"], 2), (["one", "two", "three"], 3), (["one", "", "three"], 2), (["one", ""], 2)],
+    ids=["between_two_items", "below_the_last", "below_an_empty_one", "below_an_empty_last_one"],
+)
+def test_a_line_without_a_mark_below_a_numbered_item_is_plain_text(google, run_command, draft, header, items, place) -> None:
+    doc = google.add(google.text(header + "Steps:\n"), google.text("".join(f"{words}\n" for words in items), bullet="number"), google.text("End.\n"))
+    before = doc.lines()
     file = draft()
-    _edit(file, (f"{above}\n", f"{above}\nPlain words.\n"))
+    shown = [f"{number}. {words}\n" if words else "\n" for number, words in enumerate(items, 1)]
+    _edit(file, ("".join(shown), "".join([*shown[:place], "Plain words.\n", *shown[place:]])))
     result = run_command("doc_draft_apply", str(file))
-    expected = [("number", "one"), ("number", "two"), ("number", "three"), ("text", "End.")]
-    expected.insert(int(above[0]), ("text", "Plain words."))
-    assert result.state == "applied" and doc.lines()[2:] == expected, (result, doc.lines())
+    expected = [*before[: 2 + place], ("text", "Plain words."), *before[2 + place :]]
+    assert result.state == "applied" and doc.lines() == expected, (result, doc.lines())
     assert not doc.wrong_indents()
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False) == before
 
 
 def test_a_line_without_a_mark_below_a_lettered_item_is_another_item(google, run_command, draft) -> None:

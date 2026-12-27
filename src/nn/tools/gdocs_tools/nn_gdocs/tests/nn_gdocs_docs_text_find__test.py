@@ -557,6 +557,19 @@ def test_the_occurrence_of_a_link_names_it_for_edit_link(google, find, run_comma
         assert doc.view() == f"{header}See . New page. Then page. And [page]({both[0]}), [page]({both[1]}).\n", doc.view()
 
 
+def test_the_occurrence_of_a_typed_number_does_not_name_the_real_item_above_it(google, find, run_command, tmp_path) -> None:
+    url, changes = "https://example.com/", tmp_path / "changes.json"
+    for command, after in (("doc_change_list_apply", "NEW"), ("edit-link", f"[3. x]({url})")):
+        doc = google.add(google.text(HEADER), google.text("one\ntwo\nx\n", bullet="number"), google.text("3. x\nEnd.\n"), title="Page")
+        doc.drive = {"parents": [google.nn_folder_id]}
+        (found,) = find("3. x")["docs"]
+        (occurrence,) = [hit["occurrence"] for hit in found["hits"] if hit["paragraph"].rstrip("\n") == "3. x"]
+        changes.write_text(json.dumps([{"op": "replace", "find": "3. x", "text": "NEW", "occurrence": occurrence}]))
+        link = ["--text", "3. x", "--url", url, "--occurrence", str(occurrence)]
+        result = run_command(command, google.doc_id, *(link if command == "edit-link" else ["--changes", str(changes)]))
+        assert result.exit_code == 0 and doc.view() == f"{HEADER}one\ntwo\nx\n{after}\nEnd.\n", (result, doc.view())
+
+
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
 def test_a_link_that_is_only_suggested_on_words_of_the_doc_has_no_occurrence(google, find, header) -> None:
     url = "https://example.com/beta"
