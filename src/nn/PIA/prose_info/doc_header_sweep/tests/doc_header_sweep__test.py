@@ -269,13 +269,6 @@ def test_without_a_line_the_header_is_the_first_run_of_header_lines(sweep: Sweep
     assert "owner" not in fields_that_differ(sweep.run()[1])
 
 
-@pytest.mark.parametrize("lines", [("Related: x",), ("Read to use: x",), ("Read to change: x",), ("Read to use: x", "Read to change: y")])
-def test_without_a_line_the_lines_that_link_to_other_docs_are_part_of_the_header(sweep: Sweep, lines: tuple[str, ...]) -> None:
-    first, status = page().split("\n")[0].split(" · Status")
-    sweep.drive.add("a__HLD", "\n\n".join([first, *lines, f"Status{status}", "Text."]) + "\n")
-    assert sweep.run()[0] == 0
-
-
 @pytest.mark.parametrize("above, found", [(8, True), (9, False)])
 def test_without_a_line_at_most_8_lines_stand_above_the_header(sweep: Sweep, above: int, found: bool) -> None:
     sweep.drive.add("a__HLD", "x\n\n" * above + page().split("\n")[0] + "\n\nText.\n")
@@ -1046,17 +1039,6 @@ def test_the_owner_is_corrected_while_the_date_waits(sweep: Sweep) -> None:
     assert sweep.drive.texts["a__HLD"] == page(edited="soon", text="New.")
     output = sweep.run(*BOTH)[1]
     assert (output["written"], titles(output["waiting"])) == ([], ["a__HLD"])
-
-
-@pytest.mark.parametrize("rule", ["---\n\n", ""])
-def test_replacing_related_by_the_read_lines_is_no_edit_of_the_text(sweep: Sweep, rule: str) -> None:
-    first = page().split("\n")[0]
-    sweep.drive.add("a__HLD", f"{first}\n\nRelated: x\n\n{rule}Text.\n")
-    sweep.run(*LAST_EDIT)
-    new_text = f"{first}\n\nRead to use: x\n\nRead to change: y\n\n{rule}Text.\n"
-    sweep.drive.edit("a__HLD", new_text)
-    assert sweep.run(*LAST_EDIT)[1]["written"] == []
-    assert sweep.drive.texts["a__HLD"] == new_text
 
 
 # --apply: what it writes, and what it leaves alone
@@ -1965,10 +1947,9 @@ def test_the_time_of_a_run_is_the_time_it_starts(sweep: Sweep, slow_run: str, wa
     assert (output["checked"], output["waiting"]) == counts
 
 
-@pytest.mark.parametrize("field", [" · Related", "\n\nRead to use", "\n\nRead to change"])
-def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep, field: str) -> None:
+def test_a_link_in_the_parent_pages_header_counts(sweep: Sweep) -> None:
     new_docs(sweep, {"b__HLD": page()})
-    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f"{field}: {link_to('b__HLD')}"))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=f" · Related: {link_to('b__HLD')}"))
     assert check(sweep, after=SETTLED)[1]["new_docs"]["problems"] == []
 
 
