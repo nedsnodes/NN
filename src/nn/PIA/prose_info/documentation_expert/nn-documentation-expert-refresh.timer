@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh documentation-expert every 10 minutes
+
+[Timer]
+OnCalendar=*:2/10
+AccuracySec=10s
+# Not Persistent: the run missed during a reboot would start before the network is up, and fail.
+
+[Install]
+WantedBy=timers.target
