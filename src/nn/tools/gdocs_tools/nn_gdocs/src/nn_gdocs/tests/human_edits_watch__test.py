@@ -12,6 +12,7 @@ import pytest
 
 from nn_gdocs import nn_gdocs__cli as cli
 from nn_gdocs import nn_gdocs_mcp_server as mcp_mod
+from nn_gdocs.doc_text_index import header_lines_in_text
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.human_edits_watch import (
     IgnoredAccounts,
@@ -1002,6 +1003,11 @@ def test_the_last_edit_time_in_a_header_of_only_tags_raises_no_alert() -> None:
         steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(header=header)}, {"at": 80.0}, {"at": 300.0}]
         rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=before))
         assert rc == 0 and [event["kind"] for event in events] == kinds, events
+
+
+def test_a_line_of_only_tags_does_not_hide_the_header_line_below_it() -> None:
+    assert header_lines_in_text(["#raw", "Words.", "Owner: x · #edit"]) == range(2, 3)
+    assert header_lines_in_text(["#raw", "---", "Owner: x · #edit"]) == range(1)
 
 
 @pytest.mark.parametrize(

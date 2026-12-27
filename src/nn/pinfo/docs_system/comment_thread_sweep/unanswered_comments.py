@@ -51,7 +51,9 @@ def find_users_last_post(thread: dict[str, str], doc: dict[str, Any], human_user
 
 
 def read_owner(doc: dict[str, Any]) -> str:
-    """The owner that the doc's header names. doc is what nn-gdocs read printed."""
+    """The owner in Drive or, if Drive has none, the one that the doc's header names. doc is what nn-gdocs read printed."""
+    if doc.get("owner_from") == "drive":
+        return doc["owner"]
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
     # Until a suggested Owner is accepted, the present one stands.

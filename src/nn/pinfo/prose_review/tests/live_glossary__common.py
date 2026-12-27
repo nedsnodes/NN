@@ -21,17 +21,20 @@ ROWS = {
     "#live_only": "Live: a tag that the checkout's file doesn't define.",
     "zebra_term": "Live: a term that no document of the tests uses.",
 }
-# What a reader sees until the suggestions are accepted, with only the words of the link. How it sees a line break inside a cell isn't promised.
-LIVE_MEANINGS = ROWS | {"#raw": "Live: nobody has ever approved the page.", "NN_handoff, __handoff": "session needs."}
-UNUSED_MEANING = LIVE_MEANINGS["zebra_term"]  # only a reader that gets the whole glossary has it
+# What a reader sees, as if the suggestions were accepted, with only the words of the link. How it sees a line break inside a cell isn't promised.
 PENDING_ROW = ("#pending_tag", "Live: a row that is only a suggestion.")
+DELETED_ROW = ("#deleted_tag", "Live: a row that a suggestion deletes.")
+LIVE_MEANINGS = ROWS | {"#raw": "Live: nobody has approved the page or read it.", "NN_handoff, __handoff": "session needs.", PENDING_ROW[0]: PENDING_ROW[1]}
+UNUSED_MEANING = LIVE_MEANINGS["zebra_term"]  # only a reader that gets the whole glossary has it
 
 
 def live_glossary():
     """What nn-gdocs read prints for the glossary."""
     pending_row = " | ".join(f"[+SUGGESTED_INS:{cell}]" for cell in PENDING_ROW)
-    rows = "\n".join([*(f"| {names} | {meaning} |" for names, meaning in ROWS.items()), f"| {pending_row} |"])
-    suggested = [("deletion", "ever "), ("insertion", " or read it"), *(("insertion", f"{cell}\n") for cell in PENDING_ROW)]
+    deleted_row = " | ".join(f"[-SUGGESTED_DEL:{cell}]" for cell in DELETED_ROW)
+    rows = "\n".join([*(f"| {names} | {meaning} |" for names, meaning in ROWS.items()), f"| {pending_row} |", f"| {deleted_row} |"])
+    cells = [*(("insertion", cell) for cell in PENDING_ROW), *(("deletion", cell) for cell in DELETED_ROW)]
+    suggested = [("deletion", "ever "), ("insertion", " or read it"), *((kind, f"{cell}\n") for kind, cell in cells)]
     return {
         "text": f"Owner: nobody · Status: #live\n\nThe words of the tests.\n## Common\n| Term | Meaning |\n| --- | --- |\n{rows}\n",
         "title": "NN_glossary",

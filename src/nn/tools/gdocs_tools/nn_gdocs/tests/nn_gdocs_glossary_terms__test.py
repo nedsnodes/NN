@@ -575,3 +575,12 @@ def test_without_a_glossary_id_nothing_is_green_and_google_gets_no_extra_calls(g
     requests = google.requests_received
     run_ok("edit-append", "--text", " 12")  # text that could hold no term
     assert google.requests_received == 2 * requests
+
+
+@pytest.mark.parametrize(("mode", "words"), [("suggest", ["Ask a tester", "two", "three"]), ("edit", ["one", "Ask a tester", "three"])])
+def test_numbered_lines_with_a_term_in_place_of_fewer_paragraphs_are_one_list(google, terms, apply, mode, words) -> None:
+    doc = google.add(google.text("Alpha\nBeta\nEnd.\n"))
+    new = "\n".join(f"{number}. {line}" for number, line in enumerate(words, 1))
+    assert apply({"op": "replace", "find": "Alpha\nBeta", "text": new}, mode=mode)["warnings"] == []
+    assert doc.lines() == [*(("number", line) for line in words), ("text", "End.")]
+    assert len(set(doc.lists().values())) == 1

@@ -30,8 +30,7 @@ REAL_PROMPT_FILES = {
         "when_no_work": "run named_agent_park.",
     },
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE: {
-        "dialog": "/x/trial-manager/previous_dialog.md",
-        "characters": "12,345",
+        "dialog_step": "Read the previous dialog.",
         "transcript": "/t/old.jsonl",
     },
     named_agent_session_handoff_note.RESUMED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},

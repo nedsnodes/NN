@@ -69,6 +69,9 @@
     "src/nn/code_to_design/code_to_design__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/code_to_design/docs/code_to_design__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/common/docs/NN_principles.md": {
       "applied_suggestion_ids": []
     },
@@ -263,12 +266,6 @@
     "src/nn/user_experience/user_experience__AA.md": {
       "applied_suggestion_ids": []
     }
-  },
-  "pending_suggestions_mode": {
-    "accepted_only_files": [
-      "AGENTS.md"
-    ],
-    "docs": "apply"
   },
   "version": 1
 }

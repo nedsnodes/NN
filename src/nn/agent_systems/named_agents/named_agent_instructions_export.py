@@ -1,8 +1,8 @@
 """Export a named agent's instructions doc to the file that its session gets as its system prompt.
 
 named_agent_start calls export_named_agent_instructions just before each start, so an agent always starts with the
-doc's current text. named_agent_create calls export_instructions for a doc whose ID it already has. The daily
-instructions_export_drift_check compares its own exports, cleaned by the same strip_google_markdown_escapes.
+doc's current text, with its pending suggestions applied. named_agent_create calls export_instructions for a doc whose ID it already has. The daily
+instructions_export_drift_check makes its own exports to compare, with build_instructions_export_arguments and strip_google_markdown_escapes.
 """
 
 from __future__ import annotations
@@ -70,13 +70,17 @@ def find_instructions_doc_ids(files: list[dict], name: str, *, trial: bool | Non
     return [file["id"] for file in files if file.get("name") in titles]
 
 
+def build_instructions_export_arguments(document_id: str, exported: Path) -> list[str]:
+    """nn-gdocs' arguments to export an instructions doc as its agent gets it: with the pending suggestions applied."""
+    return ["export", document_id, "--pending-suggestions", "apply", "-o", str(exported)]
+
+
 def export_instructions(document_id: str, target: Path, run_nn_gdocs: Callable[[list[str]], dict]) -> bool:
     """Export the instructions doc to target, replacing it atomically; return whether its content changed."""
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         exported = Path(folder) / target.name
-        # The default export holds accepted text only.
-        run_nn_gdocs(["export", document_id, "-o", str(exported)])
+        run_nn_gdocs(build_instructions_export_arguments(document_id, exported))
         content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
         if not content.strip():
             raise InstructionsExportError(f"the export of instructions doc {document_id} is empty; {target} was left as it was")

@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/agent\_instructions\_\_AA.md · Owner: agent\_instructions\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:53Z · #last\_fast\_review: 2026-12-27T12:53Z · #last\_full\_review: 2026-12-25T22:52Z
+Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/agent\_instructions\_\_AA.md · Owner: agent\_instructions\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T12:53Z · #last\_full\_review: 2026-12-25T22:52Z
 
 Read to use: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) · [agent\_context\_loading\_\_best\_practices](./docs/agent_context_loading__best_practices.md) · [rule\_enforcement\_\_best\_practices](./docs/rule_enforcement__best_practices.md)
 
@@ -38,16 +38,16 @@ A text that a hook or a tool sends stays in its code if it is a sentence or two.
 
 ## 4. Keep AGENTS.md Lean
 
-- AGENTS.md and CLAUDE.md are loaded on every turn, so every line has a permanent token cost. Keep only very important instructions that can't reach the agent in a simpler or more timely way. Put every other rule in a tool, a hook (`PBR` or `NUR`, defined in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)) or a skill, or, if it only guides judgment, in the doc on its subject. Point to [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) and [naming\_\_AA](../../pinfo/naming__AA.md) in one line, without copying them.
+- AGENTS.md and CLAUDE.md are loaded on every turn, so every line has a permanent token cost. Keep each of them under 100 lines: agents follow a longer one less well. Keep only very important instructions that can't reach the agent in a simpler or more timely way. Put every other rule in a tool, a hook (`block_and_retry` or `undo_and_fix`, defined in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)) or a skill, or, if it only guides judgment, in the doc on its subject. Point to [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) and [naming\_\_AA](../../pinfo/naming__AA.md) in one line, without copying them.
 
 ## 5. Every Instruction Has a Google Doc Master
 
 Every instruction or prompt that agents load again and again has a Google Doc master, which the user can review: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) links them all. One-off prompts, task files, and messages of a sentence or two in a tool's or hook's code need none.
 
-- To change one, edit the doc, never the exported file, because the next export overwrites it. If someone has already edited the file, move that change into the doc first. In a `#suggest` doc, your change counts only once the user has accepted it.
+- To change one, edit the doc, never the exported file, because the next export overwrites it. If someone has already edited the file, move that change into the doc first. In a `#suggest` doc, suggest the change. Agents follow it from the next export on, also before the user has accepted it.
 - A skill, prompt, shared text (section 6) or the nn-gdocs server's instructions: below the horizontal line under the doc's header stands the file's exact source, so write it there as plain text, not formatted. To export it, from the root of your worktree, run uv run --project \~/NN python -m nn.pinfo.docs\_system.plain\_text\_masters\_export. While any master has a pending suggestion, another agent's too, it writes nothing and says which. Leave other agents' files that it rewrites out of your commit, and open a PR.
 - A file outside the repo, such as a CLAUDE.md or NAME\_\_instructions.md, is exported once a day, and an agent's own doc also at each start of that agent. To do it now, run uv run --project \~/NN python -m nn.operations.maintenance.instructions\_export\_drift\_check --apply on the machine that holds the copy.
-- AGENTS.md: suggest the change in its master, [AGENTS](../../../../AGENTS.md). The user approves it by accepting it there, and agent\_instructions\_manager exports it through a reviewed PR ([docs\_system\_\_AA](../../pinfo/docs_system/docs_system__AA.md), section 10).
+- AGENTS.md: suggest the change in its master, [AGENTS](../../../../AGENTS.md). Never edit it directly. agent\_instructions\_manager exports it, with its pending suggestions, through a reviewed PR that doesn't need the user's yes ([docs\_system\_\_AA](../../pinfo/docs_system/docs_system__AA.md), section 10).
 - To add one: make the doc as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 6, says, tagged `#edit` (only the user changes that to `#suggest`). Link it in [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md). For one with a file in the repo, also add it to PLAIN\_TEXT\_MASTERS in the code of plain\_text\_masters\_export, make the file, empty, and export it the first time with your worktree's own code, which has the new entry: the same command without --project \~/NN.
 
 ## 6. A Named Agent's Instructions

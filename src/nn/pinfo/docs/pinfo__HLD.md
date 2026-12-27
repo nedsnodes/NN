@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_HLD.md · Owner: pinfo\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T20:11Z · #last\_fast\_review: 2026-12-27T20:09Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_HLD.md · Owner: pinfo\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T20:58Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -12,18 +12,18 @@ The goal isn't perfect prose. It is prose that keeps getting better, in a way th
 
 Prose says what code is for, and what counts as right. Code shows whether the prose is still true. If either fails, the other soon follows, so the loop tests the prose by building code from it:
 
-1. **Read.** `code_to_design` reads a finished project and writes its design, in our words and our structure.
+1. **Read.** `code_to_design` reads a finished project's code and history and writes its design, in our words and our structure.
 2. Review. prose\_reviewers check the design, one kind of problem at a time, and the agent that wrote it fixes what they find.
 3. **Rebuild.** Fresh agents, who see only the design, build the project again from nothing, in a repo of its own, through `design_to_main`. They leave out any change to the project that the design proposes, because the original tests would count it as a mistake.
 4. **Score.** Two scores decide. First, how many of the original project's own tests the new code passes. Second, how much the design helps fresh agents to change the rebuilt code, such as adding a feature. Some get the code and the design, and others get only the code. All make the same changes, which must pass tests that were written beforehand and that the agents never see. The score is how many more changes pass with the design than without it. The first score shows whether the design says what the code did. The second shows whether it says enough about why. We also record cost and time, but they don't decide whether a change is kept.
 5. **Change one thing.** If several of the rebuilds fail in the same place, the design probably left something out or said it badly. If only one does, that agent probably made a mistake. Improve one piece of the `Pinfo system`, such as a prose\_reviewer, a glossary entry or a page's structure, and run the loop again. Keep the improvement only if one score gets better and the other doesn't get worse. A score is better or worse only if it moves by more than it does between runs of the same version.
 
-No step has to wait for a person, so the loop can run as often as we can afford. It tries each change in a copy of our docs. If a change to a `#suggest` doc is worth keeping, it then becomes a suggestion to the user. Inside the loop, when only a person could answer a question, the agent guesses, records the guess, and goes on. The Approved stage below is skipped. Because the loop runs by itself, we can test most other pieces on this page by running it with and without them.
+No step has to wait for a person, so the loop can run as often as we can afford. It tries each change in a copy of our docs. If a change to a `#suggest` doc is worth keeping, it then becomes a suggestion to the user. Any other change worth keeping goes to the owner of the doc or program. Inside the loop, when only a person could answer a question, the agent guesses, records the guess, and goes on. The Approved stage below is skipped. Because the loop runs by itself, we can test most other pieces on this page by running it with and without them.
 
 To trust the scores:
 
 - **Compare with a rebuild that doesn't use the** `Pinfo system`<strong>:</strong> the same model, project, budget and length limit, but the design is what that model writes when simply asked for a design doc. Without that, a good score may only show that the model is good. Then run ours again with as much effort as it can use. Extra effort is welcome, because a project is written once and used for years. The first comparison shows what the `Pinfo system` adds, and the second shows how far it can go.
-- Run each version several times, because agents give different results each time. Write its design more than once, and rebuild from each design more than once.
+- Run each version of the `Pinfo system` several times, because agents give different results each time. Write the project's design more than once, and rebuild from each design more than once.
 - **Keep some projects aside** that we never tune on. Otherwise we may only get better at our own examples.
 - **Choose projects with good tests that the model is unlikely to know.** It could rebuild a famous one from memory. The tests should use only the project's public interfaces, and the agent that writes the design is told to describe all of those.
 - **Limit the design's length. Otherwise the best score goes to a design that simply copies the code into prose.**
@@ -31,7 +31,7 @@ To trust the scores:
 
 Start with projects small enough to finish quickly, because a fast loop teaches us more than a big one.
 
-A close relative of this loop has been tried, and it is a warning. [One study](https://arxiv.org/abs/2609.31587) scored descriptions of code by whether code rebuilt from them passed the original tests, and improved them until they did. Those better descriptions didn't help agents fix real issues when the code was there to read. So passing the rebuild tests isn't enough to show that the `Pinfo system` helps. That is why we need the second score. The changes that the fresh agents are asked to make should depend on reasons that the code alone can't show.
+A close relative of this loop has been tried, and it is a warning. [One study](https://arxiv.org/abs/2609.31587) scored descriptions of code by whether code rebuilt from them passed the original tests, and improved them until they did. Those better descriptions didn't help agents fix real issues when the code was there to read. So passing the rebuild tests isn't enough to show that the `Pinfo system` helps. That is why we need the second score. The changes that the fresh agents are asked to make should depend on reasons that the code alone can't show. Before such a change is used in the score, check that an agent that doesn't know the reason gets it wrong.
 
 ## prose\_reviewers
 
@@ -61,7 +61,7 @@ A prose\_reviewer that lacks any of these will quietly stop mattering.
 
 ## One Stage at a Time
 
-Too many questions at once are bad for prose, and for whoever checks it. So a doc moves through stages. Each stage has one question and runs the prose\_reviewers named in brackets, and the doc moves on only when that question is settled:
+This section is a plan, and no code carries it out yet. Too many questions at once are bad for prose, and for whoever checks it. So a doc moves through stages. Each stage has one question and runs the prose\_reviewers named in brackets, and the doc moves on only when that question is settled:
 
 1. Words: are its terms and names fixed, and used correctly? (Words, Names)
 2. Clear: does a fresh reader answer pointed questions the way the writer meant, and can a fresh agent do the job from it? (Sentences, Whole doc)
@@ -79,7 +79,7 @@ Tags choose the path. A `#stable` doc goes through every stage. An `#unstable` o
 | --- | --- | --- |
 | Fixed words | Two docs can't be compared reliably until their words have fixed meanings | [NN\_glossary](../glossaries/docs/NN_glossary.md), which doesn't yet list the other words people use for each term |
 | One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [pinfo\_\_AA](../pinfo__AA.md). The hard part is making the right place obvious to the agent that is about to write |
-| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `PBR` guard |
+| Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `block_and_retry` guard |
 | A list of what depends on what | Before changing a term or a doc, an agent needs to see what uses it | Nothing |
 | Reviews and approvals tied to a version | A review of an older text doesn't cover what has changed since | Dates only |
 | run\_prose\_reviewers | It starts the right prose\_reviewers, sends each finding to its owner and keeps the scores | A command for cold reads, started by hand |
@@ -89,7 +89,7 @@ Tags choose the path. A `#stable` doc goes through every stage. An `#unstable` o
 Steps 1 and 2 can start together.
 
 1. **Try two word prose\_reviewers by hand on one doc,** and score what they find: does the doc use glossary terms where it should, and does it use them correctly?
-2. Run the closed loop once, by hand, on one small part of `NN` that already has good tests. We know what we meant by our own code, so we can see where the design got it wrong. A small outside project comes next. The user decided this order. Use a first, simple version of the `code_to_design` prompt. Expect a poor score. One run can't prove which pieces matter most, but it shows where to look first.
+2. Run the closed loop once, by hand, on one small part of `NN` that already has good tests. We know what we meant by our own code, so we can see where the design got it wrong. A small outside project comes next. Use a first, simple version of the `code_to_design` prompt. One run can't prove which pieces matter most, but it shows where to look first. The run on our own code was done on 2026-12-27, on bare\_citation\_rewrite; the outside project is still to come. The three rebuilds passed 345, 350 and 350 of 352 tests. Agents with the design got two of three changes right, and so did agents without it. Three changes are too few to show whether a design helps. The result is on ned-box, in \~/.local/state/nn-agents/code\_to\_design\_manager/closed\_loop\_run\_1/RESULT.md.
 3. **Make the loop run by itself,** with the comparison rebuild and several runs of each.
 4. Build run\_prose\_reviewers, and let it start the cold read and the two prose\_reviewers from step 1.
 5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the prose\_reviewer for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because it skips approval, and each run writes one design for one project that then stays the same. So those don't wait for the loop: we build each one as soon as its `NN_value` is clearly above 0, and drop it otherwise.
@@ -97,9 +97,9 @@ Steps 1 and 2 can start together.
 
 ## Notes
 
-- The user chose the name prose\_reviewer on 2026-12-27. run\_prose\_reviewers is a working name, and goes into [tools\_\_list](../../tools/tools__list.md) once the user approves this page.
+- run\_prose\_reviewers is a working name, and goes into [tools\_\_list](../../tools/tools__list.md) once the user approves this page.
 - For the closed loop's own design to settle, from the full cold read of 2026-12-25: who writes the changes and hidden tests for the second score, and who checks that they depend on reasons the code can't show; what the second score is when a rebuild doesn't run; how many runs each version gets, and how the spread between them is measured; whether the comparison rebuild also leaves out prose\_reviewers and `design_to_main`, and how much effort is the limit; when the projects kept aside are run, and what happens if an improvement doesn't help there; how the scores of several projects count together; what happens when a step fails or never ends; and what a run may cost, and when we stop.
 - Also not settled: which of two docs wins when they conflict and neither is the `canonical_location`.
 - Changes this page still needs: a prose\_reviewer that compares a doc before and after a rewrite; exact parts of a design, such as types, interfaces and data formats, kept as code (ask the user whether such parts may be code from the start, although stage 3, Code, waits until the prose is clear); and perhaps changing an existing project as the main test, with the rebuild second.
 - Others who test their docs on readers without context: Commonplace (github.com/zby/commonplace, about 40 judges of one question each), Google's Elephant-Goldfish, Anthropic's doc-coauthoring skill and Prisma's doc-review skill. We found nobody who has measured a whole system. Against us: Freehand (arxiv.org/abs/2612.02442) found that the newest models do better with less scaffolding.
-- What the user said while this was planned, and our small tests: \~/.local/state/nn-docs-backup/ia\_research\_2026-12-23 on ned-box, in user\_views\_and\_evidence.md and tests.md.
+- Our small tests: \~/.local/state/nn-docs-backup/ia\_research\_2026-12-23 on ned-box, in tests.md.

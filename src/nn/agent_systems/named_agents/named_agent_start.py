@@ -28,7 +28,7 @@ new session. Such a session parks by itself: this tool also starts the waiting p
 unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
-(named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
+(named_agent_session_handoff_note.py), and tells the agent to read that session's talk with the user, from a file that this tool writes if there was any
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh. If start_docs_agents in nn-agents.json names the agent, the prompt also names copies of the
 pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
@@ -97,6 +97,7 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     build_session_handoff_note_fallback_prompt,
     build_session_handoff_note_first_prompt,
     find_last_session_transcript,
+    would_write_previous_dialog,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_newest_session_transcript, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
@@ -716,7 +717,8 @@ def main(
                     previous_transcript=str(previous) if previous else None,
                 )
                 if args.dry_run:
-                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous and previous.is_file() else [])]
+                    writes_dialog = previous is not None and would_write_previous_dialog(previous, paths.session_handoff_note(args.name, previous.stem))
+                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if writes_dialog else [])]
                     output["planned_actions"] = [f"write {file}" for file in files] + ([f"write {paths.start_docs(args.name)}/"] if gets_start_docs else [])
                 return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
             result = start_named_agent(

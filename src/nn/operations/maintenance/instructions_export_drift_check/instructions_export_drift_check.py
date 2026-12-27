@@ -2,8 +2,8 @@
 
 Every "NAME__instructions" doc in the NN folder is exported to ~/.config/nn-agents/NAME__instructions.md on ned-box
 (the agent's system prompt) and, for Mac agents, to the Mac's copy, which the Mac pushes to ned-box's
-~/.local/state/nn-agents/mac-state/instructions/. For each doc this exports the accepted text (pending suggestions
-left out), strips Google's Markdown escapes as named_agent_create does, and compares it with each local copy:
+~/.local/state/nn-agents/mac-state/instructions/. For each doc this exports the text with its pending suggestions
+applied, as an agent gets it, strips Google's Markdown escapes as named_agent_create does, and compares it with each local copy:
 
 - content_drift: the copy's text differs from the doc's, so the agent runs on old instructions.
 - escaped: the copy matches but still holds Google's escapes (\\~/, \\_\\_), which an agent may copy into commands.
@@ -70,7 +70,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
+from nn.agent_systems.named_agents.named_agent_instructions_export import build_instructions_export_arguments, strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -338,7 +338,7 @@ def _check_instructions_export_drift(
         try:
             with tempfile.TemporaryDirectory() as folder:
                 exported = Path(folder) / "export.md"
-                run_drift_check_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
+                run_drift_check_nn_gdocs(paths, docs_account, build_instructions_export_arguments(file["id"], exported), run)
                 expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
                 if title in MACHINE_FILE_COPIES:
                     try:

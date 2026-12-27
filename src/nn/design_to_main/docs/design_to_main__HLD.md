@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: design\_to\_main\_manager · Exports To: src/nn/design\_to\_main/docs/design\_to\_main\_\_HLD.md · Status: #raw · #edit · #last\_edit: 2026-12-27T20:08Z · #last\_fast\_review: 2026-12-27T19:55Z · #last\_full\_review: 2026-12-26T01:04Z
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: design\_to\_main\_manager · Exports To: src/nn/design\_to\_main/docs/design\_to\_main\_\_HLD.md · Status: #raw · #edit · #last\_edit: 2026-12-27T21:34Z · #last\_fast\_review: 2026-12-27T19:55Z · #last\_full\_review: 2026-12-26T01:04Z
 
 Read to use: [design\_to\_main\_\_AA](../design_to_main__AA.md) · [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) · [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md)
 
@@ -27,7 +27,7 @@ This page is the one place for these rules, and other pages link here. The desig
 
 - Everyone on both sides reads the design and the contract. Otherwise nobody notices a promise that is missing from the contract.
 - The code side never opens the tests or the test plan, and the test side never opens the code. Otherwise the tests repeat the code's mistakes. Their messages name the promise and what happened, not lines of code or tests. Settings block the code for the test side, and the tests for the coders. No setting blocks the test plan for the code side, or the tests for most managers: there, only this rule does.
-- Of the agents, only the manager changes the design and the contract, and asks the user before changing what the user decided. Otherwise a design gets bent to fit the code.
+- Of the agents, only the manager changes the design and the contract. Otherwise a design gets bent to fit the code.
 
 ## Who May Object
 
@@ -54,4 +54,4 @@ Findings from a pull request's reviewers are settled as [code\_review\_\_runbook
 
 ## Why So Little Process
 
-These rules have no state machine, counters, forms or extra approval steps. An earlier design had them, and in the user's words, "The old project died because process became too heavy."
+These rules have no state machine, counters, forms or extra approval steps. An earlier project had them, and died because its process became too heavy.
