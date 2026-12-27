@@ -183,6 +183,8 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 if origin.get("kind") == "peer" and origin.get("name"):
                     peer_names[str(origin.get("from"))] = str(origin["name"])
     note_finder.end_turn()
+    # What the user says next may answer the text, so such a text isn't taken for a note.
+    dialog.notes = [index for index in dialog.notes if [turn.speaker for turn in dialog.turns[index + 1 : index + 2]] != ["USER"]]
     return dialog
 
 
