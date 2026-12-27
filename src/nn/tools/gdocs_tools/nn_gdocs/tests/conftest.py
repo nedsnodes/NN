@@ -1175,6 +1175,7 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     token_file.write_text(json.dumps(made_up | {"expiry": "2099-01-01T00:00:00Z"}))
     for name in [n for n in os.environ if n.startswith("NN_GDOCS_")]:
         monkeypatch.delenv(name)
+    monkeypatch.delenv("NN_AGENT_NAME", raising=False)  # an agent that runs the tests has it, and it changes headers
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NN_GDOCS_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("NN_GDOCS_ACCOUNT", ACCOUNT)
