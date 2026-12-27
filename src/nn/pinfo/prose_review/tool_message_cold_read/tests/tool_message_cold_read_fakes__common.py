@@ -223,6 +223,7 @@ class World:
         answer = CommandAnswer(code, json.loads(shown.out))
         expected = "planned" if "--dry_run" in argv and code == 0 else STATES[argv[0]][code]
         assert answer["output_state"] == expected, answer
+        assert "--dry_run" not in argv or answer["dry_run"] is True
         if code == 2:
             assert answer["reasons"] and all(isinstance(reason, str) and reason for reason in answer["reasons"])
         return answer

@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from nn.common.transcript_read__common import default_roots
-from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, READ, read_tree, source, texts, tool_path
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import LIST, NOW, READ, read_tree, source, texts, tool_path
 
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
@@ -337,6 +337,34 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
     world.run()
     [brief] = [call.brief for call in world.calls if call.kind == READ]
     assert [number for number in (1, 2) if f"CASE-OF-{number}" in brief] == shown
+
+
+@pytest.mark.parametrize(("where", "counts"), [("another batch", True), ("an earlier run", True), ("another program", False)])
+def test_a_piece_of_the_program_that_only_the_messages_text_shows_counts_too(world, transcripts, where, counts):
+    """The first call gives only one piece of the message, because the other isn't in the batch."""
+    given, other = "The first piece of it here", "The second piece of it here"
+    whole = f"{given} {other}"
+    transcripts.see(f"CASE-OF-GIVEN {given}", 9, days_ago=1)
+    transcripts.see(f"CASE-OF-OTHER {other}", 5, days_ago=2)
+    if where == "another batch":
+        pieces = [given, *texts("a", 39), other]
+    else:
+        world.commit({tool_path("b" if where == "another program" else "a"): source([other])})
+        assert world.run()["pieces_read"] == 1
+        pieces = [given] if where == "another program" else [other, given]
+    world.commit({tool_path("a"): source(pieces)})
+
+    def show_the_whole_message(answer):
+        for message in answer["messages"]:
+            if message["text"] == given:
+                message["text"] = whole
+
+    world.spoil(LIST, "it", show_the_whole_message)
+    world.verdicts[whole] = "guessed"
+    ran = world.run()
+    assert [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(whole, 5 if counts else 9)]
+    [brief] = [call.brief for call in world.calls if call.kind == READ and whole in call.given.values()]
+    assert [name for name in ("CASE-OF-GIVEN", "CASE-OF-OTHER") if name in brief] == ["CASE-OF-OTHER" if counts else "CASE-OF-GIVEN"]
 
 
 # Nothing secret gets out

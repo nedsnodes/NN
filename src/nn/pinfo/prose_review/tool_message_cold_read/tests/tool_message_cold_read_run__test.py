@@ -145,7 +145,8 @@ def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     fresh.spoiled.clear()
     ran = fresh.run()
     assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0
-    [warning] = [warning for warning in ran["warnings"] if re.search(r"\b23\b", warning)]
+    [warning] = [warning for warning in ran["warnings"] if MODULE_COMMAND in warning]
+    assert re.search(r"\b23\b", warning)
     command, *words = shlex.split(warning.partition(MODULE_COMMAND)[2])  # the trial that the warning gives, as it stands
     assert command == "run" and fresh.run(*words)["pieces_read"] == 23 and fresh.batches() == both
 
