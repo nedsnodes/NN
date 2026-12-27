@@ -21,7 +21,7 @@ FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operatio
 DECLINE = "gh pr edit 412 --body 'The race on unlink: speculative: nothing else deletes these logs'"
 TELL = "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from log_manager --to coordination_manager"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
-READ = f"uv run python -m nn.PIA.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
+READ = f"uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
 REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""

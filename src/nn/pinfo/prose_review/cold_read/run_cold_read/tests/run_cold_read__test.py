@@ -1,10 +1,10 @@
 """Tests of prose_review__contract, section 1, through the command and the fakes that the contract names."""
 
+import itertools
 import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import threading
@@ -38,6 +38,18 @@ def meaning(term):
     return re.search(rf"^\| `{re.escape(term)}`[^|]*\| (.+?) \|$", GLOSSARY.read_text(encoding="utf-8"), re.MULTILINE)[1]
 
 
+MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
+
+
+def pending(text):
+    """The field suggestions that nn-gdocs read gives with a text: a link's words without its address, and a line break at the end of a line."""
+    kinds = {"INS": "insertion", "DEL": "deletion", "LINK": "style"}
+    return [
+        {"type": kinds[kind], "ids": [f"suggest.{n}"], "text": f"{words or ''}{plain or ''}{end}", "start": n}
+        for n, (kind, words, plain, end) in enumerate(MARKER.findall(text), 1)
+    ]
+
+
 class Tool:
     """Runs the command with fakes. records holds each reader's record; the fake tells the readers apart by the sentence ids."""
 
@@ -47,7 +59,7 @@ class Tool:
         self.snapshots = tmp_path / "snapshots"
         self.snapshot = self.snapshots / "DOC9.json"
         self.logs = tmp_path / "cold_read_reports"
-        self.read = {"text": TEXT, "title": "a__HLD", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
+        self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
         self.check_exit = 1
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
@@ -135,6 +147,7 @@ def tool(tmp_path, capsys, monkeypatch):
     [
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--nonsuch"],
         ["--file", "x.md", "--doc_change_list_file", "o.json", "--reader", "nonsuch"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--rea", "fast-clarify"],
         ["--file", "x.md", "--doc", "D", "--doc_change_list_file", "o.json"],
         ["--doc_change_list_file", "o.json"],
         ["--file", "x.md"],
@@ -173,7 +186,7 @@ def test_which_readers_run(tool, argv, readers):
 
 @pytest.mark.parametrize(
     ("name", "argv", "title"),
-    [("some__HLD.md", [], "some__HLD"), ("notes.txt", [], "notes.txt"), ("a.b.md", [], "a.b"), ("x.md", ["--title", "real__AA"], "real__AA")],
+    [("some__nonsuch.md", [], "some__nonsuch"), ("notes.txt", [], "notes.txt"), ("a.b.md", [], "a.b"), ("x.md", ["--title", "real__nonsuch"], "real__nonsuch")],
 )
 def test_the_title_of_a_file(tool, name, argv, title):
     assert tool.file(*argv, name=name)[1]["title"] == title
@@ -238,15 +251,49 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
         assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
 
 
-def test_when_every_reader_fails_the_doc_change_list_is_empty(tool):
-    code, result = tool.file(*BOTH, records={"fast-clarify": FAILED, "defect-hunt": FAILED})
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"findings": None},
+        {"findings": {"anchor": "Alpha beta", "problem": "p"}},
+        {"findings": ["Alpha beta is unclear"]},
+        {"findings": [finding("Alpha beta"), {"anchor": "Kappa", "confidence": "sure"}]},
+        {"findings": [finding("Alpha beta", " \n")]},
+        {"findings": [finding("Alpha beta", None)]},
+        {"findings": [finding("Alpha beta", 5)]},
+    ],
+    ids=["no findings", "null", "an object", "a text", "one without a problem", "a blank problem", "a null problem", "a number as problem"],
+)
+def test_a_reader_without_usable_findings_failed_and_the_other_readers_findings_are_kept(tool, answer):
+    records = {"fast-clarify": answered() | {"answer": {"output_state": "answered", **answer}}, "defect-hunt": answered(finding("Kappa lambda", "kept"))}
+    tool.snapshots.mkdir()
+    code, result = tool.doc(*BOTH, records=records)
+    assert code == 2 and all(part in " ".join(result["reasons"]) for part in ("fast-clarify", "again")) and not tool.snapshot.exists()
+    assert [change["text"] for change in tool.changes()] == ["Cold read (defect-hunt): kept"] and result["unplaced"] == []
+    rows = {row["reader"]: row for row in result["readers"]}
+    assert (rows["fast-clarify"]["output_state"], rows["fast-clarify"]["findings"]) == ("unparsed_answer", None)
+    assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
+
+
+def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(tool):
+    code, result = tool.file(records={"fast-clarify": answered({"problem": "why", "confidence": "sure"})})
+    assert code == 1 and result["readers"][0]["output_state"] == "answered" and [item["problem"] for item in result["unplaced"]] == ["why"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "records"),
+    [(BOTH, {"fast-clarify": FAILED, "defect-hunt": FAILED}), ((), {"fast-clarify": answered(finding("Alpha beta"), finding("Kappa", ""))})],
+    ids=["no reply", "one reader without usable findings"],
+)
+def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, records):
+    code, result = tool.file(*argv, records=records)
     assert code == 2 and tool.changes() == [] and result["changes"] == 0 and result["unplaced"] == []
 
 
 def test_the_fields_for_a_google_doc(tool):
     tool.snapshots.mkdir()
     tool.read["header_before_first_hr"] = "Owner: x · Status: #raw #nonsuch\n"
-    tool.read["title"] = "a__nonsuch"
     code, result = tool.doc("--model", "some-model", records={"fast-clarify": answered(finding("Alpha beta"), finding("nowhere", "lost"))})
     assert code == 1
     assert (result["doc"], result["file"], result["title"], result["subtype"]) == ("DOC9", None, "a__nonsuch", "__nonsuch")
@@ -319,7 +366,7 @@ def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
     header = "Owner: x · Status: #Raw · #last-edit: 2026-12-24 · #LAST_FAST_REVIEW: pending · #nonsuch\n\n---\nBody.\n"
-    assert tool.file(text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
+    assert tool.file("--zero-context", text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
 
 
 def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_last_ending(tool):
@@ -327,15 +374,15 @@ def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_las
     assert result["subtype"] == "__handoff" and result["undefined"] == []
 
 
-def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them(tool):
+def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_sees_them_as_accepted(tool):
     head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
-    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head}
+    tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head, "suggestions": pending(head)}
     _, result = tool.doc("--zero-context")
     assert "Owner: x" in result["header"] and "#suggest" in result["header"]
     assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
-    assert result["undefined"] == []
+    assert result["undefined"] == ["__nonsuch"]
     brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
-    assert "#edit #nonsuch" in brief and meaning("#suggest") in brief
+    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and meaning("#suggest") in brief
 
 
 # The doc_change_list
@@ -454,10 +501,195 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
 
 
 @pytest.mark.parametrize(
+    ("given", "accepted"),
+    [
+        ("Alpha[+SUGGESTED_INS: new] beta.", "Alpha new beta."),
+        ("Alpha[-SUGGESTED_DEL: old] beta.", "Alpha beta."),
+        ("Alpha [-SUGGESTED_DEL:old][+SUGGESTED_INS:new] beta.", "Alpha new beta."),
+        ("[+SUGGESTED_INS:An added line.]", "An added line."),
+        ("- kept[-SUGGESTED_DEL: old]", "- kept"),
+        ("| kept | [-SUGGESTED_DEL:old] |", "| kept |  |"),
+        ("Alpha[+SUGGESTED_INS: in ][+SUGGESTED_INS:[the page](https://example.com/page)] beta.", "Alpha in the page beta."),
+        ("Alpha [+SUGGESTED_INS:[the page](https://example.com/a_(b))] beta.", "Alpha the page beta."),
+        ("Alpha [+SUGGESTED_LINK:[the page](https://example.com/page)] beta.", "Alpha the page beta."),
+        ("Alpha [-SUGGESTED_LINK:the page] beta.", "Alpha the page beta."),
+    ],
+    ids=[
+        "insertion",
+        "deletion",
+        "replacement",
+        "added line",
+        "part of a list item",
+        "part of a table row",
+        "insertion with a link",
+        "address with parentheses",
+        "added link",
+        "dropped link",
+    ],
+)
+def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, given, accepted):
+    text = f"First line.\n{given}\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
+    tool.doc(*BOTH, "--zero-context")
+    for brief in tool.briefs.values():
+        shown = re.sub(r"\[s\d+\] ?", "", brief)
+        assert f"First line.\n{accepted}\nLast line." in shown
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["[-SUGGESTED_DEL:A dropped line.]", "- [-SUGGESTED_DEL:A dropped item.]", "| [-SUGGESTED_DEL:one] | [-SUGGESTED_DEL:two] |"],
+    ids=["paragraph", "list item", "table row"],
+)
+def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_an_id(tool, line):
+    text = f"First line.\n{line}\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
+    tool.doc(*BOTH, "--zero-context")
+    assert "[s1] First line.\n\n[s2] Last line." in tool.briefs["fast-clarify"]
+    assert "First line.\n\nLast line." in tool.briefs["defect-hunt"]
+
+
+@pytest.mark.parametrize(
+    ("line", "suggested", "shown"),
+    [
+        ("Write [+SUGGESTED_INS:new] and [+SUGGESTED_INS:own] here.", "new", "Write new and [+SUGGESTED_INS:own] here."),
+        ("Write [-SUGGESTED_DEL:own] here.", "\n", "Write [-SUGGESTED_DEL:own] here."),
+        ("Write [+SUGGESTED_INS:see [1] now] here.", "see [1] now", "Write see [1] now here."),
+    ],
+    ids=["beside one of the doc's own", "only a line break is suggested", "square brackets"],
+)
+def test_only_a_marker_that_holds_the_text_of_a_suggestion_counts(tool, line, suggested, shown):
+    suggestion = pending("[+SUGGESTED_INS:x]")[0] | {"text": suggested}
+    tool.read |= {"text": f"{line}\nLast line.\n", "suggestions": [suggestion]}
+    tool.doc(*BOTH, "--zero-context")
+    assert all(f"{shown}\n" in brief for brief in tool.briefs.values())
+
+
+def test_a_bar_in_a_table_cells_own_text_is_shown_and_found_without_its_backslash(tool):
+    """nn-gdocs read writes such a bar as \\|."""
+    text = "Write one \\| two here.\n| three \\| four | [+SUGGESTED_INS:five \\| six] |\nLast line.\n"
+    tool.read |= {"text": text, "suggestions": [pending("[+SUGGESTED_INS:x]")[0] | {"text": "five | six\n"}]}
+    quotes = ["one \\| two", "three | four"]
+    _, result = tool.doc(*BOTH, "--zero-context", records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
+    assert "[s1] Write one \\| two here.\n[s2] | three | four | five | six |\n[s3] Last line." in tool.briefs["fast-clarify"]
+    assert "Write one \\| two here.\n| three | four | five | six |\nLast line." in tool.briefs["defect-hunt"]
+    assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
+
+
+@pytest.mark.parametrize(
+    ("field", "own"),
+    [
+        ({"suggestions": []}, True),
+        ({"suggestions": pending("[+SUGGESTED_INS:another text]")}, True),
+        ({"suggestions": pending("[+SUGGESTED_INS:new]")}, False),
+        ({}, False),
+    ],
+    ids=["no suggestion", "another suggestion", "this suggestion", "no field"],
+)
+def test_text_that_looks_like_a_marker_is_the_docs_own_unless_it_holds_a_suggestion(tool, field, own):
+    marked = "Write [+SUGGESTED_INS:new] here."
+    tool.read |= {"text": f"{marked}\nLast line.\n", **field}
+    records = {
+        "fast-clarify": answered(finding("Write [+SUGGESTED_INS:new] here", "the marks")),
+        "defect-hunt": answered(finding("Write new here", "the word")),
+    }
+    _, result = tool.doc(*BOTH, "--zero-context", records=records)
+    for brief in tool.briefs.values():
+        assert (marked in brief, "Write new here." in brief) == (own, not own)
+    assert [change["find"] for change in tool.changes()] == ["Write [+SUGGESTED_INS:new] here"] * own
+    assert [item["problem"] for item in result["unplaced"]] == (["the word"] if own else ["the marks", "the word"])
+
+
+@pytest.mark.parametrize("anchor", ["new part", "Alpha new", "delta epsilon"], ids=["inserted text", "partly inserted text", "across a deletion"])
+def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_change(tool, anchor):
+    text = "Alpha[+SUGGESTED_INS: new part] beta gamma delta[-SUGGESTED_DEL: old] epsilon zeta.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
+    _, result = tool.doc(records={"fast-clarify": answered(finding(anchor, "touches"), finding("beta gamma", "beside"))})
+    assert [(change["find"], change["text"]) for change in tool.changes()] == [("beta gamma", "Cold read (fast-clarify): beside")]
+    (item,) = result["unplaced"]
+    assert item["problem"] == "touches" and "suggest" in item["reason"].lower()
+
+
+def test_a_quote_that_ends_where_a_suggestion_begins_or_starts_where_it_ends_is_a_change(tool):
+    text = (
+        "One two[+SUGGESTED_INS: new ]three four[-SUGGESTED_DEL: old] five six [-SUGGESTED_DEL:old ]seven eight "
+        "[+SUGGESTED_LINK:[the page](https://example.com/page)] nine.\n"
+    )
+    tool.read |= {"text": text, "suggestions": pending(text)}
+    quotes = ["One two", "three four", "five six", "seven eight", "the page"]
+    _, result = tool.doc(records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
+    assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
+
+
+def test_a_table_row_is_one_sentence(tool):
+    """A row starts and ends with a bar."""
+    tool.file(text="| Read it. Then stop. | It ends. Go on. |\n| One | Two |\n| Read it. Then stop.\nThe last line.\n")
+    rows = "[s1] | Read it. Then stop. | It ends. Go on. |\n[s2] | One | Two |\n"
+    assert f"{rows}[s3] | Read it. [s4] Then stop.\n[s5] The last line." in tool.briefs["fast-clarify"]
+
+
+def test_a_code_block_is_one_sentence_whatever_its_lines_hold(tool):
+    first = "```bash\n# A note\nRun it. Then stop.\n\n1. Run it again.\n| One. | Two. |\n```\n"
+    second = "~~~\nLook. Then go on.\n~~~\n"
+    tool.file(text=f"{first}Then this.\n{second}The last line.\n")
+    assert f"[s1] {first}[s2] Then this.\n[s3] {second}[s4] The last line." in tool.briefs["fast-clarify"]
+
+
+@pytest.mark.parametrize(
+    "marked",
+    [
+        *(f"|It ends{end} |then it goes on." for end in (".", "?", "!")),
+        *(f"|It ends{end} |Then it goes on." for end in ('."', ".”", "?)", ".]", '.")', ".”])")),
+        *(f"|It ends{end} then it goes on." for end in ('."', "?)", ".”])")),
+        *(f"|It ends.) |{start} goes on." for start in ("12 more", "“this”", "école", "`run.py`", "#live")),
+        "|Call main(now=...) -> int. |Then stop.",
+        "|He said “wait...” The page, stand here.",
+        *(f"|It ends. |{start} goes on." for start in ("Then it", "12 more", "“This”", "`run.py`", "#live")),
+        "|There are 2. |Then stop.",
+        "|it starts small\n|- a point\n\n|# 3 more",
+        *(f"|Some words, {short} The page, stand here." for short in ("e.g.", "i.e.", "etc.", "vs.", "cf.")),
+        "|It has parts (pages, lists, etc.) The page, stand here.",
+        "|It says “i.e.” The page, stand here.",
+        "|Use cf. this page. |then stop.",
+        "|1. Read it.\n|2. Then look.\n|12. then stop.",
+        r"|1\. Read it.",
+        "|Run run.py and v2.1 now.",
+        "|Run uv run ruff format . before every push. |Then push.",
+        "|Write git add . The rest, git commit ... Then stop.",
+        "|Wait... |Then stop.",
+        *(f"|Do this:\n|{fence}bash\nRun it. Then stop.\n\nRun it again.\n{fence}" for fence in ("```", "~~~")),
+        "|Do this:\n|```bash\n|Run it. |Then stop.\n\n|Run it again.",
+        *(
+            f"|{fence}\nRun it. Then stop.\n{inner}\nRun it again.\n{fence}"
+            for fence, inner in (("```", "~~~"), ("~~~", "```"), ("```", "```python"), ("````", "```"))
+        ),
+        *(f"|```\nRun it. Then stop.\n{closing}" for closing in ("`````", "  ```", "```  ")),
+        "|  ```\nRun it. Then stop.\n```",
+    ],
+)
+def test_where_a_sentence_starts(tool, marked):
+    """In marked, a | stands where a sentence starts."""
+    marked += "\n|The last line."
+    numbers = itertools.count(1)
+    tool.file(text=marked.replace("|", "") + "\n")
+    assert re.sub(r"\|", lambda _: f"[s{next(numbers)}] ", marked) in tool.briefs["fast-clarify"]
+
+
+@pytest.mark.parametrize(
     ("text", "inside", "outside"),
     [
         ("Owner: x · Status: #raw\nBuilds: the tool\n\n---\nBody: y · Status: #live\n", ["Owner: x", "Builds: the tool"], ["Body"]),
         ("Owner: x · Status: #raw\n\nBody text.\n", ["Owner: x · Status: #raw"], ["Body"]),
+        ("Owner: x · Exports To: y\n\nBody text.\n", ["Owner: x · Exports To: y"], ["Body"]),
+        *(
+            ("\n".join(["Owner: x · Status: #raw", *lines, "", "Body text.\n"]), ["Owner: x · Status: #raw", *lines], ["Body"])
+            for lines in (
+                ["Read to use: the tool, step by step.", "Read to change: any of its parts."],
+                ["Read to use: the tool, step by step."],
+                ["Read to change: any of its parts."],
+                ["Related: another__AA"],
+            )
+        ),
     ],
 )
 def test_the_header_of_a_file(tool, text, inside, outside):
@@ -509,8 +741,11 @@ def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
     assert "Owner: x" in header and "second" not in header
 
 
-def test_a_first_paragraph_is_not_a_header(tool):
-    assert tool.file(text="This page says what to do.\nIt is short.\n\nMore text.\n")[1]["header"] is None
+@pytest.mark.parametrize(
+    "first", ["This page says what to do.\nIt is short.", "Owner: x", "Related: another__AA", "Read to use: the tool.\nRead to change: its parts."]
+)
+def test_first_lines_without_a_tag_an_owner_or_a_status_are_not_a_header(tool, first):
+    assert tool.file(text=f"{first}\n\nMore text.\n")[1]["header"] is None
 
 
 def test_the_header_of_a_google_doc_is_what_nn_gdocs_gives(tool):
@@ -611,7 +846,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     assert sorted(record.pop("readers")) == ["defect-hunt", "fast-clarify"]
     assert record == {
         "doc_id": "DOC9",
-        "title": "a__HLD",
+        "title": "a__nonsuch",
         "revision_id": "REV",
         "text": "As it was.\n",
         "session_id": session,
@@ -675,7 +910,7 @@ def digits(text):
     return re.sub(r"\D", "", text)
 
 
-@pytest.mark.parametrize(("source", "title"), [("doc", "a__HLD"), ("file", "doc")])
+@pytest.mark.parametrize(("source", "title"), [("doc", "a__nonsuch"), ("file", "doc")])
 def test_each_report_is_logged_under_its_utc_time_title_and_reader(tool, far_from_utc, source, title):
     tool.snapshots.mkdir()
     start = datetime.now(UTC)
@@ -802,17 +1037,6 @@ def test_a_file_that_cannot_be_read_stops_the_tool_before_any_reader_runs(tool, 
     code, result = tool.run("--file", str(path))
     tool.assert_stopped_before_the_readers(code, result)
     assert tool.out.read_text(encoding="utf-8") == "an earlier list"
-
-
-@pytest.fixture(scope="module")
-def repo_copy(tmp_path_factory):
-    """A copy of the repo's files, whose prompts, setup and context files a test may break."""
-    root = tmp_path_factory.mktemp("copy") / "NN"
-    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__", ".venv"))
-    for path in REPO.iterdir():
-        if path.is_file():
-            shutil.copy(path, root / path.name)
-    return root
 
 
 def run_copy(root, home, *argv):
