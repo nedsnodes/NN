@@ -1,0 +1,232 @@
+"""Tests of what tool_message_cold_read takes from the transcripts of Claude sessions: how often a piece was seen, what that decides, and that nothing
+secret gets out (prose_review__contract, section 3)."""
+
+import itertools
+import json
+import os
+from datetime import timedelta
+
+import pytest
+
+from nn.common.transcript_read__common import default_roots
+from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, read_tree, source, texts, tool_path
+
+NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
+FAR_AWAY = "FAR-AWAY"
+
+
+class Transcripts:
+    """Writes transcripts in the form that transcript_read__common describes, where it looks for them under the temporary home."""
+
+    def __init__(self, home):
+        self.folders = {root.machine: root.path / root.folder_glob.replace("*", "x", 1).replace("*", "-worktrees-trial") for root in default_roots(home)}
+        self.numbers = itertools.count(1)
+
+    def write(self, *records, machine="ned-box", days_ago=1.0, session=None):
+        """Writes records into a transcript, a new one unless it is given a session's name."""
+        when = NOW - timedelta(days=days_ago)
+        path = self.folders[machine] / f"{session or f'session{next(self.numbers)}'}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            for record in records:
+                file.write(json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "uuid": f"uuid{next(self.numbers)}"} | record) + "\n")
+        os.utime(path, (when.timestamp(), when.timestamp()))
+
+    def result(self, text, command=NN_COMMAND, failed=False):
+        """The records of a command and its result."""
+        call = f"call{next(self.numbers)}"
+        asked = {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}
+        got = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
+        return [
+            {"type": "assistant", "message": {"role": "assistant", "content": [asked]}},
+            {"type": "user", "message": {"role": "user", "content": [got]}},
+        ]
+
+    def see(self, text, times, **where):
+        for _ in range(times):
+            self.write(*self.result(text), **where)
+
+
+@pytest.fixture
+def transcripts(fresh):
+    made = Transcripts(fresh.home)
+    for machine in made.folders:
+        made.write(*made.result("nothing that a program says"), machine=machine)
+    return made
+
+
+def count(world, pieces):
+    """How often a trial says that each piece was seen."""
+    world.commit({tool_path("a"): source(pieces)})
+    world.verdicts = dict.fromkeys(pieces, "guessed")
+    seen = {finding["message"]: finding["times_seen"] for finding in world.run("--program", tool_path("a"))["findings"]}
+    return [seen[piece] for piece in pieces]
+
+
+# What counts
+
+
+def test_in_which_commands_a_piece_counts(world, transcripts):
+    commands = {
+        NN_COMMAND: 1,
+        "cd ~/NN && python -m nn.tools.a": 1,
+        "nn-gdocs read DOC": 1,
+        "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC": 1,
+        "uv run python src/nn/tools/a.py go": 1,
+        "echo hello": 0,
+        "python -m json.tool a.json": 0,
+        "uv run python -m nn.tools.a --help": 0,
+        "nn-gdocs read --help": 0,
+        "uv run pytest -q src/nn/tools/tests/a__test.py": 0,
+        "cat src/nn/tools/a.py": 0,
+        "git log -p src/nn/tools/a.py": 0,
+    }
+    pieces = texts("a", len(commands))
+    for piece, command in zip(pieces, commands, strict=True):
+        transcripts.write(*transcripts.result(f"error: {piece}.", command))
+    assert dict(zip(commands, count(world, pieces), strict=True)) == commands
+
+
+def test_what_a_failed_command_or_a_hook_said_counts(world, transcripts):
+    failed, context, success, blocked = pieces = texts("a", 4)
+    transcripts.write(*transcripts.result(f"Exit code 2\n{failed}", failed=True))
+    for attachment in (
+        {"type": "hook_additional_context", "content": [context]},
+        {"type": "hook_success", "content": success},
+        {"type": "hook_blocking_error", "blockingError": {"blockingError": blocked}},
+    ):
+        transcripts.write({"type": "attachment", "attachment": {"toolUseID": "call", **attachment}})
+    assert count(world, pieces) == [1, 1, 1, 1]
+
+
+def test_what_agents_and_the_user_wrote_does_not_count(world, transcripts):
+    by_agent, by_user = pieces = texts("a", 2)
+    transcripts.write(
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": by_agent}]}},
+        {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": by_user}},
+    )
+    assert count(world, pieces) == [0, 0]
+
+
+def test_which_records_count(world, transcripts):
+    new, old, copied, on_mac, twice = pieces = texts("a", 5)
+    transcripts.see(new, 2, days_ago=6)
+    transcripts.see(old, 1, days_ago=8)
+    records = [record | {"uuid": f"copied{number}"} for number, record in enumerate(transcripts.result(copied))]
+    transcripts.write(*records)
+    transcripts.write(*records)
+    transcripts.see(on_mac, 1, machine="mac")
+    transcripts.see(f"{twice}\n{twice}", 1)
+    assert count(world, pieces) == [2, 0, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    ("code", "said", "times"),
+    [
+        ('"There was no task in the list"', "There was  no\n    task in the list", 1),
+        (r'"There was no task.\n\nLook in the list"', "There was no task. Look in the list", 1),
+        (r'"There was no task.\nLook in the list"', r'{"reasons": ["There was no task.\nLook in the list"]}', 1),
+        (r'"There was no \"task\" in the list"', r'{"reasons": ["There was no \"task\" in the list"]}', 1),
+        ('"There was no café in the list"', r'{"reasons": ["There was no caf\u00e9 in the list"]}', 1),
+        ('f"There was no task called {name} in the list"', "There was no task called walrus in the list", 1),
+        ('f"There was no task called {name} in the list"', "Nothing is in the list", 0),
+        ('"There was no task in the list"', "There was no TASK in the list", 0),
+        ('"It went wrong here"', "It went wrong here", 1),
+        ('"It went wrong now"', "It went wrong now", 0),
+    ],
+    ids=["spaces", "line breaks", "escaped line break", "escaped quotes", "escaped letter", "longest part", "a shorter part", "other words", "18", "17"],
+)
+def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
+    transcripts.see(said, 1)
+    world.commit({tool_path("a"): f"def report(name):\n    print({code})\n"})
+    world.run("--program", tool_path("a"))
+    [[piece]] = world.batches()
+    world.verdicts[piece] = "guessed"
+    [finding] = world.run("--program", tool_path("a"))["findings"]
+    assert finding["times_seen"] == times
+
+
+@pytest.mark.parametrize("machines", [(), ("ned-box",), ("mac",), ("ned-box", "mac")], ids=lambda machines: " and ".join(machines) or "none")
+def test_missing_transcripts_are_a_warning(world, machines):
+    transcripts = Transcripts(world.home)
+    [piece] = texts("a", 1)
+    for machine in machines:
+        transcripts.see(piece, 1, machine=machine)
+    world.add(a=1)
+    world.verdicts[piece] = "misled"
+    ran = world.run()
+    assert ran.code == 1 and ran["findings"][0]["times_seen"] == len(machines)
+    assert bool(ran["warnings"]) == (len(machines) < 2)
+
+
+# What the counts decide
+
+
+def test_a_guessed_finding_waits_until_a_piece_was_seen_5_times(world, transcripts):
+    piece, _ = texts("a", 2)
+    world.add(a=2)
+    world.verdicts[piece] = "guessed"
+    transcripts.see(piece, 4)
+    ran = world.run()
+    assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+    transcripts.see(piece, 1)
+    ran = world.run()
+    assert ran.code == 1 and [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(piece, 5)]
+    assert world.calls == [] and len(world.notices) == 1
+    assert world.run().code == 0 and world.notices == []
+
+
+def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(world, transcripts):
+    first, second = texts("a", 2)
+    world.add(a=2)
+    world.messages = [(first, second)]
+    world.verdicts[f"{first} {second}"] = "guessed"
+    assert world.run().code == 0
+    world.commit({tool_path("a"): source([first])})
+    transcripts.see(first, 5)
+    ran = world.run()
+    assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+
+
+@pytest.mark.parametrize(("verdicts", "sent"), [(("guessed", "misled"), 1), (("misled", "guessed"), 0), (("guessed", "guessed"), 0)])
+def test_of_two_findings_that_share_a_piece_one_is_sent(world, transcripts, verdicts, sent):
+    first, shared, last = texts("a", 3)
+    transcripts.see(shared, 5)
+    world.add(a=3)
+    world.messages = [(first, shared), (shared, last)]
+    both = [" ".join(message) for message in world.messages]
+    world.verdicts = dict(zip(both, verdicts, strict=True))
+    ran = world.run()
+    assert ran.code == 1 and [found["message"] for found in ran["findings"]] == [both[sent]] and len(world.notices) == 1
+    for _ in range(2):
+        assert world.run().code == 0 and world.notices == []
+
+
+def test_old_programs_go_by_their_most_often_seen_piece_and_then_by_path(fresh, transcripts):
+    fresh.add(**dict.fromkeys("abcdefg", 40))
+    for program, times in {"d": 3, "e": 4, "f": 5}.items():
+        transcripts.see(texts(program, 40)[-1], times)
+    transcripts.see("\n".join(texts("c", 40)[:9]), 2)  # more in all than any other, but no single piece as often
+    for expected in ("def", "abc", "g"):
+        assert fresh.run().code == 0
+        assert [programs for programs, _ in fresh.programs_and_sizes()] == [[tool_path(program)] for program in expected]
+
+
+# Nothing secret gets out
+
+
+def test_secrets_the_command_and_distant_text_stay_in_the_transcript(world, transcripts):
+    [piece] = texts("a", 1)
+    in_command, in_result = ("ghp_" + letter * 36 for letter in "Ab")
+    said = f"{FAR_AWAY}{' word' * 400} {in_result} {piece} {in_result}{' word' * 400}{FAR_AWAY}"
+    for _ in range(5):
+        transcripts.write(*transcripts.result(said, f"{NN_COMMAND} walrus --token {in_command}"))
+    before = set(read_tree(world.home))
+    world.add(a=1)
+    world.verdicts[piece] = "guessed"
+    ran = world.run()
+    assert ran.code == 1 and ran["findings"][0]["times_seen"] == 5
+    written = [text.decode(errors="replace") for name, text in read_tree(world.home).items() if not name.endswith(".jsonl") or name not in before]
+    texts_out = [call.brief for call in world.calls] + [text for _, text in world.notices] + [json.dumps(ran)] + written
+    assert [word for word in (in_command, in_result, FAR_AWAY) if any(word in text for text in texts_out)] == []
+    assert not any(b"walrus" in text for text in read_tree(world.tool_folder).values())
