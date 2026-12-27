@@ -304,18 +304,26 @@ FILLED = "The name {name} of it is not on the list"  # in a program, where {name
     ],
 )
 def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(world, second, wholes, sent_again):
-    """Each run reads a batch with one piece, and its first call gives the text of the whole message."""
-    sent = []
-    for pieces, whole in zip(([FIRST], [FIRST, second]), wholes, strict=True):
-        world.commit({tool_path("a"): source(pieces)})
-        world.spoiled = [(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))]
-        world.verdicts = {whole: "misled"}
-        ran = world.run()
-        [compared] = [list(call.given.values()) for call in world.calls if call.kind == COMPARE]
-        assert compared == [whole] and len(world.notices) == len(ran["findings"])
-        sent += [found["message"] for found in ran["findings"]]
-        world.now += timedelta(days=1)
-    assert sent == (wholes if sent_again else wholes[:1])
+    """Each of two batches has one piece of the message, and its first call gives the whole text. The second batch fails on the first day."""
+    world.commit({tool_path("a"): source([FIRST, *texts("a", 39), second])})
+    world.verdicts = dict.fromkeys(wholes, "misled")
+
+    def show_the_whole_message(answer):
+        [message, *others] = answer["messages"]
+        if message["text"] == FIRST:
+            message["text"] = wholes[0]
+        elif world.now == NOW:
+            answer["messages"] = others
+        else:
+            message["text"] = wholes[1]
+
+    world.spoil(LIST, "it", show_the_whole_message)
+    ran = world.run()
+    assert ran.code == 2 and [found["message"] for found in ran["findings"]] == wholes[:1]
+    world.now += timedelta(days=1)
+    ran = world.run()
+    assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [wholes[1:]]
+    assert [found["message"] for found in ran["findings"]] == (wholes[1:] if sent_again else []) and len(world.notices) == sent_again
     assert world.run().code == 0 and world.notices == []
 
 

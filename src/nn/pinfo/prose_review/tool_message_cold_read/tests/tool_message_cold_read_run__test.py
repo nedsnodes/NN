@@ -562,6 +562,19 @@ def test_a_dry_run_says_whether_a_run_has_anything_to_do(world):
     assert world.run("--dry_run")["changed"] is False
 
 
+def test_a_dry_run_says_that_a_run_would_forget_a_piece_that_is_gone(world):
+    """The piece was set aside, so no batch and no finding is waiting."""
+    world.add(a=1)
+    world.spoil(LIST, "a", leave_one_out)
+    for _ in range(3):
+        assert world.run().code == 2
+    assert world.run("--dry_run")["changed"] is False
+    world.commit({tool_path("a"): None})
+    planned = world.run("--dry_run")
+    assert (planned.code, planned["batches"], planned["findings_to_send"], planned["changed"]) == (0, [], [], True)
+    assert world.run()["changed"] is True and world.run("--dry_run")["changed"] is False
+
+
 def test_a_dry_run_of_a_trial_plans_all_its_batches(world):
     world.add(a=521, b=1)
     planned = world.run("--dry_run", "--program", tool_path("a"))
