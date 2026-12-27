@@ -18,6 +18,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     LIST,
     NO_ANSWER,
     READ,
+    TOOLS_PAGE,
     UNPARSED_ANSWER,
     fail_without_a_folder,
     give_one_twice,
@@ -286,34 +287,36 @@ with (folder / "calls.jsonl").open("a") as calls:
     print(json.dumps([sys.argv[sys.argv.index("--name") + 1], to, message]), file=calls)
 call = {{"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {{"to": to, "message": message}}}}
 result = {{"type": "tool_result", "tool_use_id": "t1", "content": (folder / "result").read_text()}}
-for block in (call, result):
+for block in (call, result) if result["content"] else ():
     print(json.dumps({{"message": {{"content": [block]}}}}))
 """
+REFUSED = {"success": False, "message": "No such session"}
 
 
-def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_path, monkeypatch):
-    """The real send_named_agent_message runs, with a fake claude program that delivers its message or refuses it."""
+@pytest.mark.parametrize("result", [json.dumps(REFUSED), ""], ids=["refused", "never sent"])
+def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_path, monkeypatch, result):
+    """The real send_named_agent_message runs, with a fake claude program that first fails to deliver its message and then does."""
     programs = tmp_path / "programs"
     programs.mkdir()
-    claude, calls, result = (programs / name for name in ("claude", "calls.jsonl", "result"))
-    claude.write_text(FAKE_CLAUDE.format(python=sys.executable))
-    claude.chmod(0o755)
+    (programs / "claude").write_text(FAKE_CLAUDE.format(python=sys.executable))
+    (programs / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
     world.with_real_sender = True
+    world.commit({TOOLS_PAGE: "Owner: made_up_manager\n"})  # so that a mistake can't reach a real agent
     world.add(a=1)
     world.verdicts = dict.fromkeys(texts("a", 1), "misled")
-    result.write_text(json.dumps({"success": False, "message": "No such session"}))
-    refused = world.run()
-    assert refused.code == 2 and "No such session" in " ".join(refused["reasons"])
-    result.write_text(json.dumps({"success": True}))
+    (programs / "result").write_text(result)
+    failed = world.run()
+    assert failed.code == 2 and failed["findings"] == []
+    (programs / "result").write_text(json.dumps({"success": True}))
     ran = world.run()
     assert ran.code == 1 and messages(ran) == texts("a", 1)
     assert world.run().code == 0
-    sent = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert [(sender, owner) for sender, owner, _ in sent] == [("tool_message_cold_read", "tools_manager")] * 2
-    for _, _, message in sent:
-        [file] = [Path(word) for word in message.split() if word.startswith("/")]
-        assert ran["findings"][0]["id"] in file.read_text()
+    calls = [json.loads(line) for line in (programs / "calls.jsonl").read_text().splitlines()]
+    assert [(sender, owner) for sender, owner, _ in calls] == [("tool_message_cold_read", "made_up_manager")] * 2
+    [file] = [Path(word) for word in calls[-1][2].split() if word.startswith("/")]
+    assert file.parent == Path.home() / ".local/state/nn-agents/messages"
+    assert ran["findings"][0]["id"] in file.read_text() and f"{MODULE_COMMAND}record_decision" in file.read_text()
 
 
 # A failed call or a failed send

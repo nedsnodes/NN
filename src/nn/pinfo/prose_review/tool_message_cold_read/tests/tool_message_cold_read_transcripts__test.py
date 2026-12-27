@@ -25,6 +25,7 @@ FAR_AWAY = "FAR-AWAY"
 NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
 FIRST, SECOND = "The first piece of it here", "The second piece of it here"
 INSIDE_FIRST = "first piece of it here"
+AROUND_FIRST = f"{FIRST} and some more words"
 
 
 class Transcripts:
@@ -298,6 +299,8 @@ FILLED = "The name {name} of it is not on the list"  # in a program, where {name
         pytest.param(SECOND, [f"{FIRST} {SECOND}"] * 2, False, id="the same text"),
         pytest.param(FILLED, [f"{FIRST} {FILLED.replace('{name}', value)}" for value in ("{..}", "<name>")], False, id="another filled-in value"),
         pytest.param(THIRD, [f"{FIRST} {SECOND}", f"{FIRST} {THIRD}"], True, id="another message with the same piece"),
+        pytest.param(SECOND, [FIRST, f"{FIRST} {SECOND}"], True, id="a longer message that holds the first"),
+        pytest.param(SECOND, [f"{FIRST} {SECOND}", SECOND], True, id="a shorter message that the first holds"),
     ],
 )
 def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(world, second, wholes, sent_again):
@@ -389,6 +392,8 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
         pytest.param("another batch", "This is not in the message", 4, f"Read this: {FIRST}", False, (9, 42), id="not in the message"),
         pytest.param("another batch", INSIDE_FIRST, 1, FIRST, False, (9, 42), id="only inside a longer piece"),
         pytest.param("another batch", INSIDE_FIRST, 1, f"{INSIDE_FIRST}: {FIRST}", False, (9, 2), id="inside a longer piece and beside it"),
+        pytest.param("an earlier run", AROUND_FIRST, 5, AROUND_FIRST, True, (5, 2), id="a longer piece, seen 5 times"),
+        pytest.param("an earlier run", AROUND_FIRST, 4, AROUND_FIRST, True, None, id="a longer piece, seen 4 times"),
         pytest.param("another batch", NOT_COUNTED, 4, f"{NOT_COUNTED} {FIRST}", False, (9, 42), id="one that isn't counted"),
     ],
 )

@@ -309,6 +309,17 @@ def test_the_line_is_the_first_in_the_program_with_a_piece_of_the_message(world)
     assert finding["line"] == 3
 
 
+def test_the_line_is_not_that_of_a_shorter_piece_with_which_the_messages_piece_starts(world):
+    short = "Invalid Google Doc ID or URL: {..}"
+    longer = f"{short}. Give the one from the page's address"
+    world.commit({tool_path("a"): source([short.replace("{..}", "{doc}")])})
+    assert world.run()["pieces_read"] == 1
+    world.commit({tool_path("a"): source([text.replace("{..}", "{doc}") for text in (short, longer)])})
+    world.verdicts[longer] = "misled"
+    [finding] = world.run()["findings"]
+    assert finding["line"] == 3
+
+
 def test_the_line_is_in_the_findings_program_although_another_one_has_the_first_piece(world):
     other, first, last = texts("a", 3)
     world.commit({"src/nn/area/z.py": source([other, last]), tool_path("a"): source([first, last])})
