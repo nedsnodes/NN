@@ -1236,12 +1236,17 @@ def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialo
     assert_holds_the_last_session(box, text)
 
 
-def assert_says_that_there_is_no_dialog(text):
-    assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|cannot|missing|failed)\b|n't\b", line) for line in text.splitlines()), text
+def assert_says_that_there_is_no_dialog(text, healthy, transcript):
+    """healthy is the prompt of a start that made the file. Only what it lacks can be about the failure."""
+    told = [line for line in text.splitlines() if line not in healthy.splitlines()]
+    assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|cannot|missing|failed)\b|n't\b", line) for line in told), told
+    assert str(transcript) in "\n".join(told)
 
 
 @pytest.mark.parametrize(("kind", "has_note"), [("missing", True), ("a folder", False)], ids=["missing, with a note", "a folder, without a note"])
 def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind, has_note):
+    _, healthy = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(box, OLD_ID)))
+    box.tmux.clear()
     crash(box)
     path = box.folder / f"{NEW_ID}.jsonl"
     if has_note:
@@ -1251,7 +1256,7 @@ def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(
     output, text = start_and_read_prompt("--previous_transcript", str(path))
     assert output["resumed"] is False and output["session_id"] != OLD_ID and box.tmux == {NAME}
     assert text.startswith("Start up as trial.") and str(path) in text and (NOTE in text) is has_note
-    assert_says_that_there_is_no_dialog(text)
+    assert_says_that_there_is_no_dialog(text, healthy, path)
 
 
 def test_a_dry_run_with_previous_transcript_changes_nothing_and_reports_a_new_session(box, start):
@@ -1819,14 +1824,15 @@ def test_a_long_dialog_loses_its_oldest_messages_and_the_file_says_how_much(read
     first = next(number for number in range(300) if messages[number] in dialog)
     places = [dialog.find(text) for text in messages[first:]]
     assert first > 0 and -1 not in places and places == sorted(places)
-    assert len(dialog) <= 202_000 and len(dialog) - places[0] >= 190_000
+    assert len(dialog) <= 202_000 and (300 - first) * 1_000 >= 190_000
     assert not any(f"<{number:03}x" in dialog or f"x{number:03}>" in dialog for number in range(first))
     assert_says_how_much_is_left_out(dialog, messages[first:], messages[:first])
 
 
 def test_a_dialog_is_measured_in_characters_and_a_whole_one_is_not_said_to_be_shorter(read_dialog):
-    short, long = read_dialog(types("SHORT")), read_dialog(types("é" * 150_000))
-    assert "SHORT" in short and long.replace("é" * 150_000, "SHORT") == short
+    """150 messages of 1,000 letters, which are 300,000 bytes. A single one would be whole at any limit, because it is the newest."""
+    short, long = read_dialog(*[types("SHORT")] * 150), read_dialog(*[types("é" * 1_000)] * 150)
+    assert short.count("SHORT") == 150 and long.replace("é" * 1_000, "SHORT") == short
 
 
 def test_the_newest_message_is_whole_however_long_it_is(read_dialog):
@@ -2295,7 +2301,6 @@ def assert_wrote_the_text_about(box, output, session_id):
 
 @OLD_TEXTS
 def test_first_prompt_only_writes_two_files_and_changes_nothing_that_a_start_changes(opened, start, has_old_texts):
-    write_nn_transcript(opened, {"type": "user"}, session_id=NEW_ID)  # which would get a link
     opened.claude_json.write_text("{}")
     (opened.worktree / "untracked_file").unlink()  # so that a start would move the worktree
     opened.move_main()
@@ -2308,6 +2313,9 @@ def test_first_prompt_only_writes_two_files_and_changes_nothing_that_a_start_cha
     assert everything_else(opened) == before and opened.started() == [] and opened.tmux == set()
     assert_wrote_the_text_about(opened, output, OLD_ID)
     assert "AN OLDER TEXT" not in opened.first_prompt.read_text() + opened.dialog.read_text()
+    changeable = lambda: [opened.git("rev-parse", "HEAD"), author(opened), opened.instructions.read_text(), opened.claude_json.read_text()]
+    unchanged = changeable()
+    assert start()[0] == 0 and not any(now == then for now, then in zip(changeable(), unchanged))  # a start does change each of them
 
 
 @pytest.mark.parametrize("saved_sign_in", [ACCOUNT, "someone-else", None])
@@ -2458,14 +2466,17 @@ def test_first_prompt_only_fails_when_its_text_cannot_be_written(opened, start):
 
 @pytest.mark.parametrize("case", ["the dialog can't be written", "no such transcript"])
 def test_first_prompt_only_says_when_there_is_no_dialog(opened, start, case):
-    options = []
+    start(FIRST_PROMPT_ONLY)
+    healthy, options, transcript = opened.first_prompt.read_text(), [], opened.transcript
+    opened.dialog.unlink()
     if case == "no such transcript":
-        options = ["--previous_transcript", str(opened.folder / f"{NEW_ID}.jsonl")]
+        transcript = opened.folder / f"{NEW_ID}.jsonl"
+        options = ["--previous_transcript", str(transcript)]
     else:
         opened.dialog.mkdir()
     code, output, _ = start(FIRST_PROMPT_ONLY, *options)
     assert (code, output["output_state"]) == (0, "first_prompt_written")
-    assert_says_that_there_is_no_dialog(opened.first_prompt.read_text())
+    assert_says_that_there_is_no_dialog(opened.first_prompt.read_text(), healthy, transcript)
 
 
 @BUILDING_FAILS
