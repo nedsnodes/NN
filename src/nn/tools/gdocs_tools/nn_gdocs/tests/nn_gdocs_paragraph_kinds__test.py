@@ -102,7 +102,7 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
 @pytest.mark.parametrize("is_first", [True, False])
 def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, apply, header, old, kind, new_line, is_first) -> None:
     doc = _doc(google, google.text("Plan\n", bullet=old), google.text("Next\n", bullet=old), header=header)
-    changes = [_set("Plan", kind), new_line]
+    changes = [_set("P", kind), new_line]
     result = apply(*(changes if is_first else reversed(changes)))
     stays = kind == "bullet" and old != "number"
     first = old if stays else {"normal_text": "text"}.get(kind, kind)
@@ -123,6 +123,7 @@ def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, ap
         {"op": "replace", "find": "ve.\n", "text": ""},
         {"op": "insert_after", "find": "words", "text": "\nand"},
         {"op": "replace", "find": "words here", "text": "words\nhere"},
+        {"op": "insert_after", "find": "here", "text": "\nand"},
         {"op": "insert_before", "find": "Some words", "text": "- New "},
     ],
     ids=[
@@ -136,6 +137,7 @@ def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, ap
         "end of the line above",
         "split",
         "split of the text found",
+        "split behind it",
         "mark in front",
     ],
 )
@@ -292,8 +294,9 @@ def test_text_put_in_front_of_a_link_does_not_go_into_it(google, apply, anchor, 
         ("1.\tPlan\n", {"op": "replace", "find": "1.", "text": ""}),
         ("1. Plan\n", {"op": "replace", "find": "1. ", "text": "\t"}),
         ("Plan\n", {"op": "insert_before", "find": "Plan", "text": "New.\n\t"}),
+        ("TODO 1.\tPlan\n", {"op": "replace", "find": "1.", "text": ""}),
     ],
-    ids=["number off", "tab in place of a number", "tab in front"],
+    ids=["number off", "tab in place of a number", "tab in front", "words behind others"],
 )
 def test_a_new_bullet_beside_a_change_that_puts_a_tab_at_its_start_overlaps(google, apply, words, other) -> None:
     doc = _doc(google, google.text(words))
@@ -329,3 +332,50 @@ def test_a_numbered_match_in_the_header_is_edited_directly_beside_a_new_kind(goo
     doc = google.add(google.text("Owner: ann, ann \u00b7 #suggest\n\n---\n\nSome words.\n"))
     result = apply({"op": "replace", "find": "ann", "text": "bob", "occurrence": 2}, _set("Some", "h2"))
     assert result.state == "applied" and "ann, bob" in doc.text(accepted=False), (result, doc.text(accepted=False))
+
+
+@pytest.mark.parametrize("is_first", [True, False])
+def test_two_marks_for_one_paragraph_overlap(google, apply, is_first) -> None:
+    _doc(google, google.text("Plan\n"))
+    changes = [{"op": "replace", "find": "Plan", "text": "## Plan"}, {"op": "insert_before", "find": "Plan", "text": "- Intro "}]
+    result = apply(*(changes if is_first else reversed(changes)))
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_a_line_break_inside_the_text_found_overlaps(google, apply) -> None:
+    _doc(google, google.text("Some words here.\n"))
+    result = apply(_set("Some words here", "h2"), {"op": "insert_after", "find": "Some", "text": "\nand"})
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
+
+
+def test_a_heading_that_would_hide_the_suggest_tag_is_refused(google, apply) -> None:
+    google.add(google.text("Notes \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    result = apply(_set("Notes", "h1"))
+    assert _statuses(result) == ["invalid"] and "#suggest" in result.out["changes"][0]["reason"], result
+    assert apply(_set("Words", "h1")).out["write_mode"] == "SUGGEST"
+
+
+@HEADERS
+def test_a_marked_line_in_a_numbered_list_is_a_bullet(google, apply, header) -> None:
+    doc = _doc(google, google.text("one\n", bullet="number"), google.text("two\n", bullet="number"), header=header)
+    assert apply({"op": "insert_after", "find": "one", "text": "\n- New"}).state == "applied"
+    assert doc.lines()[2:-1] == [("number", "one"), ("bullet", "New"), ("number", "two")]
+
+
+def test_a_line_above_a_bullet_whose_words_change_stays_in_the_list(google, apply) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet=True))
+    result = apply({"op": "replace", "find": "- two", "text": "- two more"}, {"op": "insert_after", "find": "one\n", "text": "New\n"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), ("bullet", "two more")], (result, doc.lines())
+
+
+def test_ends_list_changes_nothing_outside_a_list(google, apply) -> None:
+    doc = _doc(google, google.text("one\n"), header=SUGGEST_HEADER)
+    with_it = apply({"op": "insert_after", "find": "one", "text": "\nNew.", "ends_list": True})
+    assert with_it.state == "applied" and not any(token.get("paragraph_changes") for token in doc.tokens), with_it
+
+
+def test_the_suggested_style_of_an_empty_item_in_the_middle_is_in_the_suggestion_ids(google, apply) -> None:
+    doc = _doc(google, google.text("one\n\nthree\n", bullet=True), header=SUGGEST_HEADER)
+    result = apply({"op": "insert_after", "find": "one\n", "text": "# New\n"})
+    pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
+    assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)

@@ -320,7 +320,7 @@ def gdocs_doc_change_list_apply(
     skip the read-back: each applied text change returns its edited ``paragraph``. Each change is
     {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes),
     {"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text),
-    {"op": "insert_before", "find": T, "text": NEW} (end whole lines with a line break), {"op": "append", "text": NEW},
+    {"op": "insert_before", "find": T, "text": NEW, "ends_list": true?} (end whole lines with a line break), {"op": "append", "text": NEW},
     {"op": "paragraph_kind_set", "find": T, "kind": "h1" to "h6", "bullet" or "normal_text"} (makes the paragraph that holds T a heading, a
     bullet or normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again
     and detaches their comments),
@@ -332,8 +332,8 @@ def gdocs_doc_change_list_apply(
     Each change made as a suggestion returns its ``suggestion_ids``. In a person's thread, a reply that starts with Suggested must
     name them, so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked.
     mode "auto" edits directly, except on a #suggest doc: there only a change wholly inside one header line is direct,
-    unless it touches the #edit or #suggest tag, and the rest are Suggested Edits. A list with both kinds takes two
-    writes, and the result has write_mode "MIXED" plus a write_mode on each change.
+    unless it touches the #edit or #suggest tag, and the rest, a paragraph_kind_set in the header too, are Suggested Edits.
+    A list with both kinds takes two writes, and the result has write_mode "MIXED" plus a write_mode on each change.
     On a #suggest doc, pass mode "edit" only for PAC (NN_glossary).
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.

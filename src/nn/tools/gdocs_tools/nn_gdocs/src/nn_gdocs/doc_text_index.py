@@ -8,6 +8,7 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import copy
 import itertools
 import re
 import sys
@@ -1042,6 +1043,24 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     if _SUGGEST_TAG_RE.search(text):
         return "SUGGEST", f"the doc's header carries #suggest. {CHECK_FOR_PAC}"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
+
+
+def heading_hides_suggest_tag(raw: dict[str, Any], paragraph_start: int, *, tab_id: str | None = None, tab_id_only: bool = False) -> bool:
+    """Whether the doc's #suggest tag would stop counting if this paragraph became a heading, which ends a header above a horizontal rule."""
+
+    def is_suggest(doc: dict[str, Any]) -> bool:
+        return resolve_write_mode(doc, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
+
+    def above_rule(doc: dict[str, Any]) -> list[dict[str, Any]]:
+        body = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+        return body[: _first_horizontal_rule_index(body) or 0]
+
+    if not any(el.get("startIndex") == paragraph_start for el in above_rule(raw)) or not is_suggest(raw):
+        return False
+    changed = copy.deepcopy(raw)
+    line = next(el for el in above_rule(changed) if el.get("startIndex") == paragraph_start)
+    line["paragraph"]["paragraphStyle"] = {**line["paragraph"].get("paragraphStyle", {}), "namedStyleType": "HEADING_1"}
+    return not is_suggest(changed)
 
 
 def _tab_header_text(doc_tab: dict[str, Any]) -> str:

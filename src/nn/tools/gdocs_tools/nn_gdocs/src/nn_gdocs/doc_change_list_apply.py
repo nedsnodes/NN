@@ -3,7 +3,7 @@
 Each change is one of:
   {"op": "replace", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (NEW_TEXT "" deletes)
   {"op": "insert_after", "find": TEXT, "text": NEW_TEXT, "occurrence": N?, "ends_list": bool?}   (ends_list: below a list item, new lines without "- " are normal text)
-  {"op": "insert_before", "find": TEXT, "text": NEW_TEXT, "occurrence": N?}   (whole lines before the first words of a paragraph end with a line break)
+  {"op": "insert_before", "find": TEXT, "text": NEW_TEXT, "occurrence": N?, "ends_list": bool?}   (ends_list as for insert_after; whole lines before the first words of a paragraph end with a line break)
   {"op": "paragraph_kind_set", "find": TEXT, "kind": "h1".."h6" | "bullet" | "normal_text", "occurrence": N?}   (changes no words)
   {"op": "append", "text": NEW_TEXT}
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
@@ -50,12 +50,14 @@ from nn_gdocs.doc_text_index import (
     bulleted_paragraph_starts,
     find_needle_positions,
     find_text_range,
+    heading_hides_suggest_tag,
     paragraph_at,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
     text_around,
     text_snippet,
+    utf16_len,
 )
 from nn_gdocs.google_docs_client import (
     PARAGRAPH_KINDS,
@@ -108,7 +110,7 @@ class _Located:
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
-    found_at: int = -1  # where the text that a paragraph_kind_set finds starts
+    found_end: int = -1  # just behind the text that a paragraph_kind_set finds
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, for another kind of paragraph
     )
@@ -452,6 +454,8 @@ def plan_doc_changes(
                     span = (target.start_index, target.end_index)
                     place = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     loc = _plan_paragraph_kind_set(i, change["kind"], target, place, full_text, char_starts, tab=resolved_tab)
+                    if change["kind"][0] == "h" and heading_hides_suggest_tag(raw, place.paragraph_start, tab_id=tab_id, tab_id_only=tab_id_only):
+                        raise ValueError("a heading there would end the doc's header, and its #suggest tag would stop working")
                 else:  # comment
                     span = (target.start_index, target.end_index)
                     loc = _Located([i], *span, build_insert_comment_requests(target, text)["requests"])
@@ -591,20 +595,20 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         becomes=kind,
         leaves_list=place.bulleted and (place.numbered or kind != "bullet"),
         paragraph_end=place.paragraph_end,
-        found_at=target.start_index,
+        found_end=target.end_index,
     )
 
 
 def _clash(a: _Located, b: _Located) -> bool:
     """Whether two changes can't both be made.
 
-    A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it in front
-    of the text found or in it, or leaves a tab at the start of a new bullet.
+    A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it,
+    or may leave a tab at the start of a new bullet.
     """
-    if not a.kind and not b.kind:
-        return _overlaps((a.start, a.end), (b.start, b.end))
     if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
         return True
+    if not a.kind and not b.kind:
+        return _overlaps((a.start, a.end), (b.start, b.end))
     kind_set, other = (a, b) if a.kind else (b, a)
     if other.text_pos is None or other.kind or kind_set.sets_kind_at is None:
         return False
@@ -612,11 +616,14 @@ def _clash(a: _Located, b: _Located) -> bool:
     # Whole lines above may go. Text in their place, or the rest of a line that loses its break, would come into this paragraph after it has its new kind.
     removes_lines = other.end == first and other.starts_line and not other.new_text
     joins_above = other.start < first <= other.end and not removes_lines
-    # A line break in front of the text found, or in its place, may leave that text in a new paragraph.
-    splits = "\n" in other.new_text and first <= other.start <= kind_set.found_at and (kind_set.start < other.end or not other.starts_line)
-    # Google deletes the tabs that a paragraph starts with when it makes a bullet, and that is written last.
+    # New lines may go above the paragraph or below its last words. Anywhere else they split it, and only one part would get the kind.
+    goes_above = other.starts_line and other.end <= kind_set.start
+    goes_below = other.end == line_break and other.start >= kind_set.found_end
+    splits = "\n" in other.new_text and first <= other.start <= line_break and not (goes_above or goes_below)
+    # Google deletes the tabs that a paragraph starts with when it makes a bullet, and that is written last. Another change may
+    # delete the words in front of this one, so a tab counts anywhere in the paragraph.
     leads_with = other.new_text.rsplit("\n", 1)[-1] or other.next_char
-    shows_tab = kind_set.kind == "bullet" and bool(kind_set.requests) and other.start == kind_set.start and leads_with.startswith("\t")
+    shows_tab = kind_set.kind == "bullet" and bool(kind_set.requests) and first <= other.start < line_break and leads_with.startswith("\t")
     return joins_above or splits or shows_tab or other.start <= line_break < other.end
 
 
@@ -915,8 +922,10 @@ def _apply_in_one_mode(
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
                 new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
-                    # New text that ends in a line break leaves an empty line behind, unless it went in front of a paragraph.
-                    reach = last + 1 if loc.new_text.endswith("\n") and loc.build_at is None else last
+                    # The change may also style the paragraph behind the last line break of its new text.
+                    behind = loc.end + utf16_len(loc.new_text)
+                    ranges = [r["range"] for request in loc.requests for kind, r in request.items() if kind in PARAGRAPH_REQUESTS]
+                    reach = last + 1 if loc.new_text.endswith("\n") and any(r["startIndex"] >= behind for r in ranges) else last
                     new_ids |= {sid for start, end, ids in restyled if start < reach and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:

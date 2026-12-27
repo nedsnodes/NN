@@ -616,6 +616,7 @@ def build_list_paragraph_requests(
     lines = plain_text.split("\n")
     last = len(lines) - 1
     replaces_mixed = _replaces_mixed(place)
+    ends_list = ends_list and place.bulleted
     goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
     if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or replaces_mixed or goes_above):
         return []
@@ -635,8 +636,8 @@ def build_list_paragraph_requests(
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        # Deleting a bullet leaves its indent behind, so that is cleared with it.
-        if not bulleted:
+        # Deleting a bullet leaves its indent behind, so that is cleared with it. New bullets on a numbered item would keep its numbers.
+        if not bulleted or place.numbered:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
         fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
         paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
@@ -903,6 +904,8 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
 
 def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
     """The same place once its paragraph has become this kind. A new bullet counts as the first of a list, so that lines put above it aren't items."""
+    if place.kind == kind:
+        return place
     is_bullet = kind == "bullet"
     named_style = f"HEADING_{kind[1]}" if kind in PARAGRAPH_KINDS[:6] else "NORMAL_TEXT"
     return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, starts_list=is_bullet)
