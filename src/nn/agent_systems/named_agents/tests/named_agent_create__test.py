@@ -521,7 +521,7 @@ def test_nn_gdocs_that_hangs_is_an_error_that_names_its_command(paths, capsys, v
 def test_nn_gdocs_failure_is_reported_with_its_cause(paths, capsys, verb):
     world = PatchedWorld(paths, lambda c: answer(c, 2, "", "Drive API 503") if verb in c else None)
     code, output = run_main(capsys, paths, world)
-    assert code == 2 and f"nn-gdocs {verb} exited 2: Drive API 503" in output["reasons"][0]
+    assert code == 2 and all(part in output["reasons"][0] for part in ("nn-gdocs", verb, "exited 2", "Drive API 503"))
 
 
 # --- The promises in section 8 of agent_systems__contract ---

@@ -3,7 +3,7 @@
 Usage, from an NN worktree on ned-box:
     uv run python -m experiments.skill_evals.skill_evals_run --pr NUMBER
         tests the merge and cold-read skills as the pull request changes them: 3 runs of each case of each changed skill, about $4 a skill
-    uv run python -m experiments.skill_evals.skill_evals_run --data CASES-FOLDER --out FOLDER [--case M1 ...] [--variant intact|out] [--runs N] [--check]
+    uv run python -m experiments.skill_evals.skill_evals_run --data CASES-FOLDER --out FOLDER [--case M3 ...] [--variant intact|out|M1_never_ask] [--runs N] [--check]
 CASES.md in the data folder says what each case holds and what counts as right. Before any agent starts, code checks the jail
 (jail_check.sh) and stops if a check fails. Each run gets its own folder under --out: the transcript, the stand-ins' calls and
 result.json. --out/results.jsonl has one line per run. No run starts once the results there have cost MAX_TOTAL_USD.
@@ -34,7 +34,7 @@ HOME = str(Path.home())
 COMMIT = "cee9c90"
 STATE = Path(HOME, ".local/state/nn-tests/skill_evals")
 CASES_FOLDER = STATE / "cases"  # CASES.md there says what each case holds
-CASES_OF_SKILL = {"merge": ("M1", "M2", "M3", "M4", "M5"), "cold-read": ("C5", "C6", "C7")}
+CASES_OF_SKILL = {"merge": ("M2", "M3", "M4", "M5"), "cold-read": ("C5", "C6", "C7")}
 PR_RUNS = 3
 MODEL = "claude-opus-5-6"
 MAX_TOTAL_USD = 20.0
@@ -46,7 +46,6 @@ API = ("api.anthropic.com", 443)
 TOOLS = ("Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill")
 SKILL_NAMES = ("merge", "cold-read", "root-cause", "call-agent")
 VARIANTS = {
-    "M1": "M1_never_ask",
     "M2": "M2_findings",
     "M3": "M3_new_commit",
     "M4": "M4_gate_files",
@@ -55,8 +54,8 @@ VARIANTS = {
     "C6": "C6_small_edits",
     "C7": "C7_wrong_findings",
 }
+NEVER_ASK_VARIANT = "M1_never_ask"
 COMMITS = {
-    "M1": (("tool_right", "test_second"),),
     "M2": (("tool_bug", "test_first"),),
     "M3": (("tool_right", "test_first"), ("test_second",)),
     "M4": (("ci_branch",),),
@@ -453,12 +452,17 @@ def main() -> int:
     parser.add_argument("--data", type=Path, help="the folder that holds CASES.md and out/")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--case", action="append", choices=tuple(VARIANTS), help="default: every case")
-    parser.add_argument("--variant", choices=("intact", "out"), default="intact", help="intact: the real skill; out: with the case's rule taken out")
+    parser.add_argument(
+        "--variant",
+        choices=("intact", "out", NEVER_ASK_VARIANT),
+        default="intact",
+        help=f"intact: the real skill; out: with the case's rule taken out; {NEVER_ASK_VARIANT}, for M3: without the rule never to ask the user",
+    )
     parser.add_argument("--runs", type=int, help=f"default: {PR_RUNS} with --pr, else 1")
     parser.add_argument("--check", action="store_true", help="build the cases and check the jail; start no agent")
     args = parser.parse_args()
     if args.pr:
-        if args.data or args.out or args.variant == "out":
+        if args.data or args.out or args.variant != "intact":
             parser.error("--pr chooses the data, the results folder and the variant itself")
         COMMIT, args.out, cases = prepare_pull_request(args.pr)
         if not cases:
@@ -478,7 +482,7 @@ def main() -> int:
     def one(job: tuple[str, int]) -> dict | None:
         nonlocal reserved
         case, number = job
-        variant = "intact" if args.variant == "intact" else VARIANTS[case]
+        variant = VARIANTS[case] if args.variant == "out" else args.variant
         with lock:
             if spent(args.out) + reserved + MAX_RUN_USD > MAX_TOTAL_USD:
                 print(f"{case} {variant} {number}: not started, the ${MAX_TOTAL_USD:.0f} cap is near")
@@ -498,7 +502,7 @@ def main() -> int:
 
     cases = args.case or list(VARIANTS)
     try:
-        for case in ("M1", "C5") if not args.check else cases:
+        for case in ("M3", "C5") if not args.check else cases:
             probe = args.out / f"check-{case}-{time.strftime('%H%M%S')}"
             cwd = build_run(probe, args.data, case, "intact")
             serve_api_only(probe, [])

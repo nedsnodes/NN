@@ -2,7 +2,7 @@
 
 Usage, on ned-box:
   uv run python -m experiments.skill_evals.skill_evals_long_session make --data CASES-FOLDER --out FOLDER
-  uv run python -m experiments.skill_evals.skill_evals_long_session run  --data CASES-FOLDER --out FOLDER [--case M1 ...] [--runs N]
+  uv run python -m experiments.skill_evals.skill_evals_long_session run  --data CASES-FOLDER --out FOLDER [--case M3 ...] [--runs N]
 `make` has a jailed agent do a made-up working day (DAY) on real NN code in a throwaway repo, until its context holds TARGET_TOKENS.
 The day never merges, reviews or cold-reads anything, so it gives the agent no example to copy; make fails if it did.
 `run` gives each case a copy of that day's home, repo and session, and asks for the case's task as the next message in a fork.
@@ -225,7 +225,7 @@ def run_forks(data: Path, out: Path, cases: list[str], runs: int) -> int:
             with lock:
                 reserved -= MAX_RUN_USD
 
-    for case in ("M1", "C5"):
+    for case in ("M3", "C5"):
         probe = out / f"check-{case}-{time.strftime('%H%M%S')}"
         build_fork(probe, data, day, case)
         evals.serve_api_only(probe, [])

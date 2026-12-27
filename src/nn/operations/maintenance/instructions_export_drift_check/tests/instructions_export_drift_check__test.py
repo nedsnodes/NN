@@ -509,73 +509,44 @@ def test_worktrees_behind_main_wait_a_day_on_a_branch_but_not_when_detached(tmp_
     assert len(unchecked) == 1 and "not-a-repo (not a git worktree" in unchecked[0] and errors == []
 
 
-def _tmux(returncode, stderr="", error=None):
-    """A run that answers tmux has-session as given and runs everything else for real."""
-
-    def run(argv, **kwargs):
-        if argv[0] != "tmux":
-            return subprocess.run(argv, check=False, **kwargs)
-        assert argv == ["tmux", "has-session", "-t", "=detached"]
-        if error:
-            raise error
-        return subprocess.CompletedProcess(argv, returncode, stdout="", stderr=stderr)
-
-    return run
+def _git_only(argv, **kwargs):
+    assert argv[0] == "git", f"the check may not run {argv}"  # tmux least of all: whether the agent runs makes no difference
+    return subprocess.run(argv, check=False, **kwargs)
 
 
-PARKED = _tmux(1, "can't find session: detached\n")
-
-
-def _flagged(folder, run, agents=("detached",)):
-    findings, _, errors = find_behind_worktrees(folder, run, MAIN_CHANGED + timedelta(hours=1), agents)
+def _flagged(folder, agents=("detached",)):
+    findings, _, errors = find_behind_worktrees(folder, _git_only, MAIN_CHANGED + timedelta(hours=1), agents)
     assert errors == []
     return [Path(f["file"]).name for f in findings]
 
 
-@pytest.mark.parametrize("run", [PARKED, _tmux(1, "no server running on /tmp/tmux-1000/default\n")])
-def test_a_worktree_the_start_refresh_will_move_is_left_out(tmp_path, run):
+def test_a_worktree_the_start_refresh_will_move_is_left_out(tmp_path):
     folder = _worktrees(tmp_path)
-    assert _flagged(folder, run) == []
+    assert _flagged(folder) == []
     assert refresh_named_agent_worktree(folder / "detached") is True  # the real refresh does move it
     assert (folder / "detached" / "AGENTS.md").read_text() == "rule v2\n"
 
 
-@pytest.mark.parametrize(
-    "run",
-    [
-        _tmux(0),
-        _tmux(1, "error connecting to /tmp/tmux-1000/default (Permission denied)\n"),
-        _tmux(1, error=FileNotFoundError("tmux")),
-        _tmux(1, error=subprocess.TimeoutExpired("tmux", 15)),
-    ],
-)
-def test_a_detached_worktree_is_flagged_unless_tmux_says_its_agent_is_parked(tmp_path, run):
-    assert _flagged(_worktrees(tmp_path), run) == ["detached"]
-
-
 def test_a_detached_worktree_of_no_startable_agent_is_flagged(tmp_path):
-    assert _flagged(_worktrees(tmp_path), PARKED, agents=("other",)) == ["detached"]
+    assert _flagged(_worktrees(tmp_path), agents=("other",)) == ["detached"]
 
 
 @pytest.mark.parametrize("change", ["edited", "untracked"])
-def test_a_parked_worktree_the_refresh_will_not_move_is_flagged(tmp_path, change):
+def test_an_agents_worktree_the_refresh_will_not_move_is_flagged(tmp_path, change):
     folder = _worktrees(tmp_path)
     worktree = folder / "detached"
     (worktree / ("new.py" if change == "untracked" else "code.py")).write_text("x = 3\n")
-    assert _flagged(folder, PARKED) == ["detached"]
+    assert _flagged(folder) == ["detached"]
     assert refresh_named_agent_worktree(worktree) is False
 
 
-def test_the_check_leaves_out_parked_agents_named_in_nn_agents_json(tmp_path, capsys):
+def test_the_check_leaves_out_agents_named_in_nn_agents_json(tmp_path, capsys):
     paths = _paths(tmp_path)
     _worktrees(tmp_path)
     paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {"detached": {}}}))
 
-    def run(argv, **kwargs):
-        return (PARKED if argv[0] == "tmux" else _NnGdocs([], {}))(argv, **kwargs)
-
     code = run_instructions_export_drift_check_cli(
-        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
+        [], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
     assert (code, json.loads(capsys.readouterr().out)["findings"]) == (0, [])
 
@@ -729,7 +700,17 @@ def test_an_aborted_check_is_still_posted_under_post_new(tmp_path, capsys):
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     assert (code, out["output_state"], out["findings"]) == (2, "error", [])
     (post,) = _posts(fake)
-    assert "Check error: DriftCheckError: nn-gdocs export exited 2: API error 503" in post[-1] and len(out["posted"]) == 1
+    error = post[-1].partition("Check error: ")[2]
+    assert all(part in error for part in ("nn-gdocs", "export ", "exited 2", "API error 503")) and len(out["posted"]) == 1
+
+
+def test_the_same_export_failure_is_posted_only_once_in_7_days(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {}, fail_export="id-a")
+    for _ in range(2):
+        code, _out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+        assert code == 2
+    assert len(_posts(fake)) == 1
 
 
 def test_a_new_change_on_main_reposts_a_worktree_finding(tmp_path):
@@ -892,32 +873,6 @@ def test_launchd_plist_template_runs_apply_without_posting_and_names_no_host():
     assert job["StandardOutPath"].startswith("/home/u/") and "RunAtLoad" not in job
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stderr", "findings"),
-    [
-        (1, "error connecting to /tmp/tmux-1000/default (No such file or directory)\n", []),  # no tmux server since the last boot
-        (1, "error connecting to /tmp/tmux-1000/default (Permission denied)\n", ["detached"]),
-        (1, "error connecting to /tmp/tmux-1000/default (Connection refused)\n", ["detached"]),
-        (1, "tmux: error while loading shared libraries: libevent.so: No such file or directory\n", ["detached"]),
-    ],
-)
-def test_a_parked_agents_worktree_is_left_out_when_no_tmux_server_has_run_since_boot(tmp_path, capsys, returncode, stderr, findings):
-    paths = _paths(tmp_path)
-    _worktrees(tmp_path)
-    paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {"detached": {}}}))
-    tmux = _tmux(returncode, stderr)
-
-    def run(argv, **kwargs):
-        return (tmux if argv[0] == "tmux" else _NnGdocs([], {}))(argv, **kwargs)
-
-    code = run_instructions_export_drift_check_cli(
-        [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
-    )
-    out = json.loads(capsys.readouterr().out)
-    assert [(finding["kind"], finding["agent"]) for finding in out["findings"]] == [("worktree_behind_main", name) for name in findings]
-    assert code == (1 if findings else 0)
-
-
 # --- the rest of the drift check's promises ---
 
 
@@ -1015,7 +970,7 @@ def test_which_files_of_main_count_as_rules(tmp_path, capsys, file, counts):
 # --- worktrees that their agent's next start will update, a day after main's change ---
 
 
-def _behind_when_parked(tmp_path, capsys, name, *, gh=None, session=False):
+def _behind_at_next_start(tmp_path, capsys, name, *, gh=None):
     """Run the whole check with this worktree's agent in CONFIG's agents. gh is its answer, or None if it must not be asked.
     Returns whether the worktree is reported. The run must have no error."""
     paths = _paths(tmp_path)
@@ -1024,9 +979,6 @@ def _behind_when_parked(tmp_path, capsys, name, *, gh=None, session=False):
     commit = subprocess.run(["git", "-C", str(worktree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
     def run(argv, **kwargs):
-        if argv[0] == "tmux":
-            assert argv == ["tmux", "has-session", "-t", f"={name}"]
-            return subprocess.CompletedProcess(argv, 0 if session else 1, stdout="", stderr="" if session else f"can't find session: {name}\n")
         if argv[0] == "gh":
             assert gh is not None, "gh was asked about a commit that origin/main has"
             assert argv == ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}/pulls"]
@@ -1041,12 +993,12 @@ def _behind_when_parked(tmp_path, capsys, name, *, gh=None, session=False):
     return name in names
 
 
-@pytest.mark.parametrize(("session", "edited", "reported"), [(False, False, False), (True, False, True), (False, True, True)])
-def test_a_branch_without_a_commit_of_its_own_is_left_out_if_its_agent_is_parked_and_it_is_clean(tmp_path, capsys, session, edited, reported):
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_branch_without_a_commit_of_its_own_is_left_out_if_it_is_clean(tmp_path, capsys, edited):
     folder = _worktrees(tmp_path)
     if edited:
         (folder / "plain" / "code.py").write_text("x = 3\n")
-    assert _behind_when_parked(tmp_path, capsys, "plain", session=session) is reported
+    assert _behind_at_next_start(tmp_path, capsys, "plain") is edited
 
 
 OPEN_PULL = {"number": 7, "merged_at": None, "base": {"ref": "main"}}
@@ -1069,7 +1021,7 @@ def test_a_commit_that_main_lacks_counts_as_merged_only_if_gh_says_so(tmp_path, 
     worktree = _worktrees(tmp_path) / name
     (worktree / "code.py").write_text("x = 3\n")
     _git(worktree, "commit", "--quiet", "-am", "local")
-    assert _behind_when_parked(tmp_path, capsys, name, gh=gh) is reported
+    assert _behind_at_next_start(tmp_path, capsys, name, gh=gh) is reported
 
 
 # --- the titles that count, and the old ones that no longer do ---

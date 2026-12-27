@@ -12,5 +12,5 @@
   "send_named_agent_message__recipient__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "send_named_agent_message__sender__prompt": {"owner": "coordination_manager", "why": "settled by pia_manager"},
   "user_tasks__list": {"owner": "nn-leader", "why": "nn-leader updates it every day"},
-  "user_tasks__runbook": {"owner": "nn-leader", "why": "it tells agents to send items to nn-leader"}
+  "user_tasks_list_updating__runbook": {"owner": "nn-leader", "why": "it tells agents to send items to nn-leader"}
 }
