@@ -98,6 +98,7 @@ _VARIABLE = [
     (re.compile(r"(/[\w.@~+-]+)+/?"), "PATH"),
     (re.compile(r"\b[0-9a-f]{7,}\b|\b[\w-]{25,}\b"), "ID"),
     (re.compile(r"'[^']{0,80}'|\"[^\"]{0,80}\""), "'X'"),
+    (re.compile(r"\$\w+"), "$X"),
     (re.compile(r"\d+"), "N"),
     (re.compile(r"\s+"), " "),
 ]
@@ -164,6 +165,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
     if is_denial(error) or is_user_interrupt(error):
         return DENIAL, ""
+    if start := _HOOK_REFUSAL_START.match(error):  # before the kinds below, whose words its reason may hold
+        return OTHER, normalize(error[start.end() :])
     if _SHUTDOWN.search(error):
         return SHUTDOWN, ""
     if _STALE_EDIT.search(error[:300]):
@@ -195,7 +198,7 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
         return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
-    return OTHER, normalize(_HOOK_REFUSAL_START.sub("", error)[:120])
+    return OTHER, normalize(error[:120])
 
 
 def build_known_key(command: str, kind: str, stable: str) -> str:
