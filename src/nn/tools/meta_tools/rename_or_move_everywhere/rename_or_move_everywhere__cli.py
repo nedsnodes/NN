@@ -22,6 +22,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     Plan,
     change_repo,
     for_the_user,
+    leave_exports_for_later,
     open_pull_requests,
     plan_counts,
     plan_everything,
@@ -73,6 +74,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the checkout to search or change (default: this folder)")
     parser.add_argument(
+        "--exports_later",
+        action="store_true",
+        help="apply_repo: the first of several pull requests. Files that an export writes move with their folders but keep their names and text, "
+        "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in; pytest must ignore them",
+    )
+    parser.add_argument(
         "--journal",
         type=Path,
         help="all actions that change something, except apply_repo: the file that records each step, for undo. It holds old and new texts",
@@ -98,16 +105,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--home",
         type=Path,
-        default=Path.home(),
-        help="apply_export_config, apply_machine and undo: a trial folder in place of the home folder; no service is restarted then",
+        help="all actions but apply_repo: a trial folder in place of the home folder; then no service is touched, whichever folder it is",
     )
     parser.add_argument("--dry-run", action="store_true", help="apply_titles and apply_text: list the changes and write nothing")
     return parser
 
 
+def _home(args: argparse.Namespace) -> Path:
+    return (args.home or Path.home()).resolve()
+
+
 def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     docs = json.loads(args.docs_file.read_text(encoding="utf-8")) if args.docs_file else None
-    plan = plan_everything(args.repo.resolve(), Path.home(), job, docs, open_pull_requests)
+    plan = plan_everything(args.repo.resolve(), _home(args), job, docs, open_pull_requests)
     args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
     left = undecided(plan)
     if args.action == PLAN:
@@ -147,7 +157,7 @@ def _docs_only_if_named(home: Path) -> frozenset[str]:
 def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[str, Any]:
     only = None if args.docs == "all" else frozenset(args.docs.split(","))
     scope = docs_rename.DocsScope(
-        args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(args.home) if only is None else frozenset()
+        args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(_home(args)) if only is None else frozenset()
     )
     docs = docs_rename.Docs(args.account, journal)
     before = len(journal.steps)
@@ -168,8 +178,19 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     plan_repo(args.repo.resolve(), job, matcher, plan)
     if plan.collisions:
         return {"output_state": "refused", "changed": False, "reasons": plan.collisions}
-    files = change_repo(args.repo.resolve(), job, plan, matcher, groups=(REPO,))
-    return {"output_state": "applied", "changed": bool(files or plan.moves), "files_changed": files, "files_moved": len(plan.moves), "reasons": []}
+    repo = args.repo.resolve()
+    links = leave_exports_for_later(repo, plan) if args.exports_later else {}
+    files = change_repo(repo, job, plan, matcher, groups=(REPO,))
+    for path, target in links.items():
+        (repo / path).symlink_to(target)
+    return {
+        "output_state": "applied",
+        "changed": bool(files or plan.moves),
+        "files_changed": files,
+        "files_moved": len(plan.moves),
+        "links": links,
+        "reasons": [],
+    }
 
 
 def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.Machine) -> dict[str, Any]:
@@ -226,6 +247,8 @@ def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) 
         parser.error(f"{args.action} needs --docs: the IDs that may be changed, or all")
     if args.action == TITLES and not args.folder:
         parser.error("apply_titles needs --folder, the ID of the NN folder")
+    if args.exports_later and args.action != REPO_FILES:
+        parser.error("--exports_later works only with apply_repo")
     if args.dry_run and args.action not in (TITLES, TEXT):
         parser.error("--dry-run works only with apply_titles and apply_text; plan shows the rest")
 
@@ -237,7 +260,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.action == REPO_FILES:
         return _apply_repo(args, job)
     journal = Journal(args.journal)
-    machine = machine_rename.Machine(args.home.resolve(), journal, is_real=args.home.resolve() == Path.home().resolve())
+    machine = machine_rename.Machine(_home(args), journal, is_real=args.home is None)
     if args.action == UNDO:
         return undo(journal, docs_rename.Docs(args.account, journal), machine, job)
     return _apply_docs(args, job, journal) if args.action in (TITLES, TEXT) else _apply_machine(args, job, machine)

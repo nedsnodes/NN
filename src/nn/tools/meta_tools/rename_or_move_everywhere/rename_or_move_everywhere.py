@@ -19,12 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, Hit, NameMatcher, Rename, with_new_names
+from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, with_new_names
 
 TOOL_NAME = "rename_or_move_everywhere"
 MANIFEST = "docs_export_manifest.json"
 
 REPO = "repo"  # edited in Git
+REPO_NAME = "repo_name"  # the path of a file in the checkout; one that is changed is also under moves
+REPO_LINK = "repo_link"  # where a link in the checkout leads
 EXPORTED = "exported"  # written by an export: its Google Doc is changed, then exported
 AGENTS_MD = "AGENTS.md"  # like exported, but the user must say yes
 DOC = "doc"  # the text of a Google Doc
@@ -123,6 +125,11 @@ def read_job(text: str) -> Job:
     for rename in renames:
         if rename.kind not in KINDS or not rename.old or not rename.new:
             raise ValueError(f"{rename}: old and new can't be empty, and kind is one of {', '.join(KINDS)}")
+    kinds = {}
+    for rename in renames:
+        if rename.old in kinds and (rename.kind == WORD) == (kinds[rename.old] == WORD):
+            raise ValueError(f"{rename.old} is listed twice; the same old name can stand once as {WORD} and once as another kind")
+        kinds[rename.old] = rename.kind
     return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []), tuple(data.get("drive_folders") or ()))
 
 
@@ -204,8 +211,9 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
     return found
 
 
-def _new_path(path: str, matcher: NameMatcher) -> str:
-    return with_new_names(path, [hit for hit in matcher.hits(path, is_code=True) if not hit.unsure])
+def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
+    """The new path or title. What still needs a decision keeps its old name."""
+    return with_changes(name, changes_in(name, name, matcher, decisions, is_code=True)[0])
 
 
 def _new_machine_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
@@ -232,20 +240,38 @@ def repo_group(path: str, exported: set[str]) -> str:
     return AGENTS_MD if path == AGENTS_MD else EXPORTED if path in exported else REPO
 
 
-def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
-    files = _git(repo, "ls-files", "-z").split("\0")[:-1]
+def exported_files(repo: Path, files: Sequence[str]) -> tuple[set[str], str | None]:
+    """The files that an export writes, and the path of the docs export's manifest."""
     manifest = next((path for path in files if path.endswith(f"/{MANIFEST}")), None)
-    exported = {*PLAIN_TEXT_MASTERS.values(), *(json.loads((repo / manifest).read_text())["files"] if manifest else {})}
+    return {*PLAIN_TEXT_MASTERS.values(), *(json.loads((repo / manifest).read_text(encoding="utf-8"))["files"] if manifest else {})}, manifest
+
+
+def tracked_files(repo: Path) -> list[str]:
+    return _git(repo, "ls-files", "-z").split("\0")[:-1]
+
+
+def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
+    files = tracked_files(repo)
+    exported, manifest = exported_files(repo, files)
     names = set(files)
     for path in files:
-        new_path = _new_path(path, matcher)
+        new_path = _new_name(path, matcher, job.decisions)
         why_kept = next((why for pattern, why in job.keep.items() if fnmatch(path, pattern)), None)
+        if not why_kept:
+            plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure]
         if new_path != path and not why_kept:
             plan.moves.append({"old": path, "new": new_path})
             if new_path in names:
                 plan.collisions.append(f"{path} would become {new_path}, which exists")
         full = repo / path
-        text = None if full.is_symlink() else _read_text(full)
+        if full.is_symlink():
+            found = places_in(REPO_LINK, path, str(full.readlink()), matcher, job.decisions, is_code=True)
+            if why_kept:
+                plan.kept[why_kept] += len(found)
+            else:
+                plan.places += found
+            continue
+        text = _read_text(full)
         if text is None:
             continue
         found = places_in(repo_group(path, exported), path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
@@ -265,11 +291,15 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
     for doc in docs:
         title, folder = doc["name"], doc["folder"]
         folders |= {"/".join(folder.split("/")[: n + 1]) for n in range(folder.count("/") + 1)}
-        plan.places += places_in(DOC_TITLE, title, title, matcher, job.decisions, is_code=True)
+        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(f"doc:{title}", pattern)), None)
+        in_title = places_in(DOC_TITLE, title, title, matcher, job.decisions, is_code=True)
+        if why_kept:
+            plan.kept[why_kept] += len(in_title)
+        else:
+            plan.places += in_title
         if "error" in doc:
             plan.not_searched.append(f"the text of the doc {title}: {doc['error']}")
             continue
-        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(f"doc:{title}", pattern)), None)
         found = places_in(DOC, title, doc["text"], matcher, job.decisions)
         for address in doc["hrefs"]:
             found += places_in(DOC_LINK, title, address, matcher, job.decisions, is_code=True)
@@ -278,8 +308,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         else:
             plan.places += found
     for folder in sorted(folders):
-        if _new_path(folder.rsplit("/", 1)[-1], matcher) != folder.rsplit("/", 1)[-1]:
-            plan.places.append(Place(DOC_FOLDER, folder, 1, folder, _new_path(folder, matcher), None, folder, ""))
+        plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1] + "/", matcher, job.decisions, is_code=True)
 
 
 def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
@@ -352,6 +381,12 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
         text = full.read_text(encoding="utf-8")
         changes, _ = changes_in(path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
         full.write_text(with_changes(text, changes), encoding="utf-8")
+    for path in sorted({place.path for place in plan.places if place.group == REPO_LINK}):
+        link = repo / path
+        target = str(link.readlink())
+        if (new_target := _new_name(target, matcher, job.decisions)) != target:
+            link.unlink()
+            link.symlink_to(new_target)
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
@@ -360,6 +395,29 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
                 break
             folder.rmdir()
     return len(paths)
+
+
+def leave_exports_for_later(repo: Path, plan: Plan) -> dict[str, str]:
+    """Let exported files keep their own names, though their folders are renamed; return the links that then keep the old folders' paths alive.
+
+    A later pull request exports them with their new text and names. Until then old and new relative links both work.
+    """
+    exported, manifest = exported_files(repo, tracked_files(repo))
+    links = {}
+    for move in plan.moves:
+        old, new = move["old"].split("/"), move["new"].split("/")
+        if move["old"] in exported:
+            move["new"] = "/".join([*new[:-1], old[-1]])
+        for at, (old_name, new_name) in enumerate(zip(old[:-1], new[:-1], strict=True)):
+            if old_name != new_name:
+                links["/".join([*new[:at], old_name])] = new_name
+    if manifest:
+        text = (repo / manifest).read_text(encoding="utf-8")
+        for move in plan.moves:
+            text = text.replace(f'"{move["old"]}"', f'"{move["new"]}"')
+        (repo / manifest).write_text(text, encoding="utf-8")
+    plan.moves = [move for move in plan.moves if move["old"] != move["new"]]
+    return links
 
 
 def plan_everything(repo: Path, home: Path, job: Job, docs: list[dict[str, Any]] | None, pull_requests: Callable[[Path], list[dict[str, Any]]]) -> Plan:
@@ -397,7 +455,7 @@ def plan_fields(job: Job, plan: Plan) -> dict[str, Any]:
 def plan_counts(plan: Plan) -> dict[str, dict[str, int]]:
     return {
         group: {"places": len(places), "in": len({place.path for place in places}), "undecided": sum(1 for place in undecided(plan) if place.group == group)}
-        for group in (REPO, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
+        for group in (REPO, REPO_NAME, REPO_LINK, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
         if (places := [place for place in plan.places if place.group == group])
     }
 
