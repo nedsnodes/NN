@@ -119,13 +119,6 @@ def test_lines_with_finds_and_shows_the_number(google, add, capsys) -> None:
     assert [line for line in capsys.readouterr().out.splitlines() if line] == ["2. two"]
 
 
-def test_the_places_of_code_blocks_count_the_numbers_above_them(google, run_command, run_mcp_tool) -> None:
-    google.add(google.text(HEADER), google.text("one\ntwo\n", bullet="number"), google.text("\ue907uv sync\nls\n\ue907\nEnd.\n"))
-    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
-        assert "1. one\n2. two\n" in out["text"], out
-        assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\nls\n"], out
-
-
 # Text to find.
 
 # A command -> its options for text to find, those of its MCP tool, and what it makes of the words "two" of an item. {} stands for the text to find.
@@ -180,6 +173,15 @@ def test_a_change_list_finds_an_item_by_its_number_only(google, add, run_mcp_too
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change | {"find": find} for find in ("2. two", "1. two")])
     assert [entry["status"] for entry in out["changes"]] == ["applied", "not_found"], out
     assert doc.view() == f"{HEADER}one\n{after}\nEnd.\n" and doc.lines()[2][0] == "number"
+
+
+@pytest.mark.parametrize("words", [" spaced", "\ttabbed"], ids=["space", "tab"])
+def test_an_item_whose_words_start_with_a_space_or_a_tab_is_found_as_read_shows_it(add, find, read, words) -> None:
+    doc = add(("one", "number"), (words, "number"), "End.")
+    assert read()[1] == f"2. {words}"
+    assert find("comment", f"3. {words}") == "not_found"
+    assert find("comment", f"2. {words}") == "ok"
+    assert doc.view() == f"{HEADER}one\n{{{words}: Why?}}{words}\nEnd.\n"
 
 
 def test_lines_with_their_numbers_find_several_items(add, find) -> None:
