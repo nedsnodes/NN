@@ -10,7 +10,7 @@ It checks, in plain code, and refuses unless every check passes:
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
 It then tells the agent to write its session handoff note to a file and end its turn; the next session gets the note
-(named_agent_session_handoff_note.py). It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
+(named_agent_session_handoff_note.py) and the agent's talk with the user, but not its messages with other agents. It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park).
@@ -40,7 +40,7 @@ To end NAME, the helper deletes its session record, so that the next start doesn
 with its context under its hand-off line or in the middle of a job, the helper marks the record as parked instead, so that the next start
 reopens the session), kills tmux session NAME and waits for it to be gone. With
 --hand-off, it then starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the new
-session can read what was said (named_agent_session_dialog.py).
+session can read what the user and NAME said to each other (named_agent_session_dialog.py).
 The helper logs to ~/.local/state/nn-agents/NAME/park.log and, if it fails, alerts a manager
 (send_named_agent_alert) and, on macOS, shows a notification.
 
