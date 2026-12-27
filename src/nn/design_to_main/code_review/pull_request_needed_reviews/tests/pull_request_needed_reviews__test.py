@@ -24,6 +24,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     FakeGitHub,
     FakeReviewers,
     answer,
+    assert_reasons_say,
     finding,
     github_review,
     make_codex_environ,
@@ -48,6 +49,8 @@ SILENT = "silent"  # says that it approved, but GitHub has no such review
 # When an agy that was started with start does its work
 AT_ONCE = "at once"  # before start returns
 AFTER_CODEX = "after codex"  # as soon as codex's review is posted
+POSTS_AFTER_CODEX = "posts after codex"  # the same, but it ends only when the command waits for it
+WHEN_POLLED = "when polled"  # just before the command first asks whether it has ended
 LATE = "late"  # only if the command waits for it
 
 
@@ -69,12 +72,23 @@ class StartedAgy:
 
     def __init__(self, launcher: FakeLauncher, does, stdout) -> None:
         self.launcher, self.does, self.stdout, self.code = launcher, does, stdout, None
+        self.reviewed: tuple[int, dict | None] | None = None
+
+    def review(self) -> None:
+        self.reviewed = self.reviewed or self.launcher.review("agy", self.does)
 
     def work(self) -> None:
         if self.code is None:
-            self.code, result = self.launcher.review("agy", self.does)
+            self.review()
+            code, result = self.reviewed
             self.stdout.write("" if result is None else json.dumps(result))
             self.stdout.flush()
+            self.code = code
+
+    def poll(self) -> int | None:
+        if self.launcher.agy_works == WHEN_POLLED:
+            self.work()
+        return self.code
 
     def wait(self, timeout: float | None = None) -> int:
         self.launcher.waited = True
@@ -117,6 +131,8 @@ class FakeLauncher:
             self.started.append(StartedAgy(self, does, stdout))
             if self.agy_works == AT_ONCE or (self.agy_works == AFTER_CODEX and self.codex_is_done):
                 self.started[-1].work()
+            elif self.agy_works == POSTS_AFTER_CODEX and self.codex_is_done:
+                self.started[-1].review()
         return self.started[-1]
 
     def __call__(self, argv, **options):
@@ -125,9 +141,11 @@ class FakeLauncher:
             code, result = self.review(reviewer, does)
             if reviewer == "codex":
                 self.codex_is_done = True
-                if self.agy_works == AFTER_CODEX:
-                    for agy in self.started:
+                for agy in self.started:
+                    if self.agy_works == AFTER_CODEX:
                         agy.work()
+                    elif self.agy_works == POSTS_AFTER_CODEX:
+                        agy.review()
         out = "" if result is None else json.dumps(result)
         is_text = options.get("text") or options.get("encoding") or options.get("universal_newlines")
         return subprocess.CompletedProcess(argv, code, out if is_text else out.encode(), "" if is_text else b"")
@@ -381,7 +399,7 @@ def test_each_run_that_does_not_wait_adds_a_line_to_the_log(run, not_awaited_log
     assert [json.loads(line)["head_sha"] for line in not_awaited_log.read_text().splitlines()] == [HEAD, "d" * 40]
 
 
-@pytest.mark.parametrize("agy_works", [AT_ONCE, AFTER_CODEX])
+@pytest.mark.parametrize("agy_works", [AT_ONCE, AFTER_CODEX, POSTS_AFTER_CODEX])
 def test_the_answer_holds_the_findings_of_an_agy_that_posts_in_time(run, not_awaited_log, agy_works):
     code, result, launcher = run(agy_works=agy_works, agy=NO)
     assert (code, result["output_state"], len(launcher.started)) == (1, NO, 1)
@@ -391,11 +409,55 @@ def test_the_answer_holds_the_findings_of_an_agy_that_posts_in_time(run, not_awa
     assert (review["verdict"], review["summary"]) == (NO, "Summary of agy.")
 
 
-@pytest.mark.parametrize("does", [FAILS, NO_JSON, STILL_GOING])
-@pytest.mark.parametrize("earlier", [[], [posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
-def test_an_agy_that_is_not_awaited_may_fail(run, earlier, does):
+def test_a_request_that_agy_posts_just_as_the_answer_is_made_is_not_lost(run, not_awaited_log):
+    """It is in the answer, or the commit is in the log, from which late_agy_review_alert tells the author."""
+    _, result, _ = run(agy_works=WHEN_POLLED, agy=NO)
+    assert result["output_state"] == NO or (result["not_awaited"] == ["agy"] and not_awaited_log.exists())
+
+
+@pytest.mark.parametrize("why", ["dismissed", "against another base"])
+def test_an_agy_review_that_does_not_stand_is_not_waited_for_as_if_posted(run, not_awaited_log, why):
+    code, result, launcher = run(posted("agy", NO, **NOT_STANDING[why]), agy_works=LATE)
+    assert (code, result["output_state"], result["not_awaited"]) == (0, YES, ["agy"])
+    assert not launcher.waited and len(not_awaited_log.read_text().splitlines()) == 1
+
+
+EARLIER_ROUNDS = pytest.mark.parametrize("earlier", [[], [posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
+
+
+@EARLIER_ROUNDS
+@pytest.mark.parametrize("does", [FAILS, NO_JSON])
+def test_an_agy_that_fails_before_claude_and_codex_are_done_is_named_and_not_run_again(run, not_awaited_log, earlier, does):
     code, result, launcher = run(*earlier, agy=does)
-    assert (code, result["output_state"], result["not_awaited"]) == (0, YES, ["agy"]) and launcher.ran.count("agy") == 1
+    assert (code, result["output_state"], launcher.ran.count("agy")) == (0, YES, 1)
+    (failed,) = result["couldnt_review"]
+    assert failed["reviewer"] == "agy" and failed["reasons"]
+    assert does == NO_JSON or "agy gave no usable answer" in " ".join(failed["reasons"])
+    assert not result["not_awaited"] and not result["still_running"] and not not_awaited_log.exists()
+    assert_says(result, "merge", "agy", "couldn't review")
+
+
+@EARLIER_ROUNDS
+def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run, not_awaited_log, earlier):
+    code, result, launcher = run(*earlier, agy=STILL_GOING)
+    assert (code, result["output_state"], launcher.ran.count("agy")) == (0, YES, 1)
+    assert not result["not_awaited"] and not result["still_running"] and not result["couldnt_review"]
+    assert_reasons_say(result, "agy was still busy")
+    assert not not_awaited_log.exists()
+
+
+@pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
+def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, not_awaited_log, verdict, code):
+    github = FakeGitHub()
+
+    def earlier_agy_posts(reviewer):
+        if reviewer == "claude":
+            github.reviews.append(posted("agy", verdict) | {"submitted_at": time_of(30)})
+
+    exit_code, result, launcher = run(posted("codex", YES), github=github, during=earlier_agy_posts, agy=STILL_GOING)
+    assert (exit_code, result["output_state"], launcher.ran.count("agy")) == (code, verdict, 1)
+    assert ("agy", verdict) in [(review["reviewer"], review["verdict"]) for review in result["reviews"]]
+    assert not result["not_awaited"] and not result["still_running"] and not result["couldnt_review"] and not not_awaited_log.exists()
 
 
 AWAITED = {

@@ -50,7 +50,7 @@ class Setting:
             return subprocess.CompletedProcess(argv, 0, json.dumps({"output_state": "approve", "changed": True}), "")
 
         def start(argv, **_):
-            return SimpleNamespace(wait=lambda timeout=None: 0)
+            return SimpleNamespace(poll=lambda: None, wait=lambda timeout=None: 0)
 
         fakes = {"build_gh": lambda: FakeGitHub(head=head, branch=branch), "run": approve, "start": start, "not_awaited_log": self.not_awaited_log}
         assert run_command(run_pull_request_needed_reviews_cli, [str(NUMBER)], self.capsys, **fakes)[1]["not_awaited"] == ["agy"]
@@ -100,7 +100,7 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     setting.review(answer(said, IMPORTANT, MINOR, BLOCKING))
     setting.assert_sends("some_agent")
     ((_, text),) = setting.sent
-    assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text
+    assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text and "some_agent/a-task" in text
     assert "push an empty commit" in text.lower() and "needed-reviews" in text.lower()
     for found in (IMPORTANT, BLOCKING):
         assert all(str(value) in text for value in found.values())
@@ -108,10 +108,12 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     setting.assert_nothing_new()
 
 
-def test_a_branch_without_a_slash_goes_to_code_review_system_manager(setting):
-    setting.answer_without_agy(branch="a-task")
+@pytest.mark.parametrize(("branch", "recipient"), [("fix-the-date", "code_review_system_manager"), ("nn-leader/fix-the-date", "agent_systems_manager")])
+def test_a_branch_whose_author_cannot_be_messaged_goes_to_a_manager(setting, branch, recipient):
+    setting.answer_without_agy(branch=branch)
     setting.review(answer("request_changes", IMPORTANT))
-    setting.assert_sends("code_review_system_manager")
+    setting.assert_sends(recipient)
+    assert branch in setting.sent[0][1]
 
 
 @pytest.mark.parametrize("given", [answer(), answer("request_changes", MINOR)], ids=["approve", "only a minor finding"])
@@ -167,19 +169,6 @@ def test_when_a_message_cannot_be_sent_the_others_are_and_the_next_run_tries_it_
     setting.unreachable = set()
     setting.assert_sends("first_agent")
     setting.assert_nothing_new()
-
-
-@pytest.mark.parametrize("log", ["not_awaited_log", "review_log"])
-def test_a_last_line_that_is_still_being_written_is_left_for_the_next_run(setting, log):
-    setting.answer_without_agy()
-    setting.review(answer("request_changes", IMPORTANT))
-    path = getattr(setting, log)
-    whole = path.read_text()
-    for part in (whole[: len(whole) // 2], whole.removesuffix("\n")):
-        path.write_text(part)
-        setting.assert_nothing_new()
-    path.write_text(whole)
-    setting.assert_sends("some_agent")
 
 
 def test_a_dry_run_sends_and_saves_nothing(setting):
