@@ -863,6 +863,15 @@ def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
     assert json.loads(path.read_text()) == json.loads(before)
 
 
+def test_the_old_copy_of_an_exported_page_with_a_new_file_name_is_left_to_a_person(trial: RenameTrial) -> None:
+    pages = {"renamed": "src/red_car/red_car__HLD.md", "moved": "src/red_car/some_page.md", "neither": "src/other/page.md"}
+    trial.write_export_config({AGENTS_DOC: "AGENTS.md"} | pages)
+    by_hand = str(trial.run("apply_export_config")["by_hand"])
+    assert "src/blue_van/red_car__HLD.md" in by_hand  # the next export writes blue_van__HLD.md beside it
+    assert "some_page.md" not in by_hand
+    assert "src/other/page.md" not in by_hand
+
+
 @pytest.mark.parametrize("why", ["exported_and_deleted", "undecided", "two_docs_on_one_path"])
 def test_an_export_config_that_cannot_be_right_is_refused(trial: RenameTrial, why: str) -> None:
     exported = "src/my_red_car/a.md" if why == "undecided" else "src/red_car/a.md"
