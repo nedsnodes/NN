@@ -15,6 +15,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     REPO,
     TOOL_NAME,
     WORKFLOWS_STAGED,
+    DecisionsClashError,
     Job,
     LaterExports,
     Plan,
@@ -179,7 +180,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
         job = read_job(_read_file(args.names_file))
         output = _run(args, job)
     except Exception as error:  # noqa: BLE001
-        may_have_changed = job is not None and args.action not in (PLAN, CHECK)
+        may_have_changed = job is not None and not isinstance(error, DecisionsClashError) and args.action not in (PLAN, CHECK)
         reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on() if may_have_changed else [])]
         output = {"output_state": "error", "changed": None if may_have_changed else False, "reasons": reasons, "warnings": []}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
