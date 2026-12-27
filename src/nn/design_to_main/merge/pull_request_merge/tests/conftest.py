@@ -1,16 +1,18 @@
+import shutil
 from types import SimpleNamespace
 
 import pytest
 
-from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
-from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
-from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import git
-from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN
+# Import nothing from nn at the top: pytest reads this file before src/nn/conftest.py replaces HOME, and some modules build paths from it on import.
 
 
 @pytest.fixture
 def combined_tests(monkeypatch, tmp_path):
     """Every combined test, a group's too, passes at once, under its own home; a test can queue other results. Holds each call."""
+    from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+    from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
+    from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN
+
     calls = []
     calls_and_results = {"calls": calls, "results": [], "group_calls": [], "group_results": []}
 
@@ -28,11 +30,12 @@ def combined_tests(monkeypatch, tmp_path):
     return calls_and_results
 
 
-@pytest.fixture
-def origin(tmp_path):
-    """A repo whose main moved on after PR 7's branch was cut from it."""
-    folder = tmp_path / "origin"
-    folder.mkdir()
+@pytest.fixture(scope="session")
+def origin_template(tmp_path_factory):
+    """The repository that origin copies, because building it is slow. No test may change it."""
+    from nn.design_to_main.merge.pull_request_merge.tests.pull_request_combined_test_fakes__common import git
+
+    folder = tmp_path_factory.mktemp("origin_template")
     git(folder, "init", "--quiet", "-b", "main")
     (folder / "shared.txt").write_text("base\n")
     git(folder, "add", ".")
@@ -48,3 +51,10 @@ def origin(tmp_path):
     git(folder, "add", ".")
     git(folder, "commit", "--quiet", "-m", "main moves")
     return SimpleNamespace(folder=folder, head=head, main=git(folder, "rev-parse", "main"))
+
+
+@pytest.fixture
+def origin(tmp_path, origin_template):
+    """A repo whose main moved on after PR 7's branch was cut from it."""
+    folder = shutil.copytree(origin_template.folder, tmp_path / "origin", symlinks=True)
+    return SimpleNamespace(folder=folder, head=origin_template.head, main=origin_template.main)
