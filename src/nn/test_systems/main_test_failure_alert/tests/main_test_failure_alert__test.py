@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -13,6 +15,9 @@ from nn.test_systems.main_test_failure_alert.main_test_failure_alert import main
 
 MANAGER, AUTHOR = "test_systems_manager", "zoo_coder"
 GOING = None
+REFUSED = json.dumps({"output_state": "not_sent", "sent": [], "refused": {"zoo": "zoo: not running"}, "unknown": {}})
+SENT_LATE = "exit 1, but the name stands under sent"
+NOT_SENT = {"refused": REFUSED, "no JSON": "zoo", "can't start": OSError("zoo"), "too slow": subprocess.TimeoutExpired("zoo", 1)}
 
 
 class World:
@@ -22,16 +27,17 @@ class World:
         self.state_file, self.capsys = state_file, capsys
         self.runs: dict[int, str | None] = {}
         self.branches: dict[int, str | None] = {}
-        self.unreachable = False
+        self.unreachable = self.nonsense = False
         self.silent_commits: set[int] = set()
         self.lost: set[int] = set()
-        self.deaf: set[str] = set()
-        self.sender_fails: Exception | None = None
+        self.deaf: dict[str, Exception | str] = {}
         self.messages: list[tuple[str, str]] = []
 
     def fetch(self, path: str):
         if self.unreachable:
             raise OSError("zoo: no answer")
+        if self.nonsense:
+            return {"zoo": 1}
         if path.startswith("/commits/"):
             number = int(path.split("/")[2], 16)
             if number in self.silent_commits:
@@ -39,7 +45,8 @@ class World:
             branch = self.branches.get(number, f"{AUTHOR}/task_{number}")
             pull = {"number": 900 + number, "title": f"Zoo change {number}", "head": {"ref": branch}, "merged_at": "2026-12-26T00:00:00Z"}
             return [{**pull, "merge_commit_sha": sha(number), "base": {"ref": "main"}, "state": "closed"}] if branch else []
-        assert "ci.yml" in path, path
+        query = parse_qs(urlsplit(path).query)
+        assert "/ci.yml/" in path and (query["branch"], query["event"], query["per_page"]) == (["main"], ["push"], ["100"]), path
         return {"total_count": len(self.runs), "workflow_runs": [self._run(number) for number in sorted(self.runs, reverse=True)][:100]}
 
     def _run(self, number: int) -> dict:
@@ -59,29 +66,38 @@ class World:
         }
 
     def send(self, command, **kwargs):
-        """One command for all recipients, as send_named_agent_message takes it. Its stdout says who has the message."""
+        """One command for each recipient, as send_named_agent_message takes it. deaf says what goes wrong for whom: the
+        exception, or the stdout after exit 1."""
         assert "nn.agent_systems.named_agents.send_named_agent_message" in command
-        names = command[command.index("--to") + 1].split(",")
-        if self.sender_fails:
-            raise self.sender_fails
-        lost = any(url(number) in kwargs["input"] for number in self.lost)
-        refused = {name: "zoo: not running" for name in names if lost or name in self.deaf}
-        sent = [name for name in names if name not in refused]
-        self.messages += [(name, kwargs["input"]) for name in sent]
-        answer = {"output_state": "not_sent" if refused else "sent", "sent": sent, "refused": refused, "unknown": {}}
-        return subprocess.CompletedProcess(command, 1 if refused else 0, json.dumps(answer), "")
+        name, text = command[command.index("--to") + 1], kwargs["input"]
+        problem = REFUSED if any(url(number) in text for number in self.lost) else self.deaf.get(name)
+        if isinstance(problem, Exception):
+            raise problem
+        if problem in (None, SENT_LATE):
+            self.messages.append((name, text))
+        answer = {"output_state": "sent", "sent": [name], "refused": {}, "unknown": {}}
+        return subprocess.CompletedProcess(command, 0 if problem is None else 1, json.dumps(answer) if problem in (None, SENT_LATE) else problem, "")
 
     def start(self, *arguments: str) -> dict:
+        """One start. changed must say whether it sent a message or saved its state. After a dry run, the tests of --dry-run check it."""
+        before = self.kept()
         exit_code = main(list(arguments), self.state_file, self.fetch, self.send)
         captured = self.capsys.readouterr()
         out = json.loads(captured.out)
         assert exit_code == (2 if out["output_state"] == "error" else 0), out
         assert "Traceback" not in captured.err
+        if "--dry-run" in arguments:
+            assert self.kept() == before
+        elif not self.nonsense:
+            assert out["changed"] is (self.kept() != before), out
         return out
 
-    def state(self) -> str:
-        """What one more start would find and do, without doing it."""
-        return self.start("--dry-run")["output_state"]
+    def kept(self) -> tuple[bytes | None, int]:
+        """What a start can change: the state file, and how many messages were sent."""
+        return self.state_file.read_bytes() if self.state_file.exists() else None, len(self.messages)
+
+    def text_for(self, name: str) -> str:
+        return next(text for recipient, text in self.messages if recipient == name)
 
     def blamed(self) -> list[int]:
         """The runs that the messages were about, one for each message to test_systems_manager."""
@@ -142,7 +158,7 @@ def test_a_break_is_reported_once_to_the_author_and_the_manager(world, conclusio
     world.runs[11] = conclusion
     out = world.start()
     assert (out["output_state"], out["run_url"], out["branch"]) == ("main_broken", url(11), f"{AUTHOR}/task_11")
-    assert sorted(out["sent_to"]) == sorted([MANAGER, AUTHOR]) == sorted(name for name, _ in world.messages)
+    assert out["sent_to"] == [AUTHOR, MANAGER] == [name for name, _ in world.messages]
     assert not out.get("warnings")
     assert all("Zoo change 11" in text and url(11) in text for _, text in world.messages)
     assert world.start()["output_state"] == "nothing_new"
@@ -211,7 +227,10 @@ def test_only_success_counts_as_a_pass_and_the_rest_changes_nothing(world, concl
 def test_two_breaks_in_one_start_are_both_reported_and_the_output_has_the_last(world):
     world.runs |= {11: "failure", 12: "success", 13: "failure", 14: "success"}
     world.branches[13] = f"{MANAGER}/zoo"
-    assert world.start("--dry-run")["run_url"] == url(11)
+    planned = world.start("--dry-run")
+    assert (planned["output_state"], planned["run_url"], planned["branch"]) == ("main_broken", url(13), f"{MANAGER}/zoo")
+    assert [url(11) in planned["planned_actions"][0], url(13) in planned["planned_actions"][1]] == [True, True]
+    assert len(planned["planned_actions"]) == 2
     out = world.start()
     assert (out["output_state"], out["run_url"], out["branch"], out["sent_to"]) == ("main_broken", url(13), f"{MANAGER}/zoo", [MANAGER])
     assert world.blamed() == [11, 13]
@@ -240,15 +259,22 @@ def test_without_an_author_only_the_manager_gets_it(world, branch):
     assert [name for name, _ in world.messages] == [MANAGER]
 
 
+@pytest.mark.parametrize("problem", NOT_SENT.values(), ids=NOT_SENT)
 @pytest.mark.parametrize(("deaf", "reached"), [(AUTHOR, MANAGER), (MANAGER, AUTHOR)])
-def test_one_message_that_is_not_sent_gives_a_warning_and_is_not_tried_again(world, deaf, reached):
-    world.runs[11], world.deaf = "failure", {deaf}
+def test_one_message_that_is_not_sent_gives_a_warning_and_is_not_tried_again(world, deaf, reached, problem):
+    world.runs[11], world.deaf = "failure", {deaf: problem}
     out = world.start()
     assert (out["output_state"], out["sent_to"]) == ("main_broken", [reached])
     assert deaf in str(out["warnings"])
-    world.deaf = set()
+    world.deaf = {}
     assert world.start()["output_state"] == "nothing_new"
     assert [name for name, _ in world.messages] == [reached]
+
+
+def test_a_name_under_sent_has_the_message_after_exit_1_too(world):
+    world.runs[11], world.deaf = "failure", {AUTHOR: SENT_LATE}
+    assert world.start()["sent_to"] == [AUTHOR, MANAGER]
+    assert_the_author_acts(world.text_for(MANAGER))
 
 
 def test_a_break_by_the_manager_itself_gives_it_one_message(world):
@@ -257,20 +283,13 @@ def test_a_break_by_the_manager_itself_gives_it_one_message(world):
     assert [name for name, _ in world.messages] == [MANAGER]
 
 
-@pytest.mark.parametrize("problem", [OSError("zoo"), subprocess.TimeoutExpired("zoo", 1)], ids=["can't start", "too slow"])
-def test_a_sender_that_fails_is_an_error_and_the_next_start_tries_again(world, problem):
-    world.runs[11], world.sender_fails = "failure", problem
-    assert world.start()["output_state"] == "error"
-    world.sender_fails = None
-    assert world.start()["run_url"] == url(11)
-
-
-def test_when_nobody_has_the_message_the_next_start_tries_again(world):
+@pytest.mark.parametrize("problem", NOT_SENT.values(), ids=NOT_SENT)
+def test_when_nobody_has_the_message_the_next_start_tries_again(world, problem):
     world.runs |= {11: "failure", 12: "failure"}
-    world.deaf = {MANAGER, AUTHOR}
+    world.deaf = {MANAGER: problem, AUTHOR: problem}
     for _ in range(2):
         assert world.start()["output_state"] == "error"
-    world.deaf = set()
+    world.deaf = {}
     assert world.start()["run_url"] == url(11)
     assert world.start()["output_state"] == "nothing_new"
     assert world.blamed() == [11]
@@ -303,41 +322,86 @@ def test_no_answer_about_the_pull_request_is_unreachable_and_the_report_comes_la
 
 
 def test_an_answer_that_makes_no_sense_is_an_error_and_loses_no_failure(world):
-    world.runs[11] = "failure"
-    good, world.fetch = world.fetch, lambda path: {"zoo": 1}
+    world.runs[11], world.nonsense = "failure", True
     assert world.start()["output_state"] == "error"
-    world.fetch = good
+    world.nonsense = False
     assert world.start()["run_url"] == url(11)
 
 
 # --dry-run.
 
 
-def test_a_dry_run_sends_and_saves_nothing(world):
-    world.runs[11] = "failure"
-    before = world.state_file.read_bytes()
-    assert [world.state(), world.state()] == ["main_broken"] * 2
-    world.unreachable = True
-    world.state()
-    assert world.state_file.read_bytes() == before and world.messages == []
+@pytest.mark.parametrize(
+    ("change", "state", "changed"),
+    [
+        ({}, "nothing_new", False),
+        ({"runs": {10: "success", 11: "success"}}, "nothing_new", True),
+        ({"runs": {10: "success", 11: "failure"}}, "main_broken", True),
+        ({"unreachable": True}, "unreachable", True),
+    ],
+    ids=["nothing new", "a pass", "a break", "no answer"],
+)
+def test_a_dry_run_says_what_a_real_start_would_do_and_does_nothing(world, change, state, changed):
+    for name, value in change.items():
+        setattr(world, name, value)
+    planned = [world.start("--dry-run") for _ in range(2)]
+    assert [(out["output_state"], out["changed"], len(out["planned_actions"])) for out in planned] == [(state, changed, state == "main_broken")] * 2
+    real = world.start()
+    assert (real["output_state"], real["changed"]) == (state, changed)
 
 
 def test_a_first_dry_run_makes_no_state_file(tmp_path, capsys):
     world = World(tmp_path / "state.json", capsys)
     world.runs = {1: "failure"}
-    assert world.state() == "nothing_new"
+    out = world.start("--dry-run")
+    assert (out["output_state"], out["changed"], out["planned_actions"]) == ("nothing_new", True, [])
     assert list(tmp_path.iterdir()) == []
 
 
-# The message, and the command line.
+# The message, and the command line. Its wording isn't promised, so these tests look only for the words an agent needs to act.
 
 
-def test_the_message_has_a_command_for_the_failed_tests_and_one_that_takes_the_change_back(world):
+def assert_the_author_acts(text: str) -> None:
+    assert f"tells {MANAGER}" in text and not re.search(r"\bfind who\b", text), text
+
+
+def assert_the_manager_must_find_someone(text: str) -> None:
+    assert re.search(rf"{MANAGER}: find who\b", text) and f"tells {MANAGER}" not in text, text
+
+
+def test_the_message_says_what_to_do_and_that_the_author_does_it(world):
     world.runs[11] = "failure"
     world.start()
-    text = world.messages[0][1]
-    assert re.search(r"gh run view\b.*\b70011\b", text)
-    assert re.search(rf"git revert\b.*\b{sha(11)}\b|gh pr revert\b.*\b911\b", text)
+    for name in (AUTHOR, MANAGER):
+        text = world.text_for(name)
+        assert_the_author_acts(text)
+        assert f"{AUTHOR}/task_11" in text and "new pull request" in text
+        assert re.search(rf"git revert\b.*\b{sha(11)}\b|gh pr revert\b.*\b911\b", text)
+        assert "nothing to do with the merge" in text
+
+
+def test_the_command_in_the_message_lists_the_failed_tests_without_their_code(world, tmp_path):
+    world.runs[11] = "failure"
+    world.start()
+    command = re.search(r"gh run view\b.*'", world.text_for(AUTHOR))[0]
+    log = ["zoo_code = 1", "E   assert zoo_code == 2", "FAILED src/zoo__test.py::test_a", "ERROR src/zoo__test.py::test_b", "2 failed"]
+    (tmp_path / "log").write_text("".join(f"test\tRun pytest\t2026-12-26T00:00:00Z {line}\n" for line in log))
+    (tmp_path / "gh").write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/arguments\ncat {tmp_path}/log\n')
+    (tmp_path / "gh").chmod(0o755)
+    environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    listed = subprocess.run(["bash", "-c", command], check=False, env=environment, capture_output=True, text=True, timeout=20).stdout
+    assert "src/zoo__test.py::test_a" in listed and "src/zoo__test.py::test_b" in listed
+    assert "zoo_code" not in listed
+    assert "70011" in (tmp_path / "arguments").read_text().split()
+
+
+@pytest.mark.parametrize("branch", ["codex/zoo", "zoo_without_a_name", None], ids=["not reached", "no agent in the branch", "no pull request"])
+def test_when_the_author_has_no_message_the_manager_must_find_someone(world, branch):
+    world.runs[11], world.branches[11], world.deaf = "failure", branch, {"codex": REFUSED}
+    assert world.start()["sent_to"] == [MANAGER]
+    text = world.text_for(MANAGER)
+    assert_the_manager_must_find_someone(text)
+    assert branch is None or branch in text
 
 
 @pytest.mark.parametrize(("argument", "exit_code"), [("--zoo", 2), ("--help", 0)])
