@@ -435,6 +435,13 @@ def test_a_later_run_keeps_the_links_at_the_old_folders(checkout: RenameTrial, *
     assert ("repo_name", "src/red_car") in {(place["group"], place["path"]) for place in plan["places"]}
 
 
+def test_exports_later_counts_the_manifest_as_a_changed_file(trial: RenameTrial) -> None:
+    exported = "src/red_car/docs/some_page.md"
+    trial.commit({exported: "A page.\n", MANIFEST: json.dumps({"files": {exported: {}}})})
+    assert trial.run("apply_repo", "--exports_later")["files_changed"] == 1
+    assert trial.run("apply_repo", "--exports_later")["files_changed"] == 0
+
+
 def test_exports_later_leaves_the_path_of_a_doc_that_is_kept(trial: RenameTrial) -> None:
     exported = "docs/red_car__HLD.md"
     trial.write_names([NAME], keep={"doc:red_car__HLD": "a record"})
@@ -460,11 +467,11 @@ def test_exports_later_is_refused_when_an_old_folder_would_stay(checkout: Rename
     assert snapshot(checkout.repo) == before
 
 
-def test_exports_later_is_refused_for_a_move_to_another_depth(checkout: RenameTrial) -> None:
+def test_exports_later_is_an_error_for_a_move_to_another_depth(checkout: RenameTrial) -> None:
     checkout.write_names([{"old": "src/red_car", "new": "src/cars/blue_van", "kind": "name"}])
     before = snapshot(checkout.repo)
-    result = checkout.run("apply_repo", "--exports_later", exit_code=None)
-    assert (result["output_state"] in ("refused", "error"), result["changed"]) == (True, False)
+    result = checkout.run("apply_repo", "--exports_later", exit_code=2)
+    assert (result["output_state"], result["changed"]) == ("error", False)
     assert "src/red_car" in " ".join(result["reasons"])
     assert snapshot(checkout.repo) == before
 
@@ -584,6 +591,18 @@ def test_a_word_needs_a_decision_everywhere(trial: RenameTrial) -> None:
     assert _files(trial)["car/a.txt"] == "The car is here, and a scarf.\n"
 
 
+def test_two_words_in_a_sentence_need_a_decision_in_files_and_docs(trial: RenameTrial) -> None:
+    trial.write_names([{"old": "red car", "new": "blue van", "kind": "word"}])
+    trial.commit({"notes.md": "Take the red car home.\n", MANIFEST: '{"files": {}}'})
+    put(trial.docs_file, [{"name": "some_page__AA", "folder": "NN", "text": "Then the red car stops.", "hrefs": []}])
+    result, plan = _plan(trial, "plan", "--docs_file", str(trial.docs_file), exit_code=1)
+    assert result["output_state"] == "needs_decisions"
+    assert {(place["group"], place["path"], place["old"]) for place in plan["undecided"]} == {
+        ("repo", "notes.md", "red car"),
+        ("doc", "some_page__AA", "red car"),
+    }
+
+
 def test_a_word_that_is_a_name_too_changes_where_it_stands_as_a_name(trial: RenameTrial) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "word"}, {"old": "car", "new": "van", "kind": "name"}])
     trial.commit({"car/a.py": 'x = "car"\ny = "nn/car/b"\n# the car here\nz = "car__HLD"\n', MANIFEST: '{"files": {}}'})
@@ -641,6 +660,16 @@ def test_open_pull_requests_that_the_rename_touches_are_listed(checkout: RenameT
     result, plan = _plan(checkout, "plan", exit_code=0)
     assert result["pull_requests"] == [41, 43, 44, 45, 47]
     assert [(p["number"], p["branch"]) for p in plan["pull_requests"]] == [(number, "someone/work") for number in (41, 43, 44, 45, 47)]
+
+
+@pytest.mark.parametrize("action", ["plan", "check"])
+def test_an_error_of_gh_is_an_error_with_its_cause(checkout: RenameTrial, action: str) -> None:
+    put(checkout.programs / "gh", "#!/bin/sh\necho 'gh: the token has expired' >&2\nexit 1\n")
+    before = snapshot(checkout.repo, checkout.home)
+    result = checkout.run(action, exit_code=2)
+    assert (result["output_state"], result["changed"]) == ("error", False)
+    assert "the token has expired" in " ".join(result["reasons"])
+    assert snapshot(checkout.repo, checkout.home) == before
 
 
 def test_plan_warns_about_a_pull_request_with_more_files_than_gh_gives(checkout: RenameTrial) -> None:
