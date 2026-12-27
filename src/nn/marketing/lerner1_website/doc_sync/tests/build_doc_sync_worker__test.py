@@ -1,0 +1,37 @@
+"""A test build must not overwrite the production key's hash, which the next release reuses."""
+
+import hashlib
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SITE = Path(__file__).resolve().parent.parent.parent
+TEST_HASH = hashlib.sha256(b"0" * 64).hexdigest()
+PRODUCTION_HASH = hashlib.sha256(b"1" * 64).hexdigest()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+@pytest.mark.parametrize(
+    ("old_hash", "arguments", "succeeds", "new_hash"),
+    [
+        (None, [], True, TEST_HASH),
+        (TEST_HASH, [], True, TEST_HASH),
+        (PRODUCTION_HASH, [], False, PRODUCTION_HASH),
+        (PRODUCTION_HASH, ["--reuse-verifier"], True, PRODUCTION_HASH),
+    ],
+)
+def test_production_hash_is_kept(tmp_path, old_hash, arguments, succeeds, new_hash):
+    doc_sync, public = tmp_path / "doc_sync", tmp_path / "public"
+    doc_sync.mkdir()
+    public.mkdir()
+    for name in ("build_doc_sync_worker.mjs", "worker.mjs", "Code.gs", "doc_content.json"):
+        shutil.copy(SITE / "doc_sync" / name, doc_sync)
+    shutil.copy(SITE / "pages/index.html", public)
+    worker = doc_sync / "_worker.js"
+    if old_hash:
+        worker.write_text(f'const PUBLISH_KEY_HASH = "{old_hash}";')
+    run = subprocess.run(["node", doc_sync / "build_doc_sync_worker.mjs", *arguments], capture_output=True, text=True, check=False)
+    assert (run.returncode == 0) == succeeds, run.stderr
+    assert worker.read_text().startswith(f'const PUBLISH_KEY_HASH = "{new_hash}";')
