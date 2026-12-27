@@ -2160,13 +2160,24 @@ def test_only_the_item_that_is_deleted_is_written(google, run_command, draft, he
     assert sum("anchors" in token for token in doc.tokens) == len("three")
 
 
-@pytest.mark.parametrize(("header", "new"), [(HEADER, "2. two more words"), (SUGGEST_HEADER, "2. 2 words"), (HEADER, "4. two more words")])
-def test_an_item_whose_words_change_stays_in_its_place_in_the_list(google, run_command, draft, header, new) -> None:
-    doc = _numbered_doc(google, header)
+@pytest.mark.parametrize(
+    ("header", "old", "new"),
+    [
+        (HEADER, "2. two", "2. two more words"),
+        (SUGGEST_HEADER, "2. two", "2. 2 words"),
+        (HEADER, "2. two", "4. two more words"),
+        (HEADER, "2. \ttwo", "2. \ttwo more words"),
+        (SUGGEST_HEADER, "2.  two", "2.  2 words"),
+    ],
+    ids=["words_added", "words_replaced_suggested", "another_number", "tab_in_front", "space_in_front_suggested"],
+)
+def test_an_item_whose_words_change_stays_in_its_place_in_the_list(google, run_command, draft, header, old, new) -> None:
+    items = f"one\n{old.removeprefix('2. ')}\nthree\n"
+    doc = google.add(google.text(header + "Steps:\n"), google.text(items, bullet="number"), google.text("End.\n"))
     file = draft()
-    _edit(file, ("2. two", new))
+    _edit(file, (old, new))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "applied" and doc.lines()[2:5] == [("number", "one"), ("number", new.partition(" ")[2]), ("number", "three")], (result, doc.lines())
+    assert result.state == "applied" and doc.lines()[2:5] == [("number", "one"), ("number", new[3:]), ("number", "three")], (result, doc.lines())
     assert not doc.wrong_indents()
 
 
