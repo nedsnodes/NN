@@ -212,11 +212,11 @@ def _valid_saved_token(raw: dict[str, object]) -> SavedToken | None:
         return None
 
 
-def Request() -> google.auth.transport.requests.Request:
+def make_request_sender() -> google.auth.transport.requests.Request:
     """Return what Google's library sends its requests with."""
-    from google.auth.transport.requests import Request as GoogleRequest
+    from google.auth.transport.requests import Request
 
-    return GoogleRequest()
+    return Request()
 
 
 def login(account: str, *, open_browser: bool = True) -> Path:
@@ -321,7 +321,7 @@ def load_credentials(
         if (not creds.valid or force_refresh) and creds.refresh_token:
             try:
                 # Without a timeout, Google's library waits 120 seconds.
-                request = partial(Request(), timeout=(_REFRESH_TIMEOUT_S, _REFRESH_TIMEOUT_S))
+                request = partial(make_request_sender(), timeout=(_REFRESH_TIMEOUT_S, _REFRESH_TIMEOUT_S))
                 _refresh_with_retries(partial(creds.refresh, request), TransportError)
             except RefreshError as exc:
                 if getattr(exc, "retryable", False):
