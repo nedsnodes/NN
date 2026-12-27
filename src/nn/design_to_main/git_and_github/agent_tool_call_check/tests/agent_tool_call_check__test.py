@@ -199,7 +199,7 @@ def test_what_only_looks_like_skipping_the_hooks_goes_through(refusal, command):
     assert refusal(command) is None
 
 
-# rm with a wildcard after a variable. No path here is in NN, so no other rule can be what refuses these commands.
+# rm with a wildcard or a second variable after a variable. No path here is in NN, so no other rule can be what refuses these commands.
 
 
 @pytest.mark.parametrize(
@@ -213,10 +213,16 @@ def test_what_only_looks_like_skipping_the_hooks_goes_through(refusal, command):
         "rm $S/[ab]*",
         "rm -r $S/{a,b}",
         "S=/tmp/x; rm $S/*",
+        "rm -rf $S/$n",
+        'rm "$S/$n"',
+        "rm $W/$E/tests/a.py",
+        "rm /tmp/a $S/$n",
+        "S=/tmp/x; n=a; rm -rf $S/$n",
+        "for n in a b; do rm -rf $S/$n; done",
     ],
 )
 @pytest.mark.parametrize(("cwd", "agent"), [("elsewhere", None), (MINE, ME)])
-def test_rm_with_a_wildcard_right_after_a_variable_is_refused_in_any_folder_and_session(refusal, command, cwd, agent):
+def test_rm_with_a_wildcard_or_a_variable_right_after_a_variable_is_refused_in_any_folder_and_session(refusal, command, cwd, agent):
     assert refusal(command, cwd=cwd, agent=agent)
 
 
@@ -233,17 +239,32 @@ def test_rm_with_a_wildcard_right_after_a_variable_is_refused_in_any_folder_and_
         "rm -f /tmp/x/*",
         'rm "$S/*"',
         "ls $S/*",
+        "rm -f $S/$n.txt",
+        "rm -f $S/$1",
+        "rm -f $S/live/$n",
+        'rm -f "${S:?}"/$n',
+        "rm -f ${S:-/tmp/y}/$n",
+        "rm -f /tmp/x/$n",
+        "ls $S/$n",
     ],
 )
-def test_rm_without_a_wildcard_right_after_a_variable_goes_through(refusal, command):
+def test_rm_without_a_wildcard_or_a_variable_right_after_a_variable_goes_through(refusal, command):
     assert refusal(command) is None
 
 
-def test_the_refusal_of_rm_with_a_wildcard_names_two_ways_that_go_through(refusal):
-    message = refusal("S=/tmp/x; rm -f $S/*")
-    assert ':?}"/' in message and "full path" in message
-    assert refusal('S=/tmp/x; rm -f "${S:?}"/*') is None
-    assert refusal("rm -f /tmp/x/*") is None
+@pytest.mark.parametrize(
+    ("path", "guarded", "rewritten"),
+    [
+        ("$S/*", '"${S:?}"/', '"${S:?}"/*'),
+        ("$S/{a,b}", '"${S:?}"/', '"${S:?}"/{a,b}'),
+        ("$S/$n", '"${S:?}"/"${n:?}"', '"${S:?}"/"${n:?}"'),
+        ("$W/$E/tests/a.py", '"${W:?}"/"${E:?}"', '"${W:?}"/"${E:?}"/tests/a.py'),
+    ],
+)
+def test_the_refusal_of_rm_after_a_variable_guards_the_commands_own_variables_or_names_the_full_path(refusal, path, guarded, rewritten):
+    message = refusal(f"rm -rf {path}")
+    assert guarded in message and "full path" in message
+    assert refusal(f"rm -rf {rewritten}") is None
 
 
 # The next steps that a refusal names
