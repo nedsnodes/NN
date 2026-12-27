@@ -98,7 +98,7 @@ def test_list_folder_gives_what_drive_holds_only_when_asked(google, add, run_com
     add(owner=OTHER, owner_is_chosen="yes", last_full_review=f"{OLD} v1:0123456789abcdef").drive["parents"] = [google.nn_folder_id]
     [file] = run_command("list-folder", google.nn_folder_id, "--drive_values").out["files"]
     review = {"time": OLD, "fingerprint": "v1:0123456789abcdef"}
-    assert file["drive_values"] == {"owner": OTHER, "owner_is_chosen": True, "last_full_review": review, "user_approval": None}
+    assert file["drive_values"] == {"owner": OTHER, "owner_is_chosen": True, "last_full_review": review, "user_approval": None, "notified_agent_times": {}}
     [plain] = run_command("list-folder", google.nn_folder_id).out["files"]
     assert not {"drive_values", "properties"} & (set(plain) | {name for name in file if name == "properties"})
 
@@ -400,3 +400,39 @@ def test_the_other_properties_of_a_file_stay(add, run) -> None:
     doc.drive["properties"] = {"someone_elses": "value"}
     run(["doc_owner_set", "--owner", OTHER])
     assert _properties(doc) == {"someone_elses": "value", "nn_owner": OTHER, "nn_owner_is_chosen": "yes"}
+
+
+def test_an_older_approval_leaves_the_tag_of_the_later_one(google, add, run) -> None:
+    header = LONG.replace("#raw", "#aspirational")
+    doc = add(header, user_approval="2026-01-01T10:00Z")
+    result = run([*LIVE, "--time", OLD])
+    assert (result.state, result.out["user_approval"]["time"]) == ("ok", "2026-01-01T10:00Z"), result
+    assert "#aspirational" in _header(doc) and "#live" not in _header(doc)
+
+
+@pytest.mark.parametrize("behind", ["", " · #edit"])
+def test_a_tag_behind_a_smart_chip_goes_and_the_chip_stays(google, run, behind) -> None:
+    doc = google.add([*google.text("Parent: "), *google.chip("person", "NN"), *google.text(f"{behind}\n")], google.text(BODY))
+    before = doc.text()
+    assert run(LIVE).state == "ok" and "#live" in doc.text()
+    assert run(WITHDRAW).state == "ok" and "#live" not in doc.text() and "nn_user_approval" not in _properties(doc)
+    assert [token["kind"] for token in doc.tokens].count("chip") == 1 and doc.text().split() == before.split()
+
+
+ROSTER_ROWS = f"| `{OTHER}` | Looks after pages. | yes |\n| `planned_manager` | Later. | not yet |\n"
+
+
+@pytest.mark.parametrize(("agent", "state"), [(OTHER, "ok"), ("planned_manager", "error"), ("nobody", "error")])
+def test_a_machine_without_a_list_of_agents_takes_the_live_ones_of_the_roster(add, run, tmp_path, monkeypatch, agent, state) -> None:
+    (Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"folder_id": "Folder"}))
+    (tmp_path / "roster.md").write_text(ROSTER_ROWS)
+    monkeypatch.setattr("nn_gdocs.nn_agents_config.AGENTS_ROSTER", tmp_path / "roster.md")
+    doc = add()
+    assert run(["doc_owner_set", "--owner", agent]).state == state
+    assert _properties(doc).get("nn_owner") == (OTHER if state == "ok" else None)
+
+
+def test_the_roster_in_git_names_live_agents() -> None:
+    from nn_gdocs.nn_agents_config import _LIVE_AGENT_ROW_RE, AGENTS_ROSTER
+
+    assert {"tools_manager", "pinfo_manager"} <= set(_LIVE_AGENT_ROW_RE.findall(AGENTS_ROSTER.read_text()))
