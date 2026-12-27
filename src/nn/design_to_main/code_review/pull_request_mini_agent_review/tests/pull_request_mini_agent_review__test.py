@@ -453,7 +453,8 @@ folder = Path(sys.argv[1])
 def send_sigterm_and_go_on(call):
     (folder / "cwd").write_text(str(call.cwd))
     # The script waits for the input, which subprocess.run writes only once it can stop the child. An earlier signal would leave the child running.
-    script = f"echo $$ > '{folder}/pid'; read -r ready; kill -TERM $PPID; exec sleep 50"
+    # The sleep lets subprocess.run get into its wait. A signal just as the wait begins can leave Popen's lock taken, and then run never ends.
+    script = f"echo $$ > '{folder}/pid'; read -r ready; sleep 0.2; kill -TERM $PPID; exec sleep 50"
     subprocess.run(["sh", "-c", script], input=b"\\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 world = World(folder / "world", None, during=send_sigterm_and_go_on)
 real_cli = tool.run_pull_request_mini_agent_review_cli
