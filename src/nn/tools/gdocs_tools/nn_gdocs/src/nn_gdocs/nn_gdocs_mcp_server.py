@@ -108,6 +108,12 @@ def _client() -> GoogleDocsClient:
     return GoogleDocsClient(account=os.environ.get("NN_GDOCS_ACCOUNT"))
 
 
+def _without_how_to_change(result: dict[str, Any]) -> dict[str, Any]:
+    """Drop how_to_change, also from each doc's result: this server's instructions say the same, so only the command gives it."""
+    kept = {k: v for k, v in result.items() if k != "how_to_change"}
+    return {**kept, "docs": [_without_how_to_change(d) for d in kept["docs"]]} if "docs" in kept else kept
+
+
 def _folder(folder_id_or_url: str | None) -> str | None:
     return folder_id_or_url or nn_folder()
 
@@ -337,7 +343,8 @@ def gdocs_doc_change_list_apply(
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
-        return apply_doc_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
+        result = apply_doc_change_list(client, changes, default_doc=doc_id_or_url, mode=mode, tab_id=tab_id, dry_run=dry_run)
+    return _without_how_to_change(result)
 
 
 @_tool
@@ -685,7 +692,7 @@ def gdocs_format_tables(
     which is only for PAC (NN_glossary), such as a cosmetic_change.
     """
     with _client() as client:
-        return client.format_tables(
+        result = client.format_tables(
             doc_id_or_url,
             tab_id=tab_id,
             max_width_pt=max_width_pt,
@@ -695,6 +702,7 @@ def gdocs_format_tables(
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         )
+    return _without_how_to_change(result)
 
 
 def run_nn_gdocs_mcp_server() -> None:

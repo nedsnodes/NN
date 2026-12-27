@@ -23,7 +23,7 @@ from typing import Any, Literal, Self
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
@@ -303,6 +303,7 @@ class WriteResult(BaseModel):
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
+    how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
 
 
 def _current_UTC_minute() -> str:
@@ -1836,8 +1837,13 @@ def _titles_change() -> Iterator[None]:
                 delete_kept_titles(extract_folder_id(folder))
 
 
-def how_to_change(*, is_suggest: bool) -> str:
-    """What an agent may do to a doc it has just read, by the doc's tag; the command prints it, for agents without the MCP server's instructions."""
+def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> str:
+    """What an agent may do to the doc in ``raw``, by the tag that holds for this tab, whatever mode a write was asked for.
+
+    The command prints it with a read, and with each write that places a change in a doc's text, for agents that haven't
+    read the doc. The MCP tools leave it out, because their server's instructions say the same.
+    """
+    is_suggest = resolve_write_mode(raw, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
     tag = (
         "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
         "needs no approval: make it directly, with --mode edit, in a call apart from the others. With the edit commands and doc_change_list_apply, "
@@ -2334,7 +2340,7 @@ class GoogleDocsClient:
         out["url"] = doc_url(str(out["document_id"]))
         if line := cold_read_line(raw):
             out["cold_read"] = line
-        out["how_to_change"] = how_to_change(is_suggest=resolve_write_mode(raw, "auto", effective_tab, tab_id_only)[0] == "SUGGEST")
+        out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
         return out
 
     def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
@@ -2541,6 +2547,7 @@ class GoogleDocsClient:
         """Replace text either as a native Suggested Edit (default) or direct Edit."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
         write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         target = find_text_range(
@@ -2575,6 +2582,7 @@ class GoogleDocsClient:
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
                 mode_reason=mode_reason,
+                how_to_change=how,
             )
         takes_link_off = replace == find or (not preserve_link and replace == short_links_as_words(find))
         payload = build_replace_requests(
@@ -2617,9 +2625,12 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=names.warnings,
+                how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings})
+        return result.model_copy(
+            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+        )
 
     def insert_after(
         self,
@@ -2635,6 +2646,7 @@ class GoogleDocsClient:
         """Insert text immediately after ``after`` as a Suggested Edit (default) or direct Edit."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
         write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         anchor = find_text_range(
@@ -2695,9 +2707,12 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=names.warnings,
+                how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings})
+        return result.model_copy(
+            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+        )
 
     def _build_append_payload(
         self,
@@ -2808,6 +2823,7 @@ class GoogleDocsClient:
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=names.warnings if names else [],
+                how_to_change=how_to_change(raw, effective_tab, tab_id_only),
             )
         # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, headings, a
         # last list item or heading, the #last_edit stamp). Appends from several agents must not block
@@ -2829,7 +2845,13 @@ class GoogleDocsClient:
                     raise
                 raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
         return result.model_copy(
-            update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings if names else []}
+            update={
+                "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+                "warnings": names.warnings if names else [],
+            }
         )
 
     def export_html(self, doc_id: str) -> str:
@@ -3158,6 +3180,7 @@ class GoogleDocsClient:
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         self._verify_sole_editor(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
         current_rev = raw.get("revisionId")
         if current_rev is None:
             raise PermissionError(
@@ -3206,9 +3229,10 @@ class GoogleDocsClient:
                 revision_id=current_rev,
                 last_edit=stamp_info,
                 warnings=names.warnings,
+                how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "cold_read": cold_read_line(raw), "warnings": names.warnings})
+        return result.model_copy(update={"how_to_change": how, "last_edit": stamp_info, "cold_read": cold_read_line(raw), "warnings": names.warnings})
 
     def accept_suggestions(
         self,
@@ -3307,6 +3331,7 @@ class GoogleDocsClient:
         """Turn an existing text span into a clickable hyperlink; AUTO suggests it on a #suggest doc, except in the header."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
         write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
         target = find_text_range(
@@ -3348,9 +3373,10 @@ class GoogleDocsClient:
                 revision_id=raw.get("revisionId"),
                 last_edit=stamp_info,
                 mode_reason=mode_reason,
+                how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
 
     def comment(
         self,
@@ -3365,6 +3391,7 @@ class GoogleDocsClient:
         """Create a native text-anchored inline comment on ``quote``."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
         anchor = find_text_range(raw, quote, occurrence=occurrence, tab_id=effective_tab, tab_id_only=tab_id_only)
         payload = build_insert_comment_requests(
             anchor,
@@ -3372,7 +3399,7 @@ class GoogleDocsClient:
             assignee_email=assignee,
             required_revision_id=raw.get("revisionId"),
         )
-        return self.batch_update(doc_id, payload)
+        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how})
 
     def reply(
         self,
@@ -3504,6 +3531,7 @@ class GoogleDocsClient:
 
         return {
             "output_state": "ok",
+            "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
             "document_id": doc_id,
             "url": doc_url(doc_id),
             "tab_id": plan["tab_id"],
