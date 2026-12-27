@@ -29,8 +29,8 @@ STATES = {
 TOOLS_PAGE = "src/nn/tools/tools__AA.md"
 FIRST_FILES = {
     "AGENTS.md": "# Working in NN\n",
-    "src/nn/PIA/glossaries/docs/NN_glossary.md": "Owner: glossaries\\_manager · Status: #live\n\n---\n\n| Term | Meaning |\n| --- | --- |\n",
-    "src/nn/PIA/naming__AA.md": "Owner: pia\\_manager · Status: #live\n\n---\n\n# Names\n",
+    "src/nn/pinfo/glossaries/docs/NN_glossary.md": "Owner: glossaries\\_manager · Status: #live\n\n---\n\n| Term | Meaning |\n| --- | --- |\n",
+    "src/nn/pinfo/naming__AA.md": "Owner: pia\\_manager · Status: #live\n\n---\n\n# Names\n",
     TOOLS_PAGE: "Parent: NN\\_\\_AA · Owner: tools\\_manager · Status: #live\n\n---\n\n# Tools\n",
 }
 Answer = dict
@@ -206,7 +206,7 @@ class World:
     # The command
 
     def call_main(self, *argv: str) -> int:
-        from nn.PIA.prose_review.tool_message_cold_read.tool_message_cold_read import main
+        from nn.pinfo.prose_review.tool_message_cold_read.tool_message_cold_read import main
 
         return main(list(argv), home=self.home, repo=self.repo, now=lambda: self.now, job_runner=self.job_runner, send=self.send)
 

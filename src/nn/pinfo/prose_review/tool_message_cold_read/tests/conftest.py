@@ -1,7 +1,8 @@
 import os
 
 import pytest
-from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World
+
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World
 
 GIT_ENVIRONMENT = {
     "GIT_CONFIG_GLOBAL": os.devnull,

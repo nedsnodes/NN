@@ -5,7 +5,8 @@ import json
 from datetime import timedelta
 
 import pytest
-from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
+
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     READ,
     TOOLS_PAGE,
     in_batches,

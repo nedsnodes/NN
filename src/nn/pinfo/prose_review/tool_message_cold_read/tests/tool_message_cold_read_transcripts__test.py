@@ -7,9 +7,9 @@ import os
 from datetime import timedelta
 
 import pytest
-from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, read_tree, source, texts, tool_path
 
 from nn.common.transcript_read__common import default_roots
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import NOW, read_tree, source, texts, tool_path
 
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
