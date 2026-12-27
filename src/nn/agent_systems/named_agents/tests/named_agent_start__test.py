@@ -266,7 +266,8 @@ def test_a_running_agent_is_left_alone(box, start):
     before = box.files_and_contents()
     code, output, err = start()
     assert (code, output["output_state"], output["changed"]) == (1, "already_running", False)
-    assert output["reasons"] and len(err.splitlines()) == 1
+    reason = " ".join(output["reasons"])
+    assert "SendMessage" in reason and re.search(rf"\b{NAME}\b", reason) and len(err.splitlines()) == 1
     assert box.started() == [] and box.files_and_contents() == before
 
 

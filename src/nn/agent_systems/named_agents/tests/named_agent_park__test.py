@@ -161,9 +161,9 @@ def merge_a_pull_request_that_someone_else_added_to(box):
     box.git("update-ref", "refs/pull/7/head", added, folder=box.origin)
 
 
-def commit_on_a_branch(box, branch):
+def commit_on_a_branch(box, branch, file="work"):
     box.git("switch", "-q", "-c", branch)
-    box.commit("work")
+    box.commit(file)
     box.git("switch", "-q", "--detach", "origin/main")
 
 
@@ -190,6 +190,22 @@ def test_an_agent_that_is_not_ready_is_not_parked(ready, park, change, options):
     code, output = park(*options)
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (1, "not_ready_to_park", False, [])
     assert len(output["reasons"]) == 1 and "next" not in output and ready.started() == [] and state(ready) == before
+
+
+UNPUSHED = {
+    "on a branch that isn't checked out": (lambda box: commit_on_a_branch(box, "trial/holds-it"), True),
+    "on the branch that is checked out": (lambda box: (box.git("switch", "-q", "-c", "trial/holds-it"), box.commit("work")), True),
+    "on no branch": (lambda box: box.commit("work"), False),
+}
+
+
+@pytest.mark.parametrize(("change", "on_a_branch"), UNPUSHED.values(), ids=UNPUSHED)
+def test_the_reason_names_only_the_branch_that_holds_the_commit(ready, park, change, on_a_branch):
+    commit_on_a_branch(ready, "trial/pushed", file="pushed")
+    push(ready, "trial/pushed")
+    change(ready)
+    [reason] = park()[1]["reasons"]
+    assert ("trial/holds-it" in reason) is on_a_branch and "trial/pushed" not in reason
 
 
 def test_every_failed_check_is_listed_together(ready, park):
@@ -576,10 +592,10 @@ def test_a_new_turn_that_ends_over_an_hour_after_the_users_message_makes_the_qui
 # --- the second check, after a new turn
 
 
-LEFT_BEHIND = {
-    "an uncommitted change": lambda box: (box.worktree / "new").write_text("new"),
-    "a commit that isn't on origin": lambda box: box.commit("work"),
-    "such a commit on another branch of NAME's": lambda box: commit_on_a_branch(box, "trial/other"),
+LEFT_BEHIND = {  # what the turn leaves, and the branch that the message must name
+    "an uncommitted change": (lambda box: (box.worktree / "new").write_text("new"), ""),
+    "a commit that isn't on origin": (lambda box: box.commit("work"), ""),
+    "such a commit on another branch of NAME's": (lambda box: commit_on_a_branch(box, "trial/other"), "trial/other"),
 }
 
 
@@ -594,13 +610,13 @@ def assert_cancelled_with_a_message(box, code, park):
     assert output["reasons"] and all(reason in message for reason in output["reasons"]) and re.search(r"park again\b", message)
 
 
-@pytest.mark.parametrize("change", LEFT_BEHIND.values(), ids=LEFT_BEHIND)
-def test_a_new_turn_that_leaves_work_behind_cancels_the_park_and_tells_the_agent(ready, helper, park, change):
+@pytest.mark.parametrize(("change", "branch"), LEFT_BEHIND.values(), ids=LEFT_BEHIND)
+def test_a_new_turn_that_leaves_work_behind_cancels_the_park_and_tells_the_agent(ready, helper, park, change, branch):
     busy(ready, 0, 5)
     busy(ready, 30, 33)
     ready.at(31, lambda: change(ready))
     code, _ = helper(quiet_wait_s=60)
-    assert NAME in ready.tmux
+    assert NAME in ready.tmux and branch in ready.messages[0][0]
     assert_cancelled_with_a_message(ready, code, park)
 
 

@@ -335,6 +335,18 @@ def test_with_owner_only_exactly_that_owners_tasks_are_listed(find):
     assert sorted(find(text).ids) == ["a", "b", "c", "d"]
 
 
+@pytest.mark.parametrize(
+    ("name", "rows"), [("agy", ""), ("agy", row("mine", blocked_by="user")), ("nn-leader", "")], ids=["no task", "only a blocked task", "nn-leader"]
+)
+def test_an_agent_with_nothing_to_pick_gets_the_park_command_but_not_nn_leader(find, name, rows):
+    answer = find(header() + rows, "--pickable-by", name)
+    assert answer.code == 1
+    if name == "nn-leader":  # it never parks
+        assert "named_agent_park" not in answer.reason
+    else:
+        assert re.search(rf"\bnamed_agent_park {name}\b", answer.reason)
+
+
 def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_listed(find):
     answer = find(
         header()
