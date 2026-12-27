@@ -932,16 +932,6 @@ class Replacement:
         is_alike = (first.named_style, first.list_level) == (last.named_style, last.list_level) and not last.in_heading
         return last.bulleted and last.at_text_end and is_alike and self.is_marked and last_line not in self.list_lines and last_line not in self.headings
 
-    @property
-    def goes_into_first(self) -> bool:
-        """Whether one new line, with - or #, for several paragraphs goes into the first one, and the others are deleted whole.
-
-        That takes old text up to the end of its last paragraph, and another paragraph below: Google keeps the last one of a doc or a cell.
-        """
-        if "\n" in self.plain_text or "\n" not in self.target.text or not self.is_marked or not self.last.at_text_end:
-            return False
-        return self._place_at(self.last.paragraph_end).paragraph_start == self.last.paragraph_end
-
     def build_requests(self, write_mode: WriteMode, *, leaves_list: bool = False) -> list[dict[str, Any]]:
         """The requests, in an order that keeps every index right. None if nothing changes.
 
@@ -952,14 +942,13 @@ class Replacement:
           paragraphs between are deleted. New lines between that continue the first one's list go in below its words. Any others go in as
           whole lines above the next paragraph, because their style is then part of the same suggestion.
         - One new line for several paragraphs takes the place of the last one's words, and the others are deleted with their line breaks.
-          But see ``goes_into_first``: then only the first one's level counts.
 
         ``leaves_list``: see ``build_replace_requests``.
         """
         if self.is_same:
             return []
         old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text).split("\n")
-        if len(old_lines) == 1 or (len(new_lines) == 1 and not self.goes_into_first):
+        if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
             return self._replace_in_paragraph(self.target, self.text, self.place, write_mode, only_link=only_link, leaves_list=leaves_list)
         _validate_not_protected_boundary(self.target, operation="replace")
@@ -972,10 +961,6 @@ class Replacement:
 
         first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)  # text goes into it, also if it is empty, never above
         second = words[1].start_index
-        if self.goes_into_first:
-            others = {"deleteContentRange": {"range": _api_range(second, self.last.paragraph_end, self.target.tab_id)}}
-            return [others, *self._replace_in_paragraph(words[0], self.text, first, write_mode, preserve_link=False)]
-
         # A link of old words that are only part of target isn't kept.
         above, between = new_lines[0], new_lines[1:-1]
         requests: list[dict[str, Any]] = []
