@@ -69,19 +69,19 @@ def alert_main_test_failure(state_file: Path, fetch: Fetch, run: Runner, *, dry_
     output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "reasons": [], "warnings": []}
     try:
         runs = fetch(MAIN_RUNS_PATH)["workflow_runs"]
-        if state is None:  # the first time: report nothing that is already over
-            ended = [entry for entry in runs if entry["status"] == "completed"]
-            state = {"last_run": max((entry["run_number"] for entry in ended), default=0), "red_since": None}
+        is_first_start = state is None  # it only notes how main stands: nothing that is already over is reported
+        state = state or {"last_run": 0, "red_since": None}
         for entry in find_new_main_runs(runs, state["last_run"]):
             failed = entry["conclusion"] in FAILED_CONCLUSIONS
-            if failed and state["red_since"] is None:
+            if failed and state["red_since"] is None and not is_first_start:
                 branch = find_merge_branch(entry["head_sha"], fetch)
                 output |= {"output_state": "main_broken", "run_url": entry["html_url"], "branch": branch}
                 if dry_run:
                     return output
                 if not send_main_test_failure(entry, branch, run, output):
                     return output | {"output_state": "error"}  # last_run stays before this run, so the next start tries again
-                state["red_since"] = entry["run_number"]
+            if failed:
+                state["red_since"] = state["red_since"] or entry["run_number"]
             elif entry["conclusion"] == "success":
                 state["red_since"] = None
             state["last_run"] = entry["run_number"]
