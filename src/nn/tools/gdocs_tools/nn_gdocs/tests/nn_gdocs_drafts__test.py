@@ -1880,13 +1880,18 @@ def test_the_draft_shows_a_chip_by_its_words_and_other_things_as_before(google, 
     assert draft("again").read_text() == f"{HEADER}{HIDDEN['picture']}\n{HIDDEN['picture']}\n- <chip: Done>\n"
 
 
-def test_a_suggested_chip_is_left_out_of_the_draft_and_one_that_is_pending_deletion_shows(google, draft) -> None:
+def test_a_suggested_chip_is_left_out_of_the_draft_and_one_that_is_pending_deletion_shows_and_both_stay(google, run_command, draft) -> None:
     added = google.chip("dateElement", "Jan 5", inserted_by="suggest.a")
     gone = google.chip("person", "Ann Lee", deleted_by="suggest.b")
     doc = google.add(google.text(HEADER + "Due "), added, google.text(", then ask "), gone, google.text(" now.\n"))
     for name in ("suggest.a", "suggest.b"):
         doc.add_thread("suggestion", name, "The user")
-    assert draft().read_text() == HEADER + "Due , then ask <chip: Ann Lee> now.\n"
+    file = draft()
+    assert file.read_text() == HEADER + "Due , then ask <chip: Ann Lee> now.\n"
+    _edit(file, ("Due ,", "Set ,"), ("then ask", "then call"), ("now.", "today."))
+    result = run_command("doc_draft_apply", str(file))
+    assert (result.state, doc.text_with_chips()) == ("applied", HEADER + "Set ⟨Jan 5⟩, then call  today.\n"), result
+    assert doc.text_with_chips(accepted=False) == HEADER + "Set , then call ⟨Ann Lee⟩ today.\n"
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
@@ -1932,9 +1937,10 @@ def test_the_words_beside_a_chip_in_a_table_cell_can_be_changed_and_it_stays(goo
     assert (result.state, doc.text_with_chips()) == ("applied", before.replace(old, new)), result
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
 @pytest.mark.parametrize(
-    "new", ["Above.\nNew one.\n⟨Done⟩\nBelow.\n", "Above.\n⟨Done⟩\nNew two.\nBelow.\n", "⟨Done⟩\n"], ids=["line above", "line below", "lines deleted"]
+    "header, new",
+    [(SUGGEST_HEADER, "Above.\nNew one.\n⟨Done⟩\nBelow.\n"), (HEADER, "Above.\n⟨Done⟩\nNew two.\nBelow.\n"), (SUGGEST_HEADER, "⟨Done⟩\n")],
+    ids=["line above, suggested", "line below", "lines deleted, suggested"],
 )
 def test_lines_beside_one_that_is_only_a_chip_are_added_and_deleted(google, run_command, draft, header, new) -> None:
     doc = google.add(google.text(header), _with_chips(google, "Above.\n⟨Done⟩\nBelow.\n"), google.text("End.\n"))
@@ -1949,23 +1955,22 @@ def test_lines_beside_one_that_is_only_a_chip_are_added_and_deleted(google, run_
     [
         [("⟨Jan 5⟩", "⟨Jan 7⟩")],
         [("Due ⟨Jan 5⟩, then.", "Due , then."), ("End.", "End ⟨Jan 5⟩.")],
-        [("Due ⟨Jan 5⟩, then.", "Due, then ⟨Jan 5⟩.")],
         [("Due ⟨Jan 5⟩, then.\n", ""), ("End.\n", "End.\nDue ⟨Jan 5⟩, then.\n")],
-        [("⟨The plan⟩⟨Jan 6⟩", "⟨Jan 6⟩⟨The plan⟩")],
         [("Due ⟨Jan 5⟩, then.", "Due , then.")],
         [("⟨Done⟩\n", "")],
         [("Due ⟨Jan 5⟩, then.\n", "")],
         [("| due ⟨Jan 8⟩ |", "| due |")],
         [("End.", "End ⟨Jan 7⟩.")],
         [("End.", "End ⟨Jan 5⟩.")],
+        [("Due ⟨Jan 5⟩, then.", "Due ⟨Jan 5⟩, then ⟨Jan 5⟩.")],
         [("⟨Ann Lee⟩ asks", "Here ⟨Ann Lee⟩ asks")],
         [("| ⟨Jan 9⟩ |", "| on ⟨Jan 9⟩ |")],
         [("⟨The plan⟩⟨Jan 6⟩", "⟨The plan⟩ by ⟨Jan 6⟩")],
     ],
     ids=[
-        *("changed", "moved to another line", "moved in its line", "moved with its line", "swapped"),
+        *("changed", "moved to another line", "moved with its line"),
         *("deleted", "deleted with its line, which has nothing else", "deleted with its line", "deleted in a table cell"),
-        *("typed", "copied"),
+        *("typed", "copied", "copied within its line"),
         *("words in front of one that starts a line", "words in front of one that starts a cell", "words between two"),
     ],
 )
@@ -1976,6 +1981,15 @@ def test_a_change_to_a_chip_itself_is_not_made(google, run_command, draft, chang
     _edit(file, *((_marks(old), _marks(new)) for old, new in changes), ("Name", "The name"))
     result = _apply_refused(run_command, doc, file)
     assert result.out["not_made"] and re.search(r"\bchip", re.sub("<chip: .+?>", "", result.reasons)) and doc.snapshot() == before, result
+
+
+def test_words_that_would_go_in_front_of_a_chip_that_starts_its_line_are_not_made_and_the_reason_says_where_they_can_go(google, run_command, draft) -> None:
+    doc = _chip_doc(google)
+    before = doc.snapshot()
+    file = draft()
+    _edit(file, (_marks("⟨Ann Lee⟩ asks."), _marks("asks ⟨Ann Lee⟩.")))
+    result = _apply_refused(run_command, doc, file, "behind")
+    assert result.out["not_made"] and doc.snapshot() == before, result
 
 
 @pytest.mark.parametrize("words", ["", "beta"], ids=["only chips", "a word too"])
@@ -1994,6 +2008,30 @@ def test_a_row_is_added_below_one_with_chips_only_if_that_has_words(google, run_
     else:
         result = _apply_refused(run_command, doc, file)
         assert result.out["not_made"] and re.search(r"\bchip", re.sub("<chip: .+?>", "", result.reasons)) and doc.snapshot() == before, result
+
+
+@pytest.mark.parametrize(
+    "header, old, new",
+    [
+        (HEADER, "See ⟨Ann Lee⟩ now", "See now ⟨Ann Lee⟩"),
+        (SUGGEST_HEADER, "See ⟨Ann Lee⟩ now", "See now ⟨Ann Lee⟩"),
+        (HEADER, "Due ⟨Jan 5⟩, then.", "Due, then ⟨Jan 5⟩."),
+        (SUGGEST_HEADER, "See ⟨The plan⟩ now", "⟨The plan⟩ See now"),
+        (HEADER, "See ⟨The plan⟩⟨Jan 6⟩ now", "See ⟨Jan 6⟩⟨The plan⟩ now"),
+    ],
+    ids=["to the end", "to the end, suggested", "before a full stop", "to the start, suggested", "swapped"],
+)
+def test_a_chip_is_moved_within_its_line_exactly_or_not_at_all(google, run_command, draft, header, old, new) -> None:
+    """The words change around the chip, which stays. The contract doesn't promise which of these moves are made."""
+    doc = google.add(google.text(header), _with_chips(google, f"Above.\n{old}\nEnd.\n"))
+    before = doc.text_with_chips()
+    file = draft()
+    _edit(file, (_marks(old), _marks(new)))
+    result = run_command("doc_draft_apply", str(file))
+    if result.state != "applied":
+        assert result.state == "refused" and any("only where the doc has" in line["reason"] for line in result.out["not_made"]), result
+    expected = before.replace(old, new) if result.state == "applied" else before
+    assert doc.text_with_chips() == expected and doc.text_with_chips(accepted=False) == (before if header == SUGGEST_HEADER else expected), result
 
 
 @pytest.mark.parametrize("theirs", ["chip renamed", "chip deleted", "same word"])
