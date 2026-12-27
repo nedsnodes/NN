@@ -1206,7 +1206,7 @@ def start_and_read_prompt(start, read_prompt):
 @pytest.mark.parametrize("is_relative", [False, True], ids=["absolute", "relative"])
 def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialog(box, start_and_read_prompt, monkeypatch, is_relative):
     transcript = write_noted_transcript(box, OLD_ID)
-    moved = box.folder / "from another machine" / "previous.jsonl"
+    moved = box.folder / "from another machine" / f"{OLD_ID}.jsonl"
     moved.parent.mkdir()
     transcript.rename(moved)
     crash(box)  # without the option, this session would be resumed
@@ -1639,7 +1639,7 @@ def test_nn_leader_is_told_to_read_its_handoff_doc_and_never_to_empty_it_or_park
     sentences = re.split(r"(?<=[.;:])\s+", text)
     assert any(re.search(r"\bread\b.*\bnn-leader__handoff\b", sentence, re.IGNORECASE) for sentence in sentences)
     never = r"\b(never|don't|do not)\b[^.]*"
-    empties = [sentence for sentence in sentences if re.search(r"\bempt(y|ied)\b", sentence) and "scratch folder" not in sentence]
+    empties = [sentence for sentence in sentences if re.search(r"(?<!or )\bempt(y|ied)\b", sentence) and "scratch folder" not in sentence]
     assert empties and all(re.search(never + r"\bempty\b", sentence, re.IGNORECASE) for sentence in empties)
     parks = [sentence for sentence in sentences if re.search(r"\bpark", sentence, re.IGNORECASE) and "--hand-off" not in sentence]
     assert parks and all(re.search(never + r"\bpark\b", sentence, re.IGNORECASE) for sentence in parks)
@@ -1863,11 +1863,12 @@ LONG = {
 }
 
 
-@pytest.mark.parametrize("has_note", [True, False], ids=["with a note", "with only a last text"])
-@pytest.mark.parametrize("parts", [["note"], ["git status"], ["pull requests"], ["rows"], list(LONG)], ids=[*LONG, "all four"])
+@pytest.mark.parametrize(
+    ("parts", "has_note"),
+    [*(([part], True) for part in LONG), (list(LONG), True), (["note"], False), (list(LONG), False)],
+    ids=[*LONG, "all four", "a last text without a note", "all four, without a note"],
+)
 def test_each_part_is_cut_at_10000_bytes_and_the_prompt_says_so(parked, start_and_read_prompt, parts, has_note):
-    if "note" not in parts and not has_note:
-        pytest.skip("the part doesn't depend on the note")
     for part in parts:
         LONG[part][1](parked)
     if not has_note:

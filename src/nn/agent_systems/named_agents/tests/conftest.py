@@ -80,6 +80,7 @@ class Machine:
         self.unlisted: list[list[str]] = []  # commands that the contract doesn't list, because a tool may survive the exception that they raise
         self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
+        self.messages: list[tuple[str, set[str]]] = []  # what a park helper told the agent, and the tmux sessions at that moment
         self.answers = []  # functions that may answer a command, or raise, before the machine does
         self.now = 0.0
         self.events: list[tuple[float, object]] = []
@@ -248,6 +249,9 @@ class Machine:
             return done(command, *self._nn_gdocs(command[3:]))
         if command[1:3] == ["-m", MODULES + "send_named_agent_alert"]:
             self.alerts.append((command[command.index("--from") + 1], command[command.index("--") + 1]))
+            return done(command, 0)
+        if command[1:] == ["-m", MODULES + "send_named_agent_message", "--from", "named_agent_park", "--to", self.name]:
+            self.messages.append((options["input"], set(self.tmux)))
             return done(command, 0)
         if program == "osascript":  # on a Mac, a park that failed also shows a notification
             return done(command, 0)

@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 import subprocess
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
@@ -22,7 +22,8 @@ from nn.agent_systems.named_agents.named_agent_start import main as start_main
 NAME, ACCOUNT = "trial", "test-account"
 ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
-QUIET, PARK = f"{NAME}-quiet-park", f"{NAME}-park"
+QUIET, PARK, CANCELLED = f"{NAME}-quiet-park", f"{NAME}-park", f"{NAME}-cancelled-park"
+EPOCH = 1_800_000_000  # wall_time when the test's clock says 0
 
 
 @pytest.fixture
@@ -369,8 +370,9 @@ def test_a_refused_second_park_ends_the_first_one_too(ready, park, change, code)
 
 def run_to_its_end(box, hand_off, quiet_wait_s, log):
     code = run_named_agent_park_helper(
-        box.name, ACCOUNT, hand_off=hand_off, paths=box.park_paths, quiet_wait_s=quiet_wait_s, run=box.run, sleep=box.sleep, log=log
-    )
+        box.name, ACCOUNT, hand_off=hand_off, paths=box.park_paths, quiet_wait_s=quiet_wait_s, run=box.run, sleep=box.sleep,
+        wall_time=lambda: EPOCH + box.now, log=log,
+    )  # fmt: skip
     assert hand_off or box.gdocs_commands() == []  # the start after a hand-off exports the instructions
     return code
 
@@ -386,7 +388,7 @@ def helper(ready):
 
         def watch(command):
             if command[:2] == ["tmux", "rename-session"]:
-                assert command[2:] in (["-t", f"={QUIET}", PARK], ["-t", f"={PARK}", QUIET]) and ready.record.exists()
+                assert command[2:] in (["-t", f"={QUIET}", PARK], ["-t", f"={PARK}", QUIET], ["-t", f"={QUIET}", CANCELLED]) and ready.record.exists()
                 ready.renames.append((ready.now, command[-1]))
             if command[:2] == ["tmux", "kill-session"] and command[-1] == f"={NAME}" and ready.killed_at is None:
                 ready.killed_at = ready.now
@@ -509,8 +511,8 @@ def test_a_background_command_that_ran_when_the_parking_turn_ended_counts_as_qui
 
 
 def entry(minutes_ago, content, origin, **fields):
-    """The tool reads the time from the real clock, so the times of a transcript count from now."""
-    timestamp = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    """minutes_ago counts back from second 5, when the parking turn of these tests ends."""
+    timestamp = datetime.fromtimestamp(EPOCH + 5 - 60 * minutes_ago, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     return {"type": "user", "timestamp": timestamp, "message": {"role": "user", "content": content}, "origin": origin, **fields}
 
 
@@ -553,6 +555,104 @@ def test_the_quiet_wait_is_at_least_an_hour_after_a_message_from_the_user(ready,
         write_entries(ready, *entries)
     busy(ready, 0, 5)
     assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=configured), 5, length)
+
+
+def test_a_new_turn_that_the_user_starts_makes_the_quiet_wait_longer(ready, helper):
+    write_entries(ready, agent_wrote(1))
+    busy(ready, 0, 5)
+    busy(ready, 100, 110)
+    ready.at(101, lambda: write_entries(ready, agent_wrote(1), user_wrote(-95 / 60)))
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=600), 110, 3_600)
+
+
+def test_a_new_turn_that_ends_over_an_hour_after_the_users_message_makes_the_quiet_wait_shorter(ready, helper):
+    write_entries(ready, user_wrote(50))
+    busy(ready, 0, 5)
+    busy(ready, 100, 905)
+    ready.at(101, lambda: write_entries(ready, user_wrote(50), agent_wrote(-95 / 60)))
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=600), 905, 600)
+
+
+# --- the second check, after a new turn
+
+
+LEFT_BEHIND = {
+    "an uncommitted change": lambda box: (box.worktree / "new").write_text("new"),
+    "a commit that isn't on origin": lambda box: box.commit("work"),
+    "such a commit on another branch of NAME's": lambda box: commit_on_a_branch(box, "trial/other"),
+}
+
+
+def assert_cancelled_with_a_message(box, code, park):
+    """The message holds the reasons that the command itself now gives."""
+    assert (code, box.killed_at, box.alerts, box.session_list()) == (0, None, [], [])
+    assert json.loads(box.record.read_text()) == {"session_id": OLD_ID, "resumed_at": None}
+    [(message, sessions)] = box.messages
+    assert CANCELLED in sessions and not {QUIET, PARK} & sessions
+    box.tmux.add(NAME)  # it may have ended by itself
+    output = park()[1]
+    assert output["reasons"] and all(reason in message for reason in output["reasons"]) and re.search(r"park again\b", message)
+
+
+@pytest.mark.parametrize("change", LEFT_BEHIND.values(), ids=LEFT_BEHIND)
+def test_a_new_turn_that_leaves_work_behind_cancels_the_park_and_tells_the_agent(ready, helper, park, change):
+    busy(ready, 0, 5)
+    busy(ready, 30, 33)
+    ready.at(31, lambda: change(ready))
+    code, _ = helper(quiet_wait_s=60)
+    assert NAME in ready.tmux
+    assert_cancelled_with_a_message(ready, code, park)
+
+
+def test_work_left_behind_in_a_turn_after_the_rename_cancels_the_park_too(ready, helper, park):
+    busy(ready, 0, 5)
+    new_turn_after_the_first_rename(ready, 5)
+    ready.at(75, lambda: (ready.worktree / "new").write_text("new"))
+    code, _ = helper(quiet_wait_s=60)
+    assert NAME in ready.tmux and [name for _, name in ready.renames] == [PARK, QUIET, CANCELLED]
+    assert_cancelled_with_a_message(ready, code, park)
+
+
+@pytest.mark.parametrize("left_behind", [True, False])
+def test_the_second_check_also_counts_for_a_session_that_ended_by_itself_after_a_new_turn(ready, helper, park, left_behind):
+    busy(ready, 0, 5)
+    busy(ready, 30, 33)
+    if left_behind:
+        ready.at(31, lambda: (ready.worktree / "new").write_text("new"))
+    ready.at(40, ready.end_session)
+    code, lines = helper(quiet_wait_s=60)
+    if left_behind:
+        assert_cancelled_with_a_message(ready, code, park)
+    else:
+        assert_parked(ready, (code, lines))
+        assert ready.messages == []
+
+
+def test_a_new_turn_whose_commit_is_on_origin_does_not_stop_the_park(ready, helper):
+    busy(ready, 0, 5)
+    busy(ready, 30, 33)
+    ready.at(31, lambda: READY["a pushed branch"](ready))
+    assert_closed_after_a_whole_quiet_wait(ready, helper(quiet_wait_s=60), 33, 60)
+    assert ready.messages == []
+
+
+@pytest.mark.parametrize("failing", ["git", "the message"])
+def test_a_second_check_that_fails_leaves_the_agent_running_and_alerts(ready, helper, failing):
+    busy(ready, 0, 5)
+    busy(ready, 30, 33)
+    if failing == "git":
+        ready.at(40, lambda: ready.answers.append(fail(is_program("git"))))
+    else:
+        ready.at(31, lambda: (ready.worktree / "new").write_text("new"))
+        ready.answers.append(fail(lambda command: "nn.agent_systems.named_agents.send_named_agent_message" in command))
+    assert helper(quiet_wait_s=60)[0] == 2
+    assert NAME in ready.tmux and ready.killed_at is None and ready.record.exists() and len(ready.alerts) == 1 and ready.messages == []
+
+
+def test_an_agent_can_park_again_beside_the_helper_that_cancelled_its_park(ready, park):
+    ready.tmux.add(CANCELLED)
+    code, output = park()
+    assert (code, output["output_state"]) == (0, "parking") and QUIET in ready.tmux
 
 
 def test_without_a_quiet_wait_a_message_from_the_user_changes_nothing(ready, helper):
