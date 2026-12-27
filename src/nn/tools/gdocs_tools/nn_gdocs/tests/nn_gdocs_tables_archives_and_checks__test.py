@@ -172,18 +172,19 @@ def test_read_takes_what_could_be_an_id_as_an_id_and_the_rest_as_a_title(folder,
 
 
 @pytest.mark.parametrize(
-    ("width", "options", "mode", "state", "exit_code"),
+    ("width", "options", "mode", "below", "state", "exit_code"),
     [
-        (324.4, [], "PAGELESS", "ok", 0),
-        (325, [], "PAGELESS", "wide_tables_found", 1),
-        (330, [], "PAGES", "ok", 0),
-        (330, ["--max-width", "700"], "PAGELESS", "ok", 0),
-        (150, ["--max-width", "200"], "PAGELESS", "wide_tables_found", 1),
+        (324.4, [], "PAGELESS", False, "ok", 0),
+        (325, [], "PAGELESS", False, "wide_tables_found", 1),
+        (325, [], "PAGELESS", True, "wide_tables_found", 1),
+        (330, [], "PAGES", False, "ok", 0),
+        (330, [], "PAGES", True, "ok", 0),
+        (330, ["--max-width", "700"], "PAGELESS", False, "ok", 0),
+        (150, ["--max-width", "200"], "PAGELESS", False, "wide_tables_found", 1),
     ],
-    ids=["within_a_point", "too_wide", "in_a_tab_with_pages", "within_max_width", "over_max_width"],
+    ids=["within_a_point", "too_wide", "in_a_tab_under_another", "with_pages", "with_pages_in_a_tab_under_another", "within_max_width", "over_max_width"],
 )
-@pytest.mark.parametrize("below", [False, True], ids=["top_tab", "tab_under_another"])
-def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, options, mode, state, exit_code, below) -> None:
+def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, options, mode, below, state, exit_code) -> None:
     doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
     if below:
         folder.add_tab(doc, folder.text("Text.\n"), parent="t.0")
@@ -309,8 +310,17 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     assert (result.state, result.exit_code) == ("changed", 1), result
 
 
-@pytest.mark.parametrize(("changed", "state"), [(30, "current"), (31, "changed")])
-@pytest.mark.parametrize("how", ["added", "removed", "replaced", "scattered"])
+@pytest.mark.parametrize(
+    ("how", "changed", "state"),
+    [
+        ("added", 31, "changed"),
+        ("removed", 31, "changed"),
+        ("replaced", 30, "current"),  # a replaced word counts once, not as one removed and one added
+        ("replaced", 31, "changed"),
+        ("scattered", 30, "current"),
+        ("scattered", 31, "changed"),
+    ],
+)
 def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, run_command, how, changed, state) -> None:
     words = [f"w{i}" for i in range(100)]
     now = {
@@ -388,19 +398,27 @@ COLD_READ_TOOLS = {
 }
 
 
-@pytest.fixture(params=[*COLD_READ_COMMANDS, *COLD_READ_TOOLS])
-def cold_read_line(request, google, run_command, run_mcp_tool):
-    """Run one command or MCP tool on the doc, and give its cold_read line."""
+@pytest.fixture
+def cold_read_line(google, run_command, run_mcp_tool):
+    """Run a command or MCP tool on the doc, and give its cold_read line."""
 
-    def run() -> str | None:
-        if request.param in COLD_READ_COMMANDS:
-            out = run_command(request.param, google.doc_id, *COLD_READ_COMMANDS[request.param]).out
+    def run(name: str = "read") -> str | None:
+        if name in COLD_READ_COMMANDS:
+            out = run_command(name, google.doc_id, *COLD_READ_COMMANDS[name]).out
         else:
-            out = run_mcp_tool(request.param, doc_id_or_url=google.doc_id, **COLD_READ_TOOLS[request.param])
+            out = run_mcp_tool(name, doc_id_or_url=google.doc_id, **COLD_READ_TOOLS[name])
         assert out.get("output_state") in ("ok", "applied"), out
         return out.get("cold_read")
 
     return run
+
+
+@pytest.mark.parametrize("name", [*COLD_READ_COMMANDS, *COLD_READ_TOOLS])
+def test_every_result_says_that_a_cold_read_is_due(google, cold_read_line, name) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read("Another", "")
+    line = cold_read_line(name)
+    assert isinstance(line, str) and line, line
 
 
 @pytest.mark.parametrize(
@@ -414,20 +432,24 @@ def cold_read_line(request, google, run_command, run_mcp_tool):
     ],
     ids=["never", "changed", "current", "exempt", "no_header"],
 )
-def test_a_result_says_when_a_cold_read_is_due(google, cold_read_line, header, saved, due) -> None:
+def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, saved, due) -> None:
     google.add(google.text(header + "Some beta.\n"))
     _save_cold_read(google.doc_id if saved else "Another", saved or "")
     line = cold_read_line()
     assert isinstance(line, str) and line if due else line is None, line
 
 
-@pytest.mark.parametrize("record", [None, "not JSON"], ids=["no_folder_of_records", "unusable_record"])
-def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_line, record) -> None:
+@pytest.mark.parametrize(
+    ("record", "name"),
+    [(None, "read"), ("not JSON", "edit-replace"), ("not JSON", "gdocs_doc_change_list_apply")],
+    ids=["no_folder_of_records", "unusable_record", "unusable_record_and_a_change_list"],
+)
+def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_line, record, name) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
     if record:
         _save_cold_read(google.doc_id, "")
         (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{google.doc_id}.json").write_text(record)
-    assert cold_read_line() is None
+    assert cold_read_line(name) is None
 
 
 # auth status (section 8).

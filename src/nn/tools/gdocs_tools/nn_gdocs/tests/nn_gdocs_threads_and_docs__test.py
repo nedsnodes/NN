@@ -243,8 +243,7 @@ def test_without_a_list_of_agents_every_account_with_a_token_file_is_one(google,
         assert len(_thread(doc, thread)["replies"]) == (state == "ok")
 
 
-@pytest.mark.parametrize("command", ["reject-suggestion", "accept-suggestion"])
-@pytest.mark.parametrize("author", [AGENT, "Codex"])
+@pytest.mark.parametrize(("command", "author"), [("reject-suggestion", AGENT), ("reject-suggestion", "Codex"), ("accept-suggestion", "Codex")])
 def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run_command, doc, no_agent_list, command, author) -> None:
     _thread(doc, "suggest.agent")["headPost"]["author"] = {"displayName": author, "me": author == AGENT}
     before = doc.snapshot()

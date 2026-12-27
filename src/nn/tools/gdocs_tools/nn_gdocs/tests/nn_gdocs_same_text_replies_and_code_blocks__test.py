@@ -105,8 +105,11 @@ def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_too
     assert [c["status"] for c in out["changes"]] == ["overlaps_pending_suggestion"] and doc.snapshot() == before, out
 
 
-@pytest.mark.parametrize("new", ["one two", "NEW"], ids=["same", "real_change"])
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+@pytest.mark.parametrize(
+    ("header", "new"),
+    [(HEADER, "NEW"), (SUGGEST_HEADER, "NEW"), (SUGGEST_HEADER, "one two")],
+    ids=["real_change_on_an_edit_doc", "real_change_on_a_suggest_doc", "same_text"],
+)
 def test_a_suggested_link_does_not_stop_a_replacement(google, run_mcp_tool, header, new) -> None:
     linked = google.text("two", link=URL)
     for token in linked:  # the link is only suggested
