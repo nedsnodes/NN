@@ -253,7 +253,7 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runn
     started = time.monotonic()
     text = read_text(args.file, stdin)
     if not text.strip():
-        raise ValueError(f"{args.file} has no text, so there is nothing to read.")
+        raise ValueError(f"{'stdin' if args.file == '-' else args.file} has no text, so there is nothing to read.")
     change = find_change(text, read_text(args.old_file, stdin) if args.old_file else None)
     places = group_in_places(change.changed)
     shares = share_out([part for place in places for part in split_place(place, change)], change)
