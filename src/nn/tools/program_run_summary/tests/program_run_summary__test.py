@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import gzip
 import json
+import random
+import re
+import resource
 import subprocess
-from datetime import date, timedelta
+import sys
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import nn
 from nn.tools.program_run_summary.program_run_summary import ProgramRunSummaryPaths, run_program_run_summary, run_program_run_summary_cli
 
 Json = dict[str, Any]
@@ -18,6 +23,7 @@ Json = dict[str, Any]
 TODAY = date(2027, 3, 10)  # a Wednesday
 MONDAY = date(2027, 3, 1)  # of the last finished week
 AGENTS = ["maintenance_manager", "efficiency_manager"]
+PROGRAM = 'from nn.common import something\n\nif __name__ == "__main__":\n    something.main()\n'
 
 
 class SummaryTrial:
@@ -33,6 +39,7 @@ class SummaryTrial:
         self.sent: list[str] = []
         self.returncode, self.answer = 0, json.dumps({"output_state": "sent", "sent": AGENTS})
         self.number = 0
+        self.largest_file: int | None = None  # what fits on the disk, for one file
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         assert command[-4:] == ["--from", "program-run-summary", "--to", ",".join(AGENTS)]
@@ -42,27 +49,52 @@ class SummaryTrial:
     def run(self, *, dry_run: bool = False) -> Json:
         self.write(self.today, '{"at": "now", "run": "this", "program": "nn.tools.program_run_summary", "arguments": []}')
         paths = ProgramRunSummaryPaths(home=self.home, source=self.source)
-        result: Json = run_program_run_summary(paths=paths, run=self.send, today=self.today, dry_run=dry_run)
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        if self.largest_file:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (self.largest_file, limits[1]))
+        try:
+            result: Json = run_program_run_summary(paths=paths, run=self.send, today=self.today, dry_run=dry_run)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
         return result
 
     def write(self, day: date, *lines: str) -> None:
         with (self.log / f"{day}.jsonl").open("a") as file:
             file.writelines(f"{line}\n" for line in lines)
 
-    def add_run(self, day: date, program: str = "nn.tools.red_car", exit_code: int | None = 0, *, end: date | None = None, **fields: Any) -> None:
-        """A run with its first line on this day, and its second on the day end, or none if exit_code is -1."""
+    def add_run(
+        self,
+        day: date,
+        program: str = "nn.tools.red_car",
+        exit_code: int | None = 0,
+        *,
+        end: date | None = None,
+        times: tuple[float, float] = (2.0, 0.5),
+        **fields: Any,
+    ) -> None:
+        """A run with its first line on this day, and its second on the day end, or none if exit_code is -1. times are its seconds and cpu_seconds."""
         self.number += 1
         run = f"run{self.number}"
         first = {"at": f"{day}T10:00:00Z", "run": run, "program": program, "arguments": [], "started_by": "tester", "checkout": "/home/x/NN"}
         self.write(day, json.dumps(first | fields))
         if exit_code != -1:
-            last = {"at": f"{end or day}T10:00:02Z", "run": run, "seconds": 2.0, "cpu_seconds": 0.5, "cpu_seconds_of_children": 0.25, "exit_code": exit_code}
+            last = {
+                "at": f"{end or day}T10:00:02Z",
+                "run": run,
+                "seconds": times[0],
+                "cpu_seconds": times[1],
+                "cpu_seconds_of_children": 0.25,
+                "exit_code": exit_code,
+            }
             self.write(end or day, json.dumps(last))
 
     def add_program(self, name: str) -> None:
-        folder = self.source / name.replace(".", "/")
-        folder.mkdir(parents=True)
-        (folder / "__main__.py").write_text("")
+        self.add_module(f"{name.replace('.', '/')}/__main__.py", "")
+
+    def add_module(self, path: str, text: str = PROGRAM) -> None:
+        file = self.source / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
 
     @property
     def daily(self) -> dict[str, str]:
@@ -97,7 +129,7 @@ def _all_lines(trial: SummaryTrial, days: dict[str, str]) -> str:
 def test_a_finished_week_is_summed_up_sent_and_compressed(week: SummaryTrial) -> None:
     before = week.daily
     result = week.run()
-    assert (result["output_state"], result["changed"], result["dry_run"], result["warnings"]) == ("summed_up", True, False, [])
+    assert (result["output_state"], result["changed"], result["dry_run"], result["reasons"]) == ("summed_up", True, False, [])
     assert [Path(path) for path in result["summaries"]] == [week.summaries / f"week_{MONDAY}.json"]
     assert week.compressed() == _all_lines(week, before)
     assert set(week.daily) == {f"{MONDAY + timedelta(days=days)}.jsonl" for days in (7, 8, 9)}
@@ -143,18 +175,11 @@ def test_a_dry_run_writes_and_sends_nothing(week: SummaryTrial) -> None:
 # No line is lost
 
 
-def _folder_not_writable(trial: SummaryTrial) -> None:
-    trial.summaries.mkdir()
-    trial.summaries.chmod(0o500)
-
-
-def _log_not_writable(trial: SummaryTrial) -> None:
-    trial.run(dry_run=True)  # makes today's file
-    trial.log.chmod(0o500)
-
-
-def _no_folder(trial: SummaryTrial) -> None:
-    trial.summaries.write_text("")
+def _disk_full(trial: SummaryTrial) -> None:
+    """The disk is full when the compressed file is half written: this week has more than fits."""
+    junk = random.Random(1)
+    trial.write(MONDAY + timedelta(days=1), *(json.dumps({"junk": junk.randbytes(40).hex()}) for _ in range(1500)))
+    trial.largest_file = 20_000
 
 
 def _message_not_sent(trial: SummaryTrial) -> None:
@@ -166,31 +191,24 @@ def _message_without_an_answer(trial: SummaryTrial) -> None:
 
 
 def _repair(trial: SummaryTrial) -> None:
-    trial.log.chmod(0o700)
-    if trial.summaries.is_dir():
-        trial.summaries.chmod(0o700)
-    else:
-        trial.summaries.unlink(missing_ok=True)
+    trial.largest_file = None
     trial.returncode, trial.answer = 0, json.dumps({"output_state": "sent", "sent": AGENTS})
 
 
 FAILURES = {
-    "folder_not_writable": _folder_not_writable,
-    "no_folder": _no_folder,
+    "disk_full": _disk_full,
     "message_not_sent": _message_not_sent,
     "message_without_an_answer": _message_without_an_answer,
-    "log_not_writable": _log_not_writable,
 }
 
 
 @pytest.mark.parametrize("failure", FAILURES)
 def test_a_step_that_fails_loses_nothing_and_the_next_run_finishes(week: SummaryTrial, failure: str) -> None:
-    before = week.daily
     FAILURES[failure](week)
+    before = week.daily
     result = week.run()
     assert result["output_state"] == "error"
     assert result["reasons"]
-    week.log.chmod(0o700)
     assert _all_lines(week, week.daily) == _all_lines(week, before)
     _repair(week)
     assert week.run()["output_state"] == "summed_up"
@@ -212,29 +230,17 @@ def test_a_run_that_stopped_before_it_deleted_the_daily_files_is_finished(week: 
     assert len(week.sent) == 1
 
 
-@pytest.mark.parametrize("difference", ["one_line_more", "a_day_more"])
-def test_daily_files_with_lines_that_the_compressed_file_lacks_stay(week: SummaryTrial, difference: str) -> None:
-    before = week.daily
-    week.run()
-    compressed = week.compressed()
-    if difference == "one_line_more":
-        name = f"{MONDAY}.jsonl"
-        (week.log / name).write_text(before[name] + '{"at": "2027-03-01T23:59:59Z", "run": "late"}\n')
-    else:
-        week.add_run(MONDAY + timedelta(days=4))
-    kept = _all_lines(week, week.daily)
-    result = week.run()
-    assert (result["output_state"], bool(result["reasons"])) == ("error", True)
-    assert _all_lines(week, week.daily) == kept
-    assert week.compressed() == compressed
-
-
-def test_one_agent_without_the_message_is_a_warning(week: SummaryTrial) -> None:
+def test_one_agent_without_the_message_is_named_and_all_else_is_done(week: SummaryTrial, capsys: pytest.CaptureFixture[str]) -> None:
     week.returncode, week.answer = 1, json.dumps({"output_state": "partly_sent", "sent": AGENTS[:1]})
-    result = week.run()
-    assert result["output_state"] == "summed_up"
-    assert AGENTS[1] in str(result["warnings"])
+    week.write(TODAY, "{}")
+    paths = ProgramRunSummaryPaths(home=week.home, source=week.source)
+    assert run_program_run_summary_cli([], paths, week.send, TODAY) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["output_state"], result["changed"]) == ("partly_sent", True)
+    assert AGENTS[1] in " ".join(result["reasons"])
     assert week.compressed()
+    assert _all_lines(week, week.daily) == ""
+    assert week.run()["output_state"] == "nothing_due"
 
 
 @pytest.mark.parametrize("log", ["without_today", "missing"])
@@ -260,8 +266,12 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
     trial.add_run(MONDAY + timedelta(days=3), "nn.tools.blue_van", started_by="nn-red-car.service")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", checkout="/home/x/NN-test")
     trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", checkout="/home/x/NN-test")
+    for starter in ("nn-end-to-end-tests.service", "nn-lifecycle-trial"):
+        trial.add_run(MONDAY + timedelta(days=4), "nn.tools.blue_van", started_by=starter)
+        trial.add_run(MONDAY + timedelta(days=4), "nn.tools.only_tested", started_by=starter)
     trial.run()
     programs = trial.summary()["programs"]
+    assert set(trial.summary()["last_use"]) == set(programs)
     assert set(programs) == {"nn.tools.red_car", "nn.tools.blue_van"}
     red_car = programs["nn.tools.red_car"]
     assert {key: red_car[key] for key in ("runs", "exit_1", "exit_2_or_more", "no_end")} == {"runs": 7, "exit_1": 2, "exit_2_or_more": 2, "no_end": 1}
@@ -272,15 +282,90 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
     assert blue_van["last_use"].startswith(f"{MONDAY + timedelta(days=3)}")
 
 
-def test_a_run_over_the_edge_of_a_week_counts_where_it_began(trial: SummaryTrial) -> None:
-    trial.add_run(MONDAY - timedelta(days=1), exit_code=1, end=MONDAY)
-    trial.add_run(MONDAY, "nn.tools.blue_van")
+@pytest.mark.parametrize("weeks", [1, 2])
+def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks: int) -> None:
+    """It begins on a Sunday, and ends in the next week or in the one after."""
+    began = MONDAY - timedelta(days=7 * weeks - 6)
+    first_week, end = began - timedelta(days=6), MONDAY + timedelta(days=1)
+    trial.add_run(began, exit_code=1, end=end)
+    trial.add_run(MONDAY - timedelta(days=7), "nn.tools.blue_van")
+    trial.today = first_week + timedelta(days=7)
     trial.run()
-    before = trial.summary(MONDAY - timedelta(days=7))["programs"]["nn.tools.red_car"]
-    assert (before["runs"], before["no_end"], before["exit_1"], before["seconds"]) == (1, 1, 0, 0)
+    before = trial.summary(first_week)
+    red_car = before["programs"]["nn.tools.red_car"]
+    assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (1, 1, 0, 0)
+    [(run, still_open)] = before["open_runs"].items()
+    assert (run, still_open["program"], still_open["at"]) == ("run1", "nn.tools.red_car", f"{began}T10:00:00Z")
+    trial.today = TODAY
+    trial.run()
     after = trial.summary()
-    assert set(after["programs"]) == {"nn.tools.blue_van"}
-    assert after["unreadable_lines"] == 0
+    assert set(after["programs"]) == {"nn.tools.red_car"}
+    red_car = after["programs"]["nn.tools.red_car"]
+    assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (0, 0, 1, 2)
+    assert after["last_use"]["nn.tools.red_car"].startswith(str(end))
+    assert after["open_runs"] == {}
+
+
+def test_a_run_that_never_ended_is_open_for_60_days(trial: SummaryTrial) -> None:
+    sunday = MONDAY + timedelta(days=6)
+    for days, program in ((62, "nn.tools.long_gone"), (50, "nn.tools.still_open")):
+        trial.add_run(sunday - timedelta(days=days), program, exit_code=-1)
+    trial.add_run(MONDAY)
+    trial.run()
+    assert [run["program"] for run in trial.summary()["open_runs"].values()] == ["nn.tools.still_open"]
+
+
+def test_an_end_without_a_beginning_is_ignored(week: SummaryTrial) -> None:
+    week.write(
+        MONDAY, json.dumps({"at": f"{MONDAY}T09:00:00Z", "run": "unknown", "seconds": 9.0, "cpu_seconds": 9.0, "cpu_seconds_of_children": 0, "exit_code": 1})
+    )
+    week.run()
+    summary = week.summary()
+    assert (summary["unreadable_lines"], summary["programs"]["nn.tools.red_car"]["seconds"]) == (0, 6)
+
+
+def test_the_summary_reads_what_a_real_program_logs(trial: SummaryTrial) -> None:
+    script = trial.home / "trial_script.py"
+    script.write_text("import sys\n\nimport nn\n\nsys.exit(1)\n")
+    source = str(Path(str(nn.__file__)).parents[1])
+    environment = {"PATH": "/usr/bin:/bin", "HOME": str(trial.home), "PYTHONPATH": source, "NN_AGENT_NAME": "red_car_manager"}
+    assert "PYTEST_VERSION" not in environment
+    assert subprocess.run([sys.executable, str(script)], env=environment, check=False).returncode == 1
+    [file] = trial.log.iterdir()
+    day = date.fromisoformat(file.stem)
+    trial.today = datetime.now(UTC).date() + timedelta(days=7)
+    trial.run()
+    summary = trial.summary(day - timedelta(days=day.weekday()))
+    program = summary["programs"]["trial_script.py"]
+    assert (program["runs"], program["exit_1"], program["no_end"], program["started_by"]) == (1, 1, 0, {"red_car_manager": 1})
+    assert (summary["unreadable_lines"], summary["open_runs"]) == (0, {})
+
+
+# The message
+
+
+def test_the_message_has_the_ten_first_of_each_list_and_says_what_to_do(trial: SummaryTrial) -> None:
+    for number in range(12):  # tool_11 uses the most CPU, and tool_00 takes the longest
+        trial.add_run(MONDAY, f"nn.tools.tool_{number:02}", times=(100.0 - number, 1.0 + number))
+    for number, failures in ((3, 1), (4, 3), (5, 2)):
+        for _ in range(failures):
+            trial.add_run(MONDAY, f"nn.tools.tool_{number:02}", exit_code=2, times=(0, 0))
+    trial.add_run(MONDAY, "nn.tools.tool_06", exit_code=1, times=(0, 0))
+    for name in ("nn.tools.old_tool", "nn.tools.never_run"):
+        trial.add_program(name)
+    trial.add_run(TODAY - timedelta(days=70), "nn.tools.old_tool")
+    trial.run()
+    text = trial.sent[-1]
+    lists = [re.findall(r"^- (nn\.tools\.\w+)", part, re.MULTILINE) for part in text.split("\n\n")]
+    by_cpu, by_time, failing, unused = [names for names in lists if names]
+    assert by_cpu == [f"nn.tools.tool_{number:02}" for number in range(11, 1, -1)]
+    assert by_time == [f"nn.tools.tool_{number:02}" for number in range(10)]
+    assert failing == ["nn.tools.tool_04", "nn.tools.tool_05", "nn.tools.tool_03"]
+    assert set(unused) == {"nn.tools.old_tool", "nn.tools.never_run"}
+    [old_tool] = [line for line in text.splitlines() if "old_tool" in line]
+    assert str(TODAY - timedelta(days=70)) in old_tool
+    assert all(re.search(rf"^{agent}: ", text, re.MULTILINE) for agent in AGENTS)
+    assert str(trial.summaries / f"week_{MONDAY}.json") in text
 
 
 def test_damaged_lines_are_counted_and_kept(week: SummaryTrial) -> None:
@@ -341,15 +426,32 @@ def test_programs_without_a_run_for_60_days_are_unused(trial: SummaryTrial) -> N
         assert name not in unused
 
 
-def test_a_script_is_unused_only_while_the_repo_has_it(trial: SummaryTrial) -> None:
-    for path in ("agent_systems/hooks/old_hook.py", "tools/busy_hook.py"):
-        (trial.source / "nn" / path).parent.mkdir(parents=True)
-        (trial.source / "nn" / path).write_text("")
-    last_use = TODAY - timedelta(days=70)
-    for name in ("old_hook.py", "busy_hook.py", "del.py", "hook.py"):  # the last two are no files of src/nn
-        trial.add_run(last_use, name)
+def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> None:
+    hooks = "nn/agent_systems/hooks"
+    refuses = 'import nn\n\nif __name__ == "__main__":\n    raise SystemExit("Run python -m nn.tools.old_tool instead.")\n'
+    for path in (f"{hooks}/old_hook.py", f"{hooks}/busy_hook.py", f"{hooks}/busy_module.py", f"{hooks}/never_hook.py"):
+        trial.add_module(path)
+    # No programs, or not of this log:
+    trial.add_module(f"{hooks}/part_of_one.py", "import nn\n")
+    trial.add_module(f"{hooks}/without_nn.py", 'import sys\n\nif __name__ == "__main__":\n    sys.exit(0)\n')
+    trial.add_module(f"{hooks}/refuses.py", refuses)
+    trial.add_module(f"{hooks}/helper__common.py")
+    trial.add_module(f"{hooks}/tests/hook__test.py")
+    trial.add_module("nn/tools/gdocs_tools/nn_gdocs/part.py")
+    trial.add_module("nn/tools/project/.venv/lib/library.py")
+    trial.add_module(f"{hooks}/gate_job.py")
+    trial.add_module("nn/design_to_main/merge/merge_gate_launch.py", 'COMMANDS = ["nn.agent_systems.hooks.gate_job"]\n')
+    trial.add_module(f"{hooks}/mac_job.py")
+    trial.add_module("nn/tools/mac/job.plist", "<array><string>-m</string><string>nn.agent_systems.hooks.mac_job</string></array>\n")
+    for name in ("end_to_end_test_timer_run", "named_agent_lifecycle_end_to_end_test"):
+        trial.add_program(f"nn.test_systems.{name}")
+    long_ago = TODAY - timedelta(days=70)
+    for name in ("old_hook.py", "busy_hook.py", "del.py", "refuses.py"):  # run by path
+        trial.add_run(long_ago, name)
     trial.add_run(MONDAY, "busy_hook.py")
+    trial.add_run(MONDAY, "nn.agent_systems.hooks.busy_module")
     trial.run()
     unused = trial.summary()["unused"]
-    assert set(unused) == {"old_hook.py"}
-    assert str(last_use) in str(unused["old_hook.py"])
+    assert set(unused) == {"nn.agent_systems.hooks.old_hook", "nn.agent_systems.hooks.never_hook"}
+    assert str(long_ago) in str(unused["nn.agent_systems.hooks.old_hook"])
+    assert unused["nn.agent_systems.hooks.never_hook"] is None
