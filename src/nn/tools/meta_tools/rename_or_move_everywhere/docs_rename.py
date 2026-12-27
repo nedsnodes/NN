@@ -229,7 +229,7 @@ def _edit_tab(docs: Docs, doc: dict[str, Any], tab_id: str, edits: Sequence[Edit
     for index in sorted(stands):
         paragraph = outcomes[index].get("paragraph")
         edit = edits[index]
-        if paragraph is not None and edit.new not in paragraph:
+        if paragraph is not None and not paragraph.endswith("…") and edit.new not in paragraph:  # nn-gdocs cuts a long paragraph there
             problems.append(f"{doc['title']}: change {index} ({edit.old!r} to {edit.new!r}) isn't where it should be; read the doc around {paragraph[:120]!r}")
     return problems
 

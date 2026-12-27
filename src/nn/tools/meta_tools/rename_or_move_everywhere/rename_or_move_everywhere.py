@@ -355,6 +355,10 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
+        for folder in (repo / move["old"]).parents:
+            if folder == repo or any(folder.iterdir()):
+                break
+            folder.rmdir()
     return len(paths)
 
 
