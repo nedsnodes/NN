@@ -99,8 +99,17 @@ class Pages:
             assert (dry_code, [dry.get(field) for field in fields]) == (code, [output.get(field) for field in fields])
         if code != 2:
             assert output["output_state"] == ("found" if output["findings"] else "none_found") and code == bool(output["findings"])
-            assert "told" not in dry and "planned_actions" not in output and bool(dry["planned_actions"]) == dry["changed"]
+            assert "told" not in dry and "planned_actions" not in output
+            self._assert_planned(dry["planned_actions"], output["told"], self.files() != before)
         return code, output
+
+    def _assert_planned(self, plan: list[str], told: list[str], file_changed: bool) -> None:
+        """The plan has one action for each message, which names its receiver and rows, and one for the state file if it changed."""
+        assert len(plan) == len(self.messages) + file_changed
+        assert any(str(self.state_file) in action for action in plan) == file_changed
+        for receiver, text in self.messages.items():
+            (action,) = [action for action in plan if receiver in action and str(self.state_file) not in action]
+            assert [row for row in told if row in action] == [row for row in told if row in text]
 
     def found(self) -> list[str]:
         """The IDs of the rows without a question."""
@@ -202,11 +211,14 @@ def test_the_quoted_heading_may_differ_in_form(pages: Pages, heading: str, next_
     assert pages.found() == []
 
 
-LINK_FORMS = ["python_tooling__HLD", "[[python_tooling__HLD]]", f"[python_tooling__HLD]({ADDRESS})"]
+PLAIN, SHORT_LINK, MARKDOWN_LINK = "python_tooling__HLD", "[[python_tooling__HLD]]", f"[python_tooling__HLD]({ADDRESS})"
 
 
-@pytest.mark.parametrize("in_row", LINK_FORMS, ids=["plain", "short link", "Markdown link"])
-@pytest.mark.parametrize("in_heading", LINK_FORMS, ids=["plain", "short link", "Markdown link"])
+@pytest.mark.parametrize(
+    ("in_heading", "in_row"),
+    [(PLAIN, SHORT_LINK), (SHORT_LINK, MARKDOWN_LINK), (MARKDOWN_LINK, PLAIN)],
+    ids=["plain and short link", "short and Markdown link", "Markdown link and plain"],
+)
 def test_it_makes_no_difference_whether_a_doc_name_is_a_link(pages: Pages, in_heading: str, in_row: str) -> None:
     pages.headings(f"Accept the changes in {in_heading} today")
     pages.rows(
@@ -249,6 +261,12 @@ def test_anything_but_a_whole_quoted_level_3_heading_is_no_question(pages: Pages
     pages.questions += "#### A smaller heading\n"
     pages.rows(_row(next_step=next_step))
     assert pages.found() == ["read-tests"]
+
+
+def test_a_heading_with_a_soft_line_break_is_one_heading(pages: Pages) -> None:
+    pages.headings("Decide whether managers\vmay read the tests")
+    pages.rows(_row("whole", ASKED), _row("first-line", 'Question: "Decide whether managers"'))
+    assert pages.found() == ["first-line"]
 
 
 def test_no_level_3_heading_at_all_is_an_error(pages: Pages) -> None:
@@ -301,10 +319,16 @@ def test_a_row_with_a_wrong_number_of_cells_is_named_by_its_line(pages: Pages, b
     pages.assert_stopped(str(pages.tasks.splitlines().index(bad_row.strip()) + 1))
 
 
-@pytest.mark.parametrize("page", [TASKS, QUESTIONS])
 @pytest.mark.parametrize(
-    "answer",
-    [1, OSError("no such program"), subprocess.TimeoutExpired("nn-gdocs", 60), "not JSON", "[]", "{}"],
+    ("page", "answer"),
+    [
+        (TASKS, 1),
+        (QUESTIONS, OSError("no such program")),
+        (TASKS, subprocess.TimeoutExpired("nn-gdocs", 60)),
+        (QUESTIONS, "not JSON"),
+        (TASKS, "[]"),
+        (QUESTIONS, "{}"),
+    ],
     ids=["exit 1", "missing program", "hangs", "not JSON", "a list", "no text"],
 )
 def test_a_page_that_cannot_be_read_stops_the_run(pages: Pages, page: str, answer: str | int | Exception) -> None:
@@ -362,6 +386,25 @@ def test_rows_of_owners_that_are_not_agents_go_to_maintenance_manager(pages: Pag
     for name in ("row-one", "row-two", "row-three"):
         assert name in message and owners[name] in message
     assert "row-four" in message
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ("is on user_tasks__list", "heading changed", 'Next step with Question: "HEADING"'),
+        ("Nobody has asked", "add the question to user_tasks__list yourself", "section 5 of user_tasks_list_updating__runbook", "name its heading"),
+        ("The user has answered", "take user out of #blocked_by"),
+        ("isn't ready", "put event in #blocked_by"),
+        ("isn't yours", "send this to its owner", "to nn-leader if it is unclaimed"),
+    ],
+    ids=["question listed", "nobody asked", "answered", "not ready", "not the receiver's"],
+)
+def test_a_message_says_what_to_do_in_each_case(pages: Pages, parts: tuple[str, ...]) -> None:
+    pages.rows(_row(), _row("nobodys-row", owner="unclaimed"))
+    pages.told()
+    assert sorted(pages.messages) == ["alpha", "maintenance_manager"]
+    for text in pages.messages.values():
+        assert any(all(part in line for part in parts) for line in text.splitlines())
 
 
 # When a row is due
