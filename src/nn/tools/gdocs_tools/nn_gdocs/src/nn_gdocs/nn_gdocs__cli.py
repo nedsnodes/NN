@@ -941,7 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument(
         "--expected-revision-id",
         help="Write nothing unless the doc is still at this revision, so that each occurrence is the one you saw: the doc's revision_id "
-        "in the result of docs_text_find, of read, or of an earlier write with this option. For a list with changes to one doc.",
+        "in the result of docs_text_find, of read, or of an earlier write with this option; your own write can move the occurrences behind it, also by adding you to the header. For a list with changes to one doc.",
     )
     ca.add_argument(
         "--mode",
