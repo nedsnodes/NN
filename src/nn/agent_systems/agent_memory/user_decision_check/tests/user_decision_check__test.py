@@ -358,7 +358,7 @@ def test_a_message_that_the_session_never_read_counts_as_typed(world):
 
 def test_a_message_of_only_images_does_not_count_as_typed(world):
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
-    world.chat(types([image, image], OLD))
+    world.chat(types([image], OLD), types([{"type": "text", "text": "[Image #1]"}, image], OLD))  # the two forms in real transcripts
     assert world.check()["output_state"] == "nothing_to_check"
     world.chat(types([{"type": "text", "text": "Make it look like this."}, image], OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}] and "Make it look like this." in world.briefs[0]
@@ -373,11 +373,12 @@ def test_a_secret_in_the_chat_goes_nowhere(world):
     said = "Never print a token such as [REDACTED] again."
     world.typed = [said]
     world.items = [item(said)]
-    assert world.check()["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
+    result = world.check()
+    assert result["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
     assert said in world.briefs[0] and "I found [REDACTED] in a file." in world.briefs[0] and said in world.sent[0][1]
     chats = str(world.paths.claude_projects_folder)
     written = [content for path, content in world.everything().items() if content and not path.startswith(chats)]
-    seen = "\n".join([world.briefs[0], world.sent[0][1], json.dumps(world.commands), *(content.decode() for content in written)])
+    seen = "\n".join([world.briefs[0], world.sent[0][1], json.dumps([result, world.commands]), *(content.decode() for content in written)])
     assert of_github not in seen and of_anthropic not in seen
 
 
@@ -609,8 +610,8 @@ QUOTED = {
     "another case": ("YESTERDAY you can't", True),
     "other quotation marks": ("said “no tabs”", True),
     "without the Markdown marks": ("in every file", True),
-    "dots at its end": ("Yesterday you can't have said...", True),
-    "dots at its start": ("… have said", True),
+    "three dots at both ends": ("... you can't have said...", True),
+    "an ellipsis at both ends": ("… you can't have said…", True),
 }
 
 
