@@ -52,8 +52,8 @@ CODE_BLOCK = re.compile(FENCED_BLOCK, re.MULTILINE)
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 # Bold and italics with no other inside: taken out again and again, they go from the inside out. An underscore inside a name is no mark.
 EMPHASIS = re.compile(
-    r"(?<!\\)(\*{1,3})(?=\S)((?:[^*]|(?<=\s)\*(?=\s))+)(?<=[^\s\\])\1"
-    r"|(?<![\w\\])(_{1,3})(?=\S)((?:[^_]|(?<=\w)_(?=\w))+)(?<=[^\s\\])\3(?!\w)"
+    r"(?<!\\)(\*{1,3})(?=\S)((?:[^*]|(?<=\s)\*(?=\s)|(?<=\\)\*)+)(?<=[^\s\\])\1"
+    r"|(?<![\w\\])(_{1,3})(?=\S)((?:[^_]|(?<=\w)_(?=\w)|(?<=\\)_)+)(?<=[^\s\\])\3(?!\w)"
 )
 LIST_AND_HEADING_MARKS = re.compile(r"^(?:(?:[-*+]|\d+\\?[.)])\s+)*(?:#{1,6}\s+)?")  # an exported doc has 3\. for a list item's number
 IN_CODE = "\0"  # stands for a character, or a whole code span, in which no Markdown mark counts
