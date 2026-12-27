@@ -267,23 +267,58 @@ class _ComparedLine(str):
 def _numbers_as_marks(lines: Sequence[str], items: Collection[int], after: Sequence[str]) -> tuple[list[_ComparedLine], list[_ComparedLine]]:
     """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts.
 
-    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Lines that stand where they stood
-    go first, and then those with the item's number.
+    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Those that stayed in their place
+    go first, and of the rest those with the item's number.
     """
     saved = [_ComparedLine(_TYPED_NUMBER_RE.sub(_NUMBER, line) if n in items else line, line) for n, line in enumerate(lines)]
-    marked = [_TYPED_NUMBER_RE.sub(_NUMBER, line) for line in after]
-    blocks = difflib.SequenceMatcher(None, lines, after, autojunk=False).get_matching_blocks()
-    same = {a + n: b + n for a, b, size in blocks for n in range(size)}
-    found = {same[n] for n in items if n in same}
-    rest = [n for n in range(len(after)) if n not in same.values()]
-    left = [n for n in items if n not in same]
-    for texts, new_texts in ((lines, after), (saved, marked)):
+    if not items:
+        return saved, [_ComparedLine(line, line) for line in after]
+    marked = ["" if is_fenced else _TYPED_NUMBER_RE.sub(_NUMBER, line) for line, is_fenced in zip(after, _fenced_lines(after), strict=True)]
+    place_of = _unmoved_lines(saved, items, after, marked)
+    found = {place_of[n] for n in items if n in place_of}
+    rest = [n for n in range(len(after)) if n not in place_of.values()]
+    left = [n for n in sorted(items) if n not in place_of]
+    for is_exact in (True, False):
         for item in list(left):
-            if (n := next((n for n in rest if new_texts[n] == texts[item]), None)) is not None:
+            if (n := next((n for n in rest if marked[n] == saved[item] and (after[n] == lines[item] or not is_exact)), None)) is not None:
                 found.add(n)
                 rest.remove(n)
                 left.remove(item)
     return saved, [_ComparedLine(marked[n] if n in found else line, line) for n, line in enumerate(after)]
+
+
+def _unmoved_lines(saved: Sequence[_ComparedLine], items: Collection[int], after: Sequence[str], marked: Sequence[str]) -> dict[int, int]:
+    """Where each saved line stands in the draft, for as many as can be in the order of both, and then with as many equal numbers as can be."""
+    whole = len(saved) + 1
+
+    def worth(a: int, b: int) -> int:
+        if not saved[a].strip() or (marked[b] != saved[a] if a in items else after[b] != saved[a]):
+            return 0
+        return whole + (after[b] == saved[a].original)
+
+    top, end, new_end = 0, len(saved), len(after)
+    while top < min(end, new_end) and worth(top, top) > whole:
+        top += 1
+    while top < min(end, new_end) and worth(end - 1, new_end - 1) > whole:
+        end, new_end = end - 1, new_end - 1
+    best = [[0] * (new_end - top + 1) for _ in range(end - top + 1)]  # best[i][j] is for the lines from old top + i and new top + j on
+    for i in reversed(range(end - top)):
+        row, below = best[i], best[i + 1]
+        for j in reversed(range(new_end - top)):
+            here = worth(top + i, top + j)
+            row[j] = max(below[j], row[j + 1], here and here + below[j + 1])
+    place_of = {n: n for n in range(top)} | {end + n: new_end + n for n in range(len(saved) - end)}
+    i = j = 0
+    while i < end - top and j < new_end - top:
+        here = worth(top + i, top + j)
+        if here and best[i][j] == here + best[i + 1][j + 1]:
+            place_of[top + i] = top + j
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return place_of
 
 
 def _changed_parts(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int, int]]:
