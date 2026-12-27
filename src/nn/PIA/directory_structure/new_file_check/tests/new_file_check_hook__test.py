@@ -10,7 +10,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,18 +17,9 @@ from pathlib import Path
 import pytest
 
 from nn.PIA.directory_structure.new_file_check import new_file_check_hook
-from nn.PIA.directory_structure.new_file_check.new_file_check_hook import (
-    CLOCK_STEP_S,
-    EXPORT_MAPS,
-    GLOSSARY,
-    LOG_FILE,
-    ROSTER,
-    STATE_FOLDER,
-    list_running,
-    main,
-)
+from nn.PIA.directory_structure.new_file_check.new_file_check_hook import EXPORT_MAPS, GLOSSARY, LOG_FILE, ROSTER, STATE_FOLDER, main
 
-pytestmark = pytest.mark.skipif(not Path("/proc").exists(), reason="without /proc the hook moves nothing")
+needs_proc = pytest.mark.skipif(not Path("/proc").exists(), reason="a Mac has no /proc, and there the hook moves nothing")
 SETTINGS = Path(__file__).parents[6] / ".claude" / "settings.json"
 TOOLS = "src/nn/tools"
 
@@ -63,7 +53,7 @@ class Session:
         self.home = home
         self.worktree = home / "NN-worktrees" / "tools_manager"
         self.state = home / STATE_FOLDER
-        self.id = uuid.uuid4().hex  # the hook looks for running processes with this ID, and tests run in parallel
+        self.id = uuid.uuid4().hex
 
     def write(self, path: str, text: str = "new\n") -> Path:
         file = self.worktree / path
@@ -71,26 +61,34 @@ class Session:
         file.write_text(text)
         return file
 
-    def call(self, command: str = "x", nn_folder: Path | None = None, event: str = "PostToolUse", response: dict | None = None, **arguments: object) -> str:
+    def call(self, command: str = "x", nn_folder: Path | None = None, tool: str = "Bash", **arguments: object) -> str:
         """The note that the agent reads after this call, or ""."""
         stdout = io.StringIO()
-        data = {"session_id": self.id, "cwd": "/", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command, **arguments}}
-        if response is not None:
-            data["tool_response"] = response
+        data = {"session_id": self.id, "cwd": "/", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": {"command": command, **arguments}}
         assert main(io.StringIO(json.dumps(data)), stdout, self.home, str(self.worktree), nn_folder or self.worktree) == 0
         if not stdout.getvalue():
             return ""
         output = json.loads(stdout.getvalue())["hookSpecificOutput"]
-        assert output["hookEventName"] == event
+        assert output["hookEventName"] == "PostToolUse"
         return output["additionalContext"]
+
+    def run_process(self, number: int, session_id: str, command: str = "server") -> Path:
+        """Makes the hook see a running process."""
+        folder = new_file_check_hook.PROCESSES / str(number)
+        folder.mkdir()
+        (folder / "environ").write_bytes(f"HOME=/x\0CLAUDE_CODE_SESSION_ID={session_id}\0".encode())
+        (folder / "cmdline").write_bytes(command.replace(" ", "\0").encode())
+        return folder
 
     def findings(self) -> list[dict]:
         return [json.loads(line) for line in (self.home / LOG_FILE).read_text().splitlines()]
 
 
 @pytest.fixture
-def session(made_home: Path, tmp_path: Path) -> Session:
-    """A session that has made one call already."""
+def session(made_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
+    """A session that has made one call already, on a computer where no process runs."""
+    (tmp_path / "proc").mkdir()
+    monkeypatch.setattr(new_file_check_hook, "PROCESSES", tmp_path / "proc")
     session = Session(Path(shutil.copytree(made_home, tmp_path / "home")))
     assert session.call() == ""
     return session
@@ -250,40 +248,49 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
     assert "Moved src/nn/implements/new-name.py" in session.call()
 
 
-@pytest.mark.parametrize("start", ["{sleep} &", "nohup {sleep} >/dev/null 2>&1 &", "setsid bash -o pipefail -c 'echo '\"$HOME\"'; {sleep} & wait'"])
-def test_a_file_isnt_moved_while_a_command_that_the_call_started_is_running(session: Session, start: str) -> None:
-    command = subprocess.Popen(
-        ["bash", "-c", start.format(sleep="sleep 60") + " echo started; wait"],
+def test_nothing_is_moved_while_a_command_of_the_session_is_running(session: Session) -> None:
+    server = session.run_process(12, session.id)
+    session.run_process(13, "another-session")
+    session.run_process(14, session.id, "python /x/new_file_check_hook.py")
+    (new_file_check_hook.PROCESSES / "15").mkdir()  # it ended while the hook was looking
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    note = session.call(command=f"touch {TOOLS}/sort-lines.py")
+    assert "It was not moved" in note and "Once no command is still writing it" in note and file.exists()
+    shutil.rmtree(server)
+    later = session.write(f"{TOOLS}/join-lines.py")
+    assert "Moved" in session.call() and not later.exists()
+
+
+@needs_proc
+def test_a_real_command_that_outlives_its_shell_is_seen(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(new_file_check_hook, "PROCESSES", Path("/proc"))
+    started = subprocess.run(
+        ["bash", "-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"],
         env={**os.environ, "CLAUDE_CODE_SESSION_ID": session.id},
-        stdout=subprocess.PIPE,
-        start_new_session=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    file = session.write(f"{TOOLS}/sort-lines.py")
     try:
-        command.stdout.readline()
-        file = session.write(f"{TOOLS}/sort-lines.py")
         assert "It was not moved" in session.call() and file.exists()
-        time.sleep(CLOCK_STEP_S + 0.1)
-        assert session.call() == ""
-        later = session.write(f"{TOOLS}/join-lines.py")
-        assert "It was not moved" in session.call() and later.exists()
-        named = session.write(f"{TOOLS}/cut-lines.py")
-        assert "Moved" in session.call(command=f"touch {TOOLS}/cut-lines.py") and not named.exists()
     finally:
-        for process in list_running(session.id):
-            os.kill(process, signal.SIGKILL)
-        command.wait()
-    after = session.write(f"{TOOLS}/wrap-lines.py")
-    assert "Moved" in session.call() and not after.exists()
+        os.kill(int(started.stdout), signal.SIGKILL)
 
 
-@pytest.mark.parametrize("command", ["tmux -L trial new-session -d server", "systemd-run --user server"])
-def test_after_a_command_whose_processes_cant_be_seen_only_named_files_are_moved(session: Session, command: str) -> None:
+@pytest.mark.parametrize(
+    "command", ["tmux -L trial new-session -d server", "cd /x\ntmux neww server", "tmux run-shell -b server", "cd /x\nsystemd-run --user server"]
+)
+def test_after_a_command_whose_processes_cant_be_seen_nothing_is_moved(session: Session, command: str) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
     assert "It was not moved" in session.call(command=command) and file.exists()
     later = session.write(f"{TOOLS}/join-lines.py")
     assert "It was not moved" in session.call() and later.exists()
-    named = session.write(f"{TOOLS}/cut-lines.py")
-    assert "Moved" in session.call(command=f"touch {TOOLS}/cut-lines.py") and not named.exists()
+
+
+def test_a_file_whose_text_names_tmux_is_moved(session: Session) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    assert "Moved" in session.call(tool="Write", content="tmux new-session -d server") and not file.exists()
 
 
 def test_where_running_commands_cant_be_listed_it_only_tells(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,11 +331,12 @@ def test_the_settings_run_the_hook_after_the_tools_that_make_files() -> None:
     ]
 
 
+@needs_proc
 @pytest.mark.parametrize(("event", "tool"), [*(("PostToolUse", tool) for tool in ("Bash", "Edit", "Write", "NotebookEdit")), ("PostToolUseFailure", "Bash")])
 def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_script(session: Session, event: str, tool: str) -> None:
     hooks = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"][event] for hook in entry["hooks"]]
     [command] = [command for command in hooks if "new_file_check" in command]
-    environment = {"HOME": str(session.home), "CLAUDE_PROJECT_DIR": str(session.worktree), "PATH": "/usr/bin:/bin"}
+    environment = {"HOME": str(session.home), "CLAUDE_PROJECT_DIR": str(session.worktree), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_SESSION_ID": session.id}
     call = json.dumps({"session_id": session.id, "cwd": "/", "hook_event_name": event, "tool_name": tool, "tool_input": {"file_path": "x"}})
     file = session.write(f"{TOOLS}/sort-lines.py")
 
