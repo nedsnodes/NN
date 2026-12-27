@@ -166,10 +166,10 @@ def name_command(tool: str, tool_input: str) -> str:
 
 def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
-    if is_denial(error) or is_user_interrupt(error):
-        return DENIAL, ""
     if start := _HOOK_REFUSAL_START.match(error):  # before the kinds below, whose words its reason may hold
         return OTHER, normalize(error[start.end() :])
+    if is_denial(error) or is_user_interrupt(error):
+        return DENIAL, ""
     if _SHUTDOWN.search(error):
         return SHUTDOWN, ""
     if _STALE_EDIT.search(error[:300]):
