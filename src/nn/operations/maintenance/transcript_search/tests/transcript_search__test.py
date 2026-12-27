@@ -437,6 +437,12 @@ def test_the_value_of_a_secret_field_is_hidden(transcripts: Transcripts) -> None
     assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
 
 
+def test_the_fields_after_a_secret_in_compact_json_are_searched(transcripts: Transcripts) -> None:
+    transcripts.write(_result('{"DB_PASSWORD":"hunter2 \\" and more","answer":"boom","n":1}'))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert '{"DB_PASSWORD":[REDACTED],"answer":"boom","n":1}' in hit
+
+
 def test_a_private_key_is_hidden(transcripts: Transcripts) -> None:
     transcripts.write(_result("boom\n-----BEGIN " + "PRIVATE KEY-----\nMIIhunter2\nabcd"))
     (hit,) = transcripts.search("boom")["hits"]
