@@ -45,7 +45,9 @@ def _plain_spaces(text: str) -> str:
 def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     """Where each of these texts stands, as (start, end), in any letter case, overlaps included."""
     plain = _plain_spaces(text)
-    return sorted({(m.start(), m.start() + len(m[1])) for w in wanted for m in re.finditer(f"(?=({re.escape(_plain_spaces(w))}))", plain, re.IGNORECASE)})
+    lower = plain.lower()  # most texts stand in few docs, and this look costs far less than the search
+    likely = [w for w in map(_plain_spaces, wanted) if w.lower() in lower]
+    return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
