@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from nn.tools.changed_files_check.findings_log import get_finding_id, read_lines, write_lines
-from nn.tools.changed_files_check.judging import get_kept_file, judge
+from nn.tools.changed_files_check.judging import get_kept_file, judge, read_kept
 from nn.tools.changed_files_check.rule_set_types import Change
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
 from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, get_branch, move_file
@@ -39,6 +39,12 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     files = WorktreeFiles(worktree)
     target = worktree / path
     branch = get_branch(worktree)
+    kept_file = worktree / get_kept_file(path)
+    if kept_file.is_symlink() or not files.is_inside(get_kept_file(path)):
+        return refuse(path, f"{get_kept_file(path)} is a link, or leads out of the worktree, so the reason can't be saved there.")
+    earlier = read_kept(files, path)
+    if earlier is None and kept_file.exists():
+        return refuse(path, f"{get_kept_file(path)} can't be read, so it was not overwritten. Correct or delete it.")
     moved_to = find_moved_file(path, files, branch, home)
     if moved_to and files.exists(path):
         return refuse(path, f"The file that the check took from {path} is at {moved_to}, and something else is at {path} now. Compare the two and move one.")
@@ -55,7 +61,10 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
             return refuse(path, f"No rule forbids {path}, so it needs no reason. {f'The file is at {moved_to}. Move it with mv.' if moved_to else ''}".strip())
         rules = sorted({finding["rule"] for finding in entries[0]["findings"]})
         kept = {"path": path, "maker": os.environ.get("NN_AGENT_NAME") or worktree.name, "rules": rules, "reason": reason}
-        kept_file = worktree / get_kept_file(path)
+        if earlier and (earlier["rules"], earlier["reason"]) == (rules, reason):
+            is_kept = True
+            told = f"{get_kept_file(path)} says this already. Commit it together with {path}."
+            return {"output_state": "kept", "path": path, "changed": bool(moved_to), "kept_file": get_kept_file(path), "rules": rules, "reasons": [told]}
         kept_file.parent.mkdir(parents=True, exist_ok=True)
         kept_file.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         is_kept = True
@@ -65,7 +74,8 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": reason}
     write_lines(home, [about | {"id": get_finding_id(worktree.name, branch, path, rule), "rule": rule} for rule in rules])
     next_step = f"Commit {get_kept_file(path)} together with {path}. Whoever moves or deletes the file deletes the reason too."
-    return {"output_state": "kept", "path": path, "changed": True, "kept_file": get_kept_file(path), "rules": rules, "reasons": [next_step]}
+    replaced = [f"Your reason took the place of an earlier one: {earlier['reason']}"] if earlier and earlier["reason"] != reason else []
+    return {"output_state": "kept", "path": path, "changed": True, "kept_file": get_kept_file(path), "rules": rules, "reasons": [next_step, *replaced]}
 
 
 if __name__ == "__main__":

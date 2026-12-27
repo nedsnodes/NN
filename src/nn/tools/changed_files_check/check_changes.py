@@ -32,26 +32,34 @@ def find_left_reasons(changes: list[Change], files: GitFiles) -> list[dict]:
     return entries
 
 
+def check_right_path(entry: dict, files: GitFiles) -> dict:
+    """The entry without a right path that leads out of the worktree, and with taken, so that no command is given that can't work."""
+    right = entry["right_path"] if entry["right_path"] and files.is_inside(entry["right_path"]) else None
+    return entry | {"right_path": right, "taken": bool(right) and (files.exists(right) or (files.worktree / right).exists())}
+
+
 def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> tuple[dict, list[dict]]:
-    """The output, and the entries for the log. commit "" is Git's index."""
-    if not commit and is_unfinished(worktree):
+    """The output, and the entries for the log, which left reasons aren't in: no owner would retire that rule. commit "" is Git's index."""
+    changes = None if not commit and is_unfinished(worktree) else list_changes(worktree, base, commit)
+    if changes is None:
         return {"output_state": "passed", "findings": [], "warnings": [], "reasons": []}, []
-    changes = list_changes(worktree, base, commit)
     files = GitFiles(worktree, commit)
     caller = "merge" if commit else "commit"
     work = [(rule_set, changes) for rule_set in rule_sets if caller in rule_set.callers]
     entries, failures = judge(work, files, time.monotonic() + TIME_LIMIT_S, before=GitFiles(worktree, base))
-    entries += find_left_reasons(changes, files)
+    entries = [check_right_path(entry, files) for entry in entries]
+    left_reasons = find_left_reasons(changes, files)
     warnings = [f"The rules {failure.rule_set.name} didn't judge this change ({failure.cause}). Tell {failure.rule_set.owner}." for failure in failures]
-    if work and len(failures) == len(work) and not entries:
+    if work and len(failures) == len(work) and not left_reasons:
         return {"output_state": "error", "findings": [], "warnings": warnings, "reasons": ["No rule set could judge this change."]}, []
     findings = [
         {"path": entry["path"], "rule": finding["rule"], "owner": finding["owner"], "right_path": finding["right_path"], "message": finding["message"]}
-        for entry in entries
+        for entry in [*entries, *left_reasons]
         for finding in entry["findings"]
     ]
     reasons = [*(write_line(entry, worktree) for entry in entries), write_ending(entries, worktree)] if entries else []
-    return {"output_state": "findings" if entries else "passed", "findings": findings, "warnings": warnings, "reasons": reasons}, entries
+    reasons += [f"- {entry['path']}: {finding['message']}" for entry in left_reasons for finding in entry["findings"]]
+    return {"output_state": "findings" if findings else "passed", "findings": findings, "warnings": warnings, "reasons": reasons}, entries
 
 
 if __name__ == "__main__":

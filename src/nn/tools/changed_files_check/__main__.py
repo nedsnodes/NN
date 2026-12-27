@@ -10,15 +10,17 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.tools.changed_files_check.check_changes import check_changes
 from nn.tools.changed_files_check.findings_log import list_lines, read_lines, read_log, write_lines
+from nn.tools.changed_files_check.judging import judge
 from nn.tools.changed_files_check.keep_file import keep_file
 from nn.tools.changed_files_check.rule_counts import count_rules
 from nn.tools.changed_files_check.rule_set_types import Change
-from nn.tools.changed_files_check.rule_sets import RULE_SETS, run_rule_set
+from nn.tools.changed_files_check.rule_sets import RULE_SETS
 from nn.tools.changed_files_check.worktree_files import WorktreeFiles, get_branch, run_git
 
 TOOL_NAME = "changed_files_check"
@@ -42,17 +44,15 @@ def get_repo_path(path: str, top: Path) -> str:
 def check_path(path: str, folder: Path) -> dict:
     top = find_top(folder)
     path = get_repo_path(path, top)
-    findings = []
-    for rule_set in RULE_SETS:
-        if "check_path" in rule_set.callers:
-            for finding, message in run_rule_set(rule_set, [Change(path, "new")], WorktreeFiles(top), TIME_LIMIT_S):
-                rule = {"rule": f"{rule_set.name}.{finding.rule}", "owner": rule_set.owner, "message": message}
-                findings.append(rule | {"right_path": finding.right_path})
-    right_paths = {finding["right_path"] for finding in findings}
+    work = [(rule_set, [Change(path, "new")]) for rule_set in RULE_SETS if "check_path" in rule_set.callers]
+    entries, failures = judge(work, WorktreeFiles(top), time.monotonic() + TIME_LIMIT_S)
+    if failures:
+        raise RuntimeError(f"the rules {failures[0].rule_set.name} didn't judge the path: {failures[0].cause}")
+    findings = [{name: finding[name] for name in ("rule", "owner", "message", "right_path")} for entry in entries for finding in entry["findings"]]
     return {
         "output_state": "findings" if findings else "passed",
         "path": path,
-        "right_path": right_paths.pop() if len(right_paths) == 1 else None,
+        "right_path": entries[0]["right_path"] if entries else None,
         "findings": findings,
         "unchecked": [],  # rules that need the file's text; no rule set has one yet
         "reasons": [finding["message"] for finding in findings],
@@ -61,8 +61,10 @@ def check_path(path: str, folder: Path) -> dict:
 
 def run_check_changes(is_staged: bool, base: str | None, folder: Path, home: Path) -> dict:
     top = find_top(folder)
-    output, entries = check_changes(top, base or "HEAD", "" if is_staged else "HEAD")
-    if is_staged and entries:
+    # As a commit's full ID, so that an empty value or an option of Git's isn't taken for one.
+    base = run_git(top, "rev-parse", "--verify", "--end-of-options", f"{'HEAD' if is_staged else base}^{{commit}}").decode().strip()
+    output, entries = check_changes(top, base, "" if is_staged else "HEAD")
+    if entries and is_staged:
         try:
             write_lines(home, list_lines({"caller": "commit", "worktree": top.name, "branch": get_branch(top)}, entries))
         except OSError as error:
@@ -135,8 +137,8 @@ def build_parser() -> ToolArgumentParser:
 
 def main(arguments: list[str] | None = None, folder: Path | None = None, home: Path | None = None) -> int:
     given = build_parser().parse_args(arguments)
-    folder, home = folder or Path.cwd(), home or Path.home()
     try:
+        folder, home = folder or Path.cwd(), home or Path.home()
         if given.command == "check_path":
             output = check_path(given.path, folder)
         elif given.command == "check_changes":

@@ -764,6 +764,9 @@ def test_what_the_step_does_not_judge_yet_and_what_main_has_is_left_alone(sessio
     _git(session.worktree, "switch", "--quiet", "--create", "ours", "HEAD~1")
     copied = session.write(f"{TOOLS}/cut-lines.py", "of main\n")
     assert session.call() == "" and copied.exists()
+    session.write(f"{TOOLS}/new_one.py")
+    session.call()
+    assert json.loads((session.state / f"{session.id}.json").read_text())["new_files"] == 1  # the copy isn't new
 
 
 @pytest.mark.parametrize("command", ["rebase", "cherry-pick", "revert"])
@@ -820,7 +823,7 @@ def test_keep_file_makes_the_folder_again_that_is_gone(session: Session) -> None
     assert file.read_text() == "design\n"
 
 
-def test_a_second_reason_takes_the_place_of_the_first(session: Session) -> None:
+def test_a_second_reason_takes_the_place_of_the_first_and_the_same_one_changes_nothing(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
     _git(session.worktree, "add", ".")
     reason = 'It\'s "needed" by $(a tool)\nin caf\u00e9.'
@@ -828,6 +831,52 @@ def test_a_second_reason_takes_the_place_of_the_first(session: Session) -> None:
     assert _keep(session, file, reason) == 0
     assert json.loads((session.worktree / get_kept_file(f"{TOOLS}/sort-lines.py")).read_text())["reason"].split() == reason.split()
     assert session.call() == ""
+    assert "took the place of an earlier one: The tool finds it only here." in capsys.readouterr().out
+    logged = session.findings()
+    assert _keep(session, file, reason) == 0 and json.loads(capsys.readouterr().out)["changed"] is False
+    assert session.findings() == logged
+    assert run_command(["check_path", f"{TOOLS}/sort-lines.py"], session.worktree, session.home) == 0
+
+
+@pytest.mark.parametrize("obstacle", ["damaged", "link"])
+def test_a_reason_file_that_cannot_be_read_is_not_overwritten(session: Session, obstacle: str) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    session.call(command="tmux new-session")  # only told
+    reason_file = session.write(get_kept_file(f"{TOOLS}/sort-lines.py"), "{damaged")
+    if obstacle == "link":
+        reason_file.rename(session.home / "elsewhere.json")
+        reason_file.symlink_to(session.home / "elsewhere.json")
+    assert _keep(session, file) == 1 and reason_file.read_text() == "{damaged"
+
+
+def test_one_mistake_found_by_the_hook_before_the_branch_and_then_by_the_commit_check_counts_once(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    _git(session.worktree, "switch", "--quiet", "--detach")
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    assert "It was not moved" in session.call(command="tmux new-session")
+    _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
+    _git(session.worktree, "add", ".")
+    assert run_command(["check_changes", "--staged"], session.worktree, session.home) == 1
+    capsys.readouterr()
+
+    def count() -> dict[str, int]:
+        assert run_command(["rule_counts"], session.worktree, session.home) == 0
+        [rule] = [rule for rule in json.loads(capsys.readouterr().out)["rules"] if rule["rule"] == "path_rules.file_name"]
+        return {name: number for name, number in rule.items() if isinstance(number, int) and number}
+
+    assert count() == {"open": 1}
+    assert _keep(session, file) == 0 and capsys.readouterr()
+    assert count() == {"kept": 1}
+
+
+def test_a_file_that_a_moved_namesake_hid_at_the_first_call_is_not_moved_later(made_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "proc").mkdir()
+    monkeypatch.setattr(changed_files_check_hook, "PROCESSES", tmp_path / "proc")
+    session = Session(_copy_home(made_home, tmp_path))
+    (session.worktree / TOOLS / "old-name.py").unlink()
+    older = session.write("src/nn/pages/old-name.py")
+    assert session.call() == ""
+    session.write(f"{TOOLS}/old-name.py", "old\n")
+    assert "It was not moved" in session.call() and older.exists()
 
 
 @pytest.mark.parametrize("hindrance", ["reasons_cannot_be_written", "moved_on", "folder", "gone", "another_worktree"])

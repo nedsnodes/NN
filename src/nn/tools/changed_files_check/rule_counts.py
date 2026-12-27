@@ -46,8 +46,11 @@ def list_file_names(files: WorktreeFiles) -> set[str]:
     return {path.rpartition("/")[2] for path in listed if files.exists(path)}
 
 
-def find_ending(lines: list[dict], still_wrong: Collection[tuple[str, str]], files: WorktreeFiles, names: Collection[str]) -> str:
-    """How one finding ended: the first row that fits in the table of changed_files_check__HLD, section 9."""
+def find_ending(lines: list[dict], still_wrong: Collection[tuple[str, str]], files: WorktreeFiles, names: Collection[str], held: Path) -> str:
+    """How one finding ended: the first row that fits in the table of changed_files_check__HLD, section 9.
+
+    held: the folder of files that are set aside, which only the disk has, whatever branch is checked out now.
+    """
     path, rule = lines[0]["path"], lines[0]["rule"]
     actions = {line["action"] for line in lines}
     for action in ("false_alarm", "kept"):
@@ -55,7 +58,7 @@ def find_ending(lines: list[dict], still_wrong: Collection[tuple[str, str]], fil
             return action
     if files.exists(path):
         return "open" if (path, rule) in still_wrong else "put_right_by_the_maker"
-    if files.exists(f"{WRONG_PLACE_FOLDER}/{path}"):
+    if (held / path).exists():
         return "open"
     moved_to = [line["to"] for line in lines if line["action"] == "moved"]
     if any(files.exists(place) for place in moved_to):
@@ -71,12 +74,15 @@ def _get_words(path: str) -> list[str]:
 
 def count_rules(home: Path, repo: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> list[dict]:
     findings: dict[str, list[dict]] = {}
-    for line in read_lines(home):
-        findings.setdefault(line["id"], []).append(line)
+    all_lines = [line for line in read_lines(home) if "rule" in line]
+    # A file that was made before its branch has findings on "" too, a detached HEAD. They are the same mistake.
+    on_a_branch = {(line["worktree"], line["path"], line["rule"]): line for line in all_lines if line["branch"]}
+    for line in all_lines:
+        same = on_a_branch.get((line["worktree"], line["path"], line["rule"]), line) if not line["branch"] else line
+        findings.setdefault(same["id"], []).append(line | {"branch": same["branch"]})
     by_branch: dict[tuple[str, str], list[list[dict]]] = {}
     for lines in findings.values():
-        if "rule" in lines[0]:
-            by_branch.setdefault((lines[0]["worktree"], lines[0]["branch"]), []).append(lines)
+        by_branch.setdefault((lines[0]["worktree"], lines[0]["branch"]), []).append(lines)
     rules = {
         f"{rule_set.name}.{rule}": {"rule": f"{rule_set.name}.{rule}", "owner": rule_set.owner}
         for rule_set in rule_sets
@@ -96,8 +102,8 @@ def count_rules(home: Path, repo: Path, rule_sets: tuple[RuleSet, ...] = RULE_SE
         still_wrong = {(entry["path"], finding["rule"]) for entry in entries for finding in entry["findings"]}
         for lines in branch_findings:
             rule = lines[0]["rule"]
-            endings.setdefault(rule, Counter())[find_ending(lines, still_wrong, files, names)] += 1
-            last_found[rule] = max(last_found.get(rule, ""), *(line["time"] for line in lines))
+            endings.setdefault(rule, Counter())[find_ending(lines, still_wrong, files, names, home / "NN-worktrees" / worktree / WRONG_PLACE_FOLDER)] += 1
+            last_found[rule] = max(last_found.get(rule, ""), *(line["time"] for line in lines if line["action"] not in ("kept", "false_alarm")), "")
             reasons.setdefault(rule, []).extend(line["reason"] for line in lines if line.get("reason"))
     return [
         rules.get(rule, {"rule": rule, "owner": None})

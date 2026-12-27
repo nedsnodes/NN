@@ -30,12 +30,19 @@ def get_kept_file(path: str) -> str:
     return f"{KEPT_FILES_FOLDER}/{path}.json"
 
 
-def read_kept_rules(files: FileLookup, path: str) -> set[str]:
+def read_kept(files: FileLookup, path: str) -> dict | None:
+    """What keep_file saved for path, or None if there is nothing that can be read."""
     text = files.read(get_kept_file(path))
     try:
-        return set(json.loads(text)["rules"]) if text else set()
-    except (ValueError, TypeError, KeyError):
-        return set()  # a damaged file answers nothing
+        kept = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return kept if isinstance(kept, dict) and isinstance(kept.get("rules"), list) and isinstance(kept.get("reason"), str) else None
+
+
+def read_kept_rules(files: FileLookup, path: str) -> list[str]:
+    kept = read_kept(files, path)
+    return kept["rules"] if kept else []
 
 
 def judge(

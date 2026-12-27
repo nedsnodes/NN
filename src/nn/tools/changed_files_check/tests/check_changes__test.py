@@ -112,6 +112,9 @@ def test_a_committed_reason_answers_the_finding_until_the_file_goes(repo: Repo, 
     repo.git("rm", "--quiet", f"{TOOLS}/sort-lines.py")
     code, output = check()
     assert code == 1 and [(finding["path"], finding["rule"]) for finding in output["findings"]] == [(kept_file, "changed_files_check.left_reason")]
+    text = "\n".join(output["reasons"])
+    assert "Delete it with git rm" in text and "keep_file" in text and "--reason" not in text and "move it yourself" not in text
+    assert all(line["rule"] != "changed_files_check.left_reason" for line in read_lines(repo.home))
     repo.git("rm", "--quiet", kept_file)
     assert check()[0] == 0
 
@@ -144,7 +147,8 @@ def test_it_says_when_it_cant_tell(repo: Repo, check) -> None:
     repo.git("update-ref", "-d", "refs/remotes/origin/main")
     code, output = check()
     assert (code, output["output_state"]) == (2, "error") and "path_rules didn't judge" in output["warnings"][0]
-    assert check("--base", "no-such-commit")[1]["output_state"] == "error"
+    for base in ("no-such-commit", "", "--stat"):
+        assert check(f"--base={base}")[1]["output_state"] == "error"
 
 
 def test_one_broken_rule_set_is_a_warning(repo: Repo) -> None:
@@ -406,3 +410,41 @@ def test_wrong_usage(repo: Repo, capsys: pytest.CaptureFixture[str], arguments: 
         main(["check_changes", *arguments], repo.folder, repo.home)
     assert error.value.code == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_no_move_command_is_given_that_cannot_work(repo: Repo, check) -> None:
+    repo.write(f"{TOOLS}/sort-lines.py")
+    repo.write(f"{TOOLS}/sort_lines.py")
+    (repo.home / "outside").mkdir()
+    (repo.folder / TOOLS / "tests").symlink_to(repo.home / "outside")
+    repo.write(f"{TOOLS}/cut_lines__test.py")
+    repo.git("add", ".")
+    text = "\n".join(check()[1]["reasons"])
+    assert "that file exists already" in text and "cut_lines__test.py breaks a rule" in text and "git -C" not in text
+
+
+def test_a_moved_file_with_quite_other_text_keeps_its_old_mistake(repo: Repo, check) -> None:
+    (repo.folder / f"{TOOLS}/old-name.py").unlink()
+    repo.write("src/nn/pages/old-name.py", "nothing of this was there\n" * 5)
+    repo.git("add", "--all", ".")
+    assert check()[0] == 0
+
+
+def test_nothing_is_judged_in_a_conflicted_squash_merge(repo: Repo, check) -> None:
+    repo.git("switch", "--quiet", "--create", "theirs")
+    repo.write(f"{TOOLS}/old-name.py", "theirs\n")
+    repo.write(f"{TOOLS}/sort-lines.py")
+    repo.commit()
+    repo.git("switch", "--quiet", "--create", "ours", "HEAD^")
+    repo.write(f"{TOOLS}/old-name.py", "ours\n")
+    repo.commit()
+    with pytest.raises(subprocess.CalledProcessError):
+        repo.git("merge", "--squash", "theirs")
+    assert check()[0] == 0
+
+
+def test_a_folder_that_is_gone_still_gets_an_answer(tmp_path: Path) -> None:
+    gone = tmp_path / "gone"
+    command = f"mkdir {gone} && cd {gone} && rmdir {gone} && exec {sys.executable} -m nn.tools.changed_files_check check_path x"
+    done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=False)
+    assert done.returncode == 2 and json.loads(done.stdout)["output_state"] == "error"

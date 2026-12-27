@@ -155,7 +155,7 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         listed = list_new_files(worktree, known - set(session["moved_from"]))
         untracked, new = listed or (set(), set())
         if listed is not None and not session["looked"]:
-            session |= {"looked": True, "older": sorted(new)}
+            session |= {"looked": True, "older": sorted(untracked | new)}
         session["known"] = sorted(known | new)
         on_main = list_on_main(worktree, new - known, untracked)
         for path in on_main:

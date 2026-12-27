@@ -71,14 +71,18 @@ def test_a_file_that_is_still_set_aside_is_open(worktree: Path, tmp_path: Path, 
     held.write_text("x\n")
     _log(tmp_path, "sort-lines.py", "set_aside", to=f"temp/wrong_place/{TOOLS}/sort-lines.py")
     assert _count(worktree, tmp_path, capsys) == {"open": 1}
+    subprocess.run(["git", "-C", str(worktree), "switch", "--quiet", "--detach"], check=True)  # the task is done, the file isn't
+    assert _count(worktree, tmp_path, capsys) == {"open": 1}
 
 
 def test_an_owner_marks_a_false_alarm(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    finding_id = _log(tmp_path, "sort-lines.py")
+    finding_id = _log(tmp_path, "sort-lines.py", time="2026-01-02T03:04:05+00:00")
     assert main(["mark_false_alarm", "no-such-id"], worktree, tmp_path) == 1
     assert main(["mark_false_alarm", finding_id], worktree, tmp_path) == 0
     capsys.readouterr()
     assert _count(worktree, tmp_path, capsys) == {"false_alarm": 1}
+    main(["rule_counts"], worktree, tmp_path)
+    assert '"last_found": "2026-01-02T03:04:05+00:00"' in capsys.readouterr().out  # the mark is no finding
 
 
 def test_without_a_log_every_rule_is_listed_with_nothing_found(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

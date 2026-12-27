@@ -106,17 +106,31 @@ class GitFiles(WorktreeFiles):
         return read_text(run_git(self.worktree, "show", f"{self.commit}:{path}")) if path in self.paths else None
 
 
-def list_changes(worktree: Path, base: str, commit: str) -> list[Change]:
-    """What the commit, or the index (commit ""), changes against base."""
+def list_changes(worktree: Path, base: str, commit: str) -> list[Change] | None:
+    """What the commit, or the index (commit ""), changes against base. None if the index has a conflict, as git merge --squash can leave it.
+
+    A file that is new in one folder and gone from another counts as moved, also if it was changed too much for Git to see that.
+    """
     between = (base, commit) if commit else ("--cached", base)
     fields = iter(list_paths(worktree, "diff", "--name-status", "--find-renames", *between))
     changes = []
     for status in fields:
         path = next(fields)
+        if status[0] == "U":
+            return None
         if status[0] == "R":
             changes.append(Change(next(fields), "moved", path))
         else:
             changes.append(Change(path, {"A": "new", "D": "deleted"}.get(status[0], "changed")))
+    by_name: dict[str, list[Change]] = {}
+    for change in changes:
+        if change.kind in ("new", "deleted"):
+            by_name.setdefault(change.path.rpartition("/")[2], []).append(change)
+    for pair in by_name.values():
+        if sorted(change.kind for change in pair) == ["deleted", "new"]:
+            old, new = sorted(pair, key=lambda change: change.kind)
+            changes.remove(old)
+            changes[changes.index(new)] = Change(new.path, "moved", old.path)
     return changes
 
 
@@ -141,7 +155,7 @@ def is_unfinished(worktree: Path) -> bool:
 
 
 def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str]] | None:
-    """The new untracked files, and all new files: those and the files that the branch adds. Moved files are in neither.
+    """All untracked files, and the new files: untracked ones and those that the branch adds, without moved ones.
 
     known: the paths where this session has seen a file. A file counts as moved if one of the same name is gone from there,
     from the last commit or from main. None while a merge or the like is unfinished.
@@ -165,7 +179,7 @@ def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], se
         else:
             next(fields)  # a rename's new path
     new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
-    return new & untracked, new
+    return untracked, new
 
 
 if __name__ == "__main__":
