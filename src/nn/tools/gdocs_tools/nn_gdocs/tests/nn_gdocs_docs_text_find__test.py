@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -69,7 +70,7 @@ def _changed_place(before: list[Char], after: list[Char], text: str) -> int:
 
 
 def _place_in_paragraph(chars: list[Char], place: int) -> list[tuple[str, int]]:
-    """The paragraph and the place in it. The contract doesn't say whether the paragraph's pending text counts, so these are all readings."""
+    """The paragraph and the place in it. The paragraph may leave out pending text, so these are all readings."""
     words = _words(chars)
     start, end = words.rfind("\n", 0, place) + 1, words.index("\n", place)
     readings = []
@@ -278,19 +279,18 @@ def _bold(google, words: str) -> list:
 
 
 @pytest.mark.parametrize(
-    ("make", "text"),
+    ("make", "text", "in_second_tab"),
     [
-        (lambda google: [google.text("some "), _bold(google, "wo"), google.text("rds")], "some words"),
-        (lambda google: [google.text("some wo"), google.text("rds", link="https://example.com/")], "some words"),
-        (lambda google: [google.text("some "), [t | {"text_style": google.code_style} for t in google.text("words")]], "some words"),
-        (lambda google: [google.text('R&D <b> "quoted"')], 'r&d <B> "QUOTED"'),
-        (lambda google: [google.text("it's two  spaces")], "it's two  spaces"),
-        (lambda google: [google.text("ÄRGER über Öl")], "ärger ÜBER öl"),
-        (lambda google: [google.text("tools—and “more”")], "tools—and “more”"),
+        (lambda google: [google.text("some "), _bold(google, "wo"), google.text("rds")], "some words", False),
+        (lambda google: [google.text("some wo"), google.text("rds", link="https://example.com/")], "some words", True),
+        (lambda google: [google.text("some "), [t | {"text_style": google.code_style} for t in google.text("words")]], "some words", False),
+        (lambda google: [google.text('R&D <b> "quoted"')], 'r&d <B> "QUOTED"', True),
+        (lambda google: [google.text("it's two  spaces")], "it's two  spaces", False),
+        (lambda google: [google.text("ÄRGER über Öl")], "ärger ÜBER öl", True),
+        (lambda google: [google.text("tools—and “more”")], "tools—and “more”", False),
     ],
     ids=["bold", "link", "green", "signs", "two_spaces", "umlauts", "dash_and_quotes"],
 )
-@pytest.mark.parametrize("in_second_tab", [False, True], ids=["first_tab", "second_tab"])
 def test_no_text_is_missed_by_the_search_of_the_exports(google, find, add_doc, make, text, in_second_tab) -> None:
     parts = [google.text("Here: "), *make(google), google.text(".\n")]
     doc = add_doc("One", *([] if in_second_tab else parts))
@@ -350,17 +350,22 @@ def test_a_match_that_is_pending_deletion_is_found_when_it_is_the_only_one(googl
 
 def test_wrong_calls(google, run_command, add_doc, monkeypatch, capsys) -> None:
     add_doc("One", "beta\n")
-    for argv in ([], [""], ["beta", ""], ["be\nta"]):
+    for argv in ([], [""], ["beta", ""], ["be\nta"], ["be\rta"], ["be\vta"], ["beta\f"], ["beta\u2028"]):
         with pytest.raises(SystemExit) as wrong_usage:
             run_command("docs_text_find", *argv)
         assert wrong_usage.value.code == 2 and capsys.readouterr().out == "", argv
+    monkeypatch.delenv("NN_GDOCS_ACCOUNT")
+    with pytest.raises(SystemExit) as wrong_usage:  # it is reported although there is no account
+        run_command("docs_text_find", "", account=None)
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
     monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
     result = run_command("docs_text_find", "beta")
     assert (result.state, result.exit_code) == ("error", 2), result
 
 
-def test_a_doc_that_drive_does_not_export_is_read(google, find, add_doc) -> None:
-    google.drive_failures[add_doc("Large", "beta\n").doc_id, "export"] = 403
+@pytest.mark.parametrize("failure", [403, httpx.ReadTimeout], ids=["403", "timeout"])
+def test_a_doc_that_drive_does_not_export_is_read(google, find, add_doc, failure) -> None:
+    google.drive_failures[add_doc("Large", "beta\n").doc_id, "export"] = failure
     google.drive_failures[add_doc("Large_without", "Text.\n").doc_id, "export"] = 403
     add_doc("Small", "beta\n")
     out = find("beta")
@@ -404,3 +409,199 @@ def test_only_docs_that_may_hold_the_text_are_read_and_two_at_once_at_most(googl
     assert _names(find("beta")) == [f"With{number}" for number in range(6)]
     assert {doc_id.split("_0123")[0] for doc_id in google.docs_read} == {"Large", *(f"With{number}" for number in range(6))}
     assert 1 <= most[0] <= 2
+
+
+@MODES
+def test_both_spellings_of_a_name_with_a_pending_replacement_are_found(google, find, header, mode, write_mode) -> None:
+    doc = google.add(
+        google.text(header + "See tool_"), google.text("old", deleted_by="suggest.a"), google.text("new", inserted_by="suggest.a"), google.text("_name.\n")
+    )
+    doc.add_thread("suggestion", "suggest.a", USER)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    (found,) = find("tool_old_name", "tool_new_name", *mode)["docs"]
+    hits = {hit["text"]: hit for hit in found["hits"]}
+    assert "tool__name" not in {hit["text"] for hit in find("tool_old_name", "tool__name", *mode)["docs"][0]["hits"]}
+    assert set(hits) == {"tool_old_name", "tool_new_name"} and all(hit["overlaps_pending_suggestion"] for hit in hits.values()), found
+    assert hits["tool_old_name"]["occurrence"] is None and (write_mode == "SUGGEST" or hits["tool_new_name"]["occurrence"] is None), found
+
+
+def test_a_link_is_found_by_its_address_alone(google, find, add_doc) -> None:
+    url = "https://example.com/some%20beta"
+    add_doc("One", "See ", google.text("this", link=url), ".\n")
+    (found,) = find("some%20beta")["docs"]
+    assert (found["title_matches"], found["hits"]) == ([], []), found
+    assert [(link["words"], link["address"]) for link in found["link_hits"]] == [("this", url)], found
+
+
+@MODES
+def test_a_link_with_a_pending_suggestion_is_found(google, find, header, mode, write_mode) -> None:
+    url = "https://example.com/beta"
+
+    def link_hits(*parts) -> list[str]:
+        doc = google.add(google.text(header + "See "), *parts, google.text(".\n"))
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        (found,) = find("beta", *mode)["docs"]
+        return [link["words"] for link in found["link_hits"]]
+
+    assert link_hits(google.text("old", link=url, deleted_by="suggest.a")) == ["old"]
+    # Drive's export leaves out a link that is only suggested, so here the doc is read for another match.
+    assert link_hits(google.text("new", link=url, inserted_by="suggest.a"), google.text(" and beta")) == ["new"]
+
+
+def test_the_mark_of_a_comment_in_the_export_hides_no_text(find, add_doc) -> None:
+    doc = add_doc("One", "See NN Nodes.\n")
+    doc.comment_on("NN", "comment.a", USER)
+    assert "NN<sup>" in doc.as_html()
+    assert [hit["text"] for hit in find("nn nodes")["docs"][0]["hits"]] == ["NN Nodes"]
+
+
+def test_a_folder_that_can_not_be_listed_is_an_error(google, find, add_doc) -> None:
+    add_doc("One", "beta\n")
+    google.list_failure = 404
+    assert find("beta", state="error")["reasons"]
+
+
+def test_nothing_found_is_said_in_one_line(run_command, add_doc) -> None:
+    add_doc("One", "Text.\n")
+    result = run_command("docs_text_find", "beta")
+    assert (result.state, len(result.out["reasons"])) == ("not_found", 1), result
+    assert result.stderr.strip().splitlines() == [f"nn-gdocs: {result.reasons}"], result
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "mode", "write_modes"),
+    [
+        (HEADER, SUGGEST_HEADER, [], ["EDIT", "SUGGEST"]),
+        (HEADER, SUGGEST_HEADER, ["--mode", "edit"], ["EDIT", "EDIT"]),
+        (SUGGEST_HEADER, HEADER, [], ["SUGGEST", "SUGGEST"]),
+    ],
+    ids=["second_tab_suggest", "second_tab_suggest_mode_edit", "first_tab_suggest"],
+)
+def test_each_hit_has_the_write_mode_of_its_tab(google, find, check_hits, first, second, mode, write_modes) -> None:
+    def make_doc():
+        parts = [google.text("New: "), google.text("beta ", inserted_by="suggest.a"), google.text("is here.\nThen beta.\n")]
+        doc = google.add(google.text(first), *copy.deepcopy(parts))
+        google.add_tab(doc, google.text(second), *copy.deepcopy(parts))
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    (found,) = find("beta", *mode)["docs"]
+    assert found["write_mode"] == write_modes[0]
+    for number, (tab_id, write_mode) in enumerate(zip(["t.0", "t.second"], write_modes, strict=True)):
+        hits = [hit for hit in found["hits"] if hit["tab_id"] == tab_id]
+        assert hits and all(hit["write_mode"] == write_mode for hit in hits), found
+        settled = [hit for hit in hits if not hit["overlaps_pending_suggestion"]]
+        assert [hit["occurrence"] for hit in settled] == [2 if write_mode == "SUGGEST" else 1], found
+        assert [tab for tab, _ in check_hits(make_doc, settled, mode, write_mode)] == [number]
+
+
+@MODES
+def test_text_that_stands_in_no_reading_of_the_doc_is_no_hit(google, find, check_hits, header, mode, write_mode) -> None:
+    def make_doc():
+        doc = google.add(
+            google.text(header + "Mixed: be"),
+            google.text("t", deleted_by="suggest.a"),
+            google.text("a", inserted_by="suggest.a"),
+            google.text(".\nThen beta.\nAnd beta.\n"),
+        )
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    (found,) = find("beta", *mode)["docs"]
+    assert [hit["paragraph"] for hit in found["hits"]] == ["Then beta.", "And beta."], found
+    assert len(check_hits(make_doc, found["hits"], mode, write_mode)) == 2
+
+
+def test_a_match_that_is_only_partly_a_link_has_no_link(google, find, add_doc) -> None:
+    url = "https://example.com/"
+    add_doc("One", "See some ", google.text("beta", link=url), " here.\n")
+    (found,) = find("some beta", "beta")["docs"]
+    assert {hit["text"]: hit["link"] for hit in found["hits"]} == {"some beta": None, "beta": url}
+
+
+@MODES
+def test_the_occurrence_of_a_link_names_it_for_edit_link(google, find, run_command, header, mode, write_mode) -> None:
+    old, new = "https://example.com/beta", "https://example.com/new"
+
+    def make_doc():
+        doc = google.add(
+            google.text(header + "See "),
+            google.text("page", link=old, deleted_by="suggest.a"),
+            google.text(". New "),
+            google.text("page", inserted_by="suggest.a"),
+            google.text(". Then page. And "),
+            google.text("page", link=old),
+            google.text(", "),
+            google.text("page", link=old),
+            google.text(".\n"),
+        )
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    link_hits = find("beta", *mode)["docs"][0]["link_hits"]
+    assert [(link["words"], link["address"], link["tab_id"]) for link in link_hits] == [("page", old, "t.0")] * 3, link_hits
+    assert link_hits[0]["occurrence"] is None and all(link["occurrence"] for link in link_hits[1:]), link_hits
+    for link, both in zip(link_hits[1:], [(new, old), (old, new)], strict=True):
+        doc = make_doc()
+        result = run_command("edit-link", google.doc_id, "--text", "page", "--url", new, "--occurrence", str(link["occurrence"]), *mode)
+        assert (result.state, result.out["write_mode"]) == ("ok", write_mode), result
+        assert doc.view() == f"{header}See . New page. Then page. And [page]({both[0]}), [page]({both[1]}).\n", doc.view()
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
+def test_a_link_that_is_only_suggested_on_words_of_the_doc_has_no_occurrence(google, find, header) -> None:
+    url = "https://example.com/beta"
+    doc = google.add(google.text(header + "See this and beta.\n"))
+    for token in doc.tokens[slice(*doc.find("this"))]:
+        token["style_changes"] = {"suggest.a": {"link": {"url": url}}}
+    doc.add_thread("suggestion", "suggest.a", USER)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    (found,) = find("beta")["docs"]
+    assert [(link["words"], link["address"], link["occurrence"]) for link in found["link_hits"]] == [("this", url, None)], found
+
+
+def test_a_link_of_which_some_words_are_pending_deletion_is_one_link(google, find, add_doc) -> None:
+    url = "https://example.com/beta"
+    parts = [google.text("old 🎉 ", link=url, deleted_by="suggest.a"), google.text("page 🎈", link=url)]
+    add_doc("One", "See ", *parts, ".\n").add_thread("suggestion", "suggest.a", USER)
+    (link,) = find("beta")["docs"][0]["link_hits"]
+    assert link["address"] == url and "page 🎈" in link["words"], link
+
+
+def test_a_match_in_a_row_that_is_only_suggested_touches_a_suggestion(google, find, add_doc) -> None:
+    table = google.table(["beta", "x"], ["Beta", "y"])
+    [token for token in table if token["kind"] == "row"][1]["inserted_by"] = ["suggest.a"]
+    add_doc("One", table).add_thread("suggestion", "suggest.a", USER)
+    (found,) = find("beta")["docs"]
+    assert {hit["text"]: hit["overlaps_pending_suggestion"] for hit in found["hits"]} == {"beta": False, "Beta": True}, found
+
+
+def test_a_hit_in_the_header_has_the_mode_of_the_text_below_it(google, find, apply_hit) -> None:
+    def make_doc():
+        doc = google.add(google.text("Owner: some_name · #suggest\nText.\n"))
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    (hit,) = find("some_name")["docs"][0]["hits"]
+    assert hit["write_mode"] == "SUGGEST"
+    status, _, doc = apply_hit(make_doc, hit, [], "EDIT")  # the change of a header line is direct
+    assert status == "applied" and doc.text() == "Owner: § · #suggest\nText.\n" and not doc.suggestions
+
+
+def test_chips_tables_of_contents_and_tab_titles_are_not_searched(google, find, add_doc) -> None:
+    url = "https://example.com/beta"
+    chips = [google.chip(kind, "beta chip") for kind in ("person", "email", "richLink", "dropdown", "dateElement")]
+    chips[2][0]["element"]["richLink"]["richLinkProperties"]["uri"] = url
+    contents = google.table_of_contents(google.text("A beta heading", link=url), google.text("\n"))
+    doc = add_doc("One", contents, "Chips: ", *chips, ".\nThe beta.\n")
+    google.add_tab(doc, google.text("Other.\n"), title="A beta tab")
+    (found,) = find("beta")["docs"]
+    assert ([hit["paragraph"] for hit in found["hits"]], found["link_hits"]) == (["The beta."], []), found

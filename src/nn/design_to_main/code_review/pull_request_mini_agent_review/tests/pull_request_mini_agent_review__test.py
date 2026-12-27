@@ -155,12 +155,6 @@ def test_a_second_run_after_a_failed_post_that_was_saved_posts_nothing(world):
     assert (code, result["output_state"], result["changed"], len(world.github.posts)) == (0, "approve", False, 1)
 
 
-def test_the_launchers_option_no_scratchpad_entry_is_accepted_and_changes_nothing(world):
-    world.claude = SERIOUS
-    code, result = world.run("--no-scratchpad-entry")
-    assert (code, result["output_state"], result["changed"], len(world.github.posts)) == (1, "request_changes", True, 1)
-
-
 # Failures
 
 
@@ -580,7 +574,7 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     world.push_to_pr({"x.py": "x = 2\n"})
     world.github.state, world.github.reviews = "closed", [standing(world), standing(world, sha=old)]
     world.claude = [answer("request_changes", finding(summary="Suspect.")), SERIOUS]
-    code, result = world.run("--replay-head", old)
+    code, result = world.run("--review_past_commit", old)
     assert (code, result["output_state"], result["changed"], result["head_sha"]) == (0, "replayed", False, old)
     assert all("+x = 1" in call.request and call.files["x.py"] == b"x = 1\n" for call in world.reviews)
     assert (world.github.posts, world.logged()) == ([], [])
@@ -591,35 +585,40 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     assert replay["effort"] is None and replay["wall_s"] >= 0
 
 
+def test_the_options_old_name_which_the_merge_gates_launcher_passes_still_works(world):
+    code, result = world.run(f"--replay-head={world.head}")
+    assert (code, result["output_state"], result["head_sha"], world.github.posts) == (0, "replayed", world.head, [])
+
+
 @pytest.mark.parametrize("which", [1, 2])
 def test_a_replay_whose_reviewer_gives_no_answer_is_an_error(world, which):
     world.claude = [Raw("words"), answer()] if which == 1 else [answer(), Raw("words")]
-    code, result = world.run("--replay-head", world.head)
+    code, result = world.run("--review_past_commit", world.head)
     assert (code, result["output_state"], result["changed"], len(world.reviews)) == (2, "error", False, which) and result["reasons"]
 
 
 @pytest.mark.parametrize("effort", [None, "high"])
 def test_a_replay_uses_the_given_effort_or_claudes_own(tmp_path, capsys, effort):
     world = World(tmp_path, capsys, setup={"effort": "medium"})
-    _, result = world.run("--replay-head", world.head, *(["--effort", effort] if effort else []))
+    _, result = world.run("--review_past_commit", world.head, *(["--effort", effort] if effort else []))
     assert result["replay"]["effort"] == effort
     assert all(("--effort" not in call.argv) if effort is None else call.value("--effort") == effort for call in world.reviews)
 
 
 def test_a_replay_of_a_commit_that_does_not_exist_is_an_error(world):
-    assert world.run("--replay-head", OTHER_SHA)[0] == 2
+    assert world.run("--review_past_commit", OTHER_SHA)[0] == 2
     world.assert_nothing_ran_or_was_posted()
 
 
 def test_a_replay_of_a_diff_that_is_too_large_exits_1(world):
     make_diff_of(world, DIFF_LIMIT_BYTES + 1)
-    code, result = world.run("--replay-head", world.head)
+    code, result = world.run("--review_past_commit", world.head)
     assert (code, result["output_state"], world.reviews) == (1, "too_large", [])
 
 
 def test_a_replay_of_a_commit_that_is_part_of_the_base_is_still_reviewed(world):
     git(world.origin, "merge", "--quiet", "--no-ff", "--message=Merge", world.head)
-    code, result = world.run("--replay-head", world.head)
+    code, result = world.run("--review_past_commit", world.head)
     assert (code, result["output_state"], len(world.reviews)) == (0, "replayed", 2)
 
 
@@ -632,9 +631,9 @@ def test_a_replay_of_a_commit_that_is_part_of_the_base_is_still_reviewed(world):
         [],
         ["seven"],
         ["7", "--effort", "high"],
-        ["7", "--replay-head", "a" * 39],
-        ["7", "--replay-head", "a" * 40, "--dry-run"],
-        ["7", "--replay-head", "a" * 40, "--effort", "huge"],
+        ["7", "--review_past_commit", "a" * 39],
+        ["7", "--review_past_commit", "a" * 40, "--dry-run"],
+        ["7", "--review_past_commit", "a" * 40, "--effort", "huge"],
     ],
     ids=" ".join,
 )

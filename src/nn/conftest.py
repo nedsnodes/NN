@@ -1,6 +1,7 @@
 """Keep every normal test (*__test.py) away from the machine it runs on.
 
-This runs before any test module is imported, so paths that a module builds from the home folder are covered too:
+This runs before pytest imports any test module, or a conftest.py in a folder below this one, so paths that a module builds from the home folder
+are covered too:
 - HOME is a new empty folder, and only the variables in KEPT_VARIABLES stay, so no login, token or socket path is left.
 - The programs in BLOCKED_PROGRAMS are stand-ins that fail with a message. Git reaches only local repositories.
 - Git starts no background maintenance, unless a test gives it an environment without GIT_CONFIG_SYSTEM and the GIT_CONFIG_COUNT variables.
@@ -33,9 +34,14 @@ exit 97
 """
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    if not is_outside_dependency_test_run(config.args):
+def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
+    """Not pytest_configure, which pytest calls only after it has imported the conftest.py files of the folders named on the command line."""
+    if not is_outside_dependency_test_run(command_line_paths(pluginmanager)):
         protect_machine()
+
+
+def command_line_paths(pluginmanager: pytest.PytestPluginManager) -> list[str]:
+    return pluginmanager.get_plugin("pytestconfig").known_args_namespace.file_or_dir
 
 
 def is_outside_dependency_test_run(args: list[str]) -> bool:
