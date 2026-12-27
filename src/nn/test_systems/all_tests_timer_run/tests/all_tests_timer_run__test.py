@@ -18,6 +18,7 @@ ONE, TWO, THREE = (f"src/nn/zoo/tests/{name}__test.py" for name in ("one", "two"
 IN_GDOCS = GDOCS + "tests/four__test.py"
 BROKEN = "broken.txt"  # At each commit, the names of the tests that fail there. The fake pytest reads it.
 HOUR = 3600
+NOT_SENT = "zoo: its session has ended"
 
 
 class World:
@@ -90,7 +91,7 @@ class World:
         problem = self.deaf.get(name, 0)
         if not problem:
             self.messages.append((name, text))
-        sent = {"output_state": "not_sent", "sent": [], "refused": {name: "zoo"}, "unknown": {}}
+        sent = {"output_state": "not_sent", "sent": [], "refused": {name: NOT_SENT}, "unknown": {}}
         if not problem:
             sent = {"output_state": "sent", "sent": [name], "refused": {}, "unknown": {}}
         return subprocess.CompletedProcess(command, problem, json.dumps(sent), "")
@@ -228,9 +229,12 @@ def test_the_next_run_waits_3_hours_or_20_times_as_long_as_the_last_one_took(wor
     world.no_verdict = {}
     due_at = started_at + max(3 * HOUR, 20 * took)
     world.now = due_at - 1
-    assert world.start()["output_state"] == world.start("--dry-run")["output_state"] == "not_due"
+    assert world.start()["output_state"] == "not_due"
+    planned = world.start("--dry-run")
+    assert (planned["output_state"], planned["changed"], planned["planned_actions"]) == ("not_due", False, [])
     world.now = due_at
-    assert world.start("--dry-run")["output_state"] == "due"
+    planned = world.start("--dry-run")
+    assert (planned["output_state"], planned["changed"], len(planned["planned_actions"])) == ("due", True, 1)
     assert world.start()["output_state"] in ("passed", "failed")
 
 
@@ -358,11 +362,22 @@ def test_a_new_failure_that_reached_nobody_is_reported_by_the_next_run(world):
     world.merge()
     fault = world.merge(A)
     world.deaf = {"zoo_coder": 1, MANAGER: 1}
-    assert world.later()["output_state"] == "error"
+    out = world.later()
+    assert (out["output_state"], out["main_sha"]) == ("error", world.git("rev-parse", "main"))
+    assert NOT_SENT in str(out["reasons"])
     world.deaf = {}
     world.merge(A)
     assert world.later()["output_state"] == "failed"
     assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
+
+
+def test_a_report_on_chance_failures_that_reaches_nobody_is_an_error_but_the_commit_counts_as_tested(world):
+    world.merge()
+    world.fails_once, world.deaf = {A}, {MANAGER: 1}
+    out = world.later()
+    assert out["output_state"] == "error"
+    assert A in str(out["reasons"]) and NOT_SENT in str(out["reasons"])
+    assert world.later()["output_state"] == "not_due"
 
 
 # No verdict.
