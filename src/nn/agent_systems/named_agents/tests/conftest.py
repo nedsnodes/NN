@@ -21,6 +21,7 @@ GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GI
 FOLDER_ID = "FOLDER"
 INSTRUCTIONS_ID = "INSTRUCTIONS"
 TASKS_ID = "TASKS"
+START_DOCS_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
 MODULES = "nn.agent_systems.named_agents."
 SHARED_TEXTS = {  # the made-up shared texts that go into a standing text: the one for all named agents, and one for each kind
     "named_agent": "FOR ALL AGENTS: you are {name}.\n\n- It has a list.",
@@ -60,6 +61,7 @@ class Machine:
         state = folder / "state" / name  # the agent's own folder, which no test finds there unless it wrote something: the tools must make it
         self.record, self.session_list_file, self.park_log = state / "session_record.json", state / "session_list.jsonl", state / "park.log"
         self.dialog, self.first_prompt, self.standing_text = state / "previous_dialog.md", state / "first_prompt.md", state / "standing_text.md"
+        self.start_docs = state / "start_docs"
         self.worktree = folder / "worktrees" / name
         self.instructions = folder / "instructions" / f"{name}__instructions.md"
         self.instructions.write_text("You are trial.")
@@ -166,6 +168,26 @@ class Machine:
         commit = self.commit("newer", other)
         self.git("push", "-q", "origin", "HEAD:main", folder=other)
         return commit
+
+    def push_to_main(self, files: dict[str, str | None]) -> None:
+        """A commit with these files reaches origin's main, and this machine has fetched it. None deletes a file."""
+        for name, text in files.items():
+            file = self.repository / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.unlink(missing_ok=True)
+            if text is not None:
+                file.write_text(text, encoding="utf-8")
+        self.git("add", "--all", folder=self.repository)
+        self.git("commit", "-q", "--allow-empty", "-m", "files", folder=self.repository)
+        self.git("push", "-q", "origin", "main", folder=self.repository)
+
+    def push_start_docs(self, docs: dict[str, str | None], kinds: dict[str, list[dict]]) -> None:
+        """These docs and the list of what each kind of agent gets are on origin's main, and every agent gets them."""
+        self.push_to_main({START_DOCS_LIST: json.dumps({"kinds": kinds}), **docs})
+        self.give_start_docs_to("all")
+
+    def give_start_docs_to(self, agents) -> None:
+        self.config.write_text(json.dumps({**json.loads(self.config.read_text()), "start_docs_agents": agents}))
 
     def write_transcript(self, session_id: str, *, written_at: float | None = None, text="{}\n") -> Path:
         transcript = self.folder / "projects" / "-worktrees-trial" / f"{session_id}.jsonl"
@@ -330,6 +352,14 @@ class Machine:
         """The files that stand beside the agent's own folder, under its name, and not in it."""
         return [path.name for path in self.start_paths.state_folder.glob("*") if path.is_file() and path.name.startswith((f"{self.name}-", f"{self.name}_"))]
 
+    @staticmethod
+    def start_doc_copies(prompt: str) -> list[Path]:
+        """The files that a first prompt has Claude Code attach: each is @ and an absolute path, alone on its line."""
+        return [Path(line[1:]) for line in prompt.splitlines() if line.startswith("@/")]
+
+    def read_start_docs(self, prompt: str) -> list[str]:
+        return [file.read_bytes().decode() for file in self.start_doc_copies(prompt)]
+
     def files_and_contents(self) -> dict[str, bytes]:
         """Everything on the machine that a tool could change, but not git's own bookkeeping of what it read."""
         skip = {"index", "FETCH_HEAD", "ORIG_HEAD"}
@@ -377,3 +407,67 @@ def box_without_git(tmp_path, monkeypatch, agent_name):
         assert machine.unlisted == [] and machine.misplaced_files() == []
         for name in list(machine.listeners):
             machine.end_session(name)
+
+
+# --- a start, up to claude
+
+
+@pytest.fixture
+def start(box, capsys):
+    """Runs the command and returns its exit code, its JSON object and its stderr."""
+
+    from nn.agent_systems.named_agents.named_agent_start import main
+
+    fields = {"output_state", "name", "account", "worktree", "dry_run", "changed", "reasons", "warnings"}
+
+    def run_main(*options):
+        code = main([box.name, ACCOUNT, *options], box.start_paths, run=box.run)
+        printed = capsys.readouterr()
+        output = json.loads(printed.out)
+        assert fields <= output.keys()
+        assert (output["name"], output["account"], output["worktree"]) == (box.name, ACCOUNT, str(box.worktree))
+        assert output["dry_run"] is ("--dry-run" in options)
+        assert TOKEN not in printed.out + printed.err
+        return code, output, printed.err
+
+    return run_main
+
+
+@pytest.fixture
+def read_command(box, monkeypatch):
+    """Runs the command that a start gave tmux, up to claude. Returns claude's arguments."""
+
+    from nn.agent_systems.named_agents import named_agent_start
+
+    def run_inside(tmux_command):
+        monkeypatch.chdir(box.worktree)  # where the tmux session starts
+        calls, launched = [], []
+        with monkeypatch.context() as patch:
+            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append((arguments, keywords)))
+            named_agent_start.main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
+        [(arguments, keywords)] = calls
+        assert arguments[:2] == (box.name, ACCOUNT)
+        fakes = {"environment": {"PATH": "/bin"}, "execvpe": lambda *call: launched.append(call), "run": box.run}
+        named_agent_start.exec_named_agent_claude(box.name, ACCOUNT, box.start_paths, **{**keywords, **fakes})
+        [(_, command, _)] = launched
+        return list(command)
+
+    return run_inside
+
+
+@pytest.fixture
+def read_prompt(read_command):
+    """Claude's first prompt, which is its last argument."""
+    return lambda tmux_command: read_command(tmux_command)[-1]
+
+
+@pytest.fixture
+def start_and_read_prompt(start, read_prompt):
+    """Runs the command, and then the command that it gives tmux, up to claude. Returns the first's JSON object and claude's first prompt."""
+
+    def run_both(*options):
+        code, output, _ = start(*options)
+        assert (code, output["output_state"]) == (0, "started")
+        return output, read_prompt(output["tmux_command"])
+
+    return run_both
