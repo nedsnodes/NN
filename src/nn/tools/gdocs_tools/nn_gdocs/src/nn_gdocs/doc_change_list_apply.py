@@ -709,6 +709,7 @@ def _reads_as(typed: str, read: str) -> bool:
 def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
     """Each table row whose first cell, with the words of its smart chips, reads key: its table's element and its number there; 0 is a table's first row.
 
+    A key such as [[WORDS]] is looked for as typed first, and as WORDS only if no row has that.
     with_all_pending also reads the text that a pending suggestion inserts or deletes.
     """
 
@@ -717,12 +718,14 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
             chips_as_text(cell.get("content") or []), skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
         )[0]
 
-    return [
-        (el, r)
+    rows = [
+        (el, r, text(row["tableCells"][0]).strip())
         for el in body
         for r, row in enumerate((el.get("table") or {}).get("tableRows") or [])
-        if row.get("tableCells") and _reads_as(key, text(row["tableCells"][0]))
+        if row.get("tableCells")
     ]
+    as_typed = [(el, r) for el, r, first_cell in rows if first_cell == key.strip()]
+    return as_typed or [(el, r) for el, r, first_cell in rows if first_cell == short_links_as_words(key).strip()]
 
 
 def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
