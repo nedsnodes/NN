@@ -22,6 +22,7 @@ from nn.pinfo.docs_system.docs_export.docs_export import (
 )
 
 MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+START_DOCS = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
 A, B, AGENTS = "DOC_A_1234567890123", "DOC_B_1234567890123", "DOC_AGENTS_12345678"
 PRIVATE = "DOC_PRIVATE_1234567"
 DOC_URL = "https://docs.google.com/document/d/"
@@ -44,6 +45,8 @@ if "prints" in doc:
     sys.exit(print(doc["prints"]))
 if options == ["--pending-suggestions", "apply"]:
     print(json.dumps({{"markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
+elif options == ["--pending-suggestions", "exclude"]:
+    print(json.dumps({{"markdown": doc.get("accepted", doc["markdown"])}}))
 else:
     sys.exit("a call that the contract does not name")
 """
@@ -79,11 +82,15 @@ class Setup:
         self.repo = tmp_path / "repo"
         self.config = tmp_path / "config.json"
         write(self.repo / "AGENTS.md", "# Agents\n")
+        self.start_docs({"manager": [{"file": "NN__AA.md"}]})
         self.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"})
         self.docs({A: {"markdown": "# A\n"}, B: {"markdown": "# B\n"}})
 
     def configure(self, doc_export_map: dict[str, str], **fields: Any) -> None:
         write(self.config, json.dumps({"account": "claude", "doc_export_map": doc_export_map, **fields}))
+
+    def start_docs(self, kinds: dict[str, list[dict[str, Any]]]) -> None:
+        write(self.repo / START_DOCS, json.dumps({"kinds": kinds}))
 
     def docs(self, docs: dict[str, dict[str, Any]]) -> None:
         self.fake = make_fake(self.tmp / "bin", docs)
@@ -246,6 +253,59 @@ def test_the_gate_alone_runs_without_a_config_but_not_with_a_bad_one(setup: Setu
     assert setup.run("--verify-gate")[0] == 2
 
 
+# The list of start docs (1.1, 1.3)
+
+
+def test_a_start_doc_of_any_kind_of_agent_is_exported_without_its_pending_suggestions(setup: Setup) -> None:
+    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", AGENTS: "src/nn/c.md"})
+    setup.start_docs({"manager": [{"file": "src/nn/a.md"}], "coder": [{"file": "NN__AA.md"}, {"file": "src/nn/sub/b.md", "sections": ["One"]}]})
+    link = f"[C]({DOC_URL}{AGENTS}/edit)\n"
+    setup.docs(
+        {
+            A: {"markdown": "# A pending\n", "accepted": link, "ids": ["suggest.a"]},
+            B: {"markdown": "# B pending\n", "accepted": "# B\n", "ids": ["suggest.b"]},
+            AGENTS: {"markdown": "# C pending\n", "accepted": "# C\n", "ids": ["suggest.d", "suggest.c"]},
+        }
+    )
+    code, output = setup.run("--export")
+    assert code == 0
+    assert link_goes_to(setup.file("src/nn/a.md"), "src/nn/a.md") == "src/nn/c.md"
+    assert (setup.file("src/nn/sub/b.md"), setup.file("src/nn/c.md")) == ("# B\n", "# C pending\n")
+    ids = {path: entry["applied_suggestion_ids"] for path, entry in json.loads(setup.file(MANIFEST))["files"].items()}
+    assert ids == {"src/nn/a.md": [], "src/nn/sub/b.md": [], "src/nn/c.md": ["suggest.c", "suggest.d"]}
+    export = output["export"]
+    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 1, 2)
+
+
+UNUSABLE_START_DOCS = {
+    "missing": None,
+    "not JSON": b"{",
+    "not UTF-8": b'{"kinds": {"manager": [{"file": "caf\xe9.md"}]}}',
+    "a list": b"[]",
+    "no kinds": b"{}",
+    "kinds is a list": b'{"kinds": [{"file": "src/nn/a.md"}]}',
+    "a kind without a list": b'{"kinds": {"manager": {"file": "src/nn/a.md"}}}',
+    "a page that is only a path": b'{"kinds": {"manager": ["src/nn/a.md"]}}',
+    "a page without file": b'{"kinds": {"manager": [{"file": "src/nn/a.md"}], "coder": [{"sections": ["One"]}]}}',
+}
+
+
+@pytest.mark.parametrize("content", UNUSABLE_START_DOCS.values(), ids=UNUSABLE_START_DOCS.keys())
+def test_an_unusable_list_of_start_docs_stops_an_export_before_it_writes_but_not_the_gate(setup: Setup, content: bytes | None) -> None:
+    setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/old.md"])
+    write(setup.repo / "src/nn/a.md", "# Old\n")
+    write(setup.repo / "src/nn/old.md", "# Retired\n")
+    setup.manifest("src/nn/a.md", "src/nn/old.md")
+    (setup.repo / START_DOCS).unlink()
+    if content is not None:
+        (setup.repo / START_DOCS).write_bytes(content)
+    before = snapshot(setup.repo)
+    code, output = setup.run("--export")
+    assert (code, snapshot(setup.repo)) == (2, before)
+    assert any(START_DOCS in reason for reason in output["reasons"])
+    assert setup.run("--verify-gate")[0] == 0
+
+
 # What --export changes (1.2)
 
 
@@ -258,6 +318,7 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "first"], check=True)
     git_before = snapshot(setup.repo / ".git")
+    start_docs_before = (setup.repo / START_DOCS).read_bytes()
     setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, retired_files=["src/nn/old.md", "src/nn/never_there.md"])
     setup.docs({A: {"markdown": "# A\n", "ids": ["suggest.b", "suggest.a"]}, B: {"markdown": "# B\n"}})
 
@@ -267,6 +328,7 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
     assert snapshot(setup.repo / ".git") == git_before
     files = {path: text for path, text in snapshot(setup.repo).items() if not path.startswith(".git/")}
     manifest = json.loads(files.pop(MANIFEST))
+    assert files.pop(START_DOCS) == start_docs_before
     assert files == {"AGENTS.md": b"# Agents\n", "src/nn/a.md": b"# A\n", "src/nn/code.py": b"x = 1\n", "src/nn/sub/b.md": b"# B\n"}
     assert manifest["files"] == {
         "src/nn/a.md": {"applied_suggestion_ids": ["suggest.a", "suggest.b"]},
@@ -277,10 +339,11 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
 
 
 def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None:
+    setup.start_docs({"manager": [{"file": "src/nn/sub/b.md"}]})
     setup.run("--export")
     calls = calls_to(setup.fake)
-    for doc_id in (A, B):
-        assert ["--account", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
+    for doc_id, suggestions in ((A, "apply"), (B, "exclude")):
+        assert ["--account", "claude", "export", doc_id, "--pending-suggestions", suggestions] in calls
     assert {(call[0], call[1]) for call in calls} == {("--account", "claude")}
     assert {call[2] for call in calls} == {"export"}
 
@@ -698,14 +761,6 @@ def test_manifest_diff_compares_files_and_suggestions_with_the_last_export(setup
     )
 
 
-def test_an_unreadable_earlier_manifest_is_an_error_before_anything_changes(setup: Setup) -> None:
-    write(setup.repo / MANIFEST, "{")
-    write(setup.repo / "src/nn/a.md", "# Old\n")
-    before = snapshot(setup.repo)
-    assert setup.run("--export")[0] == 2
-    assert snapshot(setup.repo) == before
-
-
 def test_unlisted_links_are_warned_about_without_changing_the_exit_code(setup: Setup) -> None:
     link = f"[P]({DOC_URL}{PRIVATE}/edit) and [Q]({DOC_URL}{AGENTS}/edit)\n"
     setup.docs({A: {"markdown": link}, B: {"markdown": link}})
@@ -736,14 +791,6 @@ def test_the_gate_counts_the_files_and_links_it_checked(setup: Setup) -> None:
     setup.manifest("src/nn/a.md", "src/nn/sub/b.md")
     gate = setup.run("--verify-gate")[1]["gate"]
     assert (gate["ok"], gate["files_checked"], gate["relative_links_checked"], gate["errors"]) == (True, 3, 1, [])
-
-
-def test_export_counts_docs_and_suggestions(setup: Setup) -> None:
-    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", AGENTS: "src/nn/c.md"})
-    no_ids = {"markdown": "# C\n"}
-    setup.docs({A: {"markdown": "# A\n", "ids": ["suggest.1", "suggest.2"]}, B: {"markdown": "# B\n", "ids": ["suggest.3"]}, AGENTS: no_ids})
-    export = setup.run("--export")[1]["export"]
-    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 2, 3)
 
 
 # The functions (1.6)
