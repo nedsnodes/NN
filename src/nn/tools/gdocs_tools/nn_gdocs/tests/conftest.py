@@ -1038,9 +1038,9 @@ class FakeGoogle:
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
-        # How the next reads and writes fail, one failure for each request, before the settings here count.
-        self.next_read_failures: list[int | type[httpx.TransportError]] = []
-        self.next_write_failures: list[int | type[httpx.TransportError]] = []
+        # How the next reads and writes fail, one failure for each request, before the settings here count. Bytes are the body of an HTTP 403.
+        self.next_read_failures: list[int | bytes | type[httpx.TransportError]] = []
+        self.next_write_failures: list[int | bytes | type[httpx.TransportError]] = []
         self.timeouts: list[dict[str, float | None]] = []  # each request's limits, in seconds
         # The waits before a request is sent again, in seconds. The tests skip them, and call after_wait instead.
         self.waits: list[float] = []
@@ -1111,7 +1111,9 @@ class FakeGoogle:
             assert carried_out.status_code == 200, carried_out.text
         return self._fail(failure, request)
 
-    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, bytes):
+            return httpx.Response(403, content=failure)
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if failure == "NOT_SAVED":
