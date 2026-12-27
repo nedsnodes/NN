@@ -300,6 +300,16 @@ def test_plan_asks_for_decisions_and_check_finds_the_rest(trial: RenameTrial, ca
     assert _plan(trial, "check", exit_code=1)[0]["output_state"] == "names_left"
 
 
+@pytest.mark.parametrize("folder", ["workflows", "workflows-staged"])
+def test_a_workflow_with_an_old_file_name_is_a_place_and_no_move(trial: RenameTrial, folder: str) -> None:
+    path = f".github/{folder}/red_car.yml"
+    trial.commit({path: "run: tests\n", MANIFEST: '{"files": {}}'})
+    _, plan = _plan(trial, "plan", exit_code=0)
+    assert [(place["group"], place["path"]) for place in plan["places"]] == [("repo_name", path)]
+    assert plan["moves"] == []
+    assert _plan(trial, "check", exit_code=1)[0]["output_state"] == "names_left"
+
+
 def test_plan_asks_about_the_target_of_a_link(trial: RenameTrial) -> None:
     trial.commit({MANIFEST: '{"files": {}}'})
     (trial.repo / "link").symlink_to("my_red_car/file")
