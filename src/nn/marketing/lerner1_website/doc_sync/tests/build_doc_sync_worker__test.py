@@ -20,6 +20,8 @@ PRODUCTION_HASH = hashlib.sha256(b"1" * 64).hexdigest()
         (TEST_HASH, [], True, TEST_HASH),
         (PRODUCTION_HASH, [], False, PRODUCTION_HASH),
         (PRODUCTION_HASH, ["--reuse-verifier"], True, PRODUCTION_HASH),
+        (TEST_HASH, ["--reuse-verifier"], False, TEST_HASH),
+        (None, ["--reuse-verifier"], False, None),
     ],
 )
 def test_production_hash_is_kept(tmp_path, old_hash, arguments, succeeds, new_hash):
@@ -30,8 +32,15 @@ def test_production_hash_is_kept(tmp_path, old_hash, arguments, succeeds, new_ha
         shutil.copy(SITE / "doc_sync" / name, doc_sync)
     shutil.copy(SITE / "pages/index.html", public)
     worker = doc_sync / "_worker.js"
+    old_worker = f'const PUBLISH_KEY_HASH = "{old_hash}";'
     if old_hash:
-        worker.write_text(f'const PUBLISH_KEY_HASH = "{old_hash}";')
+        worker.write_text(old_worker)
     run = subprocess.run(["node", doc_sync / "build_doc_sync_worker.mjs", *arguments], capture_output=True, text=True, check=False)
     assert (run.returncode == 0) == succeeds, run.stderr
-    assert worker.read_text().startswith(f'const PUBLISH_KEY_HASH = "{new_hash}";')
+    if succeeds:
+        assert worker.read_text().startswith(f'const PUBLISH_KEY_HASH = "{new_hash}";')
+        assert "export default" in worker.read_text()
+    else:
+        assert (worker.read_text() if worker.exists() else None) == (old_worker if old_hash else None)
+    if old_hash == PRODUCTION_HASH and not arguments:
+        assert "Add --reuse-verifier" in run.stderr

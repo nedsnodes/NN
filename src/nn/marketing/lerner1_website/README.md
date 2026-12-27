@@ -10,8 +10,8 @@ The layout and sync code for the biography at https://www.lerner1.com/. website_
 Run these in this directory, for a local rehearsal:
 
 ```sh
-uv run python build_lerner1_website.py
-node doc_sync/build_doc_sync_worker.mjs
+uv run python build_lerner1_website.py &&
+node doc_sync/build_doc_sync_worker.mjs &&
 node doc_sync/check_doc_sync.mjs
 ```
 
