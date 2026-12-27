@@ -82,6 +82,7 @@ def rename_titles(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> d
             wanted.append({"doc": file["id"], "title": with_changes(title, changes), "expect_title": title})
     report: dict[str, Any] = {"titles": [f"{item['expect_title']} -> {item['title']}" for item in wanted], "left": []}
     folders = [folder for folder in job.drive_folders if scope.allows(folder["id"])]
+    folders = [folder for folder in folders if _rename_folder(docs, folder, "--dry-run").get("changed") is not False]  # False: it has its new name
     report["folders"] = [f"{folder['old']} -> {folder['new']}" for folder in folders]
     if dry_run:
         return report
@@ -92,9 +93,13 @@ def rename_titles(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> d
             docs.journal.done(step)
     for folder in folders:
         step = docs.journal.start(TITLE, doc=folder["id"], before=folder["old"], after=folder["new"])
-        report["left"] += _problems(docs.call("rename", folder["id"], "--title", folder["new"], "--expect-title", folder["old"]))
+        report["left"] += _problems(_rename_folder(docs, folder))
         docs.journal.done(step)
     return report
+
+
+def _rename_folder(docs: Docs, folder: dict[str, str], *options: str) -> dict[str, Any]:
+    return docs.call("rename", folder["id"], "--title", folder["new"], "--expect-title", folder["old"], *options)
 
 
 def _problems(result: dict[str, Any]) -> list[str]:

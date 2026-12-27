@@ -167,7 +167,7 @@ def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[st
     would_change = bool(report.get("titles") or report.get("folders") or report.get("edits"))
     return {
         "output_state": "partly_applied" if report["left"] else "would_apply" if args.dry_run else "applied",
-        "changed": would_change if args.dry_run else len(journal.steps) > before,
+        "changed": would_change if args.dry_run or args.action == TITLES else len(journal.steps) > before,
         "dry_run": args.dry_run,
         **report,
         "reasons": [f"{len(report['left'])} places were left or need a look; they are under left"] if report["left"] else [],
