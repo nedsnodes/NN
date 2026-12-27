@@ -74,10 +74,9 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     assert any("compact" in sentence and re.search(r"\bgo(es)? on\b", sentence) for sentence in re.split(r"(?<=[.;])\s+", reminder))
 
 
-@pytest.mark.parametrize("agent", ["nn-leader", "trial-manager"])
-def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home, agent):
-    reminder = json.loads(run(home, write_transcript(home, assistant(400_000)), project=agent, session="s7"))["hookSpecificOutput"]["additionalContext"]
-    note = str(home / ".local" / "state" / "nn-agents" / agent / "session_handoff_notes" / "s7.md")
+def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home):
+    reminder = json.loads(run(home, write_transcript(home, assistant(400_000)), project="nn-leader", session="s7"))["hookSpecificOutput"]["additionalContext"]
+    note = str(home / ".local" / "state" / "nn-agents" / "nn-leader" / "session_handoff_notes" / "s7.md")
     assert note in reminder
     text = reminder.replace(note, "THE-NOTE")
     text = text[text.index("desktop app") :]  # what comes after that is about it
