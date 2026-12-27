@@ -17,33 +17,34 @@ import signal
 import subprocess
 import sys
 import tempfile
-from functools import cache
 from pathlib import Path
 from typing import Any, NoReturn
 
 LIMIT_S = 60
 
 
-def run_warm(module: str, arguments: list[str], *, folder: Path, environment: dict[str, str], stdin: str = "") -> subprocess.CompletedProcess[str]:
-    """Run the module as python -m does. A run that takes longer than LIMIT_S ends with the exit code of SIGALRM, -14."""
-    helper = _helper(module)
-    assert helper.stdin and helper.stdout
-    with tempfile.TemporaryDirectory() as files:
-        paths = [Path(files) / name for name in ("stdin", "stdout", "stderr")]
-        paths[0].write_text(stdin)
-        run = {"arguments": arguments, "folder": str(folder), "environment": environment, "files": [str(path) for path in paths]}
-        helper.stdin.write(json.dumps(run) + "\n")
-        helper.stdin.flush()
-        answer = helper.stdout.readline()
-        assert answer, f"the helper that runs {module} has ended"
-        return subprocess.CompletedProcess([module, *arguments], int(answer), paths[1].read_text(), paths[2].read_text())
+class WarmModule:
+    def __init__(self, module: str) -> None:
+        self.module = module
+        environment = {"HOME": "/nonexistent/home", "PATH": "/nonexistent/programs", "PYTEST_VERSION": "trial"}
+        self.helper = subprocess.Popen([sys.executable, "-m", __name__, module], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
+    def run(self, arguments: list[str], *, folder: Path, environment: dict[str, str], stdin: str = "") -> subprocess.CompletedProcess[str]:
+        """Run the module. A run that takes longer than LIMIT_S ends with the exit code of SIGALRM, -14."""
+        assert self.helper.stdin and self.helper.stdout
+        with tempfile.TemporaryDirectory() as files:
+            paths = [Path(files) / name for name in ("stdin", "stdout", "stderr")]
+            paths[0].write_text(stdin)
+            run = {"arguments": arguments, "folder": str(folder), "environment": environment, "files": [str(path) for path in paths]}
+            self.helper.stdin.write(json.dumps(run) + "\n")
+            self.helper.stdin.flush()
+            answer = self.helper.stdout.readline()
+            assert answer, f"the helper that runs {self.module} has ended"
+            return subprocess.CompletedProcess([self.module, *arguments], int(answer), paths[1].read_text(), paths[2].read_text())
 
-@cache
-def _helper(module: str) -> subprocess.Popen[str]:
-    """This process's helper for the module. It ends when its stdin closes, so at the latest with this process."""
-    environment = {"HOME": "/nonexistent/home", "PATH": "/nonexistent/programs", "PYTEST_VERSION": "trial"}
-    return subprocess.Popen([sys.executable, __file__, module], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    def close(self) -> None:
+        """End the helper, which stops when its stdin closes."""
+        self.helper.communicate(timeout=LIMIT_S)
 
 
 def _run_module(module: str, arguments: list[str]) -> NoReturn:
@@ -66,7 +67,6 @@ def _become_the_run(module: str, run: dict[str, Any]) -> NoReturn:
 
 def main() -> None:
     module = sys.argv[1]
-    sys.path[0] = ""  # as python -m has it: the folder that a run starts in, not this file's
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
         _run_module(module, ["--help"])
     gc.freeze()  # the forks then share this memory instead of copying it

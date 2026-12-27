@@ -1,7 +1,7 @@
 """A fake nn-gdocs for the tests of rename_or_move_everywhere. It keeps its docs in a JSON file and answers as tools__contract, sections 1 to 8, says.
 
 It answers from the process of the tests, because a new Python for each of the thousands of calls would take most of their time.
-write_program makes the program that the tool runs in its place: a bash script that sends its arguments and its stdin here, and prints the answer.
+NnGdocsAnswers.write_program makes the program that the tool runs in its place: a bash script that sends its arguments and its stdin here, and prints the answer.
 A tab is a list of runs, [TEXT, STATE, ADDRESS]: STATE is plain, deleted (pending deletion) or inserted (only suggested), and ADDRESS is a link's, or null.
 Of the rules on links it has those that decide where a changed name leads: a new text that is the exact title of another doc leads to that doc,
 and any other keeps the link of the words that it replaces, unless preserve_link is false.
@@ -17,7 +17,6 @@ import re
 import shlex
 import socketserver
 import threading
-from functools import cache
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -303,15 +302,20 @@ class _Call(socketserver.StreamRequestHandler):
         self.wfile.write(f"{code}\n{json.dumps(result)}\n".encode())
 
 
-@cache
-def _port() -> int:
-    """Where this process answers the calls of all its trials."""
-    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Call)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_address[1]
+class NnGdocsAnswers(socketserver.ThreadingTCPServer):
+    """Answers the calls of all trials, from threads of this process, until it is closed."""
 
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Call)
+        self.thread = threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05})
+        self.thread.start()
 
-def write_program(path: Path, state_file: Path, journal: Path) -> None:
-    path.write_text(PROGRAM.format(port=_port(), state_file=shlex.quote(str(state_file)), journal=shlex.quote(str(journal))))
-    path.chmod(0o755)
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
+        self.thread.join()
+
+    def write_program(self, path: Path, state_file: Path, journal: Path) -> None:
+        port = self.server_address[1]
+        path.write_text(PROGRAM.format(port=port, state_file=shlex.quote(str(state_file)), journal=shlex.quote(str(journal))))
+        path.chmod(0o755)

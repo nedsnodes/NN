@@ -12,8 +12,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import GOOGLE_DOC, write_program
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.warm_module__common import run_warm
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import GOOGLE_DOC, NnGdocsAnswers
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.warm_module__common import WarmModule
 
 Json = dict[str, Any]
 
@@ -93,8 +93,8 @@ def _environment() -> dict[str, tuple[str, int]]:
 class RenameTrial:
     """One trial: self.home and self.repo are changed by the tool, and self.docs says what the Google Docs hold."""
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    def __init__(self, folder: Path, tool: WarmModule, nn_gdocs: NnGdocsAnswers) -> None:
+        self.folder, self.tool = folder, tool
         self.home, self.repo, self.real_home = folder / "home", folder / "repo", folder / "real_home"
         self.names_file, self.journal = folder / "names.json", folder / "journal"
         self.plan_file, self.docs_file = folder / "plan.json", folder / "docs.json"
@@ -120,7 +120,7 @@ class RenameTrial:
         texts = {name: text.format(**paths) for name, text in fakes.items()}
         for name, text in texts.items():
             put(self.programs / name, text).chmod(0o755)
-        write_program(self.programs / "nn-gdocs", self.docs_state, self.journal)
+        nn_gdocs.write_program(self.programs / "nn-gdocs", self.docs_state, self.journal)
         self.write_names([NAME])
         self.save_docs(
             {
@@ -296,7 +296,7 @@ class RenameTrial:
             command = [sys.executable, "-m", TOOL, *arguments]
             done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
         else:
-            done = run_warm(TOOL, list(arguments), folder=self.repo, environment=environment, stdin=stdin)
+            done = self.tool.run(list(arguments), folder=self.repo, environment=environment, stdin=stdin)
         assert snapshot(self.real_home) == before, "the tool wrote to HOME although --home names another folder"
         return done
 
