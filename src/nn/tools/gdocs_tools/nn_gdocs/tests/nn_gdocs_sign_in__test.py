@@ -159,3 +159,15 @@ def test_the_old_sign_in_stays_when_the_new_one_can_not_be_had_or_saved(google, 
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
     assert (result.state, result.exit_code) == ("error", 2) and sign_in_server.asked, result
     assert expired_token_file.read_bytes() == before and "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_a_sign_in_whose_account_google_does_not_name_is_unhealthy(google, run_command, sign_in_server) -> None:
+    """The refresh works, but the call after it is refused."""
+    answer = google.answer
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "made-up-secret"}}) if "userinfo" in request.url.path else answer(request)
+
+    google.answer = refuse
+    result = run_command("auth", "status")
+    assert (result.state, result.exit_code) == ("unhealthy", 1) and "made-up-" not in json.dumps(result.out) + result.stderr, result

@@ -150,12 +150,15 @@ def test_a_change_beside_an_older_suggestion_gives_the_ids_of_all_that_hold_it(g
     assert set(out["changes"][0]["suggestion_ids"]) == new_ids | ({"suggest.old"} if joins else set()), out
 
 
-@pytest.mark.parametrize("joins", [True, False], ids=["joined_to_an_older_one", "right_before_a_chip"])
-def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, joins) -> None:
-    beside = google.text(" and", inserted_by="suggest.old") if joins else []
+@pytest.mark.parametrize(
+    ("beside_an_older_one", "joins"), [(True, True), (True, False), (False, False)], ids=["joined_to_an_older_one", "beside_one", "right_before_a_chip"]
+)
+def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, beside_an_older_one, joins) -> None:
+    beside = google.text(" and", inserted_by="suggest.old") if beside_an_older_one else []
     doc = google.add(google.text("Owner: x · #suggest\nAsk"), beside, google.text(" two"), google.chip("person", "Ann Lee"), google.text(" today.\n"))
-    if joins:
+    if beside_an_older_one:
         doc.add_thread("suggestion", "suggest.old", USER)
+    if joins:
 
         def google_joins_them() -> None:
             for token in doc.tokens[slice(*doc.find(" two"))]:
@@ -164,7 +167,7 @@ def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp
         google.after_write = google_joins_them
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": " two", "text": ""}])
     ids = doc.tokens[doc.find(" two")[0]]["deleted_by"]
-    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids, out
+    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids and (ids == ["suggest.old"]) is joins, out
 
 
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
@@ -450,10 +453,12 @@ def test_on_a_suggest_doc_a_suggestion_that_changes_the_header_lines_or_a_format
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
 
 
-def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_command, doc) -> None:
+def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     result = run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.user")
-    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+    assert (result.state, result.exit_code) == ("refused", 1), result
+    out = run_mcp_tool("gdocs_reject_suggestion", doc_id_or_url=google.doc_id, suggestion_id="suggest.user")
+    assert out.get("output_state") == "refused" and doc.snapshot() == before, out
     assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
     assert doc.view() == HEADER + "Text user's.\n"
 
@@ -870,6 +875,26 @@ def test_export_can_apply_the_pending_suggestions(google, run_command, doc) -> N
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
     assert "Old gone." in run_command("export", google.doc_id).out["markdown"]
     assert "Old new." in run_command("export", google.doc_id, "--pending-suggestions", "apply").out["markdown"]
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["with_suggestions", "without"])
+def test_export_names_the_suggestions_that_it_applied(google, run_command, run_mcp_tool, tmp_path, pending) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\nMore.\n"))
+    if pending:
+        doc.tokens[slice(*doc.find("Old"))] = [*google.text("Old", deleted_by="suggest.a"), *google.text("New", inserted_by="suggest.b")]
+        doc.tokens[slice(*doc.find("More"))] = google.text("More", deleted_by="suggest.a")
+        for token in doc.tokens[slice(*doc.find("text"))]:
+            token["style_changes"] = {"suggest.link": {"link": {"url": "https://example.com/"}}}
+        for name in ("a", "b", "link"):
+            doc.add_thread("suggestion", f"suggest.{name}", USER)
+    ids = ["suggest.a", "suggest.b", "suggest.link"] if pending else []
+    apply = ["export", google.doc_id, "--pending-suggestions", "apply"]
+    for out in (
+        run_command(*apply).out,
+        run_command(*apply, "-o", str(tmp_path / "page.md")).out,
+        run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply"),
+    ):
+        assert sorted(out["applied_suggestion_ids"]) == ids, out
 
 
 def test_export_counts_what_markdown_can_not_hold(google, run_command) -> None:

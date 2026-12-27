@@ -79,8 +79,20 @@ def test_a_line_with_a_hyphen_matches_a_real_bullet(google, run_command) -> None
     assert _bullets(doc) == ["another", "two"]
 
 
-def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "Some "), google.text("beta", inserted_by="suggest.a"), google.text(".\n"))
+@pytest.mark.parametrize("item", ["number", "nested bullet"])
+def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item) -> None:
+    doc = google.add(google.text(HEADER), google.text("top\n", bullet=True), google.text("one thing\n", bullet=item), google.text("End.\n"))
+    before = doc.snapshot()
+    assert "- top\none thing\n" in run_command("read", google.doc_id).out["text"]
+    assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("in_a_new_row", [False, True], ids=["words", "table_row"])
+def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command, in_a_new_row) -> None:
+    if in_a_new_row:
+        doc = google.add(google.text(HEADER), google.table(["beta", "x"], inserted_by="suggest.a"), google.text("End.\n"))
+    else:
+        doc = google.add(google.text(HEADER + "Some "), google.text("beta", inserted_by="suggest.a"), google.text(".\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.snapshot()
     assert _replace(run_command, google, "beta", "NEW").state == "not_found"
@@ -182,8 +194,9 @@ def test_a_tabs_id_wins_over_another_tabs_title(google, run_command, run_mcp_too
         (f"[wiki]({URL}A_(b))", f"[wiki]({URL}A_(b))"),
         ("[x] (y) # z **b** 1. c", "[x] (y) # z **b** 1. c"),
         ("[mail](mailto:a@example.com)", "[mail](mailto:a@example.com)"),
+        ("[run](javascript:alert(1))", "[run](javascript:alert(1))"),
     ],
-    ids=["two_links", "brackets_in_the_address", "as_typed", "not_a_web_address"],
+    ids=["two_links", "brackets_in_the_address", "as_typed", "not_a_web_address", "a_script"],
 )
 def test_links_in_new_text_become_real_and_the_rest_stays_as_typed(google, run_command, new, expected) -> None:
     doc = google.add(google.text(HEADER + "A beta.\n"))
@@ -645,6 +658,7 @@ def test_an_occurrence_that_is_not_there_refuses_only_its_change(google, run_mcp
     changes = [{"op": "replace", "find": "beta", "text": "NEW", "occurrence": occurrence}, {"op": "replace", "find": "gamma", "text": "G"}]
     out = _apply(run_mcp_tool, google, *changes)
     assert [c["status"] for c in out["changes"]] == [status, "applied"] and doc.view() == HEADER + "beta beta G\n", out
+    assert out["changes"][1]["paragraph"].startswith("beta beta G") and out["revision_id"] == doc.revision_id, out
 
 
 def test_an_error_of_one_doc_makes_the_whole_result_an_error(google, run_command, tmp_path) -> None:
@@ -690,3 +704,18 @@ def test_a_dry_run_of_a_partly_refused_list_foretells_the_real_run(google, run_c
     assert [c["status"] for c in real.out["changes"]] == ["applied", "not_found"] and "NEW" in doc.view(), real
     assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
     assert [dry.out[f] for f in ("changed", "write_mode")] == [real.out[f] for f in ("changed", "write_mode")], (dry, real)
+
+
+@pytest.mark.parametrize("failure", [503, httpx.ReadTimeout], ids=["503", "timeout"])
+def test_the_result_for_two_docs_says_which_write_may_have_landed(google, run_command, tmp_path, failure) -> None:
+    google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([change, {**change, "doc": second.doc_id}]))
+    google.after_write = lambda: setattr(google, "write_failure", failure)  # after the first doc's write
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    applied, unclear = result.out["docs"]
+    assert (result.state, applied["output_state"], applied["changed"], unclear["output_state"]) == ("error", "applied", True, "error"), result
+    assert unclear["document_id"] == second.doc_id, result
+    assert re.search(r"\b(may|might|could) have\b", json.dumps(unclear)) and re.search(r"\bread\b", json.dumps(unclear)), result

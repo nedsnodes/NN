@@ -523,6 +523,14 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
 
 
+def test_a_comment_on_header_words_goes_beside_a_header_change_and_not_on_it(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("Parent: NN · Owner: x · #suggest\n"), google.text(BODY))
+    comments = [{"op": "comment", "find": find, "text": "Why?"} for find in ("Owner: x", "Parent: NN")]
+    out = _apply(run_mcp_tool, google, HEADER_CHANGE, *comments)
+    assert [c["status"] for c in out["changes"]] == ["applied", "overlaps_other_change", "applied"], out
+    assert "Owner: y" in doc.text(accepted=False) and [c["quoted"] for c in doc.comments] == ["Parent: NN"], out
+
+
 def test_when_the_suggestions_fail_the_header_is_not_changed(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.text(BODY))
     before = doc.snapshot()
@@ -541,7 +549,8 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == (state, 2), result
     assert [c["status"] for c in result.out["changes"]] == [status, "applied"], result
-    assert "header" in result.reasons.lower() and (status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons)), result
+    assert re.search(r"\bonly\b.*\bheader\b.*\bagain\b|\bagain\b.*\bonly\b.*\bheader\b", result.reasons, re.IGNORECASE | re.DOTALL), result
+    assert status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons), result
     assert "NEW" in doc.view() and "Owner: x" in doc.view()
 
 
@@ -731,6 +740,39 @@ def test_a_header_without_the_tag_does_not_get_one(google, run_command) -> None:
     result = _replace_beta(run_command, google)
     assert result.out["last_edit"]["action"] == "missing" and result.out["last_edit"]["stamped"] is False, result
     assert doc.view().startswith(EDIT_HEADER + "Mentions #last_edit: 2020-01-01 here. ")
+
+
+NOT_EARLY = {
+    "heading": lambda google: google.text("A heading\n", style="HEADING_1"),
+    "table": lambda google: google.table(["a", "b"]),
+    "five_lines": lambda google: google.text("".join(f"Line {number}.\n" for number in range(5))),
+}
+
+
+@pytest.mark.parametrize("above", [None, *NOT_EARLY])
+def test_a_time_above_a_horizontal_line_counts_without_a_header_line_when_the_line_is_early(google, run_command, above) -> None:
+    before = NOT_EARLY[above](google) if above else []
+    doc = google.add(before, google.text(f"Notes · #last_edit: {OLD_TIME}\n"), google.horizontal_line(), google.text(BODY))
+    result = _replace_beta(run_command, google)
+    assert result.state == "ok" and (f"#last_edit: {OLD_TIME}" in doc.view()) is bool(above), (result, doc.view())
+
+
+@pytest.mark.parametrize("place", ["header", "other_tab"])
+def test_accepting_a_suggestion_outside_the_first_tabs_text_leaves_the_time(google, run_command, place) -> None:
+    new = google.text(" and y", inserted_by="suggest.a")
+    in_header = place == "header"
+    doc = google.add(google.text("Owner: x"), new if in_header else [], google.text(f" · #edit · #last_edit: {OLD_TIME}\n" + BODY))
+    google.add_tab(doc, google.text("Second"), [] if in_header else new, google.text(".\n"))
+    doc.add_thread("suggestion", "suggest.a", "Agent")
+    result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.a")
+    assert result.state == "ok" and " and y" in doc.text(0 if in_header else 1, accepted=False), result
+    assert f"#last_edit: {OLD_TIME}\n" in doc.text(), doc.text()
+
+
+def test_a_suggest_tag_below_many_pending_lines_counts(google, run_command) -> None:
+    pending = google.text("New line.\n" * 12, inserted_by="suggest.a")
+    doc = google.add(pending, google.text(SUGGEST_HEADER + BODY))
+    assert _replace_beta(run_command, google).out["write_mode"] == "SUGGEST" and doc.text(accepted=False) == SUGGEST_HEADER + BODY
 
 
 def test_a_time_that_is_already_this_minute_is_unchanged(google, run_command) -> None:
