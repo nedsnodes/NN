@@ -53,7 +53,10 @@ def has_open_item_by_agent(doc: dict[str, Any], agent_user_ids: frozenset[str], 
 
 def read_idle_since(path: Path) -> dict[str, str]:
     """By doc ID: since when nothing by an agent has been open in it. A damaged file stops the run."""
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not isinstance(saved, dict):  # it would pass unnoticed while no doc has the entry
+        raise SweepError(f"{path} doesn't hold a JSON object. prose_info_manager: delete it, and the 7 days start again for every doc")
+    return saved
 
 
 def update_idle_since(old: dict[str, str], docs_with_entry: list[dict[str, Any]], unread_doc_ids: Iterable[str], now: datetime) -> dict[str, str]:
