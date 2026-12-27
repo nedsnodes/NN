@@ -171,7 +171,14 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
     except machine_rename.RenameRefusedError as refusal:
         made = len(machine.journal.steps) - before
         state = "partly_applied" if made else "refused"
-        return {"output_state": state, "changed": bool(made), "steps": made, "reasons": [str(refusal)], "warnings": machine.warnings}
+        return {
+            "output_state": state,
+            "changed": bool(made),
+            "steps": made,
+            "by_hand": machine.by_hand,
+            "reasons": [str(refusal)],
+            "warnings": machine.warnings,
+        }
     return {"output_state": "applied", **report, "reasons": [], "warnings": machine.warnings}
 
 
