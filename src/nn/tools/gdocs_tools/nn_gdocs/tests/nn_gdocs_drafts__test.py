@@ -104,12 +104,11 @@ def test_what_someone_typed_after_the_draft_was_saved_stays(google, run_command,
     file = draft()
     _edit(file, ("two", "2"), ("nine", "9"), ("The last line.", "The last line, ours."))
     doc.someone_inserts("One two", "The user's own new line.\n")
-    doc.someone_inserts("four five", "really ")
     doc.someone_deletes("an item\n")
     result = run_command("doc_draft_apply", str(file))
     assert (result.state, result.exit_code) == ("applied", 0), result
     text = doc.text()
-    assert "The user's own new line.\nOne 2 three really four five six.\nSeven eight 9 ten.\n" in text, text
+    assert "The user's own new line.\nOne 2 three four five six.\nSeven eight 9 ten.\n" in text, text
     assert "an item" not in text and text.endswith("The last line, ours.\n"), text
 
 
@@ -130,6 +129,15 @@ def test_words_that_both_changed_are_a_conflict_and_nothing_is_written(google, r
     assert conflict["was"] == line and "THEIR" in conflict["is_now"] and conflict["yours"] == ("" if ours is None else line.replace(old, ours))
 
 
+def test_a_line_that_both_changed_is_a_conflict_also_when_the_words_differ(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("nine", "9"))
+    doc.someone_inserts("Seven", "Not ")
+    (conflict,) = _apply_refused(run_command, doc, file, "someone changed").out["conflicts"]
+    assert "Not Seven eight nine" in conflict["is_now"] and "Seven eight 9" in conflict["yours"]
+
+
 def test_the_stamp_that_every_write_sets_is_no_conflict(google, run_command, draft) -> None:
     doc = google.add(google.text("Owner: x · #edit · #last_edit: 2026-01-02T03:04Z · #last_fast_review: pending\nOne two.\n"))
     file = draft()
@@ -140,21 +148,20 @@ def test_the_stamp_that_every_write_sets_is_no_conflict(google, run_command, dra
     assert "#last_fast_review: 2026-01-05T12:00Z\nOne 2." in doc.text() and "2026-01-02" not in doc.text(), doc.text()
 
 
-@pytest.mark.parametrize("typed_at", ["One two", "two three", "Seven", "The last"])
-def test_what_someone_types_during_the_write_stays(google, run_command, draft, typed_at) -> None:
+def test_what_someone_types_during_the_write_stays(google, run_command, draft) -> None:
     doc = _doc(google)
     file = draft()
     _edit(file, ("three", "3"), ("eight", "8"))
 
     def type_once() -> None:
         google.before_write = None
-        doc.someone_inserts(typed_at, "three eight ")
+        doc.someone_inserts("The last", "three eight ")
 
     google.before_write = type_once
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied", result
     text = doc.text()
-    assert "three eight " + typed_at.split()[0] in text, text
+    assert "three eight The last" in text, text
     assert " 3 four" in text and "Seven 8 nine" in text, text
 
 
@@ -1204,8 +1211,8 @@ THREE_LINES = "Alpha account\nThe second one here.\nA third paragraph.\n"
         ("cat\n", "dog\n", "pig\n", "pig", "dog"),
         ("cat\n", "dog\n", "", "", "dog"),
         ("cat\n", "", "pig\n", "pig", ""),
-        (THREE_LINES, "The second one here.\nA third paragraph.\nAlpha account revised\n", THREE_LINES[14:], "", "Alpha account revised"),
-        (THREE_LINES, THREE_LINES[14:], THREE_LINES[14:] + "Alpha account\n", "Alpha account", ""),
+        (THREE_LINES, "The second one here.\nA third paragraph.\nAlpha account revised\n", THREE_LINES[14:], "", ""),
+        (THREE_LINES, THREE_LINES[14:], THREE_LINES[14:] + "Alpha account\n", "", ""),
         ("Send red blue green now.\n", "Send blue green red now.\n", "Send blue green now.\n", "Send blue green now.", "Send blue green red now."),
     ],
     ids=["both rewrite", "they delete", "we delete", "we move and change it", "they move it", "a word moves"],
@@ -1218,16 +1225,16 @@ def test_a_line_or_word_that_one_removed_and_the_other_moved_or_rewrote_is_a_con
     doc.someone_deletes(text + "MARK")
     if theirs:
         doc.someone_inserts("End.", theirs)
-    (conflict,) = _apply_refused(run_command, doc, file, "someone changed").out["conflicts"]
+    (conflict,) = _apply_refused(run_command, doc, file, "conflict").out["conflicts"]
     assert (conflict["is_now"], conflict["yours"]) == (is_now, yours)
 
 
 def test_a_line_that_both_deleted_is_no_conflict(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + THREE_LINES + "End.\n"))
     file = draft()
-    _edit(file, ("Alpha account\n", ""), ("End.\n", "End.\nQuite new.\n"))
+    _edit(file, ("Alpha account\nThe second one here.\n", ""))
     doc.someone_deletes("Alpha account\n")
-    assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.text().endswith("here.\nA third paragraph.\nEnd.\nQuite new.\n"), doc.text()
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.lines()[1:] == [("text", "A third paragraph."), ("text", "End.")], doc.lines()
 
 
 @pytest.mark.parametrize("new", ["- x: 1", "# x"])
@@ -1414,7 +1421,7 @@ def test_a_word_that_one_deleted_and_the_other_put_on_its_own_line_is_a_conflict
     file = draft()
     _edit(file, ("One two three four.\n", ours))
     doc.someone_deletes("One ")
-    _apply_refused(run_command, doc, file, "someone changed")
+    _apply_refused(run_command, doc, file, "conflict", "One two three four.")
 
 
 def test_a_deleted_line_that_the_other_moved_and_made_a_link_is_a_conflict(google, run_command, draft) -> None:
@@ -1422,7 +1429,7 @@ def test_a_deleted_line_that_the_other_moved_and_made_a_link_is_a_conflict(googl
     file = draft()
     _edit(file, ("Alpha\n", ""), ("Charlie two.\n", "Charlie two.\n[Alpha](https://example.com/a/long/address/of/a/page)\n"))
     doc.someone_deletes("Alpha\n")
-    _apply_refused(run_command, doc, file, "someone changed")
+    _apply_refused(run_command, doc, file, "conflict", "Alpha")
 
 
 def test_a_heading_whose_words_start_with_another_mark_is_refused(google, run_command, draft) -> None:
@@ -1539,16 +1546,6 @@ def test_a_deleted_line_that_someone_joined_to_another_is_a_conflict(google, run
     doc.someone_deletes("\nIt")
     doc.someone_inserts(" also", " It")
     _apply_refused(run_command, doc, file, "conflict")
-
-
-def test_a_common_word_in_a_new_line_is_no_conflict(google, run_command, draft) -> None:
-    doc = google.add(google.text(HEADER + "Open the big file and read all of it.\nThe tool writes a copy.\n"))
-    file = draft()
-    _edit(file, ("Open the", "Open"))
-    doc.someone_deletes("all of ")
-    doc.someone_inserts("The tool", "Tell the user.\n")
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "applied" and "Open big file and read it.\nTell the user.\n" in doc.text(), (result, doc.text())
 
 
 def test_a_reworded_line_below_a_deleted_item_keeps_its_kind_and_comment(google, run_command, draft) -> None:

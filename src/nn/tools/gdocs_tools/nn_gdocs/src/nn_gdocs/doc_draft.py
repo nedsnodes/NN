@@ -45,7 +45,6 @@ _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
 _BRACKETS_IN_LINK = r"\[[^\[\]\n]*\[[^\[\]\n]*\][^\[\]\n]*\]" + _ADDRESS  # such as [[1]](https://example.com)
 _TOKEN_RE = re.compile(rf"{_BRACKETS_IN_LINK}|\[\[[^\[\]\n]+\]\]|\[[^\]\n]+\]{_ADDRESS}|\w+|\s+|[^\w\s]")
 _BRACKETS_IN_LINK_RE = re.compile(_BRACKETS_IN_LINK)
-_SHOWN_LINK_RE = re.compile(rf"\[\[([^\[\]\n]+)\]\]|\[([^\]\n]+)\]{_ADDRESS}")
 _LINK_TOKEN_RE = re.compile(r"\[\[.+\]\]|\[.+\]\(.+\)")
 _MARK_RE = re.compile(r"^(?:#{1,6} |- )")
 _INDENTED_ITEM_RE = re.compile(r"\s+- ")
@@ -72,7 +71,6 @@ _SECOND_MARK = "The words after the mark start with another mark, which would be
 _ANCHOR_LENGTH = 60
 _LONG_LINE = 120
 _LEAST_LIKENESS = 0.3  # below this, two lines are a removed one and a new one
-_MOVED_LIKENESS = 0.6  # from this on, a line that is gone and a new one elsewhere may be one that was moved
 _ATTEMPTS = 3
 _NO_MARK = -1
 
@@ -220,15 +218,6 @@ def _words(line: str) -> str:
     return _MARK_RE.sub("", line, count=1)
 
 
-def _shown(line: str) -> str:
-    """A line with each link as its words."""
-    return _SHOWN_LINK_RE.sub(lambda m: m[1] or m[2], line)
-
-
-def _word_set(text: str) -> set[str]:
-    return set(re.findall(r"\w+", text.lower()))
-
-
 def _likeness(old: str, new: str) -> float:
     if not old.strip() or not new.strip() or _is_row(old) != _is_row(new) or _is_rule_row(old) != _is_rule_row(new):
         return 0.0
@@ -273,7 +262,6 @@ class LineChanges:
 
     now: dict[int, str | None] = field(default_factory=dict)
     added: dict[int, list[str]] = field(default_factory=dict)
-    beside: dict[int, list[str]] = field(default_factory=dict)  # for each of those old lines, the lines added in the same stretch of changes
 
 
 def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]) -> dict[int, int]:
@@ -285,18 +273,14 @@ def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]
     return pairs
 
 
-def line_changes(old: Sequence[str], new: Sequence[str], *, pair_all: bool = False) -> LineChanges:
-    """pair_all also pairs lines that have nothing in common, which hides from a merge that they may have moved."""
+def line_changes(old: Sequence[str], new: Sequence[str]) -> LineChanges:
     found = LineChanges()
     for a1, a2, b1, b2 in _changed_parts(old, new):
-        pairs = _pair_lines(old[a1:a2], new[b1:b2])
-        if pair_all:
-            pairs = _pair_the_rest(old[a1:a2], new[b1:b2], pairs)
-        beside = [line for n, line in enumerate(new[b1:b2]) if n not in pairs.values() and line.strip()]
+        pairs = _pair_the_rest(old[a1:a2], new[b1:b2], _pair_lines(old[a1:a2], new[b1:b2]))
         taken = b1
         for n in range(a1, a2):
             to = pairs.get(n - a1)
-            found.now[n], found.beside[n] = None if to is None else new[b1 + to], beside
+            found.now[n] = None if to is None else new[b1 + to]
             if to is not None:
                 if b1 + to > taken:
                     found.added[n] = list(new[taken : b1 + to])
@@ -306,52 +290,18 @@ def line_changes(old: Sequence[str], new: Sequence[str], *, pair_all: bool = Fal
     return found
 
 
-def _merge_words(base: str, theirs: str, ours: str) -> str | None:
-    """Merge two changed copies of a line, or give None if both changed the same words or words that touch."""
-    if (stamp := _STAMP_RE.search(base)) and (their_stamp := _STAMP_RE.search(theirs)) and their_stamp[0] != stamp[0]:
-        ours = _STAMP_RE.sub(lambda _: stamp[0], ours, count=1)  # each write sets it, so it is no change of the draft's own
-    old, *copies = (_TOKEN_RE.findall(line) for line in (base, theirs, ours))
-    changed = [{(a1, a2, "".join(copy[b1:b2])) for a1, a2, b1, b2 in _changed_parts(old, copy)} for copy in copies]
-    if changed[0] & changed[1]:
-        return None  # words that both removed may be back elsewhere in the line
-    parts = sorted(changed[0] | changed[1])
-    merged, done = "", 0
-    for n, (a1, a2, text) in enumerate(parts):
-        if n and a1 <= done:
-            return None
-        merged += "".join(old[done:a1]) + text
-        done = a2
-    return merged + "".join(old[done:])
-
-
 def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str]) -> tuple[list[str], list[tuple[str, str, str]]]:
-    """Merge two changed copies of base. The second result has the lines that both changed in ways that don't fit together, in their three versions.
+    """Merge two changed copies of base, line by line. The second result has the lines that both changed, in their three versions: they don't fit together.
 
-    A line that both removed doesn't fit if either may have moved or rewritten it: one of its new lines is like it, or stands in the same stretch of changes.
+    They fit if theirs is only the #last_edit time, which each write sets, or if both made the same change to the line and all that one of
+    them did alone is to remove lines. Otherwise words that both took out of the line may stand in another line of one copy.
     """
     their, our = line_changes(base, theirs), line_changes(base, ours)
-
-    def moved_to(old: str, found: LineChanges) -> str | None:
-        for line in (line for lines in found.added.values() for line in lines):
-            if _likeness(_shown(old), _shown(line)) >= _MOVED_LIKENESS:
-                return line
-        words = _word_set(_shown(old))
-        for n, line in found.now.items():
-            if not line:
-                continue
-            likeness = _likeness(_shown(old), _shown(line))
-            gained = words & (_word_set(_shown(line)) - _word_set(_shown(base[n])))  # it may have become a part of a longer line
-            if likeness >= _MOVED_LIKENESS and likeness > _likeness(_shown(base[n]), _shown(line)) or len(gained) > len(words) * _MOVED_LIKENESS:
-                return line
-        return None
-
-    def is_split(n: int) -> bool:
-        """Whether one of them removed a word from line n that the other put on a line of its own."""
-        elsewhere = _word_set("\n".join([*base[:n], *base[n + 1 :]]))  # a common word, such as "the", says nothing
-        words = [_word_set(base[n]) - _word_set(found.now[n] or "") - elsewhere for found in (their, our)]
-        beside = [_word_set("\n".join(found.beside[n])) for found in (their, our)]
-        return their.beside[n] != our.beside[n] and bool(words[0] & beside[1] or words[1] & beside[0])
-
+    only_removed = not any(
+        any(lines != other.added.get(n) for n, lines in found.added.items())
+        or any(line not in (None, other.now.get(n)) and _without_stamp(line) != _without_stamp(base[n]) for n, line in found.now.items())
+        for found, other in ((their, our), (our, their))
+    )
     merged: list[str] = []
     conflicts: list[tuple[str, str, str]] = []
     for n in range(len(base) + 1):
@@ -361,25 +311,21 @@ def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str])
             merged += our.added.get(n, [])
         if n == len(base):
             break
-        old = base[n]
-        now: str | None = old
+        now: str | None = base[n]
         if n in their.now and n in our.now:
             now, yours = their.now[n], our.now[n]
-            fits = now == yours
-            if now is None and yours is None and old.strip():
-                now, yours = (moved_to(old, found) or "\n".join(found.beside[n]) or None for found in (their, our))
-                fits = now is None and yours is None or their.beside[n] == our.beside[n] != []
-                now = None if fits else now
-            elif not fits and now is not None and yours is not None and (both := _merge_words(old, now, yours)) is not None:
-                fits, now = True, both
-            if fits and now is not None and is_split(n):
-                fits, now, yours = False, their.now[n], "\n".join([our.now[n] or "", *our.beside[n]])
-            if not fits:
-                conflicts.append((old, now or "", yours or ""))
+            if now is not None and yours is not None and _without_stamp(now) == _without_stamp(base[n]) and (stamp := _STAMP_RE.search(now)):
+                now = _STAMP_RE.sub(lambda _: stamp[0], yours, count=1)
+            elif now != yours or base[n].strip() and not only_removed:
+                conflicts.append((base[n], now or "", yours or ""))
         elif n in their.now or n in our.now:
             now = {**their.now, **our.now}[n]
         merged += [] if now is None else [now]
     return merged, conflicts
+
+
+def _without_stamp(line: str) -> str:
+    return _STAMP_RE.sub("", line, count=1)
 
 
 @dataclass
@@ -428,7 +374,7 @@ class _ChangeFinder:
         self.found = DraftChanges()
 
     def find(self, new: Sequence[str]) -> DraftChanges:
-        to = line_changes([line.text for line in self.lines], new, pair_all=True)
+        to = line_changes([line.text for line in self.lines], new)
         self.added = to.added
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
@@ -913,7 +859,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         merged, clashes = merge_lines(before, [line.text for line in lines], after)
         if clashes:
             conflicts = [{"was": old, "is_now": theirs, "yours": ours} for old, theirs, ours in clashes]
-            reasons = [f"conflict: someone changed {c['was']!r} to {c['is_now']!r} after the draft was saved, and you to {c['yours']!r}" for c in conflicts]
+            reasons = [
+                f"conflict: someone changed {c['was']!r} to {c['is_now']!r} after the draft was saved, and you to {c['yours']!r}"
+                if c["is_now"] != c["yours"]
+                else f"conflict: someone made your change to {c['was']!r} too, after the draft was saved, and its words may now stand elsewhere in the doc"
+                for c in conflicts
+            ]
             reasons.append(
                 f"Nothing was written. Save a new draft ({save_again}), and make your changes again in it. This draft stays as it is, so copy from it."
             )
