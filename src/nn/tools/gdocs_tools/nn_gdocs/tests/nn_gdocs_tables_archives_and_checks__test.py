@@ -790,6 +790,21 @@ def test_list_folder_gives_every_file_below_except_trashed_ones(folder, run_comm
     assert "Below" in next(f["folder"] for f in files if f["name"] == "Deep doc")
 
 
+def test_list_folder_says_which_files_anyone_with_the_link_can_open(google, run_command) -> None:
+    link, web, person = "anyoneWithLink", "anyone", "01234567890123456789"
+    sharings = {"by_link": [person, link], "on_the_web": [web, person], "people_only": [person], "not_told": None}
+    for mime_type in (None, "application/pdf"):
+        for name, permissions in sharings.items():
+            doc = google.add(google.text(HEADER), doc_id=f"{name}_{mime_type}", title=f"{name} {mime_type}")
+            doc.drive = {"parents": [google.nn_folder_id], "permissionIds": permissions} | ({"mimeType": mime_type} if mime_type else {})
+    wanted = {"by_link": True, "on_the_web": True, "people_only": False, "not_told": None}
+    for more in ([], ["--drive_values"]):
+        files = run_command("list-folder", google.nn_folder_id, "--open_to_anyone", *more).out["files"]
+        assert {f["name"]: f["open_to_anyone"] for f in files} == {f"{name} {kind}": wanted[name] for name in wanted for kind in (None, "application/pdf")}
+        assert all(("drive_values" in f) == bool(more) for f in files if f["name"].endswith("None")), files
+    assert not any("open_to_anyone" in f for f in run_command("list-folder", google.nn_folder_id).out["files"])
+
+
 def test_list_folder_looks_into_every_one_of_many_folders(folder, run_command) -> None:
     names = [f"Folder {number}" for number in range(45)]
     folder.folders |= {name: [folder.nn_folder_id] for name in names}

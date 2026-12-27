@@ -106,3 +106,95 @@ def test_the_places_of_code_blocks_count_the_chips_above_them(google, run_comman
     for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
         assert "Due <chip: Jan 5>." in out["text"], out
         assert [out["text"][start:end] for start, end in out["code_blocks"]] == ["uv sync\nls\n"], out
+
+
+# read --pending_suggestions apply.
+
+APPLY = ("--pending_suggestions", "apply")
+AS_ACCEPTED = {"text", "text_truncated_from", "header_before_first_hr", "links", "code_blocks", "outline"}
+
+
+def _add_doc_with_changes(google, *, pending: bool) -> None:
+    """Add a doc with suggested changes in every part that a read gives, or the same doc as it is once they are accepted."""
+
+    def change(old: str, new: str) -> list[dict]:
+        gone = google.text(old, deleted_by="suggest.a") if pending else []
+        return [*gone, *google.text(new, inserted_by="suggest.b" if pending else None)]
+
+    site = _restyled(google.text("site"), {"link": {"url": URL}}) if pending else google.text("site", link=URL)
+    new_heading = google.text("New heading\n", style=None if pending else "HEADING_2")
+    if pending:
+        new_heading[-1]["paragraph_changes"] = {"suggest.c": {"bullet": None, "paragraph_style": {"namedStyleType": "HEADING_2"}}}
+    doc = google.add(
+        *(google.text("Owner: "), change("x", "new_owner"), google.text(" · "), change("#edit", "#suggest"), google.text("\n"), google.horizontal_line()),
+        *(
+            google.text("\nPart "),
+            change("one", "two 😀"),
+            google.text("\n", style="HEADING_1"),
+            google.text("First,"),
+            change("\n", ""),
+            google.text(" then.\n"),
+        ),
+        *(
+            google.text("Run \ue907uv "),
+            change("sync", "run"),
+            google.text(" now\n\ue907\nSee the "),
+            site,
+            change(" today", ""),
+            google.text(".\n"),
+            new_heading,
+        ),
+        google.text("End.\n"),
+    )
+    google.add_tab(doc, google.text("Other"), google.text(" text", inserted_by="suggest.other_tab" if pending else None), google.text(".\n"))
+    if pending:
+        for name in ("a", "b", "c", "other_tab"):
+            doc.add_thread("suggestion", f"suggest.{name}", "The user")
+        doc.comment_on(" today", "comment.a", "The user")
+
+
+@pytest.mark.parametrize(
+    "options",
+    [(), ("--outline-only",), ("--section", "Part two"), ("--tail-chars", "25"), ("--include-links", "--include-comments"), ("--tab", "Second")],
+    ids=lambda options: options[0] if options else "whole",
+)
+def test_a_read_with_the_suggestions_applied_gives_the_text_as_accepted_and_all_else_as_it_is(google, run_command, options) -> None:
+    _add_doc_with_changes(google, pending=True)
+    applied = run_command("read", google.doc_id, *options, *APPLY).out
+    unchanged = run_command("read", google.doc_id, *(("--section", "Part") if "--section" in options else options)).out
+    _add_doc_with_changes(google, pending=False)
+    accepted = run_command("read", google.doc_id, *options).out
+    without_any = run_command("read", google.doc_id, *options, *APPLY).out
+
+    ids = ["suggest.other_tab"] if "--tab" in options else ["suggest.a", "suggest.b", "suggest.c"]
+    expected = unchanged | {name: value for name, value in accepted.items() if name in AS_ACCEPTED} | {"applied_suggestion_ids": ids}
+    if "suggestions" in unchanged:
+        expected["suggestions"] = []
+    if "counts" in unchanged:
+        expected["counts"] = unchanged["counts"] | {"inline_suggestion_ranges": 0}
+    if "section" in unchanged:
+        expected["section"] = accepted["section"]
+    assert applied | {"applied_suggestion_ids": sorted(applied["applied_suggestion_ids"])} == expected
+    assert without_any == accepted | {"applied_suggestion_ids": []}
+    assert options or applied["text"].endswith("# Part two 😀\nFirst, then.\nRun uv run now\n\nSee the [site](https://example.com/).\n## New heading\nEnd.")
+
+
+@pytest.mark.parametrize("changes", ["once", "each_time"])
+def test_a_read_with_the_suggestions_applied_never_mixes_two_versions_of_the_doc(google, run_command, changes) -> None:
+    _add_doc_with_changes(google, pending=True)
+    doc = google.docs[google.doc_id]
+
+    def someone_changes_the_doc() -> None:
+        if changes == "once":
+            google.after_read = None
+        doc.someone_inserts("End.", "Newer. ")
+        doc.someone_replies("comment.a", "A newer reply.")
+
+    google.after_read = someone_changes_the_doc
+    result = run_command("read", google.doc_id, *APPLY)
+    if changes == "each_time":
+        assert result.state == "conflict" and "text" not in result.out, result
+        return
+    assert result.state == "ok" and result.out["text"].endswith("\nNewer. End."), result
+    assert [reply["content"] for reply in result.out["comments"][0]["replies"]] == ["A newer reply."]
+    assert result.out["revision_id"] == doc.revision_id

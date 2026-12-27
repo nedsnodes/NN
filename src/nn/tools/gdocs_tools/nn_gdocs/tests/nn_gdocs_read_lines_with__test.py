@@ -52,7 +52,7 @@ def _heading(google, words: str, level: int = 1) -> list[dict]:
     return google.text(f"{words}\n", style=f"HEADING_{level}")
 
 
-def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, some_page) -> None:
+def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, read, lines, some_page) -> None:
     doc = google.add(
         google.text(HEADER + "Beta and "),
         some_page,
@@ -75,6 +75,10 @@ def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, 
     assert lines("beta") == lines("bEtA") == expected
     assert set(expected) <= set(run_command("read", google.doc_id).out["text"].split("\n"))
     assert lines("beta", options=("--link_addresses",)) == [expected[0].replace("[[some_page]]", f"[some_page]({PAGE_URL})"), *expected[1:]]
+    applied = ("--pending_suggestions", "apply")
+    assert lines("old NEW.", options=applied) == ["Old new."]
+    assert lines("beta", options=applied) == [expected[0], expected[1], expected[3]]
+    assert read("old beta", options=applied)[:2] == (1, "")
 
 
 @pytest.mark.parametrize(

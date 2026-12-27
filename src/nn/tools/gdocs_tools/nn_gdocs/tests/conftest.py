@@ -1282,6 +1282,7 @@ class FakeGoogle:
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
+        self.after_read: Callable[[], None] | None = None  # the same, just after a read of a doc's text was answered
         # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or
         # suggestions that weren't saved, or an exception for no answer.
         # With write_lands, it carries the write out first.
@@ -1426,7 +1427,14 @@ class FakeGoogle:
             doc = self.docs.get(last)
             if doc and doc.drive.get("mimeType", DOC_MIME_TYPE) != DOC_MIME_TYPE:
                 return _error(400, "This operation is not supported for this document", "FAILED_PRECONDITION")
-            return httpx.Response(200, json=doc.as_json(request.url.params)) if doc else _error(404, "Requested entity was not found.", "NOT_FOUND")
+            if not doc:
+                return _error(404, "Requested entity was not found.", "NOT_FOUND")
+            if "commentsViewMode" in request.url.params and request.url.params.get("suggestionsViewMode", "").startswith("PREVIEW"):
+                return _error(400, "Request contains an invalid argument.", "INVALID_ARGUMENT")  # comments come only with the suggestions as they stand
+            response = httpx.Response(200, json=doc.as_json(request.url.params))
+            if self.after_read:
+                self.after_read()
+            return response
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:
