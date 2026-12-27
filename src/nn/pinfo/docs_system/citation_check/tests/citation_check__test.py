@@ -670,6 +670,16 @@ FOUND = {  # the doc, the quote, and what its pending_suggestions lists: type, t
         [(I, "more ", ["suggest.ins"])],
     ),
     "a numbered item that is only suggested": (["1. one\n2. ", ins("two"), "\n3. three\n"], "1. one 3. three", [(I, "two", ["suggest.ins"])]),
+    "a numbered item that is only suggested, in several runs": (
+        ["1. one\n2. ", ins("two ", "s.1"), ins("more", "s.2", link="https://a.example"), "\n3. three\n"],
+        "1. one 3. three",
+        [(I, "two ", ["s.1"]), (I, "more", ["s.2"])],
+    ),
+    "the item after one that is only suggested, in several runs": (
+        ["1. one\n2. ", ins("two ", "s.1"), ins("more", "s.2", link="https://a.example"), "\n3. three\n"],
+        "3. three",
+        [],
+    ),
     "a bullet that is only suggested": (["- one\n- ", ins("two"), "\n- three\n"], "- one - three", [(I, "two", ["suggest.ins"])]),
     "an item with some suggested words": (["1. one\n2. two", ins(" more"), "\n3. three\n"], "1. one 2. two 3. three", [(I, " more", ["suggest.ins"])]),
     "an item whose words are replaced": (

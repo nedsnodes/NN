@@ -1629,6 +1629,25 @@ def test_a_comment_on_a_numbered_match_is_refused_when_a_suggestion_changes_the_
         _apply_refused(run_command, doc, file, "changes how often these words count")
 
 
+@pytest.mark.parametrize(
+    ("bullet", "inserted_by"), [("number", None), ("number", "suggest.a"), (False, None)], ids=["item_added", "item_suggested", "plain_line_added"]
+)
+def test_a_comment_on_an_item_by_its_number_is_refused_after_the_number_went_to_another_item(google, run_command, draft, bullet, inserted_by) -> None:
+    doc = google.add(google.text(HEADER), google.text("one\nWhen A\nWhen B\n", bullet="number"), google.text("End.\n"))
+    file = draft()
+    file.with_suffix(".comments.json").write_text(json.dumps([{"op": "comment", "find": "3. When", "text": "Why?"}]))
+    place = doc.find("When A" if bullet else "End.")[0]
+    doc.tokens[place:place] = google.text("added\n", bullet=bullet, inserted_by=inserted_by)
+    doc.revision += 1
+    if inserted_by:
+        doc.add_thread("suggestion", inserted_by, "The user")
+    if bullet:
+        _apply_refused(run_command, doc, file, "without the number")
+    else:
+        assert run_command("doc_draft_apply", str(file)).state == "applied"
+        assert doc.comments[0]["quoted_from"] == doc.find("When B")[0]
+
+
 @pytest.mark.parametrize("change", [("- top\n", "- top\n  - sub item\n"), ("- second", "  - second")], ids=["added", "changed"])
 def test_an_indented_list_item_is_refused(google, run_command, draft, change) -> None:
     doc = google.add(google.text(HEADER), google.text("top\nsecond\n", bullet=True), google.text("End.\n"))
