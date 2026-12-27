@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T02:01Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T05:56Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -64,20 +64,20 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `agent_binary` | The program an agent runs in: claude, codex or agy. |
 | `agent_instructions` | Any text that tells agents what to do: AGENTS.md, skills, prompts and instruction files. |
 | `agent_session` | One running conversation of an agent, from launch until it exits, hands off or crashes. Compaction doesn't end it. |
-| `__agent_setup` | A JSON file with an agent's model, effort, context files, tools and time limit. |
 | `agent_task` | A piece of work for an agent, listed in agent\_tasks\_\_list. Not one of Claude Code's own tasks, which are a private to-do list for one session. |
 | `arbitrator_agent` | An agent that knows both sides of a disagreement and rules with both in mind. It is never one of the two sides: a writer, for example, is biased in favor of its own writing. |
 | `initial_agent_instructions` | The instructions an agent is started with. |
 | `__instructions` | A file of instructions an agent loads when it starts. |
 | `mini_agent` | An agent given one job and only the context and tools that job needs. |
+| `__mini_agent_setup` | A JSON file with a `mini_agent`'s model, effort, context files, tools and time limit. |
 | `named_agent` | A lasting agent that owns an area of NN and is listed in the [agents roster](../../../agent_systems/named_agents/agents_roster.md). |
-| `NN_handoff, __handoff` | What a named agent writes before it parks (stops until a message starts it again) or is replaced, so that its next session can carry on its work. It is a `session_handoff_note`, except that nn-leader keeps a handoff doc, nn-leader\_\_handoff (Drive only). |
+| `NN_handoff, __handoff` | What a named agent writes before it parks (stops until a message starts it again) or is replaced, so that its next session can carry on its work. It is a `session_handoff_note`. |
 | `NN_reincarnate` | Replace a named agent with a fresh one: the old one writes a handoff, stops, and the new one starts from it. |
 | `one_off_prompt` | A prompt used once. |
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. |
 | `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. |
 | `session_dialog` | The conversation of one session, word for word: what the user, other agents and the agent itself said, without tool calls and their results. When a new session follows an old one, code writes the old one's dialog to a file for the new session to read. |
-| `session_handoff_note` | A file of at most about ten lines that a `named_agent` writes when it parks or hands off, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. nn-leader keeps a handoff doc instead. |
+| `session_handoff_note` | A file of at most about ten lines that a `named_agent` writes when it parks or hands off, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. |
 | `__skills` | The master copy of a subsystem's skills. |
 | `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
 | `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
@@ -121,9 +121,11 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. |
 | `__notes` | Notes kept for reference. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
+| `#part_of` | The part or parts of NN that a file in the repo belongs to, by the names of their directories, as in `#part_of`: prose\_review. Several are separated by commas. The file goes in the lowest directory that covers them all. Once new\_file\_check asks for this tag, every new file has it, except a test file, a `__tag` file, an export of a Google Doc, and a file whose format an outside tool sets, such as package.json. |
 | `#revisit_after` | Look at this again after the date or event given. |
 | `__runbook` | Steps to follow for a job, and when to use them. |
 | `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
+| `__tag` | A small Markdown file that holds the tags of a file that can't hold them itself, such as a JSON list. It sits beside that file and has the same name: routes\_\_tag.md for routes.json. The two are moved, renamed and deleted together. |
 | `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
 | `#unstable` | Changes too often for careful review, like a task list. `one_of` `doc_stability`. |
 
@@ -169,6 +171,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `test_req` | One promise in a contract, written so a test can clearly pass or fail it. |
 | `test_sandbox` | A closed-off environment that limits what tests can see or change. |
 | `test_suite` | All the tests for one project or subsystem, run together. NN has its own, and so will each project NN builds. |
+| `#tests` | What a test file tests: the names of code files or a contract, as in `#tests`: quote\_match.py. Once new\_file\_check asks for this tag, every new `__test` or `__outside_dependency_test` file has it, instead of #part\_of. |
 
 ## tools
 
