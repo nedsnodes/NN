@@ -14,10 +14,10 @@
   },
   {
     "id": "google_quota_refusal",
-    "problem": "nn-gdocs and its MCP tools failed at once when Google's rate limit was reached.",
-    "report": "PR 566",
+    "problem": "nn-gdocs and its MCP tools failed at once when Google's rate limit was reached. It now waits and tries again, but a refusal after three waits (45 seconds) is expected and not a hit that counts.",
+    "report": "PR 689",
     "owner": "tools_manager",
-    "fixed": "2026-12-26T13:55:09Z",
+    "fixed": "2026-12-27T01:24:56Z",
     "kinds": [
       "FAIL",
       "OUT"
