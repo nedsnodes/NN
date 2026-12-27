@@ -36,9 +36,18 @@ def test_a_wrong_path_gets_its_rules_and_the_right_path(repo: Path, capsys: pyte
     assert "Tests go in the tests/" in output["reasons"][1]
 
 
-def test_a_right_path_passes(repo: Path, capsys: pytest.CaptureFixture) -> None:
+def test_a_right_path_passes_and_nothing_is_written(repo: Path, capsys: pytest.CaptureFixture) -> None:
+    before = sorted(repo.rglob("*"))
     assert main(["check_path", "src/nn/tools/sort_lines.py"], repo) == 0
-    assert json.loads(capsys.readouterr().out)["output_state"] == "passed"
+    output = json.loads(capsys.readouterr().out)
+    assert output["output_state"] == "passed" and isinstance(output["unchecked"], list)
+    assert sorted(repo.rglob("*")) == before
+
+
+def test_a_wrong_path_without_one_right_path_gets_none(repo: Path, capsys: pytest.CaptureFixture) -> None:
+    assert main(["check_path", "src/nn/tools/sort_lines__words.json"], repo) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["findings"] and output["right_path"] is None
 
 
 @pytest.mark.parametrize("folder", ["", "outside"])

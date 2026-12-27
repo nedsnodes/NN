@@ -496,3 +496,113 @@ def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_s
     python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
     python.chmod(0o755)
     assert "Moved" in json.loads(run())["hookSpecificOutput"]["additionalContext"] and not file.exists()
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    """The text of each file below the folder, Git's own left out."""
+    paths = (path for path in folder.rglob("*") if path.is_file() and ".git" not in path.relative_to(folder).parts)
+    return {str(path.relative_to(folder)): path.read_bytes() for path in paths}
+
+
+@pytest.mark.parametrize("name", ["sort lines's.py", "sort-$(touch x) `y`.py", 'sort-"lines".py', "sört-lines.py", "-sort-lines.py", "sort-\nlines.py"])
+def test_a_file_with_a_strange_name_is_never_lost(session: Session, name: str) -> None:
+    before = _files(session.worktree)
+    old = session.write(f"{TOOLS}/{name}", "content\n")
+    note = session.call()
+    new = {path: text for path, text in _files(session.worktree).items() if path not in before}
+    assert list(new.values()) == [b"content\n"]
+    if not old.exists():
+        subprocess.run(["bash", "-c", note.split("To take it back: ")[1].split(" (it")[0]], check=True, cwd=session.home)
+        assert old.read_text() == "content\n"
+    assert before.items() <= _files(session.worktree).items()
+
+
+def test_of_two_files_that_belong_at_one_path_neither_is_lost(session: Session) -> None:
+    session.write(f"{TOOLS}/sort-lines.py", "first\n")
+    session.write(f"{TOOLS}/Sort-Lines.py", "second\n")
+    before = _files(session.worktree)
+    note = session.call()
+    assert "sort-lines.py" in note and "Sort-Lines.py" in note
+    assert sorted(_files(session.worktree).values()) == sorted(before.values())
+
+
+def test_a_link_is_not_moved(session: Session) -> None:
+    link = session.worktree / TOOLS / "sort-lines.py"
+    link.symlink_to("old-name.py")
+    session.call()
+    assert link.is_symlink() and link.read_text() == "old\n"
+
+
+def test_nothing_is_moved_through_a_link_that_leads_out_of_the_worktree(session: Session) -> None:
+    outside = session.home / "outside"
+    outside.mkdir()
+    (session.worktree / TOOLS / "tests").symlink_to(outside)
+    file = session.write(f"{TOOLS}/sort_lines__test.py", "content\n")
+    session.call()
+    assert list(outside.iterdir()) == [] and file.read_text() == "content\n"
+
+
+@pytest.mark.parametrize("right_path", ["../blue_manager/sort.py", "/{home}/sort.py", f"{TOOLS}/../../../../sort.py", f"{TOOLS}/old-name.py/sort.py"])
+def test_a_rule_set_cannot_send_a_file_where_it_may_not_go(session: Session, make_rule_set, right_path: str) -> None:
+    right_path = right_path.replace("/{home}", str(session.home))
+    before = set(_files(session.home))
+    file = session.write(f"{TOOLS}/sort_lines.py", "content\n")
+    session.call(rule_sets=(make_rule_set(f"return [Finding(change.path, 'a_rule', {right_path!r}, {{'word': 'not'}}) for change in changes]"),))
+    assert file.read_text() == "content\n"
+    made = {path for path in set(_files(session.home)) - before if not path.startswith(".local/")}
+    assert made == {str(file.relative_to(session.home))}
+
+
+@pytest.mark.parametrize("body", ["return None", "return ['x']", "raise SystemExit(3)", "print('x')\nreturn []"])
+def test_a_rule_set_that_answers_nonsense_doesnt_stop_the_others(session: Session, make_rule_set, capsys: pytest.CaptureFixture[str], body: str) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    assert "Moved" in session.call(rule_sets=(make_rule_set(body), *RULE_SETS)) and not file.exists()
+    assert capsys.readouterr().out == ""  # it would stand beside the one JSON object
+
+
+@pytest.mark.parametrize("text", ["", "not JSON", "[]", "{}", '{"session_id": null, "tool_name": 3}', '{"session_id": "s3", "tool_name": "Bash"}'])
+def test_input_that_is_damaged_stops_nothing(session: Session, text: str) -> None:
+    before = _files(session.worktree)
+    stdout = io.StringIO()
+    assert main(io.StringIO(text), stdout, session.home, str(session.worktree), RULE_SETS) == 0
+    assert stdout.getvalue() == "" or set(json.loads(stdout.getvalue())) == {"hookSpecificOutput"}
+    assert _files(session.worktree) == before
+
+
+def test_a_finding_that_was_told_is_not_told_again_after_a_change(session: Session) -> None:
+    file = session.write(f"{TOOLS}/sort_lines__words.json")
+    assert "breaks a rule" in session.call()
+    file.write_text("another text, and longer\n")
+    assert session.call() == ""
+
+
+def test_what_the_step_does_not_judge_yet_and_what_main_has_is_left_alone(session: Session) -> None:
+    session.write(f"{TOOLS}/old-name.py", "changed\n")
+    _git(session.worktree, "switch", "--quiet", "--create", "theirs")
+    session.write(f"{TOOLS}/cut-lines.py", "of main\n")
+    _git(session.worktree, "add", f"{TOOLS}/cut-lines.py")
+    _git(session.worktree, "commit", "--quiet", "--message", "x")
+    _git(session.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(session.worktree, "switch", "--quiet", "--create", "ours", "HEAD~1")
+    copied = session.write(f"{TOOLS}/cut-lines.py", "of main\n")
+    assert session.call() == "" and copied.exists()
+
+
+@pytest.mark.parametrize("command", ["rebase", "cherry-pick", "revert"])
+def test_nothing_is_judged_while_git_waits_for_a_conflict(session: Session, command: str) -> None:
+    worktree = session.worktree
+    for text in ("second\n", "third\n"):
+        session.write(f"{TOOLS}/old-name.py", text)
+        _git(worktree, "commit", "--quiet", "--all", "--message", text)
+    _git(worktree, "branch", "theirs")
+    if command != "revert":
+        _git(worktree, "reset", "--quiet", "--hard", "HEAD~2")
+        session.write(f"{TOOLS}/old-name.py", "ours\n")
+        _git(worktree, "commit", "--quiet", "--all", "--message", "x")
+    arguments = {"rebase": ["rebase", "theirs"], "cherry-pick": ["cherry-pick", "theirs"], "revert": ["revert", "--no-edit", "HEAD~1"]}[command]
+    with pytest.raises(subprocess.CalledProcessError):
+        _git(worktree, *arguments)
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    assert session.call() == "" and file.exists()
+    _git(worktree, command, "--abort")
+    assert "Moved" in session.call() and not file.exists()
