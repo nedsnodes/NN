@@ -272,6 +272,23 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
     assert doc.lines() == [*before[:place], *added, *before[place:]]
 
 
+@pytest.mark.parametrize(
+    ("above", "old", "new", "lines"),
+    [
+        ("", "one\ntwo\nthree\nfour\nfive\nsix", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
+        ("", "one\ntwo", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
+        ("```\n", "one\ntwo\nthree", "- x\n```\n- y", ["- x", "```", ("bullet", "y")]),
+        ("```\n", "one\ntwo", "- x\n# run\n```\n- y", ["- x", "# run", "```", ("bullet", "y")]),
+    ],
+    ids=["as_many_lines", "more_lines", "as_many_in_an_open_block", "more_in_an_open_block"],
+)
+def test_a_replacement_over_several_paragraphs_keeps_marks_as_typed_only_inside_a_code_block(google, write, above, old, new, lines) -> None:
+    doc = google.add(google.text(f"Top.\n{above}{old}\nEnd.\n"))
+    write("replace", old, new)
+    start = [("text", words) for words in ("Top.", *above.split())]
+    assert doc.lines() == [*start, *(("text", line) if isinstance(line, str) else line for line in lines), ("text", "End.")]
+
+
 @pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
 @pytest.mark.parametrize("typed", ["# a", "- a"], ids=["heading", "bullet"])
 @pytest.mark.parametrize(
