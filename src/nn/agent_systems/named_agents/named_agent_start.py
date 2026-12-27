@@ -66,7 +66,6 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_presets_write import (
     ClaudeJsonNotAJsonObjectError,
@@ -98,6 +97,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
     write_named_agent_worktree_git_author,
 )
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -556,18 +556,10 @@ def exec_named_agent_claude(
     execvpe(command[0], command, child_environment)
 
 
-class NamedAgentStartArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{NAMED_AGENT_START_TOOL_NAME}: error: {message}\n")
-
-
 def build_named_agent_start_parser() -> argparse.ArgumentParser:
-    parser = NamedAgentStartArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=NAMED_AGENT_START_TOOL_NAME,
         prog=NAMED_AGENT_START_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
             "session is already running, 2 if it could not start it. Starts a named NN agent in "
@@ -597,14 +589,14 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
 
 
 def build_named_agent_start_inside_tmux_parser() -> argparse.ArgumentParser:
-    parser = NamedAgentStartArgumentParser(prog=f"{NAMED_AGENT_START_COMMAND} {NAMED_AGENT_START_INSIDE_TMUX_FLAG}", allow_abbrev=False)
+    parser = ToolArgumentParser(tool_name=NAMED_AGENT_START_TOOL_NAME, prog=f"{NAMED_AGENT_START_COMMAND} {NAMED_AGENT_START_INSIDE_TMUX_FLAG}")
     parser.add_argument("name")
     parser.add_argument("account")
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--session-id")
     which.add_argument("--resume")
     parser.add_argument("--was_parked", action="store_true")
-    parser.add_argument("--crashed-transcript", type=Path)
+    parser.add_argument("--crashed_transcript", type=Path)
     parser.add_argument("--previous_transcript", type=Path)
     return parser
 
@@ -619,15 +611,6 @@ def build_argparse_type(check: Callable[[str], str]) -> Callable[[str], str]:
             raise argparse.ArgumentTypeError(str(error)) from error
 
     return checked
-
-
-def print_named_agent_start_output(output: dict, summary: str | None = None) -> int:
-    """Print output as JSON on stdout and any one-line summary on stderr; return the exit code."""
-    if summary is not None:
-        print(f"{NAMED_AGENT_START_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return NAMED_AGENT_START_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(
@@ -674,7 +657,7 @@ def main(
                 if args.dry_run:
                     files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous and previous.is_file() else [])]
                     output["planned_actions"] = [f"write {file}" for file in files]
-                return print_named_agent_start_output(output)
+                return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
             result = start_named_agent(
                 args.name,
                 args.account,
@@ -686,7 +669,7 @@ def main(
             )
         except NamedAgentAlreadyRunningError as error:
             output.update(output_state="already_running", reasons=[str(error)])
-            return print_named_agent_start_output(output, f"already_running: {error}")
+            return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
         except NamedAgentStartError as error:
             output.update(
                 changed=error.presets_written
@@ -701,7 +684,7 @@ def main(
                 worktree_refreshed=error.worktree_refreshed,
                 reasons=[str(error)],
             )
-            return print_named_agent_start_output(output, f"error: {error}")
+            return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
         # For an agent switched to its GitHub App, git_author_* means its gh shim and bot user (named_agent_github_app.py).
         output.update(
             output_state="started",
@@ -757,7 +740,7 @@ def main(
                     )
                 ]
             )
-        return print_named_agent_start_output(output)
+        return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         hint = (
             "This was a dry run, so nothing was written or started"
@@ -775,7 +758,7 @@ def main(
             git_author_written=changed_or_unknown,
             reasons=[reason],
         )
-        return print_named_agent_start_output(output, f"error: {reason}")
+        return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
 
 
 if __name__ == "__main__":
