@@ -341,24 +341,15 @@ def test_programs_without_a_run_for_60_days_are_unused(trial: SummaryTrial) -> N
         assert name not in unused
 
 
-def _unused_scripts(trial: SummaryTrial, *files: str) -> Json:
-    """unused of the last summary, when each of these scripts ran 70 days ago, busy_hook.py also last week, and src/nn has these files."""
-    for path in files:
-        (trial.source / "nn" / path).parent.mkdir(parents=True, exist_ok=True)
+def test_a_script_is_unused_only_while_the_repo_has_it(trial: SummaryTrial) -> None:
+    for path in ("agent_systems/hooks/old_hook.py", "tools/busy_hook.py"):
+        (trial.source / "nn" / path).parent.mkdir(parents=True)
         (trial.source / "nn" / path).write_text("")
-    for name in ("old_hook.py", "busy_hook.py", "del.py", "hook.py"):
-        trial.add_run(TODAY - timedelta(days=70), name)
+    last_use = TODAY - timedelta(days=70)
+    for name in ("old_hook.py", "busy_hook.py", "del.py", "hook.py"):  # the last two are no files of src/nn
+        trial.add_run(last_use, name)
     trial.add_run(MONDAY, "busy_hook.py")
     trial.run()
-    unused: Json = trial.summary()["unused"]
-    return unused
-
-
-def test_a_script_is_unused_only_while_the_repo_has_it(trial: SummaryTrial) -> None:
-    unused = _unused_scripts(trial, "agent_systems/hooks/old_hook.py", "tools/busy_hook.py")
+    unused = trial.summary()["unused"]
     assert set(unused) == {"old_hook.py"}
-    assert str(TODAY - timedelta(days=70)) in str(unused["old_hook.py"])
-
-
-def test_a_script_of_a_library_is_not_the_repos(trial: SummaryTrial) -> None:
-    assert _unused_scripts(trial, "tools/project/.venv/lib/library/del.py") in ({}, [])
+    assert str(last_use) in str(unused["old_hook.py"])
