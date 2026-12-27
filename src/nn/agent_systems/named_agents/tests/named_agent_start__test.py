@@ -1935,6 +1935,16 @@ def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_sent_to_its_la
     assert "THE USER SPOKE" in parked.dialog.read_text()  # it is written before the prompt is built
 
 
+def assert_says_that_it_no_longer_parks_by_itself(text):
+    """An earlier prompt in the same conversation may have said that it does."""
+    sentences = re.split(r"(?<=\.)\s+", text)
+    by_itself = [part for part in sentences if re.search(r"\bpark(s|ed|ing)?\b[^.]*\b(by itself|on its own)\b", part)]
+    assert by_itself and all(re.search(r"\bno longer\b|\b(any ?more)\b|\bnot\b|n't\b", part) for part in by_itself), text
+    about_the_command = [part for part in sentences if "named_agent_park" in part]
+    assert any(re.search(r"\b(work|job)\b", part) for part in about_the_command), text
+    assert not any(re.search(r"(\bnot|n't|\bnever)\b[^.,;:]*\bnamed_agent_park\b", part) for part in about_the_command), text
+
+
 def test_a_resumed_session_is_told_of_the_crash_and_gets_no_reads(stocked, start, start_and_read_prompt):
     old = start()[1]["session_id"]
     write_noted_transcript(stocked, old)
@@ -1943,6 +1953,7 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_no_reads(stocked, start
     assert (output["resumed"], output["session_id"]) == (True, old)
     assert "crash" in text and "restarted" in text and "launch command" in text.splitlines()[-1] and not text.startswith("Start up as")
     assert not any(part in text for part in ("gh api user", "auth status", NOTE))
+    assert_says_that_it_no_longer_parks_by_itself(text)
 
 
 def is_pr_list(command):
@@ -2295,7 +2306,6 @@ def test_a_reopened_session_is_told_whether_it_parks_by_itself(box, start_and_re
 
 @A_CODER
 def test_after_a_crash_a_reopened_session_is_told_that_it_no_longer_parks_by_itself(box, start_and_read_prompt):
-    """Its conversation still holds the prompt that says that it does."""
     transcript = park_with_room(box)
     assert "automatic-park" in start_and_read_prompt()[1]
     box.tmux.clear()
@@ -2304,12 +2314,7 @@ def test_after_a_crash_a_reopened_session_is_told_that_it_no_longer_parks_by_its
     os.utime(transcript, (a_while_later, a_while_later))
     output, text = start_and_read_prompt()
     assert (output["resumed"], output["session_id"], helpers(box)) == (True, OLD_ID, []) and "crash" in text
-    sentences = re.split(r"(?<=\.)\s+", text)
-    by_itself = [part for part in sentences if re.search(r"\bpark(s|ed|ing)?\b[^.]*\b(by itself|on its own)\b", part)]
-    assert by_itself and all(re.search(r"\bno longer\b|\b(any ?more)\b|\bnot\b|n't\b", part) for part in by_itself), text
-    about_the_command = [part for part in sentences if "named_agent_park" in part]
-    assert any(re.search(r"\b(work|job)\b", part) for part in about_the_command), text
-    assert not any(re.search(r"(\bnot|n't|\bnever)\b[^.,;:]*\bnamed_agent_park\b", part) for part in about_the_command), text
+    assert_says_that_it_no_longer_parks_by_itself(text)
 
 
 STILL_WAITING = [("quiet-park", "new"), ("automatic-park", "after a crash"), ("quiet-park", "reopened"), ("automatic-park", "reopened")]
