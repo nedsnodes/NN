@@ -11,7 +11,11 @@ from dataclasses import dataclass
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import run_agent_tasks_next_unblocked_find_cli
+from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+    AgentTasksError,
+    parse_agent_tasks_table,
+    run_agent_tasks_next_unblocked_find_cli,
+)
 
 COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
 PRICED_STATES = ("$agent_task_priced", "$agent_task_researched", "$agent_task_tested", "$agent_task_vetted")
@@ -469,3 +473,30 @@ def test_it_runs_as_a_module_and_help_exits_0():
     module = "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find"
     done = subprocess.run([sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False)
     assert done.returncode == 0 and "--pickable-by" in done.stdout
+
+
+# --- parse_agent_tasks_table
+
+
+def test_the_function_returns_every_row_in_the_tables_order():
+    next_step = "Ask **agy**, as [its page](https://example.com/agy) says"
+    table = [
+        header(),
+        line(["waits", "Title of waits", "[tools_manager](https://example.com/tools)", "$agent_task_vetted", "#open, gone", "2", "1", next_step]),
+        row("open", blocked_by=""),
+        row("finished", state="$agent_task_done"),
+        row("dropped", state="$agent_task_dropped"),
+    ]
+    tasks = parse_agent_tasks_table("Before it.\n\n" + "".join(table) + "\nAfter it.\n")
+    assert [(task.task_id, task.title, task.owner, task.state, task.blocked_by, task.next_step) for task in tasks] == [
+        ("waits", "Title of waits", "tools_manager", "agent_task_vetted", ("open", "gone"), next_step),
+        ("open", "Title of open", "agy", "agent_task_priced", (), "Next for open"),
+        ("finished", "Title of finished", "agy", "agent_task_done", (), "Next for finished"),
+        ("dropped", "Title of dropped", "agy", "agent_task_dropped", (), "Next for dropped"),
+    ]
+
+
+@pytest.mark.parametrize("text", ["No table here.\n", header() + row("a") + row("b", owner="")], ids=["no table", "a bad row"])
+def test_the_function_raises_its_own_error(text):
+    with pytest.raises(AgentTasksError):
+        parse_agent_tasks_table(text)
