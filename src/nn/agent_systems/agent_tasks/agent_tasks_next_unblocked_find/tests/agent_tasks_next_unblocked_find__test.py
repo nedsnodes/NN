@@ -346,7 +346,9 @@ def test_with_owner_only_exactly_that_owners_tasks_are_listed(find):
 
 
 @pytest.mark.parametrize(
-    ("name", "rows"), [("agy", ""), ("agy", row("mine", blocked_by="user")), ("nn-leader", "")], ids=["no task", "only a blocked task", "nn-leader"]
+    ("name", "rows"),
+    [("agy", ""), ("agy", row("mine", blocked_by="user")), ("nn-leader", ""), ("nn-leader", row("mine", owner="nn-leader", blocked_by="user"))],
+    ids=["no task", "only a blocked task", "nn-leader without a task", "nn-leader with a blocked task"],
 )
 def test_an_agent_with_nothing_to_pick_gets_the_park_command_but_not_nn_leader(find, name, rows):
     answer = find(header() + rows, "--pickable-by", name)

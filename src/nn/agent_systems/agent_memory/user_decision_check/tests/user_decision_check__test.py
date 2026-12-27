@@ -300,6 +300,8 @@ def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_o
         world.items = [item("Always use tabs.", status, file="style__AA.md", doc_quote="Use spaces.")]
         world.check()
         texts.add(world.sent[0][1])
+        if status == "contradicted":  # the agent may find the decision on one page, and must still correct the other
+            assert re.search(r"\b(correct|fix|change)(s|ed)?\b[^.]*\beven (if|when|though)\b[^.]*\b(another|other)\b", world.sent[0][1])
     assert len(texts) == 3
 
 
