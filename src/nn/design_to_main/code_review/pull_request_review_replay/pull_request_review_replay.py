@@ -1,4 +1,4 @@
-"""Run nn-review1's review again on a past or made-up commit, with other prompts or rules, to compare the findings. It posts and logs nothing.
+"""Run nn-review1's review again on a past or made-up commit, with other prompts or rules, to compare the findings. It posts nothing and adds nothing to the review log.
 
 Usage, from a clone of the PR's repository:
     uv run python -m nn.design_to_main.code_review.pull_request_review_replay case NUMBER --head SHA [--repo OWNER/REPO] > CASE.json

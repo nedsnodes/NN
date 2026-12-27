@@ -83,6 +83,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "test_coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_coder_standing_text__prompt.md",
     "named_agent_standing_text__after_compaction__prompt": "src/nn/agent_systems/named_agents/named_agent_standing_text__after_compaction__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
+    "path_rules__prompt": "src/nn/PIA/directory_structure/path_rules/path_rules__prompt.md",
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]

@@ -329,10 +329,11 @@ def test_only_the_text_of_nn_docs_is_searched(google, find, add_doc) -> None:
 
 
 def test_a_doc_is_found_by_its_title_alone_but_not_by_suggested_text_alone(google, find, add_doc) -> None:
-    add_doc("Titled", "Text.\n", title="NN Beta")
+    titled = add_doc("Titled", "Text.\n", title="NN Beta")
     add_doc("Suggested", google.text("beta", inserted_by="suggest.a"), "\n").add_thread("suggestion", "suggest.a", USER)
     (found,) = find("beta")["docs"]
     assert (found["title"], found["title_matches"], found["hits"], found["link_hits"]) == ("NN Beta", ["beta"], [], [])
+    assert found["revision_id"] == titled.revision_id, found
     google.docs.pop(found["document_id"])
     assert find("beta", state="not_found")["docs"] == []
 

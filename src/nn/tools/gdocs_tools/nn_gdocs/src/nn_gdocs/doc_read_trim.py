@@ -29,6 +29,8 @@ MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough
 _THREAD_KEYS = ("comments", "suggestion_threads")
 
 HEADING = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
+_TABLE_ROW = re.compile(r"^\|.*\|$", re.MULTILINE)
+_LINE_BELOW_FIRST_ROW = re.compile(r"\|( --- \|)+")
 
 
 def threads_awaiting_agent(result: dict[str, Any], is_agent: Callable[[dict[str, Any]], bool]) -> list[dict[str, str]]:
@@ -96,8 +98,6 @@ def trim_doc_read(
     heading through the line before the next heading of the same or a higher
     level.
     """
-    if section is not None and not section.strip():
-        raise ValueError("section must be non-empty.")
     if sum(bool(x) for x in (section is not None, outline_only, tail_chars is not None)) > 1:
         raise ValueError("Use at most one of section, outline_only and tail_chars.")
     if tail_chars is not None and tail_chars <= 0:
@@ -153,20 +153,55 @@ def trim_doc_read(
 
 def extract_section(text: str, section: str, code_blocks: Sequence[Sequence[int]] = ()) -> str:
     """Return the first section whose heading contains `section`; raise ValueError naming the headings if none does."""
-    marked = _lines_with_headings(text, code_blocks)
-    lines = [line for line, _ in marked]
+    return "\n".join(line for line, _ in _section_of(_lines_with_headings(text, code_blocks), section)).strip()
+
+
+def lines_with_words(text: str, words: Sequence[str], *, section: str | None = None, code_blocks: Sequence[Sequence[int]] = ()) -> list[str]:
+    """Return the lines of a read's text that hold one of ``words`` in any letter case, each section's below its heading and a table's below its first row.
+
+    ``words`` also match when only the [[ and ]] around the names of docs keep them from it.
+    """
+    # A row's cells can hold line breaks of the kind that splitlines counts; one space for each keeps code_blocks right.
+    marked = _lines_with_headings(_TABLE_ROW.sub(lambda row: " ".join(row[0].splitlines()), text), code_blocks)
+    if section is not None:
+        marked = _section_of(marked, section)
+    wanted = [w.casefold() for w in words]
+    wanted_without_brackets = [short_links_as_words(w) for w in wanted]
+    shown: set[int] = set()
+    heading_at: int | None = None
+    first_row_at: int | None = None
+    for at, (line, is_heading) in enumerate(marked):
+        if is_heading:
+            heading_at = at
+        if not _TABLE_ROW.fullmatch(line):
+            first_row_at = None
+        elif _LINE_BELOW_FIRST_ROW.fullmatch(line):
+            continue
+        elif first_row_at is None:
+            first_row_at = at
+        folded = line.casefold()
+        without_brackets = short_links_as_words(folded)
+        if any(w in folded for w in wanted) or any(w in without_brackets for w in wanted_without_brackets):
+            shown |= {i for i in (heading_at, first_row_at, at) if i is not None}
+    return [marked[at][0] for at in sorted(shown)]
+
+
+def _section_of(marked: list[tuple[str, bool]], section: str) -> list[tuple[str, bool]]:
+    """The lines of the first section whose heading contains `section`, as _lines_with_headings gives them."""
+    if not section.strip():
+        raise ValueError("section must be non-empty.")
     wanted = short_links_as_words(section).strip().lower()
     for start, (line, is_heading) in enumerate(marked):
         heading = HEADING.match(line) if is_heading else None
         if heading and wanted in short_links_as_words(heading.group("title")).lower():
             level = len(heading.group("marks"))
-            end = len(lines)
-            for later in range(start + 1, len(lines)):
+            end = len(marked)
+            for later in range(start + 1, len(marked)):
                 later_line, later_is_heading = marked[later]
                 if later_is_heading and len(HEADING.match(later_line).group("marks")) <= level:
                     end = later
                     break
-            return "\n".join(lines[start:end]).strip()
+            return marked[start:end]
     titles = [HEADING.match(line).group("title") for line, is_heading in marked if is_heading]
     raise TargetNotFoundError(f"No heading contains {section!r}. Headings: {titles}")
 
@@ -178,7 +213,7 @@ def _lines_with_headings(text: str, code_blocks: Sequence[Sequence[int]]) -> lis
     offset = 0
     for whole_line in text.splitlines(keepends=True):
         [line] = whole_line.splitlines()
-        in_code_block = any(start <= offset <= end for start, end in code_blocks)
+        in_code_block = any(start <= offset < end for start, end in code_blocks)
         offset += len(whole_line)
         if in_code_block:
             marked.append((line, False))
