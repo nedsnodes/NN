@@ -237,6 +237,7 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
+            "With --then-others, exit 0 only if all the other tests passed too. "
             "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects."
         ),
     )
