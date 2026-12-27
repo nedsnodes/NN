@@ -107,13 +107,13 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     [
         "tools_manager",
         "pinfo_manager",
-        "prose_review_tester",
         "documentation_expert",
+        "tools_coder",
+        "prose_review_system_test_coder",
         "tools_manager_2",
         "nn-leader",
         "tools-manager",
         "a-b-expert",
-        "x-tester",
     ],
 )
 def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
@@ -129,6 +129,8 @@ def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
         "NN-worktrees/some-branch",
         "NN-worktrees/tools_manager_fix",
         "NN-worktrees/Tools_manager",
+        "NN-worktrees/prose_review_tester",
+        "NN-worktrees/x-tester",
         "NN-worktrees/tools_manager/src",
         "elsewhere/tools_manager",
         "tools_manager",
@@ -146,7 +148,10 @@ def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
     [
         "a_manager",
         "a_b_expert_12",
+        "a1_expert",
         "a1_tester",
+        "tools_coder",
+        "prose_review_system_test_coder",
         "nn-leader",
         "nn-leader-2",
         "nn_leader",
