@@ -369,13 +369,13 @@ def test_ssh_gets_the_promised_arguments_and_no_input(ned_box: NedBox) -> None:
 def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox) -> None:
     ned_box.answer_with("exec sleep 30")
     started = time.monotonic()
-    assert run(ned_box, change=f"{NAME}.TIMEOUT_SECONDS = 0.5")["output_state"] == "not_opened"
+    assert run(ned_box, change=f"{NAME}.TIMEOUT_SECONDS = 0.1")["output_state"] == "not_opened"
     assert time.monotonic() - started < 20
 
 
 def test_the_time_limit_of_open_doc_on_mac_does_not_apply(ned_box: NedBox) -> None:
-    ned_box.answer_with("sleep 2\n" + prints(answer(), ACKNOWLEDGEMENT))
-    assert run(ned_box, change="mac_request_send__common.SSH_TIMEOUT_SECONDS = 0.5")["output_state"] == "opened"
+    ned_box.answer_with("sleep 0.5\n" + prints(answer(), ACKNOWLEDGEMENT))
+    assert run(ned_box, change="mac_request_send__common.SSH_TIMEOUT_SECONDS = 0.1")["output_state"] == "opened"
 
 
 def test_each_end_waits_longer_than_the_one_behind_it() -> None:
