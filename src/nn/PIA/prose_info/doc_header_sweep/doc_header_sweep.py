@@ -7,6 +7,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager or SYSTEM_system_manager (as in code_review_system_manager);
+    if neither is live, the manager whose roster row names that folder's __AA page, if only one does;
     for a __test_plan, first the same with _test_manager and then with _tester (its old name), if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep__settled_owners.json has the owner given there, whatever its folder says.
@@ -75,7 +76,8 @@ _STATUS_RE = re.compile(r"Status:[ \t]*#?([a-z]+)")
 _EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
 _HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
 _APPROVAL_RE = re.compile(r"#last[_-]user[_-]approval:\s*\d{4}-\d{2}-\d{2}")
-_ROSTER_ROW_RE = re.compile(r"^\|\s*([\w-]+)\s*\|.*\|\s*yes\s*\|\s*$", re.MULTILINE)
+_ROSTER_ROW_RE = re.compile(r"^\|\s*([\w-]+)\s*\|(.*)\|\s*yes\s*\|\s*$", re.MULTILINE)
+_MAIN_PAGE_RE = re.compile(r"\b\w+__AA\b")
 
 
 class DocHeaderSweepError(Exception):
@@ -132,6 +134,7 @@ class DocTree:
     roster_id: str
     export_paths: dict[str, str]
     settled_owners: dict[str, str]
+    page_managers: dict[str, str]  # an __AA page's title -> the one live manager whose roster row names it
     main_pages: dict[str, Doc] = field(init=False)  # folder -> its __AA page
     unclear_folders: dict[str, list[str]] = field(init=False)  # folder -> its __AA pages, when none is the main one
 
@@ -184,14 +187,29 @@ class DocTree:
         agent = self.agent_of_doc(doc)
         if agent:
             return agent if doc.subtype == "handoff" else LEADER
-        parts = [part for part in doc.system_folder.lower().split("/") if part]
-        while parts:
-            system = parts.pop()
-            roles = ("test_manager", "tester", "manager") if doc.subtype == "test_plan" else ("manager",)
-            for agent in (f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")):
+        roles = ("test_manager", "tester", "manager") if doc.subtype == "test_plan" else ("manager",)
+        folder = doc.system_folder
+        while folder:
+            system = folder.rpartition("/")[2].lower()
+            page = self.main_pages.get(folder)
+            manager = self.page_managers.get(page.name, "") if page else ""
+            by_folder = [f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")]
+            by_roster = [f"{manager.removesuffix('_manager')}_{role}" for role in roles if manager]
+            for agent in (*by_folder, *by_roster):
                 if agent in self.live_agents:
                     return agent
+            folder = folder.rpartition("/")[0]
         return LEADER if doc.folder.split("/")[0] == COMMON_FOLDER else ""
+
+
+def find_page_managers(roster_rows: list[tuple[str, str]]) -> dict[str, str]:
+    """For each __AA page that a manager's row in the roster names: that manager, unless several do."""
+    named: dict[str, set[str]] = {}
+    for agent, area in roster_rows:
+        if agent.endswith("_manager") and not agent.endswith("_test_manager"):
+            for page in _MAIN_PAGE_RE.findall(area):
+                named.setdefault(page, set()).add(agent)
+    return {page: agents.pop() for page, agents in named.items() if len(agents) == 1}
 
 
 def normalize_agent_name(name: str) -> str:
@@ -389,10 +407,11 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
     # An agent runs before the user accepts its suggested roster row, so read the roster with its suggestions accepted.
     roster = run(["export", roster_id, "--pending-suggestions", "apply"])["markdown"]
     roster = re.sub(r"[\\*`]", "", roster)
-    live_agents = frozenset(map(normalize_agent_name, _ROSTER_ROW_RE.findall(roster)))
+    rows = [(normalize_agent_name(name), area) for name, area in _ROSTER_ROW_RE.findall(roster)]
+    live_agents = frozenset(name for name, _ in rows)
     if LEADER not in live_agents:
         raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
-    return DocTree(docs, live_agents, roster_id, export_paths, config.settled_owners)
+    return DocTree(docs, live_agents, roster_id, export_paths, config.settled_owners, find_page_managers(rows))
 
 
 def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...] = HEADER_FIELDS) -> dict[str, Any]:
