@@ -43,6 +43,7 @@ _TITLES_OF_MASTERS = {
     "~/.claude/CLAUDE.md": "ned_box_claude__instructions",
     "~/.codex/AGENTS.md": "codex__instructions",
 }
+_TOKEN = re.compile(TOKEN_ANYWHERE.pattern.decode(), re.ASCII)
 IS_DONE = "it has its new wording"
 DECIDED_ELSEWHERE = (EXPORTED, AGENTS_MD, MACHINE_EXPORTED)  # the Google Doc's own places are decided, not their copies
 
@@ -63,7 +64,7 @@ MACHINE_PLACES = (
     "NN-worktrees",
 )
 MACHINE_INSTRUCTIONS = ("~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "*__instructions.md")  # each a copy of a Google Doc
-SECRETS_FOLDER = "~/.config/nedsnodes/"  # only docs-export.json is read there: the rest holds tokens and keys
+SECRETS_FOLDER = "~/.config/nedsnodes/"  # only docs-export.json is read there: the rest holds tokens and keys, whose files a person renames
 WORKFLOWS, WORKFLOWS_STAGED = ".github/workflows/", ".github/workflows-staged/"  # no agent can push the first; pull_request_workflow_push moves files there
 MACHINE_WORKTREE_FILES = ".claude/settings.local.json"
 # Copies, logs and records: they say what was, so they keep the old names.
@@ -174,10 +175,17 @@ def _line_of(text: str, at: int) -> tuple[int, str]:
     return text.count("\n", 0, at) + 1, line[max(0, offset - 160) : offset + 160].strip()
 
 
+def _without_tokens(text: str) -> str:
+    return _TOKEN.sub(lambda token: "*" * len(token[0]), text)
+
+
 def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
     hits = matcher.hits(text, is_code=is_code)
     retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
-    return [hit for hit in hits if not (retired and retired.start() <= hit.start < retired.end())]
+    leave = [retired.span()] if retired else []
+    leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
+    hits = [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
+    return [replace(hit, longer_name=_without_tokens(hit.longer_name)) for hit in hits]
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -251,7 +259,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
         escaped = [replace(decision, find=_escaped(decision.find), new=decision.new and _escaped(decision.new)) for decision in decisions]
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
-    text = TOKEN_ANYWHERE.sub(lambda token: b"*" * len(token[0]), text.encode()).decode()  # none may get into the plan file
+    text = _without_tokens(text)  # none may get into the plan file with the words around a hit
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
@@ -438,7 +446,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1] + "/", matcher, job.decisions, is_code=True)
 
 
-def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
+def machine_files(home: Path) -> list[Path]:
     files = []
     for place in MACHINE_PLACES:
         path = home / place
@@ -446,9 +454,12 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             files += sorted(path.iterdir())
         elif path.exists():
             files.append(path)
-    files += sorted((home / "NN-worktrees").glob(f"*/{MACHINE_WORKTREE_FILES}"))
+    return [*files, *sorted((home / "NN-worktrees").glob(f"*/{MACHINE_WORKTREE_FILES}"))]
+
+
+def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     others = other_agents(home, job)
-    for path in files:
+    for path in machine_files(home):
         shown = f"~/{path.relative_to(home)}"
         is_history = any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY)
         is_copy = any(fnmatch(shown, pattern) for pattern in MACHINE_INSTRUCTIONS)
@@ -460,10 +471,12 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             plan.places += [Place(MACHINE_NAME, shown, 1, hit.text, hit.new, hit.unsure, hit.longer_name, shown) for hit in open_hits]
         if new_name != path.name:
             plan.machine_moves.append({"old": shown, "new": f"{shown.rsplit('/', 1)[0]}/{new_name}"})
+        if shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json":
+            continue
         if path.is_symlink():
             plan.places += places_in(MACHINE, f"{shown} (link)", str(path.readlink()), matcher, job.decisions, is_code=True)
             continue
-        if is_history or not path.is_file() or (shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json"):
+        if is_history or not path.is_file():
             continue
         if path.stat().st_size > MACHINE_FILE_MAX_BYTES:
             if _is_program(path):

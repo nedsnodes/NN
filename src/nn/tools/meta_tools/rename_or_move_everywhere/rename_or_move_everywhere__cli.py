@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.tools.meta_tools.rename_or_move_everywhere import machine_rename
+from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import KINDS, NameMatcher
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
     REPO,
@@ -44,21 +46,27 @@ EXIT_CODES = {
     "applied": 0,
     "partly_applied": 1,
     "refused": 1,
+    "undone": 0,
+    "partly_undone": 1,
 }
 PLAN, CHECK = "plan", "check"
-REPO_FILES = "apply_repo"
+REPO_FILES, EXPORT_CONFIG, MACHINE = "apply_repo", "apply_export_config", "apply_machine"
+UNDO = "undo"
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=TOOL_NAME,
-        description="Rename names everywhere: find them in code, docs, agents and this machine, and change the checkout. "
+        description="Rename names everywhere: in code, docs, agents and this machine. "
         "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left, 1 if some are, and 2 if it found none but couldn't read every doc or file. "
-        "apply_repo changes and moves the files of the checkout; those that an export writes move too but keep their text, so CI passes only after the next export, or with --exports_later. It puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git). "
-        "It exits 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",
+        "The other actions each change one part. "
+        "apply_repo changes and moves the files of the checkout; those that an export writes move too but keep their text, so CI passes only after the next export, or with --exports_later. It puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git); apply_export_config changes docs-export.json; "
+        "apply_machine changes this machine's settings and links, and each parked agent's files and worktree, and lists under by_hand what a person must still do, which doesn't change its exit code. "
+        "undo takes back what the journal holds, the last step first. "
+        "They exit 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",
     )
-    parser.add_argument("action", choices=(PLAN, CHECK, REPO_FILES))
+    parser.add_argument("action", choices=(PLAN, CHECK, REPO_FILES, EXPORT_CONFIG, MACHINE, UNDO))
     parser.add_argument(
         "names_file",
         help='JSON: {"names": [{"old", "new", "kind"}], "keep": {PATH PATTERN: WHY}, "decisions": [{"find", "new" or null to keep, "why", "path"}], '
@@ -78,9 +86,14 @@ def _parser() -> argparse.ArgumentParser:
         "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in. Until then pytest must ignore them, and retired_files in docs-export.json must not get the old paths, because the export would delete the new files through the links",
     )
     parser.add_argument(
+        "--journal",
+        type=Path,
+        help="all actions that change something, except apply_repo: the file that records each step, for undo. Each names file and each home folder needs a journal of its own. It holds old and new texts",
+    )
+    parser.add_argument(
         "--home",
         type=Path,
-        help="plan and check: a trial folder in place of the home folder",
+        help="all actions but apply_repo: a trial folder in place of the home folder; then no service is touched, whichever folder it is",
     )
     return parser
 
@@ -153,24 +166,84 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     }
 
 
+def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.Machine) -> dict[str, Any]:
+    apply = machine_rename.rename_export_config if args.action == EXPORT_CONFIG else machine_rename.rename_machine
+    before = len(machine.journal.steps)
+    try:
+        report = apply(machine, job)
+    except machine_rename.RenameRefusedError as refusal:
+        made = len(machine.journal.steps) - before
+        state = "partly_applied" if made else "refused"
+        return {
+            "output_state": state,
+            "changed": bool(made),
+            "steps": made,
+            "by_hand": machine.by_hand,
+            "reasons": [str(refusal)],
+            "warnings": machine.warnings,
+        }
+    return {"output_state": "applied", **report, "reasons": [], "warnings": machine.warnings}
+
+
+def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
+    """Take back every step, the last one first."""
+    steps, entries = machine.journal.to_undo(), machine.journal.entries
+    try:
+        machine_rename.refuse_wrong_undo(machine, job)
+    except machine_rename.RenameRefusedError as refusal:
+        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
+    left = []
+    has_stopped = False
+    for step in steps:
+        if problem := machine_rename.undo_machine_step(machine, step, job):
+            left.append(problem)
+            if step["kind"] in (machine_rename.WORKTREE, machine_rename.MOVE):
+                left.append(machine_rename.WAITS_FOR_MOVE)
+                has_stopped = True
+                break
+    if not has_stopped and machine_rename.renamed_agents(machine, steps):
+        machine.warnings += machine_rename.files_of_new_names(machine, job)
+    return {
+        "output_state": "partly_undone" if left else "undone",
+        "changed": machine.journal.entries > entries,
+        "steps": len(steps),
+        "left": left,
+        "reasons": [f"{len(left)} places were left as they are; they are under left. undo tries them again"] if left else [],
+        "warnings": machine.warnings,
+    }
+
+
 def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.action in (PLAN, CHECK) and not args.plan_file:
         parser.error(f"{args.action} needs --plan_file")
     if args.names_file == args.docs_file == "-":
         parser.error("only one of the names file and --docs_file can come from stdin")
+    if args.action in (EXPORT_CONFIG, MACHINE, UNDO) and not args.journal:
+        parser.error(f"{args.action} needs --journal")
     if args.exports_later and args.action != REPO_FILES:
         parser.error("--exports_later works only with apply_repo")
 
 
 def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
-    return _apply_repo(args, job) if args.action == REPO_FILES else _plan_or_check(args, job)
+    if args.action in (PLAN, CHECK):
+        return _plan_or_check(args, job)
+    if args.action == REPO_FILES:
+        return _apply_repo(args, job)
+    if args.action == UNDO and not args.journal.exists():
+        raise FileNotFoundError(f"there is no journal {args.journal}, so there is nothing to undo from it")
+    machine = machine_rename.Machine(_home(args), Journal(args.journal), is_real=args.home is None)
+    return undo(machine, job) if args.action == UNDO else _apply_machine(args, job, machine)
 
 
-def _how_to_go_on() -> list[str]:
-    return [
-        "Some files may be changed already: git status shows them, and the same command goes on from there.",
-        "If the rename moves the tool's own modules, run it from another checkout with --repo, or undo the changes with git first.",
-    ]
+def _how_to_go_on(args: argparse.Namespace) -> list[str]:
+    if args.action == REPO_FILES:
+        return [
+            "Some files may be changed already: git status shows them, and the same command goes on from there.",
+            "If the rename moves the tool's own modules, run it from another checkout with --repo, or undo the changes with git first.",
+        ]
+    if not args.journal.exists():
+        return []
+    return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
 
 
 def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
@@ -183,7 +256,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
         output = _run(args, job)
     except Exception as error:  # noqa: BLE001
         may_have_changed = job is not None and not isinstance(error, DecisionsClashError) and args.action not in (PLAN, CHECK)
-        reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on() if may_have_changed else [])]
+        reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on(args) if may_have_changed else [])]
         output = {"output_state": "error", "changed": None if may_have_changed else False, "reasons": reasons, "warnings": []}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
