@@ -40,7 +40,7 @@ In code, write a name in one piece. If a program builds it from parts, as in `"c
 
 Use snake\_case, with no spaces or hyphens and with abbreviations in capitals: `parse_JSON_report`, `tools__AA`, `edit_replace --dry_run`. One reason is Python, which can't import a file whose name has spaces or hyphens. A double underscore comes only before a subtype.
 
-There are four exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py or README.md; Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; and agent names, which are all lower case, such as pia\_manager.
+There are four exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py, README.md or nn-disk-space-check.service (systemd gives our shared job settings only to services whose names start with nn-); Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; and agent names, which are all lower case, such as pia\_manager.
 
 ## 7. Existing names change too
 

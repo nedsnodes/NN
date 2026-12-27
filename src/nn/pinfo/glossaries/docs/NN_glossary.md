@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:21Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:38Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -45,7 +45,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `ordered_one_of` | A `one_of` whose members are listed in order. Its row says what the order is, such as "most ready first". |
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
-| `#raw` | Written, but the user hasn't approved it. Don't rely on it. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
+| `#raw` | Written, but the user hasn't approved it. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
@@ -113,7 +113,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `doc_stability` | How often a doc changes, which decides how carefully it is reviewed. `one_of`: `#stable`, `#unstable`, `#dynamic`, `#one_shot`. Default: `#stable`. |
 | `#dynamic` | Changes constantly, like a log. Not reviewed or kept in Git. `one_of` `doc_stability`. |
 | `__glossary` | A list of terms and their meanings. |
-| `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Read it to change the subsystem, or to review or test its code. You don't need it to use the subsystem. |
+| `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Read it to change the subsystem, or to review or test its code. You don't need it to use the subsystem. A small subsystem's design may be a section in the `__HLD` of the subsystem above it. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
 | `#last_edit` | The date and time of the last edit. |
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
@@ -123,7 +123,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#part_of` | The part or parts of NN that a file in the repo belongs to, by the names of their directories, as in `#part_of`: prose\_review. Several are separated by commas. [directory\_structure\_\_AA](../../directory_structure/directory_structure__AA.md) says where a file with several parts goes. Once new\_file\_check asks for this tag, every new file has it, except a test file, a `__tag` file, an export of a Google Doc, and a file whose format an outside tool sets, such as package.json. |
 | `#revisit_after` | Look at this again after the date or event given. |
-| `__runbook` | Steps to follow for a job, and when to use them. |
+| `__runbook` | Steps to follow for a job, and when to use them. The steps for running a subsystem, such as handling its alerts, go in a `__runbook` for its manager. |
 | `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
 | `__tag` | A small Markdown file that holds the tags of a file that can't hold them itself, such as a JSON list. It sits beside that file and has the same name: routes\_\_tag.md for routes.json. The two are moved, renamed and deleted together. |
 | `text_kind` | What kind of text this is. `one_of`: prose (for people and models to understand), code (to run), data (to parse). No default. |
@@ -180,7 +180,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |
 | `hard_block` | A block nobody can override. `one_of` `block_type`. |
-| `PBR`, `__PBR` | Parse, Block, Retry: before an agent's tool call runs, code parses it, such as a shell command. If it breaks a rule, the code blocks it, tells the agent the rule, and lets it try again. The block is one of the `block_type` kinds. It can miss cases. See rule\_enforcement\_\_best\_practices (Drive only). |
+| `PBR`, `__PBR` | Parse, Block, Retry: before an agent's tool call runs, code parses it, such as a shell command. If it breaks a rule, the code blocks it, tells the agent the rule, and lets it try again. The block is one of the `block_type` kinds. It can miss cases. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
 | `meta_tool, __meta_tool` | One command that replaces several tool calls an agent would otherwise make itself. It returns one short result, or a clear problem. An AI step is optional. A `__meta_tool` file is its main Python file. |
 | `meta_tool_node` | A step in a state machine that runs a `meta_tool`. |
 | `$needs_human` | A person has to decide. |
@@ -197,4 +197,4 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
 | `$timed_out` | The step ran out of time. |
 | `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
-| `NUR, __NUR` | Notice, Undo, Redo: notice a change after it happens, undo it if it breaks a rule, and redo it properly. Code does the noticing, or a `mini_agent` where it takes judgment. Inside NN, where almost every change can be undone, `NUR` is the first choice, with a `PBR` added where a block is easy to build. It can't undo what has left NN or was deleted for good, so a costlier block can be worth it for that. See rule\_enforcement\_\_best\_practices (Drive only). |
+| `NUR, __NUR` | Notice, Undo, Redo: notice a change after it happens, undo it if it breaks a rule, and redo it properly. Code does the noticing, or a `mini_agent` where it takes judgment. Inside NN, where almost every change can be undone, `NUR` is the first choice, with a `PBR` added where a block is easy to build. It can't undo what has left NN or was deleted for good, so a costlier block can be worth it for that. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
