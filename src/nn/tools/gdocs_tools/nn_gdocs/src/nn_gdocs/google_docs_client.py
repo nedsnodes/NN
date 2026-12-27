@@ -883,6 +883,13 @@ def build_replace_requests(
                 tab_id=target.tab_id,
             )
         )
+    # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
+    if target.text.startswith("\t") and any(
+        r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
+    ):
+        raise ValueError(
+            "the text to replace starts with a tab, which Google deletes when it makes a bullet; delete the tab first, in a change of its own, and then send this change again"
+        )
     if target.end_index > target.start_index:
         requests.append({"deleteContentRange": {"range": target.to_api_range()}})
 
@@ -940,7 +947,7 @@ class Replacement:
         - As many new lines as paragraphs: each line takes the place of the words of its paragraph, and one that is the same isn't touched.
         - Another number, but more than one of each: the first and the last line do that in the first and the last paragraph, and the old
           paragraphs between are deleted. New lines between that continue the first one's list go in below its words. Any others go in as
-          whole lines above the next paragraph, because their style is then part of the same suggestion.
+          whole lines above the last one, because their style is then part of the same suggestion.
         - One new line for several paragraphs takes the place of the last one's words, and the others are deleted with their line breaks.
 
         ``leaves_list``: see ``build_replace_requests``.
@@ -959,45 +966,33 @@ class Replacement:
         if len(old_lines) == len(new_lines):
             return self._replace_line_by_line(words, new_lines, fences, write_mode)
 
-        first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)  # text goes into it, also if it is empty, never above
-        second = words[1].start_index
         # A link of old words that are only part of target isn't kept.
-        above, between = new_lines[0], new_lines[1:-1]
-        requests: list[dict[str, Any]] = []
-        shift = 0
-        if between and first.bulleted and self.last.bulleted and not (self.is_marked or leaves_list):
-            above = "\n".join([above, *between])
-        elif between:
-            requests = self._insert_above(second, "\n".join([*between, ""]), fences[1], write_mode)
-            shift = utf16_len(requests[0]["insertText"]["text"])
+        between, below = new_lines[1:-1], new_lines[-1]
+        if between and self.first.bulleted and self.last.bulleted and not (self.is_marked or leaves_list):
+            above, last = "\n".join([new_lines[0], *between]), replace(self.last, fence=fences[-2])
+        else:
+            # The lines between are whole lines above the last paragraph, as if that started its list, so they aren't items of it.
+            above, below = new_lines[0], "\n".join([*between, below])
+            last = replace(self.last, fence=fences[1], at_start=True, starts_list=self.last.bulleted) if between else replace(self.last, fence=fences[1])
+        requests = self._replace_in_paragraph(words[-1], below, last, write_mode, preserve_link=False, is_above=bool(between))
         if self.restyles_last_paragraph:
-            requests += build_paragraph_kind_requests(self.last, "normal_text", start=self.last.paragraph_start + shift, tab_id=self.target.tab_id)
-        last = replace(self.last, fence=fences[-2], below_nested=self.first.nested)
-        requests += self._replace_in_paragraph(words[-1], new_lines[-1], last, write_mode, preserve_link=False, shift=shift)
+            # Between the new text and the deletion of the old words, where the paragraph's index is the same in an edit and a suggestion.
+            start = words[-1].end_index + utf16_len("".join(f"{line}\n" for line in self.plain_text.split("\n")[1:-1]))
+            kind_requests = build_paragraph_kind_requests(self.last, "normal_text", start=start, tab_id=self.target.tab_id)
+            at = len(requests) - bool(words[-1].text)
+            requests = [*requests[:at], *kind_requests, *requests[at:]]
         if len(words) > 2:
-            requests.append({"deleteContentRange": {"range": _api_range(second + shift, words[-1].start_index + shift, self.target.tab_id)}})
+            requests.append({"deleteContentRange": {"range": _api_range(words[1].start_index, words[-1].start_index, self.target.tab_id)}})
+        # The text goes into the first paragraph, also if that is empty, and never above it.
+        first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)
         return requests + self._replace_in_paragraph(words[0], above, first, write_mode, preserve_link=False)
-
-    def _insert_above(self, start: int, whole_lines: str, fence: str | None, write_mode: WriteMode) -> list[dict[str, Any]]:
-        """The requests that put whole lines, which continue no list, above the paragraph that starts at ``start``."""
-        place = replace(self._place_at(start), fence=fence)
-        return build_insert_after_requests(
-            TextRange(start, start, tab_id=self.target.tab_id, ends_in_link=True),
-            whole_lines,
-            write_mode=write_mode,
-            at_paragraph_start=True,
-            at_paragraph_end=place.at_text_end,
-            place=place,
-            find_names=self._find_names_at(start, start, fence),
-            ends_list=True,
-        )["requests"]
 
     def _replace_line_by_line(self, words: list[TextRange], lines: list[str], fences: list[str | None], write_mode: WriteMode) -> list[dict[str, Any]]:
         requests: list[dict[str, Any]] = []
         found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
         for n in reversed(range(len(lines))):
             place = replace(self._place_at(words[n].end_index), fence=fences[n])
-            preserve_link = self.preserve_link or not words[n].link_addresses - {None}
+            preserve_link = self.preserve_link or not words[n].has_link
             if _line_stays(found[n], typed[n], lines[n], words[n], place, at_start=n > 0 or self.first.at_start, preserve_link=preserve_link):
                 continue
             only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
@@ -1017,21 +1012,20 @@ class Replacement:
         only_link: bool = False,
         preserve_link: bool | None = None,
         leaves_list: bool = False,
-        shift: int = 0,
+        is_above: bool = False,
     ) -> list[dict[str, Any]]:
-        """The requests that put ``text`` in the place of ``words``, which earlier requests have moved by ``shift``.
+        """The requests that put ``text`` in the place of ``words``.
 
-        With ``only_link`` they are the same words, whose link is taken off, so no name in them becomes one.
+        With ``only_link`` they are the same words, whose link is taken off, so no name in them becomes one. With ``is_above``, all lines but
+        the last are whole lines above the paragraph.
         """
-        # Words without a line break never reach the protected one at the end, whose index has moved too.
-        moved = replace(words, start_index=words.start_index + shift, end_index=words.end_index + shift, segment_end_index=None) if shift else words
         return build_replace_requests(
-            moved,
+            words,
             text,
             write_mode=write_mode,
             preserve_link=self.preserve_link if preserve_link is None else preserve_link,
             at_paragraph_start=self._place_at(words.start_index).at_start,
-            at_paragraph_end=place.at_text_end,
+            at_paragraph_end=place.at_text_end and not is_above,
             place=place,
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
             leaves_list=leaves_list,
