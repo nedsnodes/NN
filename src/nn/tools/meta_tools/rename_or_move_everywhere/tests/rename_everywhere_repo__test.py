@@ -804,3 +804,108 @@ def test_a_file_that_cannot_be_read_is_an_error(checkout: RenameTrial, action: s
     result = checkout.run(action, exit_code=2)
     assert result["output_state"] == "error"
     assert file.name in " ".join(result["reasons"])
+
+
+def _link_on_the_machine(trial: RenameTrial, target: str) -> None:
+    link = trial.home / ".local/bin/ask_the_car"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target)
+
+
+def test_plan_finds_a_link_on_the_machine_that_leads_to_an_old_name(checkout: RenameTrial) -> None:
+    _link_on_the_machine(checkout, str(checkout.home / "NN/src/red_car/main.py"))
+    _, plan = _plan(checkout, "plan", exit_code=0)
+    [place] = [place for place in plan["places"] if place["path"].startswith("~/.local/bin/ask_the_car")]
+    assert (place["group"], place["old"], place["new"]) == ("machine", "red_car", "blue_van")
+    assert _plan(checkout, "check", exit_code=1)[0]["output_state"] == "names_left"
+
+
+def test_a_link_on_the_machine_can_keep_its_target(trial: RenameTrial) -> None:
+    trial.commit({MANIFEST: '{"files": {}}'})
+    _link_on_the_machine(trial, str(trial.home / "NN/src/my_red_car/main.py"))
+    assert _plan(trial, "plan", exit_code=1)[0]["output_state"] == "needs_decisions"
+    trial.write_names([NAME], keep={"~/.local/bin/ask_the_car": "stays"})
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_records_on_the_machine_keep_old_names(trial: RenameTrial) -> None:
+    trial.commit({"notes.txt": "nothing\n", MANIFEST: '{"files": {}}'})
+    for name in ("runs.log", "runs.jsonl", "settings.json.bak", "my_red_car.bak"):
+        put(trial.state_folder / name, "red_car and my_red_car\n")
+    _, plan = _plan(trial, "plan", exit_code=0)
+    assert (plan["places"], plan["undecided"]) == ([], [])
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+@pytest.mark.parametrize("by", ["keep", "decision"])
+def test_what_is_kept_on_the_machine_is_not_left(trial: RenameTrial, by: str) -> None:
+    trial.commit({"notes.txt": "nothing\n", MANIFEST: '{"files": {}}'})
+    put(trial.home / ".claude/settings.json", {"note": "my_red_car"})
+    assert _plan(trial, "check", exit_code=1)[0]["output_state"] == "names_left"
+    path = "~/.claude/settings.json"
+    if by == "keep":
+        trial.write_names([NAME], keep={path: "a record"})
+    else:
+        trial.write_names([NAME], decisions=[{"find": "my_red_car", "new": None, "why": "another car", "path": path}])
+    result, plan = _plan(trial, "check", exit_code=0)
+    assert result["output_state"] == "nothing_left"
+    if by == "decision":
+        assert [place["decided"] for place in plan["places"]] == ["keep: another car"]
+
+
+def test_a_place_has_the_whole_name_that_it_stands_in(trial: RenameTrial) -> None:
+    trial.write_names([NAME], decisions=[_decision("my_red_car", "my_blue_van")])
+    trial.commit({"notes.txt": "one\ntake my_red_car home\n", MANIFEST: '{"files": {}}'})
+    [place] = _plan(trial, "plan", exit_code=0)[1]["places"]
+    assert (place["line"], place["longer_name"], place["decided"]) == (2, "my_red_car", "change")
+    assert "take my_red_car home" in place["context"]
+
+
+def test_plan_names_two_files_that_would_get_one_path(checkout: RenameTrial) -> None:
+    checkout.commit({"src/blue_van/main.py": "another file\n"})
+    _, plan = _plan(checkout, "plan", exit_code=None)
+    assert "src/blue_van/main.py" in str(plan["collisions"])
+
+
+def test_files_that_git_does_not_track_are_not_searched(trial: RenameTrial) -> None:
+    trial.commit({"notes.txt": "nothing\n", MANIFEST: '{"files": {}}'})
+    loose = put(trial.repo / "loose/red_car.txt", "red_car\n")
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+    assert trial.run("apply_repo")["changed"] is False
+    assert loose.read_text() == "red_car\n"
+
+
+def test_apply_repo_keeps_what_is_no_name(trial: RenameTrial) -> None:
+    """Line ends, bytes that are no text, the right to run a file, and a last line without a line break."""
+    trial.commit({MANIFEST: '{"files": {}}'})
+    folder = trial.repo / "src/red_car"
+    folder.mkdir(parents=True)
+    (folder / "windows.txt").write_bytes(b"red_car\r\nand red_car")
+    (folder / "picture.png").write_bytes(b"\x89PNG\0red_car\xff")
+    put(folder / "run.sh", "#!/bin/sh\necho red_car\n").chmod(0o755)
+    (trial.repo / "link").symlink_to("src/red_car/run.sh")
+    trial.commit({})
+    result = trial.run("apply_repo")
+    assert (result["output_state"], result["files_moved"]) == ("applied", 3)
+    new = trial.repo / "src/blue_van"
+    assert (new / "windows.txt").read_bytes() == b"blue_van\r\nand blue_van"
+    assert (new / "picture.png").read_bytes() == b"\x89PNG\0red_car\xff"
+    assert (new / "run.sh").read_text() == "#!/bin/sh\necho blue_van\n"
+    assert (new / "run.sh").stat().st_mode & 0o111 == 0o111
+    assert str((trial.repo / "link").readlink()) == "src/blue_van/run.sh"
+
+
+def test_the_current_folder_is_the_checkout_without_repo(checkout: RenameTrial) -> None:
+    done = checkout.raw_command("apply_repo", str(checkout.names_file), "--home", str(checkout.home), home=checkout.real_home)
+    assert json.loads(done.stdout)["output_state"] == "applied"
+    assert _files(checkout)["src/other.py"] == "import blue_van\n"
+
+
+@pytest.mark.parametrize("wrong", [["plan", "NAMES"], ["check", "NAMES"], ["plan", "-", "--plan_file", "PLAN", "--docs_file", "-"]])
+def test_wrong_usage_of_plan_and_check(checkout: RenameTrial, wrong: list[str]) -> None:
+    given = {"NAMES": str(checkout.names_file), "PLAN": str(checkout.plan_file)}
+    folders = ["--home", str(checkout.home), "--repo", str(checkout.repo)]
+    done = checkout.raw_command(*(given.get(word, word) for word in wrong), *folders, home=checkout.real_home, stdin="{}")
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "usage" in done.stderr
+    assert not checkout.plan_file.exists()
