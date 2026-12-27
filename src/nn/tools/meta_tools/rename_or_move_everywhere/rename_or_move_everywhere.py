@@ -312,7 +312,9 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
         why = why_kept(path, job)
         if not why:
             plan.places += [
-                place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure or path.startswith(WORKFLOWS)
+                place
+                for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True)
+                if place.unsure or path.startswith((WORKFLOWS, WORKFLOWS_STAGED))
             ]
         if new_path != path and not why and not path.startswith((WORKFLOWS, WORKFLOWS_STAGED)):
             plan.moves.append({"old": path, "new": new_path})
