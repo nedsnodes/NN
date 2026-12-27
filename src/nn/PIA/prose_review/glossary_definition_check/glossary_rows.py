@@ -9,11 +9,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from nn.PIA.prose_info.citation_check.quote_match import show_links_as_text
+from nn.PIA.prose_review.suggestions_accept__common import accept_suggestions
 
-# What a marker or a link holds: anything, with brackets only in pairs. In it, a link [[NAME]] nests two deep.
-_IN_BRACKETS = r"(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*"
-_DELETION_RE = re.compile(rf"\[-SUGGESTED_DEL:{_IN_BRACKETS}\]")
-_INSERTION_OR_LINK_RE = re.compile(rf"\[(?:\+SUGGESTED_INS|[+-]SUGGESTED_LINK):({_IN_BRACKETS})\]")
 _DOC_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")  # [[NAME]]
 _ROW_RE = re.compile(r"\|(.*?)\|(.*)\|")
 _NOT_TERMS = ("", "Term", "---")
@@ -27,15 +24,10 @@ class GlossaryRow:
     meaning: str
 
 
-def accept_suggestions(text: str) -> str:
-    """The text that nn-gdocs read gives, as it will be once every pending suggestion is accepted, with only the words of each link."""
-    accepted = _INSERTION_OR_LINK_RE.sub(r"\1", _DELETION_RE.sub("", text))
-    return show_links_as_text(_DOC_LINK_RE.sub(r"\1", accepted))
-
-
 def read_glossary_rows(text: str) -> list[GlossaryRow]:
-    """Every term's row, in the doc's order. A row whose names are deleted by a suggestion has none, and is left out."""
-    cells = [(match[1].strip(), match[2].strip()) for line in accept_suggestions(text).split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
+    """Every term's row, in the doc's order, with only the words of each link. A row whose names are deleted by a suggestion has none, and is left out."""
+    shown = show_links_as_text(_DOC_LINK_RE.sub(r"\1", accept_suggestions(text)))
+    cells = [(match[1].strip(), match[2].strip()) for line in shown.split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
     return [GlossaryRow(split_names(names), meaning) for names, meaning in cells if names not in _NOT_TERMS]
 
 
