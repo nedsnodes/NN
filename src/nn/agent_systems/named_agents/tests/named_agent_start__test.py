@@ -1842,6 +1842,13 @@ A_CALL = says([{"type": "tool_use", "name": "Bash", "input": {"command": "GONE"}
 A_SENT_MESSAGE = says([{"type": "tool_use", "name": "SendMessage", "input": {"to": "agy_manager", "message": "GONE"}}])
 A_THOUGHT = says([{"type": "thinking", "thinking": "GONE"}])  # with end_turn, like the answer that follows it
 A_LOGIN = {**types("<command-message>login</command-message>\n<command-name>/login</command-name>\n<command-args></command-args>"), "origin": None}
+A_REMARK = {"type": "user", "message": {"role": "user", "content": "Stop hook feedback:\nGONE"}, "isMeta": True}
+A_REPORT = {
+    "type": "user",
+    "message": {"role": "user", "content": "<task-notification>\n<task-id>b1</task-id>\nGONE\n</task-notification>"},
+    "origin": {"kind": "task-notification", "producer": "session-task"},
+    "promptSource": "system",
+}
 USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in the order of their numbers, and none with GONE
     "the user writes in a turn that another agent started": [
         hears("GONE"), writes("KEPT 1 The review is done."),
@@ -1875,7 +1882,10 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
     ],
     "the session ends in the middle of a turn": [types("KEPT 1 Go."), works("GONE"), works("KEPT 2 I push it now."), A_CALL],
     "an answer after a thought": [types("KEPT 1 Go."), A_THOUGHT, writes("KEPT 2 Done.")],
-    "turns of others after the user's last one": [types("KEPT 1 Go."), writes("KEPT 2 Done."), hears("GONE"), writes("GONE Shall I stop?")],
+    "turns after the user's last one, started by two programs and an agent": [
+        types("KEPT 1 Go."), writes("KEPT 2 Done."),
+        A_REMARK, writes("GONE Noted."), A_REPORT, writes("KEPT 3 Shall I merge it?"), hears("GONE"), writes("KEPT 4 The tests pass."),
+    ],
     "nothing typed, and another agent's message never read": [hears("GONE"), writes("GONE"), is_never_read(of_agent("KEPT 1 Please review."))],
     "nothing typed": [hears("GONE"), writes("GONE")],
     "only /login typed": [A_LOGIN, hears("GONE"), writes("GONE")],
