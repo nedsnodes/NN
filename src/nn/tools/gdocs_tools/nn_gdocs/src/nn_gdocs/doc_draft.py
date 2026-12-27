@@ -70,12 +70,16 @@ _INDENTED = (
     "A list item under another one can't be made from an indented `- ` line, which would stay as typed. "
     "Write the line without spaces in front to make it an item of the top level, or use doc_change_list_apply."
 )
-_SECOND_MARK = "The words after the mark start with another mark, which would become a heading or list item of its own. Word them differently."
+_SECOND_MARK = "The words after the mark start with another mark, which the doc or the next draft would show wrongly. Word them differently."
 _MERGED_CELL = "A cell of the row above reaches over several rows, so a new row can't be put here. Ask tools_manager to add it, and leave it out of the draft."
 _PINNED_ROW = "The row above is a pinned header, and a new row right below it would become one too. Put it below another row."
 _NO_SUCH_LINE = "A horizontal line, a picture and the like can't be added or moved this way. Leave it where it was, or out of the draft."
 _CODE_BLOCK_GONE = (
     "This is the whole of one of Google's code blocks, whose frame would stay behind. Put its first line back. Only Google Docs itself can delete the block."
+)
+_RESTYLED = "A pending suggestion changes the format, link or kind of this text, and it would be lost. Leave the text as it was."
+_CELL_HOLDS_MORE = (
+    "A cell of this row holds a picture, a chip or suggested words, which the draft doesn't show. Leave the cell as it was, or change only a part of its words."
 )
 _ANCHOR_LENGTH = 60
 _LONG_LINE = 120
@@ -106,7 +110,11 @@ class DraftLine:
     @property
     def is_nested(self) -> bool:
         """Whether it is a list item under another one."""
-        return bool(self.kind) and " None " not in self.kind and not self.kind.endswith(" 0")
+        return self.is_item and not self.kind.endswith(" 0")
+
+    @property
+    def is_item(self) -> bool:
+        return bool(self.kind) and " None " not in self.kind
 
     @property
     def words(self) -> str:
@@ -192,14 +200,15 @@ def _table_lines(table: dict[str, Any], lists: dict[str, Any], is_short_link: Is
         for cell in row.get("tableCells", []):
             if _has_insertion_marker(cell):
                 continue
-            text, at, end = "", [], None
+            text, at, end, holds_more = "", [], None, False
             for line in _paragraph_lines(cell.get("content", []), lists, is_short_link, in_cell=True):
                 if line.text:
                     # A line break in a cell shows as a space.
                     text, at = (text + " ", [*at, _NO_MARK if end is None else end]) if text else (text, at)
                     text, at = text + line.text, [*at, *(line.at or [_NO_MARK] * len(line.text))]
                 end = line.newline_at
-            cells.append(DraftLine(text, tuple(at), end))
+                holds_more |= line.holds_more
+            cells.append(DraftLine(text, tuple(at), end, holds_more=holds_more))
         lines.append(DraftLine("| " + " | ".join(c.text.replace("|", r"\|") for c in cells) + " |", cells=tuple(cells), no_row_below=no_row_below))
         if len(lines) == 1:
             lines.append(DraftLine("| " + " | ".join("---" for _ in cells) + " |"))
@@ -509,7 +518,11 @@ class _ChangeFinder:
             self.found.refuse(new, f"The table has {len(old.cells)} columns, and this line {len(cells)}. Write | inside a cell as \\|.")
             return
         for cell, text in zip(old.cells, cells, strict=True):
-            if cell.text.strip() != text:
+            if cell.text.strip() == text:
+                continue
+            if cell.holds_more and not (cell.text.strip() and text):  # the words would stand beside what the draft doesn't show, or leave it alone there
+                self.found.refuse(new, _CELL_HOLDS_MORE)
+            else:
                 self._change_words(cell, text, new)
 
     def _change_words(self, old: DraftLine, new: str, line: str) -> None:
@@ -577,6 +590,9 @@ class _ChangeFinder:
             if _INDENTED_ITEM_RE.match(line) and not is_fenced and not is_code:
                 self.found.refuse(line, _INDENTED)
                 return
+            if (mark := _MARK_RE.match(line)) and _MARK_RE.match(line[mark.end() :]) and not is_fenced and not is_code:
+                self.found.refuse(line, _SECOND_MARK)
+                return
             if is_fenced != is_written_fenced and _MARK_RE.match(line) and not is_code:
                 self.found.refuse(line, _OTHER_FENCE)
                 return
@@ -591,7 +607,7 @@ class _ChangeFinder:
                 self.found.refuse(new[0], _NESTED)
                 return
             newline_at = None  # in front of the next line, they don't take on the level of the item above
-        ends_list = {"ends_list": True} if below and LIST_MARKER in (below.mark, below.hidden_mark) else {}
+        ends_list = {"ends_list": True} if below and (LIST_MARKER in (below.mark, below.hidden_mark) or adds_items and below.is_item) else {}
         if newline_at is not None and self._follows_block(above) and above == len(self.lines) - 1:
             if self.lines[above].hidden_mark:  # it would make a heading or list item of the text
                 self._insert(newline_at, text + "\n", new[0], **({"ends_list": True} if self.lines[above].hidden_mark == LIST_MARKER else {}))
@@ -661,6 +677,8 @@ class _ChangeFinder:
             self.found.refuse(line.text, "A table row can't be deleted this way. gdocs_tools__runbook, under Gotchas, says how. Put it back in the draft.")
         elif line.holds_more:
             self.found.refuse(line.text, _HOLDS_MORE)
+        elif any(start <= (line.newline_at or 0) < end for start, end in self.restyled_runs):
+            self.found.refuse(line.text, _RESTYLED)
         elif line.newline_at is not None:
             if n + 1 < len(self.lines) and line.newline_at not in self.above_block:
                 self._replace((*line.at, line.newline_at), "", line.text)
@@ -750,7 +768,7 @@ class _ChangeFinder:
         if pos is None or self.starts[pos : pos + len(at)] != at:
             self.found.refuse(line, _PENDING)
         elif any(start <= index < end for index in at for start, end in self.restyled_runs):
-            self.found.refuse(line, "A pending suggestion changes the format, link or kind of this text, and it would be lost. Leave the text as it was.")
+            self.found.refuse(line, _RESTYLED)
         else:
             if self.is_edit or self.edits_header and is_header_only(self.body, at[0], at[-1] + 1, text):
                 self.removed.update(at)
@@ -915,15 +933,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         raise FileNotFoundError(f"{base_file} isn't there, so the draft can't be compared with the doc. Save a new one with doc_draft_save.")
     base = json.loads(base_file.read_text(encoding="utf-8"))
     comments = _load_comments(comments_file)
-    save_again = (
-        f"nn-gdocs --account {client.account} doc_draft_save {base['document_id']}"
-        + (f" --tab {base['tab_id']}" if base["tab_id"] else "")
-        + " --dir NEW-FOLDER"
-    )
+    this_doc = base["document_id"] + (f" --tab {base['tab_id']}" if base["tab_id"] else "")
+    save_again = f"nn-gdocs --account {client.account} doc_draft_save {this_doc} --dir NEW-FOLDER"
     if base.get("applied"):
         raise ValueError(
             f"{draft} was sent already. If that run ended without a clear answer, its changes may or may not be in the doc: nn-gdocs --account {client.account} "
-            f"read {base['document_id']} shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
+            f"read {this_doc} shows them, also as suggestions, which a draft leaves out. For more changes, or those that are missing, save a new draft: {save_again}"
         )
     before = base["text"].removesuffix("\n").split("\n")
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")

@@ -1758,3 +1758,63 @@ def test_a_suggestion_forced_on_an_edit_doc_holds_the_header_and_the_body(google
     assert (result.state, result.out["write_mode"]) == ("applied", "SUGGEST"), result
     assert "Owner: x" in doc.text(accepted=False) and "One two" in doc.text(accepted=False)
     assert "Owner: y" in doc.text(accepted=True) and "One 2" in doc.text(accepted=True)
+
+
+@pytest.mark.parametrize("change", [("| alpha |  |", "| alpha | on |"), ("| beta | due  |", "| beta |  |")], ids=["filled", "emptied"])
+def test_a_table_cell_with_a_chip_is_not_filled_or_emptied(google, run_command, draft, change) -> None:
+    table = google.table(["Name", "State"], ["alpha", ""], ["beta", "due "])
+    for cell in [n for n, token in enumerate(table) if token["kind"] == "cell"][:2:-1][::2]:  # the last cell of each of the two rows
+        end = next(n for n in range(cell, len(table)) if table[n].get("unit") == "\n")
+        table[end:end] = google.chip("dateElement", "Jan 5")
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    file = draft()
+    _edit(file, change)
+    _apply_refused(run_command, doc, file, "A cell of this row holds a picture, a chip")
+
+
+@pytest.mark.parametrize("kind", ["suggestedParagraphStyleChanges", "suggestedBulletChanges"])
+def test_the_last_line_is_not_removed_when_a_pending_suggestion_changes_its_kind(google, run_command, draft, monkeypatch, kind) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nThe plan.\n"))
+
+    def suggest(element) -> None:
+        paragraph = element.get("paragraph") or {}
+        if any(part.get("textRun", {}).get("content") == "The plan.\n" for part in paragraph.get("elements", [])):
+            paragraph[kind] = {"suggest.old": {}}
+
+    _spy_on_json(monkeypatch, doc, suggest)
+    file = draft()
+    _edit(file, ("The plan.\n", ""))
+    _apply_refused(run_command, doc, file, "changes the format, link or kind")
+
+
+def test_text_with_an_item_between_a_nested_and_a_numbered_item_takes_no_number(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text(HEADER),
+        google.text("a\n", bullet=True),
+        google.text("b\n", bullet="nested bullet"),
+        google.text("one\n", bullet="number"),
+        google.text("End.\n"),
+    )
+    file = draft()
+    _edit(file, ("b\none", "b\nPlain text.\n- c\none"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[1:] == [("bullet", "a"), ("nested bullet", "b"), ("text", "Plain text."), ("bullet", "c"), ("number", "one"), ("text", "End.")], (
+        doc.lines()
+    )
+
+
+@pytest.mark.parametrize("new", ["- - a point", "## - a part"])
+def test_a_new_line_with_two_marks_is_refused(google, run_command, draft, new) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("Before the table.\n", f"Before the table.\n{new}\n"))
+    _apply_refused(run_command, doc, file, "start with another mark")
+
+
+def test_a_sent_draft_of_a_tab_says_how_to_read_that_tab(google, run_command, tmp_path) -> None:
+    doc = _doc(google)
+    google.add_tab(doc, google.text("One two in the second tab.\n"))
+    file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "tab"), "--tab", "t.second").out["draft"])
+    _edit(file, ("two", "2"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert f"read {google.doc_id} --tab t.second shows them" in run_command("doc_draft_apply", str(file)).reasons
