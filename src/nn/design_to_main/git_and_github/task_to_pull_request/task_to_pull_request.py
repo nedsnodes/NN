@@ -12,6 +12,7 @@ one it already has. --base names the branch a stacked pull request builds on. It
 first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
+It warns, and goes on, if a new pull request seems to change how NN uses Git or GitHub and its description names no Git & GitHub doc.
 
 Without NN_AGENT_NAME, which named_agent_start sets, the worktree's folder must be named exactly for the agent.
 
@@ -29,12 +30,31 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.design_to_main.git_and_github.task_to_pull_request.code_writer_rules_trial import draw_and_log
 
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
+GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD")  # those that the reviewers accept
+NEW_GIT_DOC = "code_review__HLD"  # counts as named, but isn't offered until the review prompts accept it: then move it to GIT_DOCS
+MERGE_SKILL = ".agents/skills/merge"  # a pull request that updates it needs to name no doc
+GIT_PATHS = (
+    ".github",
+    ".gitignore",
+    ".agents/skills/git-and-github",
+    "src/nn/design_to_main",
+    "src/nn/identity_and_security/github_*",
+    "src/nn/identity_and_security/docs/github_*",
+)
+NOT_TESTS = ":!*/tests/*"
+# A changed line that runs git or gh, as a list of arguments or as text. git diff -G reads it.
+GIT_COMMAND = (
+    r"""["'](git|gh)["'], ?["']|"""
+    r"(git( +(-[Cc] +[^ ]+|--?[a-z-]+(=[^ ]+)?))* +(push|merge|rebase|worktree|switch|checkout|branch|commit|fetch|pull|clone|reset|stash|clean|config)"
+    r"|gh (pr|api|run|workflow|auth|repo))([^a-z-]|$)"
+)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -47,10 +67,13 @@ class CommandFailed(Exception):
     """git, gh or uv failed for a reason this tool doesn't know."""
 
 
+def first_five(files: list[str]) -> str:
+    return ", ".join(files[:5]) + (", ..." if len(files) > 5 else "")
+
+
 def changed_files(porcelain: str) -> str:
     """The first five files git status --porcelain lists."""
-    lines = porcelain.splitlines()
-    return ", ".join(line.split(maxsplit=1)[1] for line in lines[:5]) + (", ..." if len(lines) > 5 else "")
+    return first_five([line.split(maxsplit=1)[1] for line in porcelain.splitlines()])
 
 
 class Task:
@@ -144,6 +167,30 @@ class Task:
                 f"Set GH_TOKEN to {author}'s own token for this command, and run it again."
             )
 
+    def git_doc_warnings(self, base: str, description: str) -> list[str]:
+        """A reminder if the branch seems to change how NN uses Git or GitHub and the description names no Git & GitHub doc."""
+        if any(doc in description for doc in (*GIT_DOCS, NEW_GIT_DOC)):
+            return []
+
+        def changed(*arguments: str) -> list[str]:
+            return self.git("-c", "core.quotePath=false", "diff", "--name-only", *arguments, NOT_TESTS).splitlines()
+
+        branch_changes = f"origin/{base}...HEAD"
+        by_path = changed(branch_changes, "--", *GIT_PATHS)
+        by_command = changed("-G", GIT_COMMAND, branch_changes, "--", ":!*.md", ":!*.json", ":!experiments")
+        files = list(dict.fromkeys(by_path + by_command))
+        if not files or changed(branch_changes, "--", MERGE_SKILL):
+            return []
+        warning = (
+            f"this pull request may change how NN uses Git or GitHub, because it changes {first_five(files)}, "
+            "and its description names no Git & GitHub doc. This is only a reminder: it stopped nothing.\n"
+            "If it does change that (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), do this before you ask for "
+            f"reviews, or they send it back: update the Google Doc that it makes out of date ({', '.join(GIT_DOCS[:-1])} or {GIT_DOCS[-1]}), "
+            "and name that doc in the description. If the pull request is already open, gh pr edit NUMBER --body-file FILE changes its description.\n"
+            "If it doesn't change that, do nothing."
+        )
+        return [warning]
+
     def open(self, title: str, body_file: Path, base: str, draft: bool, dry_run: bool) -> dict:
         if not self.branch.startswith(f"{self.agent}/"):
             where = f"on {self.branch}" if self.branch else "on no branch"
@@ -178,6 +225,8 @@ class Task:
         listed = self.output(self.worktree, "gh", "pr", "list", "--head", self.branch, "--state", "open", "--json", "number,url")
         existing = next(iter(json.loads(listed)), None)
         result = {"output_state": "opened", "changed": needs_push or existing is None, "branch": self.branch, "head": head, "pushed": False, "warnings": []}
+        if not existing:
+            result["warnings"] += self.git_doc_warnings(base, body_file.read_text(errors="replace"))
         if dry_run:
             planned = [f"push {self.branch}"] if needs_push else []
             planned += [] if existing else [f"open a pull request from {self.branch} into {base}"]
@@ -200,7 +249,12 @@ class Task:
 
 
 def run_task_to_pull_request_cli(
-    argv: list[str] | None = None, cwd: Path | None = None, home: Path | None = None, environ=os.environ, run: Runner = subprocess.run
+    argv: list[str] | None = None,
+    cwd: Path | None = None,
+    home: Path | None = None,
+    environ=os.environ,
+    run: Runner = subprocess.run,
+    platform: str = sys.platform,
 ) -> int:
     parser = ToolArgumentParser(
         prog=TOOL_NAME,
@@ -220,9 +274,13 @@ def run_task_to_pull_request_cli(
     args = parser.parse_args(argv)
     if args.command == "open" and not args.body_file.is_file():
         parser.error(f"--body-file {args.body_file} is not a file")
+    home = home or Path.home()
     try:
-        task = Task(cwd or Path.cwd(), home or Path.home(), environ, run)
+        task = Task(cwd or Path.cwd(), home, environ, run)
         result = task.start(args.task, args.dry_run) if args.command == "start" else task.open(args.title, args.body_file, args.base, args.draft, args.dry_run)
+        if not args.dry_run:
+            added = draw_and_log(args.command, task.agent, result["branch"], home, environ, platform)
+            result = {**result, **added, "warnings": result["warnings"] + added.get("warnings", [])}
     except Blocked as error:
         result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)

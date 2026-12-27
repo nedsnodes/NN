@@ -168,6 +168,8 @@
     },
     "src/nn/pinfo/naming__AA.md": {
       "applied_suggestion_ids": [
+        "suggest.g8xjs1fbx5cq",
+        "suggest.h8hqs7rnqqga",
         "suggest.mpjax3e9oz05"
       ]
     },
@@ -201,6 +203,9 @@
     "src/nn/test_systems/docs/test_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/tests_worth_writing_rules.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/test_systems__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -215,6 +220,7 @@
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
+        "suggest.1y5s1gxiorqp",
         "suggest.5m9sm0t89a2w",
         "suggest.9yvlud7v35y0",
         "suggest.c08iv6qd49p",

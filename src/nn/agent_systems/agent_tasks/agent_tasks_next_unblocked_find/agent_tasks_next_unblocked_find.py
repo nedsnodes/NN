@@ -19,8 +19,8 @@ stands before them.
 
 from __future__ import annotations
 
-import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,12 +29,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 _TOOL_NAME = "agent_tasks_next_unblocked_find"
 _SUBPROCESS_TIMEOUT_S = 120.0
+_EXIT_CODES = {"found": 0, "none": 1}
 
 AGENT_TASKS_CONFIG_PATH = nn_agents_config_path()
 AGENT_TASKS_CONFIG_KEY = "agent_tasks_id"
@@ -358,9 +360,9 @@ def read_github_account(config_path: Path, name: str) -> str | None:
     return account if isinstance(account, str) else None
 
 
-def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str | None, run: Runner) -> str:
+def read_agent_tasks_doc_text(doc_id: str, nn_gdocs_bin: str, account: str, run: Runner) -> str:
     """Read the doc's text with `nn-gdocs read`; raise AgentTasksError if the read fails."""
-    command = [nn_gdocs_bin, *(["--account", account] if account else []), "read", doc_id, "--link_addresses"]
+    command = [nn_gdocs_bin, "--account", account, "read", doc_id, "--link_addresses"]
     try:
         completed = run(command)
     except (OSError, subprocess.SubprocessError) as error:
@@ -385,8 +387,9 @@ def _run_subprocess(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=False, capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _build_parser() -> ToolArgumentParser:
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find",
         description=(
             "List the open, unblocked tasks in agent_tasks__list, best NN_savings-to-NN_cost ratio first. "
@@ -402,7 +405,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--doc-id", default=None, help=f"ID of the doc agent_tasks__list; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
     parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
-    parser.add_argument("--account", default=None, help="nn-gdocs account to read with, e.g. claude (required unless NN_GDOCS_ACCOUNT is set).")
+    parser.add_argument(
+        "--account",
+        default=os.environ.get("NN_GDOCS_ACCOUNT") or "claude",
+        help="nn-gdocs account to read with (default: NN_GDOCS_ACCOUNT if it is set, otherwise claude).",
+    )
     parser.add_argument("--nn-gdocs-bin", default=None, help="Path to the nn-gdocs CLI (default: NN_GDOCS_BIN, the nn-gdocs venv, or PATH).")
     return parser
 
@@ -416,11 +423,9 @@ def run_agent_tasks_next_unblocked_find_cli(argv: list[str] | None = None, run: 
         result = find_agent_tasks_next_unblocked(parse_agent_tasks_table(text), args.owner, args.pickable_by, github_account)
     except Exception as error:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         one_line = " ".join(str(error).split()) or type(error).__name__
-        print(f"{_TOOL_NAME}: {one_line}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "owner": args.owner, "tasks": [], "reasons": [one_line], "warnings": []}, indent=2, ensure_ascii=False))
-        return 2
-    print(json.dumps(result.to_json(), indent=2, ensure_ascii=False))
-    return 0 if result.output_state == "found" else 1
+        output = {"output_state": "error", "owner": args.owner, "tasks": [], "reasons": [one_line], "warnings": []}
+        return print_tool_output(_TOOL_NAME, output, _EXIT_CODES)
+    return print_tool_output(_TOOL_NAME, result.to_json(), _EXIT_CODES)
 
 
 if __name__ == "__main__":
