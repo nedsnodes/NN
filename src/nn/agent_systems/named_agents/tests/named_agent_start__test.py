@@ -2486,8 +2486,10 @@ def test_first_prompt_only_is_about_a_new_session_even_after_a_coders_park(opene
 
 def test_first_prompt_only_fails_when_its_text_cannot_be_written(opened, start):
     opened.first_prompt.mkdir()
+    before = everything_else(opened)
     code, output, err = start(FIRST_PROMPT_ONLY)
     assert (code, output["output_state"]) == (2, "error") and output["reasons"] and len(err.splitlines()) == 1
+    assert everything_else(opened) == before  # nor is a temporary file left behind
 
 
 @pytest.mark.parametrize("case", ["the dialog can't be written", "no such transcript"])
@@ -2500,8 +2502,9 @@ def test_first_prompt_only_says_when_there_is_no_dialog(opened, start, case):
         options = ["--previous_transcript", str(transcript)]
     else:
         opened.dialog.mkdir()
+    before = everything_else(opened)
     code, output, _ = start(FIRST_PROMPT_ONLY, *options)
-    assert (code, output["output_state"]) == (0, "first_prompt_written")
+    assert (code, output["output_state"]) == (0, "first_prompt_written") and everything_else(opened) == before
     assert_says_that_there_is_no_dialog(opened.first_prompt.read_text(), healthy, transcript)
 
 
