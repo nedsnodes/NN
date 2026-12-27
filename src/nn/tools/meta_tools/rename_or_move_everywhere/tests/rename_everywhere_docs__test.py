@@ -82,7 +82,7 @@ def test_the_agents_doc_needs_its_own_id(docs: RenameTrial) -> None:
     docs.titles()
     result = docs.texts()
     assert AGENTS_DOC not in docs.written
-    assert "AGENTS (red_car)" in str(result["kept"])
+    assert "doc_change_list_apply --mode suggest" in result["kept"]["AGENTS (red_car)"]
     docs.titles(AGENTS_DOC, exit_code=None)
     docs.texts(AGENTS_DOC)
     assert docs.text(AGENTS_DOC) == "Look in blue_van."
