@@ -587,21 +587,21 @@ def test_some_docs_are_left_out(world, check_again):
     world.add_doc("H", "NN Test of a table")
     world.add_doc("I", "trial_manager__instructions")
     world.add_doc("J", "a_plan", folder="temp")
-    world.add_doc("K", "another_plan", folder="temp/PIA/docs")
+    world.add_doc("K", "another_plan", folder="temp/pinfo/docs")
     world.add_doc("L", "how_a_trial_runs__AA")  # its name only holds it
     world.add_doc("M", "[EXP COPY] style__AA")
     assert check_again()[1] == ["E", "L", "STYLE"]
 
 
 def test_archived_docs_are_left_out_and_a_doc_that_moves_there_loses_its_file(world, check_again):
-    world.add_doc("LIVE", "plan__AA", folder="PIA/docs")
-    world.add_doc("OLD", "plan__AA", folder="archived/PIA/docs")  # listed after the live one, whose file it would overwrite
+    world.add_doc("LIVE", "plan__AA", folder="pinfo/docs")
+    world.add_doc("OLD", "plan__AA", folder="archived/pinfo/docs")  # listed after the live one, whose file it would overwrite
     world.add_doc("TOP", "retired__AA", folder="archived")
-    world.add_doc("MOVES", "moves__AA", folder="PIA/docs")
+    world.add_doc("MOVES", "moves__AA", folder="pinfo/docs")
     _, read, seen = check_again()
     assert read == ["LIVE", "MOVES", "STYLE"]
     assert seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"], "moves__AA.md": world.texts["MOVES"]}
-    world.files[-1]["folder"] = "archived/PIA/docs"
+    world.files[-1]["folder"] = "archived/pinfo/docs"
     _, read, seen = check_again()
     assert read == [] and seen == {"style__AA.md": world.texts["STYLE"], "plan__AA.md": world.texts["LIVE"]}
 

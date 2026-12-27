@@ -1,6 +1,6 @@
 """Resolve one comment thread for comment_thread_sweep, the only tool the user lets resolve the user's threads (2026-12-08).
 
-nn-gdocs refuses to resolve a thread the user started. The sweep (nn.PIA.prose_info.comment_thread_sweep) is the one exception,
+nn-gdocs refuses to resolve a thread the user started. The sweep (nn.pinfo.docs_system.comment_thread_sweep) is the one exception,
 so this is a module only it runs, not an option of the reply command or an MCP tool, which any agent could pass.
 Agents: never run this yourself; reply on the thread and leave it open.
 

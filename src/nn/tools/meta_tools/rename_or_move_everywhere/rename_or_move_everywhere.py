@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_ANYWHERE
-from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
+from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, stands_in_new
 
 TOOL_NAME = "rename_or_move_everywhere"
