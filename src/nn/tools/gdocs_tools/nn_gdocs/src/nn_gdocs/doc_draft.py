@@ -338,6 +338,7 @@ class LineChanges:
 
     now: dict[int, _ComparedLine | None] = field(default_factory=dict)
     added: dict[int, list[_ComparedLine]] = field(default_factory=dict)
+    same: dict[int, _ComparedLine] = field(default_factory=dict)  # each other old line as the new text has it: its original can have another number
 
 
 def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]) -> dict[int, int]:
@@ -351,6 +352,8 @@ def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]
 
 def line_changes(old: Sequence[str], new: Sequence[_ComparedLine]) -> LineChanges:
     found = LineChanges()
+    blocks = difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+    found.same = {a + n: new[b + n] for a, b, size in blocks for n in range(size)}
     for a1, a2, b1, b2 in _changed_parts(old, new):
         pairs = _pair_the_rest(old[a1:a2], new[b1:b2], _pair_lines(old[a1:a2], new[b1:b2]))
         taken = b1
@@ -389,7 +392,7 @@ def merge_lines(
             merged += our.added.get(n, [])
         if n == len(base):
             break
-        now: _ComparedLine | None = base[n]
+        now: _ComparedLine | None = our.same.get(n, base[n])
         if n in their.now and n in our.now:
             now, yours = their.now[n], our.now[n]
             if now is not None and yours is not None and _is_same_but_for_time_and_chips(now, base[n]):
