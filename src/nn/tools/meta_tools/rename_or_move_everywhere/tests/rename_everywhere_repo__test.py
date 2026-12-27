@@ -922,7 +922,7 @@ def test_apply_repo_keeps_what_is_no_name(trial: RenameTrial) -> None:
 
 
 def test_the_current_folder_is_the_checkout_without_repo(checkout: RenameTrial) -> None:
-    done = checkout.raw_command("apply_repo", str(checkout.names_file), "--home", str(checkout.home), home=checkout.real_home)
+    done = checkout.raw_command("apply_repo", str(checkout.names_file), "--home", str(checkout.home), home=checkout.real_home, new_python=True)
     assert json.loads(done.stdout)["output_state"] == "applied"
     assert _files(checkout)["src/other.py"] == "import blue_van\n"
 
