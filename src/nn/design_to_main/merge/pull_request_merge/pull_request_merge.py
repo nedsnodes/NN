@@ -165,8 +165,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
         elif check.get("conclusion") == "skipped":
+            here = f"{pr['number']} --repo {pr['base']['repo']['full_name']}"
             blockers.append(
-                f"check {check['name']} was skipped, so nothing was tested: wait for the run that starts when a draft is marked ready, or close and reopen the PR to start one"
+                f"check {check['name']} was skipped, so nothing was tested: start a new run by closing and reopening the PR (gh pr close {here} && gh pr reopen {here}). "
+                "If that skips it too, the workflow in .github/workflows/ leaves it out for this PR: tell test_systems_manager"
             )
         elif check.get("conclusion") not in ("success", "neutral"):
             blockers.append(f"check {check['name']} concluded {check.get('conclusion')}")
