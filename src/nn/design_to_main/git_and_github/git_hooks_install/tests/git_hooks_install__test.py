@@ -13,7 +13,7 @@ import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
-from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
 ME, OTHER = "tools_manager", "pia_manager"
 SESSION_NAME = "NN_AGENT_NAME"
