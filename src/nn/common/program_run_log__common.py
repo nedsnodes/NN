@@ -72,8 +72,8 @@ def who_started_it() -> str:
 
 
 def checkout_of_the_code() -> str:
-    """The checkout or venv whose code runs. It marks what isn't NN's real use: runs in ~/NN-test, and an agent trying its own branch."""
-    return __file__.partition("/src/")[0].partition("/lib/")[0]
+    """The checkout whose code runs. It marks what isn't NN's real use: runs in ~/NN-test, and an agent trying its own branch."""
+    return __file__.partition("/src/")[0]
 
 
 def write_line(fields: str) -> None:
