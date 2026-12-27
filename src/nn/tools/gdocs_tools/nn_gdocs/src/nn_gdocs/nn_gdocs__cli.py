@@ -941,7 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument(
         "--expected-revision-id",
         help="Write nothing unless the doc is still at this revision, so that each occurrence is the one you saw: the doc's revision_id "
-        "in the result of docs_text_find, read or an earlier write. For a list with changes to one doc.",
+        "in the result of docs_text_find, of read, or of an earlier write with this option. For a list with changes to one doc.",
     )
     ca.add_argument(
         "--mode",
@@ -1551,7 +1551,9 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     except RevisionConflictError as exc:
         msg = _one_line(exc)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        _print_json({"output_state": "conflict", "changed": False, "reasons": [msg]}, compact=compact)
+        _print_json(
+            {"output_state": "conflict", "changed": False, **({"dry_run": True} if getattr(args, "dry_run", False) else {}), "reasons": [msg]}, compact=compact
+        )
         return 1
     except (
         AmbiguousTextError,
