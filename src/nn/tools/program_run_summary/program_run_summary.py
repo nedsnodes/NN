@@ -31,6 +31,7 @@ TOOL_NAME = "program_run_summary"
 SENDER = "program-run-summary"
 RECIPIENTS = "maintenance_manager,efficiency_manager"
 END_TO_END_TEST_CHECKOUT = "NN-test"
+END_TO_END_TEST_STARTERS = ("nn-end-to-end-tests.service", "nn-lifecycle-trial")  # for what those tests run from the main checkout, such as nn-gdocs
 UNUSED_AFTER_DAYS = 60
 PROGRAMS_LISTED = 10
 EXIT_CODES = {"nothing_due": 0, "summed_up": 0}
@@ -98,7 +99,7 @@ def sum_up_lines(lines: Iterable[str]) -> tuple[dict[str, ProgramUse], int]:
         try:
             entry = json.loads(line)
             if "program" in entry:
-                if Path(entry["checkout"]).name == END_TO_END_TEST_CHECKOUT:
+                if Path(entry["checkout"]).name == END_TO_END_TEST_CHECKOUT or entry["started_by"] in END_TO_END_TEST_STARTERS:
                     continue
                 use = uses.setdefault(entry["program"], ProgramUse())
                 use.runs += 1
