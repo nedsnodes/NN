@@ -941,6 +941,20 @@ def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "[+SUGGESTED_INS:Parent: [[x_y__AA]] · Owner: agy ·] Owner: tools_manager · Status: #raw",
+        "[+SUGGESTED_INS:Parent: [x](https://example.com/x) · Owner: agy · ]Owner: tools_manager · Status: #raw",
+        "Parent: x · Owner: tools_manager[-SUGGESTED_DEL: · Related: [[y__AA]]][+SUGGESTED_INS: · Related: [z] · Owner: agy] · Status: #raw",
+    ],
+)
+def test_a_suggestion_with_brackets_in_it_does_not_hide_the_present_owner(drive: Drive, header: str) -> None:
+    add_waiting(drive, "DOC", "", waiting("AAAA"))
+    drive.docs["DOC"] |= {"text": f"{header}\n\n---\n\nWords.\n", "header_before_first_hr": f"{header}\n\n"}
+    assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
+
+
 def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
     for doc_id in ("MANIFESTO", "BROKEN", "DOC"):
         add_waiting(drive, doc_id, "tools_manager", waiting(f"in_{doc_id}"))
@@ -1244,6 +1258,7 @@ def test_a_bad_file_ends_the_run_and_nobody_is_told(command: Command, bad: str, 
     code, output = command.tell("--doc", "DOC_1", mode=mode)
     assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
     assert ids(output["closed"]) == (["OLD"] if mode else []) and "unanswered" not in output
+    assert (output["decisions_told"], output["changed"]) == ([], bool(mode))
 
 
 def test_a_state_file_that_cannot_be_written_ends_the_run(command: Command, tmp_path: Path) -> None:
@@ -1307,7 +1322,11 @@ def decision_ids(entries: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
 def test_every_mode_lists_what_the_user_decided_in_each_doc(drive: Drive, dry_run: bool) -> None:
     without_summary = suggested("suggest.none", (HUMAN, "ACCEPT", 2))
     del without_summary["summaryText"]
-    decided = [suggested("suggest.new", (HUMAN, "REJECT", 1)), suggested("suggest.old", (HUMAN, "ACCEPT", 30)), without_summary]
+    decided = [
+        suggested("suggest.new", (HUMAN, "REJECT", 1), summaryText="The user&#39;s &lt;R&amp;D&gt; &quot;rule&quot;"),
+        suggested("suggest.old", (HUMAN, "ACCEPT", 30)),
+        without_summary,
+    ]
     add_suggested(drive, "DOC_1", "tools_manager", *decided)
     add_suggested(drive, "DOC_2", "", suggested("suggest.other", (HUMAN, "ACCEPT", 3)))
     add_suggested(drive, "DOC_3", "tools_manager", suggested("suggest.open"), pending=(("suggest.open",),))
@@ -1319,7 +1338,7 @@ def test_every_mode_lists_what_the_user_decided_in_each_doc(drive: Drive, dry_ru
     expected = [
         ("suggest.old", "accepted", "Summary of suggest.old", 30),
         ("suggest.none", "accepted", "", 2),
-        ("suggest.new", "rejected", "Summary of suggest.new", 1),
+        ("suggest.new", "rejected", 'The user\'s <R&D> "rule"', 1),
     ]
     assert [(entry["id"], entry["decision"], entry["summary"]) for entry in first["decisions"]] == [row[:3] for row in expected]
     assert [datetime.fromisoformat(entry["time"]) for entry in first["decisions"]] == [NOW - timedelta(hours=row[3]) for row in expected]
@@ -1388,11 +1407,24 @@ def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None
     for number, (owner, to) in enumerate(owners.items(), start=1):
         (message,) = [message for message in command.messages if f"[Page DOC_{number}](https://docs.google.com/document/d/DOC_{number}" in message]
         assert f"--to {to} " in message and (owner or "none") in message.partition(f"--to {to} ")[2]
-        assert "137" in message
+        assert "137" in message and "tell that agent" in message
+        assert owner != "nn-leader" or "pass it on" in message
         for heading, name, other in (("Accepted:", "yes", "no"), ("Rejected:", "no", "yes")):
             part = under(heading, message)
             assert f"suggest.{name}_{number}" in part and f"Summary of suggest.{name}_{number}" in part and f"suggest.{other}_" not in part
         assert not any(f"suggest.yes_{other}" in message for other in range(1, 6) if other != number)
+
+
+@pytest.mark.parametrize("action, heading, other", [("ACCEPT", "Accepted:", "Rejected:"), ("REJECT", "Rejected:", "Accepted:")])
+def test_a_message_has_only_the_headings_it_needs_and_readable_summaries(command: Command, action: str, heading: str, other: str) -> None:
+    summaries = {"suggest.a": "The user&#39;s R&amp;D rule", "suggest.b": ""}
+    decided = [suggested(name, (HUMAN, action, 1), now=command.now, summaryText=summary) for name, summary in summaries.items()]
+    add_suggested(command.drive, "DOC_1", "tools_manager", *decided)
+    assert command.tell_decisions()[0] == 0
+    (message,) = command.messages
+    part = under(heading, message)
+    assert other not in message and "suggest.a" in part and "suggest.b" in part
+    assert "The user's R&D rule" in part and part.count("(no summary)") == 1
 
 
 def test_a_decision_is_reported_once_and_a_later_one_on_the_same_suggestion_again(command: Command) -> None:
@@ -1422,6 +1454,35 @@ def test_a_decision_is_reported_once_and_a_later_one_on_the_same_suggestion_agai
     run(1, ["suggest.b"])
     run(1, [])
     assert command.messages == []
+
+
+def test_an_older_decision_is_not_reported_after_a_newer_one(command: Command) -> None:
+    """A run can read a doc before the user decides again, and report after another run has reported the new decision."""
+    early, late = (HUMAN, "ACCEPT", 2), (HUMAN, "REJECT", 1)
+    before, after = suggested("suggest.a", early, now=command.now), suggested("suggest.a", early, late, now=command.now)
+    add_suggested(command.drive, "DOC_1", "tools_manager", after)
+    add_suggested(command.drive, "DOC_2", "tools_manager")
+    assert decision_ids(command.tell_decisions()[1]["decisions_told"]) == [("DOC_1", ["suggest.a"])]
+    for shown in (before, after):  # the second run would report the new decision again if the first had replaced it in the state file
+        add_suggested(command.drive, "DOC_1", "tools_manager", shown)
+        for mode in ((), ("--apply",)):
+            code, output = command.tell_decisions(mode=mode)
+            assert (code, output["decisions_told"], output["changed"], command.messages) == (0, [], False, [])
+
+
+def test_times_with_and_without_fractions_of_a_second_are_compared_as_times(command: Command) -> None:
+    second = (command.now - AN_HOUR).strftime("%Y-%m-%dT%H:%M:%S")
+
+    def decided(name: str, action: str, time: str) -> dict[str, Any]:
+        entry = suggested(name, (HUMAN, action, 1), now=command.now)
+        entry["replies"][0]["createTime"] = time
+        return entry
+
+    first = decided("suggest.first", "ACCEPT", f"{second}Z")
+    add_suggested(command.drive, "DOC_1", "tools_manager", decided("suggest.second", "ACCEPT", f"{second}.500Z"), first)
+    assert decision_ids(command.tell_decisions()[1]["decisions_told"]) == [("DOC_1", ["suggest.first", "suggest.second"])]
+    add_suggested(command.drive, "DOC_1", "tools_manager", decided("suggest.first", "REJECT", f"{second}.500Z"))
+    assert decision_ids(command.tell_decisions()[1]["decisions_told"]) == [("DOC_1", ["suggest.first"])]
 
 
 def test_a_run_on_one_doc_does_not_forget_the_decisions_told_in_the_others(command: Command) -> None:
@@ -1514,6 +1575,32 @@ def test_a_bad_file_ends_the_run_and_no_decision_is_told(command: Command, bad: 
     code, output = command.tell_decisions("--doc", "DOC_1", mode=mode)
     assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
     assert ids(output["closed"]) == (["OLD"] if mode else [])
+    assert (output["decisions_told"], output["changed"]) == ([], bool(mode))
+
+
+@pytest.mark.parametrize("mode", [("--apply",), ()])
+def test_a_damaged_decisions_state_ends_the_run_though_there_is_nothing_to_tell(command: Command, mode: tuple[str, ...]) -> None:
+    command.decisions_state.write_text("{")
+    code, output = command.tell_decisions(mode=mode)
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
+
+
+def test_a_run_that_stops_after_telling_decisions_still_lists_them(command: Command) -> None:
+    add_waiting(command.drive, "DOC_1", "tools_manager", waiting("AAAA", now=command.now))
+    command.drive.docs["DOC_1"]["suggestion_threads"].append(suggested("suggest.a", (HUMAN, "ACCEPT", 1), now=command.now))
+    command.unanswered_state.write_text("{")
+    code, output = command.run_telling("--tell_owners", "--tell_decisions", "--doc", "DOC_1")
+    assert (code, output["output_state"], bool(output["reasons"]), output["closed"], output["changed"]) == (2, "error", True, [], True)
+    assert [(entry["to"], decision_ids([entry])) for entry in output["decisions_told"]] == [("tools_manager", [("DOC_1", ["suggest.a"])])]
+    assert ["suggest.a" in message for message in command.messages] == [True]
+
+
+def test_a_decisions_state_whose_name_ends_in_lock_keeps_its_content(command: Command) -> None:
+    command.decisions_state = command.decisions_state.with_name("history.lock")
+    add_suggested(command.drive, "DOC_1", "tools_manager", suggested("suggest.a", (HUMAN, "ACCEPT", 1), now=command.now))
+    assert len(command.tell_decisions()[1]["decisions_told"]) == 1
+    code, output = command.tell_decisions()
+    assert (code, output["decisions_told"], "suggest.a" in command.decisions_state.read_text()) == (0, [], True)
 
 
 def test_a_decisions_state_that_cannot_be_written_ends_the_run(command: Command, tmp_path: Path) -> None:
@@ -1574,6 +1661,7 @@ def test_two_runs_at_the_same_time_report_a_decision_once(command: Command, tmp_
     runs = [subprocess.Popen(program, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)]
     try:
         wait_until((tmp_path / "sent").exists)
+        assert command.decisions_state.with_name(f"{command.decisions_state.name}.lock").exists()
         calls = len(command.calls("nn-gdocs"))
         runs.append(subprocess.Popen(program, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
         wait_until(lambda: len(command.calls("nn-gdocs")) == 2 * calls)
