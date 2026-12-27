@@ -92,15 +92,29 @@ def test_a_line_needs_one_of_several_words_and_comes_once(google, lines) -> None
 
 @pytest.mark.parametrize(
     ("words", "rows"),
-    [("row one", ["one"]), ("same", ["one", "three"]), ("Name", []), ("second paragraph", ["two"])],
-    ids=["one_row", "two_rows", "first_row", "second_paragraph_of_a_cell"],
+    [("row one", ["one"]), ("same", ["one", "three"]), ("Name", []), ("second paragraph", ["two"]), ("below a line break", ["four"])],
+    ids=["one_row", "two_rows", "first_row", "second_paragraph_of_a_cell", "line_break_in_a_paragraph_of_a_cell"],
 )
 def test_a_table_row_is_one_line_below_the_tables_first_row(google, lines, words, rows) -> None:
     other = google.table(["Other", "Table"], ["x", "y"])
-    table = google.table(["Name", "State"], ["row one", "same"], ["row two", "a\nsecond paragraph"], ["row three", "same"])
+    rows_of_table = ["row one", "same"], ["row two", "a\nsecond paragraph"], ["row three", "same"], ["b\vbelow a line break", "row four"]
+    table = google.table(["Name", "State"], *rows_of_table)
     google.add(google.text(HEADER), _heading(google, "Tables"), other, google.text("Between.\n"), table, google.text("End.\n"))
-    shown = {"one": "| row one | same |", "two": "| row two | a second paragraph |", "three": "| row three | same |"}
+    shown = {
+        "one": "| row one | same |",
+        "two": "| row two | a second paragraph |",
+        "three": "| row three | same |",
+        "four": "| b below a line break | row four |",
+    }
     assert lines(words) == ["# Tables", "| Name | State |", *(shown[row] for row in rows)]
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["googles_own", "typed"])
+def test_a_line_in_a_code_block_is_not_a_heading(google, lines, typed) -> None:
+    start, end = ("```\n", "```\n") if typed else ("\ue907", "\ue907\n")
+    code = google.text(f"{start}# install\nuv sync beta\n# run beta\n{end}After, beta.\n")
+    google.add(google.text(HEADER), _heading(google, "Setup"), code, _heading(google, "Next"), google.text("Last beta.\n"))
+    assert lines("beta") == ["# Setup", "uv sync beta", "# run beta", "After, beta.", "# Next", "Last beta."]
 
 
 def test_only_the_given_section_or_tab_is_searched(google, lines) -> None:
@@ -140,6 +154,18 @@ def test_nothing_found_and_a_doc_tab_or_section_that_is_not_there_are_told_apart
     ):
         exit_code, out, err = run()
         assert (exit_code, out) == (1, "") and re.search(missing, err, re.IGNORECASE), (missing, out, err)
+
+
+def test_words_that_are_only_outside_the_given_section_are_not_found_there(google, read) -> None:
+    google.add(google.text(HEADER), _heading(google, "First part"), google.text("Other.\n"), _heading(google, "Second part"), google.text("Some beta.\n"))
+    exit_code, out, err = read("beta", options=("--section", "First part"))
+    assert (exit_code, out) == (1, "") and "First part" in err, (out, err)
+
+
+def test_an_empty_section_is_an_error(google, read) -> None:
+    google.add(_heading(google, "Part"), google.text("Some beta.\n"))
+    exit_code, out, err = read("beta", options=("--section", ""))
+    assert (exit_code, out) == (2, "") and err.strip(), (out, err)
 
 
 def test_when_google_fails_it_is_an_error(google, read) -> None:
