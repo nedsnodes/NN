@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T15:49Z · #last\_fast\_review: 2026-12-27T15:17Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T17:19Z · #last\_fast\_review: 2026-12-27T15:17Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../pinfo/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -101,6 +101,7 @@ Use these. Don't write one again: a pull request that adds a second version of o
 - Price a Claude call: price\_turn, in src/nn/common/claude\_api\_price\_\_common.py
 - Read a \_\_prompt.md file: read\_prompt\_file, in src/nn/common/prompt\_file\_\_common.py
 - Read Claude's transcripts, and tell who said what in them: list\_transcripts, read\_records and list\_record\_events, in src/nn/common/transcript\_read\_\_common.py. To search them yourself, run transcript\_search ([tools\_\_list](./tools__list.md)).
+- Read [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) live from its Google Doc, without its pending suggestions, or from the checkout if that fails: read\_glossary, in src/nn/pinfo/prose\_review/glossary\_read\_\_common.py
 - Read nn-agents.json, which lists the named agents and holds private Drive IDs, or find the agent that a branch AGENT/TASK is named for: read\_nn\_agents\_config, nn\_agents\_config\_path and find\_branch\_agent, in src/nn/common/nn\_agents\_config\_\_common.py
 - Recognize a secret token by its shape: TOKEN\_SHAPES, in src/nn/design\_to\_main/git\_and\_github/git\_hooks\_install/git\_hook\_check.py
 - Replace a small text file in one step, so that no reader or crash meets half of it: write\_file\_atomically, in src/nn/common/atomic\_file\_write\_\_common.py
