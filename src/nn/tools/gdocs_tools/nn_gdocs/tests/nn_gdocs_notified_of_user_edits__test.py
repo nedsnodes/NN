@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -77,7 +78,8 @@ REPLACE = {"op": "replace", "find": "beta", "text": "NEW"}
 MISSING = {"op": "replace", "find": "no such words", "text": "NEW"}
 APPEND = {"op": "append", "text": "LAST"}
 HEADER_CHANGE = {"op": "replace", "find": "#raw", "text": "#done"}
-REFUSED_QUESTION = {"op": "reply", "comment_id": "comment.none", "text": "Why?"}
+REFUSED_QUESTION = {"op": "reply", "comment_id": "comment.a", "text": "Why?", "resolve": True}  # agents may not close the user's thread
+QUESTION = {"op": "comment", "find": "beta", "text": "Is it?"}
 SUGGEST = ["edit-replace", "--find", "beta", "--replace", "NEW"]
 ASK = ["comment", "--quote", "beta", "--text", "Is it?"]
 
@@ -107,14 +109,15 @@ def same_as_without_an_agent(google, add_page, act_as):
     """Run a command as nobody and as an agent, each on a new page, and check that doc and result are the same. Gives the warnings of each run."""
 
     def compare(header, act, name: str = ONE, title: str = "Test doc") -> list[list[str]]:
+        while time.gmtime().tm_sec > 50:  # both runs set #last_edit, so they must fall in the same minute
+            time.sleep(1)
         seen, warnings = [], []
         for agent in (None, name):
             act_as(agent)
             doc = add_page(header, title)
             google.writes_received = 0
             result = act()
-            words = json.dumps([_apart_from_warnings(result), doc.snapshot(), google.writes_received])
-            seen.append(re.sub(r"202[5-9]-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z", "NOW", words))
+            seen.append([_apart_from_warnings(result), doc.snapshot(), google.writes_received])
             warnings.append(result.out.get("warnings") or [])
         assert seen[0] == seen[1]
         return warnings
@@ -162,16 +165,74 @@ def test_a_change_list_of_which_one_suggestion_is_made_adds_the_agent(run, add_p
     _assert_header(doc, _header(ONE))
 
 
-@pytest.mark.parametrize(
-    ("tool", "arguments"),
-    [("gdocs_edit_replace", {"find": "beta", "replace": "NEW"}), ("gdocs_comment", {"quote": "beta", "text": "Is it?"})],
-    ids=["suggestion", "question"],
-)
+LINK = "https://example.com/"
+SUGGESTING = [
+    ["suggest-replace", "--find", "beta", "--replace", "NEW"],
+    ["edit-insert", "--after", "beta", "--text", "NEW"],
+    ["suggest-insert", "--after", "beta", "--text", "NEW"],
+    ["edit-append", "--text", "NEW"],
+    ["edit-link", "--text", "beta", "--url", LINK],
+]
+
+
+@pytest.mark.parametrize("argv", SUGGESTING, ids=lambda argv: argv[0])
+def test_every_command_that_suggests_adds_the_agent(run, add_page, act_as, argv) -> None:
+    doc = add_page(_header())
+    act_as(ONE)
+    result = run(argv)
+    assert (result.state, result.out["revision_id"]) == ("ok", doc.revision_id), result
+    _assert_header(doc, _header(ONE))
+
+
+@KINDS
+@pytest.mark.parametrize("change", [QUESTION, {"op": "reply", "comment_id": "comment.a", "text": "Which one?"}], ids=["comment", "reply"])
+def test_a_change_list_with_only_a_question_adds_the_agent(run, add_page, act_as, tmp_path, kind, change) -> None:
+    doc = add_page(_header(kind=kind))
+    act_as(ONE)
+    assert run(["doc_change_list_apply", *_changes(tmp_path, change)]).state == "applied"
+    _assert_header(doc, _header(ONE, kind=kind))
+
+
+def test_a_change_list_for_two_docs_adds_the_agent_to_each(google, run, add_page, act_as, tmp_path) -> None:
+    second = google.add(google.text(_owner_last() + BODY), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    first = add_page(_header())
+    act_as(ONE)
+    result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE, {**QUESTION, "doc": second.doc_id})])
+    assert result.state == "applied" and [doc["revision_id"] for doc in result.out["docs"]] == [first.revision_id, second.revision_id], result
+    _assert_header(first, _header(ONE))
+    _assert_header(second, _owner_last(ONE))
+
+
+def test_a_change_list_for_two_tabs_adds_the_agent_after_all_its_changes(google, run_command, act_as, tmp_path) -> None:
+    """The new entry holds the word user, and must not shift the match that a change names."""
+    doc = google.add(google.text(_header(kind="#edit").replace(f" · #last_edit: {OLD_TIME}", "") + "A user and a user.\n"))
+    google.add_tab(doc, google.text(BODY))
+    link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
+    act_as(ONE)
+    changes = [{**QUESTION, "doc": link + "t.second"}, {"op": "replace", "find": "user", "occurrence": 1, "text": "NEW", "doc": link + "t.0"}]
+    assert run_command("doc_change_list_apply", *_changes(tmp_path, *changes)).state == "applied"
+    assert doc.text() == _header(ONE, kind="#edit").replace(f" · #last_edit: {OLD_TIME}", "") + "A NEW and a user.\n"
+
+
+TOOLS = {
+    "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_edit_insert": {"after": "beta", "text": "NEW"},
+    "gdocs_suggest_insert": {"after": "beta", "text": "NEW"},
+    "gdocs_edit_append": {"text": "NEW"},
+    "gdocs_edit_link": {"text": "beta", "url": LINK},
+    "gdocs_comment": {"quote": "beta", "text": "Is it?"},
+    "gdocs_reply": {"comment_id": "comment.a", "text": "Is it?"},
+    "gdocs_doc_change_list_apply": {"changes": [REPLACE]},
+}
+
+
+@pytest.mark.parametrize(("tool", "arguments"), TOOLS.items(), ids=TOOLS)
 def test_the_mcp_tools_add_the_agent_too(google, run_mcp_tool, add_page, act_as, tool, arguments) -> None:
     doc = add_page(_header())
     act_as(ONE)
     out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **arguments)
-    assert (out["output_state"], out["revision_id"]) == ("ok", doc.revision_id), out
+    assert (out["output_state"], out["revision_id"]) == ("applied" if "changes" in arguments else "ok", doc.revision_id), out
     _assert_header(doc, _header(ONE))
 
 
@@ -222,6 +283,11 @@ UNWRITABLE = {
     "no_owner": lambda google: google.text("Parent: NN · #suggest\n"),
     "no_tag_on_the_first_line": _untagged_header,
     "pending_line_break": _split_owner_line,
+    "pending_text_behind_the_owner": lambda google: [
+        *google.text(f"Parent: NN · Owner: {OWNER}"),
+        *google.text(" and others", inserted_by="suggest.a"),
+        *google.text(" · #suggest\n"),
+    ],
 }
 each_unwritable_header = pytest.mark.parametrize("make_header", UNWRITABLE.values(), ids=UNWRITABLE)
 
@@ -347,7 +413,7 @@ def test_the_command_changes_the_names(google, run, add_page, kind, names, optio
     doc = add_page(_header(*names, kind=kind))
     before = doc.snapshot()
     result = run([CHANGE, *options, "--dry-run"])
-    assert (result.state, result.out["notified_agents"], google.writes_received) == ("ok", after, 0), result
+    assert (result.state, result.out["changed"], result.out["notified_agents"], google.writes_received) == ("ok", names != after, after, 0), result
     result = run([CHANGE, *options])
     assert (result.state, result.out["changed"], result.out["notified_agents"]) == ("ok", names != after, after), result
     _assert_header(doc, _header(*after, kind=kind))
@@ -480,6 +546,15 @@ def test_read_shows_the_entry_and_export_leaves_it_out(google, run, run_mcp_tool
     assert run(["export", "-o", str(tmp_path / "page.md")]).state == "ok" and (tmp_path / "page.md").read_text().strip() == without.strip()
 
 
+def test_export_with_the_suggestions_applied_leaves_the_entry_out(google, run, add_page) -> None:
+    exported = []
+    for entry in ([], [*google.text(_entry(ONE)), *google.text(f", {TWO}", inserted_by="suggest.a")]):
+        status = [*google.text(" · Status: #"), *google.text("raw", deleted_by="suggest.a"), *google.text("done", inserted_by="suggest.a")]
+        add_page([*google.text(f"Parent: NN · Owner: {OWNER}"), *entry, *status, *google.text(" · #suggest\n")])
+        exported.append(run(["export", "--pending-suggestions", "apply"]).out["markdown"])
+    assert exported[0] == exported[1] and "done" in exported[0], exported
+
+
 READ_OPTIONS = ["--section Part", "--outline-only", "--tail-chars 4", "--include-comments", "--include-suggestions", "--include-links", "--include-closed"]
 
 
@@ -543,6 +618,42 @@ def test_an_entry_elsewhere_in_the_header_is_changed_where_it_stands(run, add_pa
     for options, names in ((["--add", THREE], [ONE, TWO, THREE]), (["--remove", ONE], [TWO, THREE]), (["--remove_all"], [])):
         assert run([CHANGE, *options]).out["notified_agents"] == names
         _assert_header(doc, header(*names))
+
+
+def test_the_owner_and_the_entry_end_at_a_soft_line_break(run, add_page) -> None:
+    def header(*names: str) -> str:
+        return f"Owner: {OWNER}{_entry(*names)}\vRelated: some page · #suggest\n"
+
+    doc = add_page(header())
+    for options, names in ((["--add", ONE], [ONE]), (["--add", TWO], [ONE, TWO]), (["--remove_all"], [])):
+        assert run([CHANGE, *options]).out["notified_agents"] == names
+        _assert_header(doc, header(*names))
+
+
+@pytest.mark.parametrize(
+    ("owner", "names", "agent"), [("page-manager", [], OWNER), (OWNER, [ONE], "tester-one"), (OWNER, [ONE], "Tester_One")], ids=["owner", "hyphen", "capitals"]
+)
+def test_names_that_differ_only_in_hyphens_or_letter_case_are_one_agent(google, run, add_page, same_as_without_an_agent, owner, names, agent) -> None:
+    header = _header(*names).replace(OWNER, owner)
+    without, with_agent = same_as_without_an_agent(header, lambda: run(SUGGEST), agent)
+    assert without == with_agent
+    doc = add_page(header)
+    google.writes_received = 0
+    result = run([CHANGE, "--add", agent])
+    assert (result.state, result.out["changed"], google.writes_received) == ("ok", False, 0), result
+    if names:
+        assert run([CHANGE, "--remove", agent]).out["changed"] is True
+    _assert_header(doc, _header().replace(OWNER, owner))
+
+
+@pytest.mark.parametrize("argv", [[CHANGE, "--add", "tester-one"], SUGGEST], ids=["add", "suggestion"])
+def test_a_known_agent_is_added_in_another_spelling_too(run, add_page, act_as, argv) -> None:
+    add_page(_header())
+    act_as("tester-one")
+    result = run(argv)
+    assert result.state == "ok" and not result.out.get("warnings"), result
+    (name,) = run(["read"]).out["notified_agents"]
+    assert name.replace("-", "_") == ONE
 
 
 def _twice(google):
