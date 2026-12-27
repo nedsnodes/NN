@@ -573,6 +573,7 @@ def test_what_the_third_failed_try_left_for_the_next_run_is_checked_then(world):
 
 
 def test_a_damaged_state_is_an_error_and_changes_nothing(world):
+    world.check()  # an earlier run, which wrote the state and may have left a file for its lock
     world.chat(types("Always use tabs.", OLD))
     world.state_file.write_text("{damaged")
     before = world.everything()
