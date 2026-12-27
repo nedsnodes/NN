@@ -313,7 +313,7 @@ def test_the_fields_for_a_google_doc(tool):
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
     assert result["doc_change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
-    assert "report_file" in result["next"]
+    assert "undefined" in result["next"] and "stamp" in result["next"] and "report_file" not in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
@@ -332,7 +332,8 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     )
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["doc_change_list_file"] == str(tool.tmp_path / "cl.json")
-    assert result.get("snapshot_file") is None and "report_file" in result["next"]
+    assert result.get("snapshot_file") is None
+    assert "undefined" in result["next"] and "stamp" in result["next"] and "report_file" not in result["next"]
 
 
 # Findings that are in the doc_change_list, in unplaced, and in both
