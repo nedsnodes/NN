@@ -910,7 +910,7 @@ def build_parser() -> argparse.ArgumentParser:
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text), '
-            '{"op": "insert_before", "find": T, "text": NEW} (end whole lines with a line break), {"op": "append", "text": NEW}, '
+            '{"op": "insert_before", "find": T, "text": NEW, "ends_list": true?} (end whole lines with a line break), {"op": "append", "text": NEW}, '
             '{"op": "paragraph_kind_set", "find": T, "kind": "h1" to "h6", "bullet" or "normal_text"} (makes the paragraph that holds T a heading, a bullet or '
             "normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again and detaches their comments), "
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
@@ -928,7 +928,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help=(
             "auto (default): direct edits, except on a doc whose header carries #suggest: there, a change wholly inside one header line "
-            "is direct, unless it touches the #edit or #suggest tag, and every other change is a Suggested Edit. A list with both kinds "
+            "is direct, unless it touches the #edit or #suggest tag, and every other change, a paragraph_kind_set in the header too, is a Suggested Edit. A list with both kinds "
             'takes two writes, suggestions first, and the result has write_mode "MIXED" plus a write_mode on each change. '
             "edit: always direct; on a #suggest doc, only for PAC (NN_glossary). suggest: every text change is a Suggested Edit."
         ),
