@@ -21,9 +21,9 @@ from nn_gdocs.doc_text_index import (
     _flatten_tabs,
     _is_contiguous_span,
     _iter_container_elements,
-    bulleted_paragraph_starts,
     find_needle_positions,
     resolve_write_mode,
+    shown_list_marks,
 )
 from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from nn_gdocs.doc_change_list_apply import ChangeMode
     from nn_gdocs.google_docs_client import GoogleDocsClient
 
-_READS_AT_ONCE = 2
+READS_AT_ONCE = 2
 _NOT_FOUND = "No NN doc holds any of these texts, apart from what --help says is left out."
 
 
@@ -51,31 +51,41 @@ def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
+# The mark of a comment or footnote in Drive's HTML export, such as [a], which can stand inside a name.
+NOTE_MARK_RE = re.compile(r'<a href="#(?:cmnt|ftnt)[^>]*>.*?</a>', re.DOTALL)
+
+
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
     page = re.sub(r"<style.*?</style>", "", page_html, flags=re.DOTALL)
-    page = re.sub(r'<a href="#(?:cmnt|ftnt)[^>]*>.*?</a>', "", page, flags=re.DOTALL)  # the mark of a comment, such as [a], can stand inside a name
+    page = NOTE_MARK_RE.sub("", page)
     text = html.unescape(re.sub(r"<[^>]+>", "", page))  # bold on part of a word puts tags inside it
     return bool(_matches(text, wanted)) or any(_matches(address, wanted) for address in _addresses(page))
 
 
 def _addresses(page_html: str) -> Iterator[str]:
     """The address of each link, both as written and with %20 and the like as characters."""
+    for address in link_addresses(page_html):
+        yield address
+        yield unquote(address)
+
+
+def link_addresses(page_html: str) -> Iterator[str]:
+    """The address of each link in Drive's HTML export of a doc."""
     for written in re.findall(r'href="([^"]*)"', page_html):
         address = html.unescape(written)
         if address.startswith("https://www.google.com/url?"):  # Drive wraps addresses in this one, with parameters of its own
             address = parse_qs(urlsplit(address).query).get("q", [address])[0]
         yield address
-        yield unquote(address)
 
 
 class _View:
     """One reading of a tab's text: with or without the text that pending suggestions insert or delete."""
 
-    def __init__(self, body: list[dict[str, Any]], bullets: frozenset[int], *, skip_insertions: bool, skip_deletions: bool) -> None:
+    def __init__(self, body: list[dict[str, Any]], list_marks: dict[int, str], *, skip_insertions: bool, skip_deletions: bool) -> None:
         self.text, self.starts, self.ends, self.containers, *_, self.link_of_char = _build_char_index_map_with_links(
             body, skip_suggested_insertions=skip_insertions, skip_suggested_deletions=skip_deletions
         )
-        self._bullets = bullets
+        self._list_marks = list_marks
         self._ranks: dict[str, dict[tuple[int, int], int]] = {}
 
     def matches(self, wanted: Sequence[str]) -> dict[tuple[int, int, str], tuple[int, int]]:
@@ -88,7 +98,7 @@ class _View:
             return None
         words = self.text[start:end]
         if words not in self._ranks:
-            self._ranks[words] = {place: n for n, place in enumerate(find_needle_positions(self.text, self.starts, words, self._bullets), 1)}
+            self._ranks[words] = {place: n for n, place in enumerate(find_needle_positions(self.text, self.starts, words, self._list_marks), 1)}
         return self._ranks[words].get((start, end - start))
 
     def links(self) -> Iterator[tuple[int, int, str]]:
@@ -117,10 +127,10 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     doc_tab = tab.get("documentTab") or {}
     body = doc_tab.get("body", {}).get("content", [])
     write_mode = resolve_write_mode(raw, mode, tab_id, True)[0]
-    bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
-    without_suggestions = _View(body, bullets, skip_insertions=True, skip_deletions=True)  # what a direct edit and edit-link see
-    if_accepted = _View(body, bullets, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
-    if_rejected = _View(body, bullets, skip_insertions=True, skip_deletions=False)
+    list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
+    without_suggestions = _View(body, list_marks, skip_insertions=True, skip_deletions=True)  # what a direct edit and edit-link see
+    if_accepted = _View(body, list_marks, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
+    if_rejected = _View(body, list_marks, skip_insertions=True, skip_deletions=False)
     seen_by_a_change = without_suggestions if write_mode == "EDIT" else if_accepted
     restyled = [(start, end) for start, end, _ in _spans_with_suggestion(body, "suggestedTextStyleChanges")]
     return (
@@ -245,7 +255,7 @@ def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: 
         raise RuntimeError(f"Nothing was searched, because the NN docs couldn't be listed: {exc}") from exc
     with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
         to_read = [file for file, needed in zip(files, pool.map(needs_a_read, files), strict=True) if needed]
-    with ThreadPoolExecutor(_READS_AT_ONCE) as pool:
+    with ThreadPoolExecutor(READS_AT_ONCE) as pool:
         looked = list(pool.map(look, to_read))
     docs = [doc for doc, _ in looked if doc]
     failed = [failure for _, failure in looked if failure]

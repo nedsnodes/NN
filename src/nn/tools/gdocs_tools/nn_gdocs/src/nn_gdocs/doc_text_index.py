@@ -8,12 +8,13 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import itertools
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -37,6 +38,7 @@ class TextRange:
     link: dict[str, Any] | None = None
     link_url: str | None = None
     link_addresses: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
+    link_spans: tuple[tuple[int, int, str | None], ...] = ()  # each link in it: UTF-16 start and end in text, and the address, None for a heading
     ends_in_link: bool = False
     link_starts_before: bool = False  # the first character's link is also on the character before it
     link_goes_on: bool = False  # the last character's link is also on the character after it
@@ -281,6 +283,15 @@ def _build_char_index_map_with_links(
     )
 
 
+def needs_chip(doc_tab: dict[str, Any], needle: str, **skipped: bool) -> bool:
+    """Whether text to find that isn't in the tab would be, if the marks that read shows for smart chips were text."""
+    if _CHIP_MARK not in needle:
+        return False
+    body = chips_as_text(doc_tab.get("body", {}).get("content", []), as_marks=True)
+    text, starts, *_ = _build_char_index_map_with_links(body, **skipped)
+    return bool(find_needle_positions(text, starts, needle, shown_list_marks(body, doc_tab.get("lists") or {})))
+
+
 def build_char_index_map(
     body_content: list[dict[str, Any]],
     *,
@@ -296,6 +307,9 @@ def build_char_index_map(
         skip_table_of_contents=skip_table_of_contents,
     )
     return text, starts, ends, containers, seg_ends, protected_flags
+
+
+CHIP_IN_FIND = "read shows a smart chip as <chip: WORDS>, but a chip can't be found or changed as text. Give only text from one side of it."
 
 
 def _is_contiguous_span(
@@ -351,7 +365,7 @@ def find_text_range(
         skip_suggested_insertions=skip_suggested_insertions,
     )
 
-    hits = find_needle_positions(full_text, starts, needle, bulleted_paragraph_starts(body_content, doc_tab.get("lists") or {}))
+    hits = find_needle_positions(full_text, starts, needle, shown_list_marks(body_content, doc_tab.get("lists") or {}))
     tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
     if occurrence is None and len(hits) > 1:
         shown = "; ".join(repr(text_snippet(full_text, pos, length)) for pos, length in hits[:3])
@@ -360,42 +374,127 @@ def find_text_range(
             f"mean, or pass occurrence (1 to {len(hits)}, counted from the top). {'The first 3' if len(hits) > 3 else 'They'} are: {shown}"
         )
     occurrence = occurrence or 1
-    found_pos, needle_len = hits[occurrence - 1] if occurrence <= len(hits) else (-1, len(needle))
-
-    if found_pos == -1:
-        raise TargetNotFoundError(f"Text {needle!r} (occurrence {occurrence}) not found in document{tab_note}.")
+    if not hits:
+        if needs_chip(doc_tab, needle, skip_suggested_deletions=skip_suggested_deletions, skip_suggested_insertions=skip_suggested_insertions):
+            raise ValueError(f"Text {needle!r}: {CHIP_IN_FIND}")
+        raise TargetNotFoundError(
+            f"Text {needle!r} not found in document{tab_note}. Read the doc and give its words in the same letter case, without the marks that read "
+            "adds, such as # before a heading or the brackets of a pending suggestion. Text that is suggested for deletion is never found, and a direct edit or edit-link doesn't find text that is only suggested. To comment there, quote text beside it; to change it, the suggestion must be settled first."
+        )
+    if occurrence > len(hits):
+        times = "once" if len(hits) == 1 else f"{len(hits)} times"
+        raise TargetNotFoundError(f"Text {needle!r} (occurrence {occurrence}) not found in document{tab_note}: the text occurs only {times}.")
+    found_pos, needle_len = hits[occurrence - 1]
 
     if not _is_contiguous_span(found_pos, needle_len, starts, ends, containers):
+        inside = range(starts[found_pos], ends[found_pos + needle_len - 1])
+        elements = _iter_container_elements(body_content, container_id="body", segment_end=None, skip_suggested_deletions=False)
+        chips = [chip for element, *_ in elements if int(element.get("startIndex", -1)) in inside and (chip := chip_mark(element))]
+        crossed = (
+            f"the smart chip {' and '.join(chips)}"
+            if chips
+            else "a pending deletion, inline object, table-cell boundary, or the hidden character at a code block's edge"
+        )
         raise ValueError(
-            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous "
-            "span (it crosses a pending deletion, inline object, table-cell boundary, or the hidden "
-            "character at a code block's edge) and was rejected to avoid modifying unselected content. "
-            "Use text from one side of it."
+            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous span (it crosses {crossed}) "
+            "and was rejected to avoid modifying unselected content. Use text from one side of it."
         )
 
-    last_char_idx = found_pos + needle_len - 1
+    return _text_range_at(body_content, found_pos, needle_len, full_text, starts, ends, seg_ends, protected_flags, link_objs, tab_id=resolved_tab_id)
+
+
+def _text_range_at(
+    body_content: list[dict[str, Any]],
+    found_pos: int,
+    length: int,
+    full_text: str,
+    starts: list[int],
+    ends: list[int],
+    seg_ends: list[int | None],
+    protected_flags: list[bool],
+    link_objs: list[dict[str, Any] | None],
+    *,
+    tab_id: str | None,
+) -> TextRange:
+    """The range of ``length`` characters, at least one, from ``found_pos`` in the text index that the lists make up."""
+    last_char_idx = found_pos + length - 1
     span_objs = link_objs[found_pos : last_char_idx + 1]
     first_link = span_objs[0]
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
+    link_spans: list[tuple[int, int, str | None]] = []
+    at = 0
+    for link, chars in itertools.groupby(range(found_pos, last_char_idx + 1), key=lambda pos: link_objs[pos]):
+        end = at + utf16_len("".join(full_text[pos] for pos in chars))
+        if link is not None:
+            link_spans.append((at, end, link.get("url")))
+        at = end
     return TextRange(
-        text=full_text[found_pos : found_pos + needle_len],
+        text=full_text[found_pos : found_pos + length],
         start_index=starts[found_pos],
         end_index=ends[last_char_idx],
-        tab_id=resolved_tab_id,
+        tab_id=tab_id,
         segment_end_index=seg_ends[last_char_idx],
         ends_on_protected_boundary=protected_flags[last_char_idx],
         link=uniform_link,
         link_url=uniform_url,
         link_addresses=frozenset((obj or {}).get("url") for ch, obj in zip(full_text[found_pos:], span_objs, strict=False) if ch != "\n"),
+        link_spans=tuple(link_spans),
         ends_in_link=link_objs[last_char_idx] is not None,
         link_starts_before=first_link is not None and _link_at(body_content, starts[found_pos] - 1) == first_link,
         link_goes_on=span_objs[-1] is not None and _link_at(body_content, ends[last_char_idx]) == span_objs[-1],
     )
 
 
+def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -> list[str]:
+    """Which of bold and italic new text for ``old`` would take over at ``index``, although not all words of ``old`` have it.
+
+    New text takes the style of the character before it, or at the start of a paragraph of the one after it.
+    """
+    words: list[dict[str, Any]] = []
+    taken: dict[str, Any] = {}
+    for paragraph in _iter_paragraph_elements(body):
+        beside = index - 1 if index > paragraph.get("startIndex", 0) else index
+        for element in paragraph["paragraph"].get("elements") or []:
+            run, start, end = element.get("textRun"), element.get("startIndex", 0), element.get("endIndex", 0)
+            if not run:
+                continue
+            style = run.get("textStyle") or {}
+            if start <= beside < end:
+                taken = style
+            units = str(run.get("content") or "").encode("utf-16-le")
+            inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
+            if inside.strip() and not run.get("suggestedDeletionIds"):
+                words.append(style)
+    return [name for name in ("bold", "italic") if taken.get(name) and not all(style.get(name) for style in words)]
+
+
+def split_at_line_breaks(
+    doc: dict[str, Any], target: TextRange, *, tab_id: str | None = None, tab_id_only: bool = False, skip_suggested_insertions: bool = False
+) -> list[TextRange]:
+    """The words of ``target`` in each paragraph that it reaches, without the line breaks; an empty range where it has none there.
+
+    ``skip_suggested_insertions`` is what ``target`` was found with.
+    """
+    doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
+    body = doc_tab.get("body", {}).get("content", [])
+    full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body, skip_suggested_insertions=skip_suggested_insertions)
+    ranges: list[TextRange] = []
+    pos = starts.index(target.start_index)
+    for n, words in enumerate(target.text.split("\n")):
+        if words:
+            ranges.append(_text_range_at(body, pos, len(words), full_text, starts, ends, *char_facts, tab_id=target.tab_id))
+        else:
+            index = target.start_index if n == 0 else ends[pos - 1]
+            # New text at the start of a paragraph would take on a link that begins there.
+            ranges.append(TextRange(index, index, tab_id=target.tab_id, ends_in_link=n > 0 or _link_at(body, index - 1) is not None))
+        pos += len(words) + 1
+    return ranges
+
+
 LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
+_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab
 
 
 _HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
@@ -459,19 +558,58 @@ def _iter_paragraph_elements(content: list[dict[str, Any]]) -> Any:
                     yield from _iter_paragraph_elements(cell.get("content", []))
 
 
-def bulleted_paragraph_starts(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> frozenset[int]:
-    """Start indices of the list items ``read`` shows as ``- item``: top-level bulleted items outside tables.
+def has_plain_numbers(bullet: dict[str, Any], lists_map: Mapping[str, Any]) -> bool:
+    """Whether the top level of a list item's list has plain numbers, such as 3, whatever mark follows them."""
+    levels = ((lists_map.get(str(bullet.get("listId") or "")) or {}).get("listProperties") or {}).get("nestingLevels") or [{}]
+    return bool(levels[0].get("glyphType") == "DECIMAL")
 
-    A bulleted heading reads as ``# text``, so it is not one.
+
+def numbered_items(content: list[dict[str, Any]], lists_map: Mapping[str, Any]) -> dict[int, int]:
+    """The number that the doc shows for each top-level item of a list with plain numbers, by the start index of its paragraph.
+
+    Google counts all items of a list, wherever they stand, those with a pending suggestion included. So does a paragraph count that is only
+    suggested to become an item, though it has no number here.
     """
-    return frozenset(
-        int(el["startIndex"])
-        for el in content
-        if "paragraph" in el
-        and "startIndex" in el
-        and _is_top_level_unordered(el["paragraph"].get("bullet"), lists_map)
-        and (el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") not in _READ_HEADING_STYLES
-    )
+    numbers: dict[int, int] = {}
+    counts: dict[str, int] = {}
+    for el in _iter_paragraph_elements(content):
+        bullet = el["paragraph"].get("bullet")
+        is_item = isinstance(bullet, dict)
+        if not is_item:
+            changes = (el["paragraph"].get("suggestedBulletChanges") or {}).values()
+            bullet = next((new for change in changes if isinstance(new := change.get("bullet"), dict) and new.get("listId")), None)
+        if bullet is None or int(bullet.get("nestingLevel") or 0) > 0 or not has_plain_numbers(bullet, lists_map):
+            continue
+        list_id = str(bullet["listId"])
+        first = lists_map[list_id]["listProperties"]["nestingLevels"][0].get("startNumber")
+        counts[list_id] = counts.get(list_id, (1 if first is None else int(first)) - 1) + 1
+        if is_item and "startIndex" in el:
+            numbers[int(el["startIndex"])] = counts[list_id]
+    return numbers
+
+
+def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
+    """The mark that ``read`` puts before each list item, by the start index of its paragraph: ``- `` or the number that the doc shows, as in ``3. ``.
+
+    Only top-level items outside tables have one, and of the numbered lists only those with plain numbers. A heading in a list reads as ``# text``.
+    Every other block of the body has an empty mark.
+    """
+    numbers = numbered_items(content, lists_map)
+    marks: dict[int, str] = {}
+    for el in content:
+        paragraph = el.get("paragraph") or {}
+        start, bullet = el.get("startIndex"), paragraph.get("bullet")
+        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
+        if start is None:
+            continue
+        marks[start] = ""
+        if is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
+            continue
+        if start in numbers:
+            marks[start] = f"{numbers[start]}. "
+        elif not _is_numbered(bullet, lists_map):
+            marks[start] = LIST_MARKER
+    return marks
 
 
 @dataclass(frozen=True)
@@ -482,15 +620,18 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     numbered: bool = False  # a list item with a number or letter
+    nested: bool = False  # a list item below the top level
+    list_level: tuple[str, int] | None = None  # the ID of a list item's list in the doc, and its level there
+    below_nested: bool = False  # the paragraph above is such an item
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
-    replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
+    below: ParagraphPlace | None = None  # at the end of a heading: the start of the paragraph right below it, if new lines can go in front of that
 
     @property
     def in_heading(self) -> bool:
@@ -514,24 +655,35 @@ def paragraph_at(
     """Say where ``index`` sits in its paragraph, and what kind of paragraph and doc that is."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
-    above_is_list_item = False
+    above_is_list_item = above_is_nested = False
     for block in body:
         for el in _iter_paragraph_elements([block]):
             bulleted = isinstance(el["paragraph"].get("bullet"), dict)
+            level = int(el["paragraph"]["bullet"].get("nestingLevel") or 0) if bulleted else 0
             named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 above_is_list_item = bulleted and named_style not in _HEADING_STYLES
+                above_is_nested = level > 0
                 continue
             in_table = "table" in block
             blocks = _code_block_ranges(body)
             # A code block's closing edge can start the paragraph below the block; that paragraph's text starts after it.
             at_start = index == start or (index == start + 1 and any(last == start for _, last in blocks))
+            below = None
+            # A line break that is only suggested, or pending deletion, may go, and lines below it would then join the heading.
+            line_break = (el["paragraph"].get("elements") or [{}])[-1].get("textRun") or {}
+            is_pending = bool(line_break.get("suggestedInsertionIds") or line_break.get("suggestedDeletionIds"))
+            if named_style in _HEADING_STYLES and index == end - 1 and not is_pending and not any(first == end for first, _ in blocks):
+                below = paragraph_at(doc, end, tab_id=tab_id, tab_id_only=tab_id_only)
             return ParagraphPlace(
                 at_start=at_start,
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
+                nested=level > 0,
+                list_level=(str(el["paragraph"]["bullet"].get("listId") or ""), level) if bulleted else None,
+                below_nested=above_is_nested,
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
                 paragraph_end=end,
@@ -540,6 +692,7 @@ def paragraph_at(
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not in_code_block,
                 fence=_open_fence_at(body, index),
+                below=below if below and below.paragraph_start == end else None,  # a table or the doc's end can be there instead
             )
     return ParagraphPlace()
 
@@ -678,41 +831,55 @@ def short_links_as_words(text: str) -> str:
     return SHORT_LINK_RE.sub(r"\1", text)
 
 
-def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def find_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
-    hits = _find_typed_needle_positions(full_text, starts, needle, bullet_starts)
+    hits = _find_typed_needle_positions(full_text, starts, needle, marks)
     words = short_links_as_words(needle)
-    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, bullet_starts)
+    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, marks)
 
 
-def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
-    ``read`` shows a real list item as ``- item`` although the doc text holds only
-    ``item``. So a needle with line-start ``- `` markers matches two ways, counted
-    together: literally, where it begins a line (an old literal ``- item`` paragraph),
-    and with the markers dropped, where every marked line begins a real list item (so
-    ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when neither form hits
-    does a mid-line literal count, so prose such as ``well - foo`` never shadows a
-    list item while ``- b`` in ``a - b`` is still found.
+    ``read`` shows a real list item as ``- item`` or ``3. item`` although the doc text holds only ``item``. So each line of a needle that
+    starts with such a mark matches two ways: a line that has the mark as text (an old typed list), or, with the mark dropped, the start of a
+    real item with that mark (so ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when there is no such match does a mark
+    in the middle of a line count, so prose such as ``well - foo`` never shadows a list item while ``- b`` in ``a - b`` is still found.
     """
-    stripped, marked = split_list_markers(needle)
-    every_literal = _all_positions(full_text, needle)
-    if not marked or not stripped:
-        return [(pos, len(needle)) for pos in every_literal]
-    hits = [(pos, len(needle)) for pos in every_literal if 0 not in marked or pos == 0 or full_text[pos - 1] == "\n"]
-    line_offsets, off = [], 0
-    for line in stripped.split("\n"):
-        line_offsets.append(off)
-        off += len(line) + 1
-    hits += [
-        (pos, len(stripped))
-        for pos in _all_positions(full_text, stripped)
-        if all(pos + line_offsets[n] < len(starts) and starts[pos + line_offsets[n]] in bullet_starts for n in marked)
-    ]
-    if hits:
-        return sorted(hits)
-    return [(pos, len(needle)) for pos in every_literal]
+    lines, marked = needle.split("\n"), {}
+    fence = None
+    for n, line in enumerate(lines):
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is None and fence is None and (mark := _SHOWN_MARK_RE.match(line)):
+            marked[n] = mark[0]
+    every_literal = [(pos, len(needle)) for pos in _all_positions(full_text, needle)]
+    if not marked:
+        return every_literal
+    blocks = sorted(marks)
+
+    def mark_in_front(pos: int) -> str:
+        """The mark of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
+        block = bisect.bisect_right(blocks, starts[pos]) - 1
+        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ""
+
+    parts = [f"(?P<mark{n}>{re.escape(marked[n])})?{re.escape(line[len(marked[n]) :])}" if n in marked else re.escape(line) for n, line in enumerate(lines)]
+    hits = []
+    for match in re.finditer(f"(?=(?P<all>{chr(10).join(parts)}))", full_text):
+        start, off, is_hit = match.start(), match.start(), True
+        for n, line in enumerate(lines):
+            is_typed = n not in marked or match[f"mark{n}"] is not None
+            if n in marked:
+                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else mark_in_front(off) == marked[n]
+            off += len(line) + 1 - (0 if is_typed else len(marked[n]))
+        if is_hit:
+            hits.append((start, len(match["all"])))
+    return hits or every_literal
+
+
+def is_item_with_mark(find: str, found: str) -> bool:
+    """Whether ``find`` starts with the mark that read shows in front of a list item, and ``found``, the doc's text for it, with that item's words."""
+    mark = _SHOWN_MARK_RE.match(find)
+    return bool(mark) and not found.startswith(find[: mark.end() + 1])  # the words can start with such a mark too
 
 
 def _all_positions(text: str, needle: str) -> list[int]:
@@ -782,7 +949,7 @@ def _render_paragraph_runs(
 
     parts: list[str] = []
     for pe in elements:
-        tr = pe.get("textRun")
+        tr = pe.get("textRun") or chips_as_text(pe, as_marks=True).get("textRun")
         if not tr:
             continue
         txt = tr.get("content", "").replace(CODE_BLOCK_EDGE, "")
@@ -860,15 +1027,12 @@ def _render_structural_content(
     *,
     inline: bool = False,
     inherited_deletion_ids: list[str] | None = None,
-    lists_map: dict[str, Any] | None = None,
+    marks: Mapping[int, str] | None = None,
     is_short_link: IsShortLink = _no_short_link,
 ) -> list[str]:
     """Recursively render paragraphs and tables (including nested tables inside cells).
 
-    A real top-level bulleted list item outside a table reads as ``- item``, the way a
-    heading reads with ``#``, so text read from a doc can be written back without
-    losing its lists. Numbered and nested items read as plain text, since the write
-    paths cannot make them.
+    ``marks`` has the list items that read with a mark in front, from shown_list_marks for the whole body. Nested items read as plain text.
     """
     lines: list[str] = []
     for structural in content:
@@ -876,7 +1040,6 @@ def _render_structural_content(
             p = structural["paragraph"]
             p_del_ids = p.get("suggestedDeletionIds") or inherited_deletion_ids
             prefix = ""
-            bullet = p.get("bullet")
             if not inline:
                 style = p.get("paragraphStyle", {}).get("namedStyleType", "NORMAL_TEXT")
                 prefix = {
@@ -889,9 +1052,9 @@ def _render_structural_content(
                     "HEADING_6": "###### ",
                 }.get(style, "")
             rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
-            if not inline and not prefix and rendered and _is_top_level_unordered(bullet, lists_map or {}):
-                prefix = LIST_MARKER
-                rendered = rendered.removeprefix(LIST_MARKER)
+            if not inline and not prefix and rendered and (mark := (marks or {}).get(structural.get("startIndex", -1))):
+                prefix = mark
+                rendered = rendered.removeprefix(LIST_MARKER) if mark == LIST_MARKER else rendered
             if inline:
                 if rendered:
                     lines.append(rendered)
@@ -955,16 +1118,26 @@ def _chip(element: dict[str, Any]) -> tuple[dict[str, Any], str]:
     return {}, ""
 
 
-def chips_as_text(node: Any) -> Any:
-    """This part of a doc with each smart chip replaced by a run of its words, linked if it is a link chip."""
+_CHIP_MARK = "<chip: "
+
+
+def chip_mark(element: dict[str, Any]) -> str:
+    """The smart chip in this element of a paragraph as read shows it, or "" if there is none, or Google gives no words for it."""
+    words = " ".join(_chip(element)[1].split())
+    return f"{_CHIP_MARK}{words}>" if words else ""
+
+
+def chips_as_text(node: Any, *, as_marks: bool = False) -> Any:
+    """This part of a doc with each smart chip replaced by a run of its words, linked if it is a link chip; or, as_marks, by what read shows for it."""
     if isinstance(node, list):
-        return [chips_as_text(item) for item in node]
+        return [chips_as_text(item, as_marks=as_marks) for item in node]
     if not isinstance(node, dict):
         return node
     chip, words = _chip(node)
     if not words:
-        return {key: chips_as_text(value) for key, value in node.items()}
-    uri = (chip.get("richLinkProperties") or {}).get("uri")
+        return {key: chips_as_text(value, as_marks=as_marks) for key, value in node.items()}
+    uri = None if as_marks else (chip.get("richLinkProperties") or {}).get("uri")
+    words = chip_mark(node) if as_marks else words
     run = {"content": words, "textStyle": {"link": {"url": uri}} if uri else {}}
     run |= {key: chip[key] for key in ("suggestedInsertionIds", "suggestedDeletionIds") if key in chip}
     return {"startIndex": node.get("startIndex", 0), "endIndex": node.get("endIndex", 0), "textRun": run}
@@ -1420,6 +1593,11 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     return range(max(start, 0), end)
 
 
+def starts_with_header_lines(text: str) -> bool:
+    """Whether a tab that holds only ``text`` has header lines, by the same rule as a doc's own (``find_header_lines``)."""
+    return bool(find_header_lines([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]))
+
+
 def _is_monospace_font(font_family: str | None) -> bool:
     if not font_family:
         return False
@@ -1451,7 +1629,7 @@ def _format_code_span(text: str, *, in_table: bool) -> str:
     return f"{fence}{code}{fence}"
 
 
-def _encode_markdown_url(url: str) -> str:
+def encode_markdown_url(url: str) -> str:
     return url.replace(" ", "%20").replace("|", "%7C").replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E")
 
 
@@ -1717,7 +1895,7 @@ def _render_accepted_paragraph_runs(
             parts.append(f"{lead}{trail}".replace("\x0b", line_break))
             continue
         label_parts = _render_styled_runs(core_runs, line_break=line_break, in_table=in_table)
-        encoded_url = _encode_markdown_url(link_url)
+        encoded_url = encode_markdown_url(link_url)
         parts.append(f"{lead.replace(chr(0x0B), line_break)}[{''.join(label_parts)}]({encoded_url}){trail.replace(chr(0x0B), line_break)}")
 
     rendered = "".join(parts)
@@ -1729,11 +1907,6 @@ def _render_accepted_paragraph_runs(
 # Paragraph styles read renders with a "#" prefix (see _render_structural_content).
 _HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level in range(1, 7))})
 _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
-
-
-def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
-    """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
 
 
 def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
@@ -1750,8 +1923,10 @@ def _list_item_prefix(
     ordered_counters: dict[tuple[str, int], int],
     level_marker_widths: dict[int, int],
     *,
+    shown: str = "",
     inline: bool = False,
 ) -> str:
+    """The item's mark in the export; ``shown`` is the one that read gives it, if any."""
     list_id = str(bullet.get("listId") or "")
     level = max(0, int(bullet.get("nestingLevel") or 0))
     # Reset deeper counters and marker widths on BOTH bullet and ordered paths.
@@ -1767,6 +1942,7 @@ def _list_item_prefix(
     else:
         marker = "- "
 
+    marker = shown or marker
     level_marker_widths[level] = len(marker)
     if inline:
         return marker
@@ -1779,6 +1955,7 @@ def _render_accepted_blocks(
     *,
     lists_map: dict[str, Any],
     dropped: dict[str, int],
+    marks: Mapping[int, str] | None = None,
     inline: bool = False,
 ) -> list[tuple[str, str]]:
     """Render accepted structural elements as ``(block_kind, markdown_line)`` tuples."""
@@ -1834,7 +2011,8 @@ def _render_accepted_blocks(
                 assert isinstance(bullet, dict)
                 if not rendered.strip():
                     continue
-                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, inline=False)
+                shown = (marks or {}).get(structural.get("startIndex", -1), "")
+                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, shown=shown)
                 item_body = rendered.strip()
                 # Strip ONE redundant literal "- " before line-start escaping so "- foo" -> "- foo"
                 # and "- - two" -> "- \- two" (never an empty bullet holding a nested bullet).
@@ -1936,7 +2114,7 @@ def render_accepted_markdown(
     body_content = doc_tab.get("body", {}).get("content", [])
     lists_map = doc_tab.get("lists") or {}
     dropped: dict[str, int] = {}
-    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, inline=False)
+    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, marks=shown_list_marks(body_content, lists_map))
     if not blocks:
         markdown = ""
     else:
@@ -1959,7 +2137,7 @@ def render_accepted_markdown(
     )
 
 
-def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
+def _code_block_spans(body_content: list[dict[str, Any]], marks: Mapping[int, str], is_short_link: IsShortLink) -> list[tuple[int, int]]:
     """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order.
 
     A closing edge at the start of a paragraph ends the block there: the text behind it, such as a heading, is outside.
@@ -1968,7 +2146,7 @@ def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, A
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
-        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content([element], [], [], inline=False, marks=marks, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
         text = "".join(str((e.get("textRun") or {}).get("content") or "") for e in (element.get("paragraph") or {}).get("elements") or [])
         starts_with_edge = text.count(CODE_BLOCK_EDGE) == 1 and text.startswith(CODE_BLOCK_EDGE)
@@ -2001,19 +2179,17 @@ def render_document_markdown(
     links: list[dict[str, str]] = []
     suggestions: list[dict[str, Any]] = []
     hr_idx = _first_horizontal_rule_index(body_content)
-    lists_map = doc_tab.get("lists") or {}
+    marks = shown_list_marks(body_content, doc_tab.get("lists") or {})
     lead_stripped = 0
     if hr_idx is None:
-        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content(body_content, links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
-        header_lines = _render_structural_content(
-            body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link
-        )
-        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
+        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(header_lines + body_lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
@@ -2028,7 +2204,7 @@ def render_document_markdown(
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
     code_blocks = [
-        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map, is_short_link)
+        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, marks, is_short_link)
     ]
 
     return {

@@ -314,7 +314,7 @@ def test_a_suggestion_command_only_suggests_on_any_doc(google, run_command, head
 
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_commands_that_can_not_suggest_are_refused_on_a_suggest_doc(google, run_command, run_mcp_tool, dry_run) -> None:
-    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    doc = google.add(google.text(SUGGEST_HEADER), google.horizontal_line(), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
     before = doc.snapshot()
     options = ["--dry-run"] if dry_run else []
     for argv in (["edit-replace-all", google.doc_id, "--text", "NEW", "--expected-revision-id", "rev-1"], ["format-tables", google.doc_id]):
@@ -326,7 +326,7 @@ def test_commands_that_can_not_suggest_are_refused_on_a_suggest_doc(google, run_
 
 
 def test_commands_that_can_not_suggest_work_with_mode_edit(google, run_command) -> None:
-    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    doc = google.add(google.text(SUGGEST_HEADER), google.horizontal_line(), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
     result = run_command("format-tables", google.doc_id, "--mode", "edit")
     assert result.state == "ok" and result.out["changed"] is True, result
     # The layout is right now, so there is nothing left to refuse.

@@ -25,6 +25,7 @@ from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
+    HeaderLossRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -64,6 +65,7 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
         (
             AmbiguousTextError,
             SoleEditorRefusedError,
+            HeaderLossRefusedError,
             RenameRefusedError,
             SuggestionAcceptRefusedError,
             SuggestTagRefusedError,
@@ -159,10 +161,11 @@ def gdocs_read(
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
-    A real list item reads as ``- item`` and a heading as ``# ``; every write tool turns those line starts
-    back into a real bullet or heading, so text you read can be written back as is. [[TITLE]] is a link to the NN doc
+    A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns ``- `` and ``# ``
+    back into a real bullet or heading, and a number that you write stays typed text. [[TITLE]] is a link to the NN doc
     with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
-    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. code_blocks, given only
+    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. ``<chip: WORDS>`` is a smart chip (a date, person,
+    file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
@@ -452,7 +455,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule (or the whole tab, header included, if it has no real horizontal rule; a typed --- is not one) with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Without a real horizontal rule (a typed --- is not one) it overwrites the whole tab. It is refused if that tab has header lines (Parent:, Index: or Owner: with a #tag, and those below), unless `text` starts with such lines too. Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,
@@ -476,7 +479,7 @@ def gdocs_replace_all(
     """Always refused: this is the old name of gdocs_overwrite_body_below_rule. To find and replace text, use gdocs_edit_replace or gdocs_doc_change_list_apply."""
     reason = (
         "gdocs_replace_all is now gdocs_overwrite_body_below_rule, with the same arguments, and nothing was changed. It overwrites everything below "
-        "the first horizontal line, or the whole tab, header included, if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_doc_change_list_apply for more than one change."
+        "the first horizontal line, or the whole tab if there is no such line. To find and replace text, use gdocs_edit_replace, or gdocs_doc_change_list_apply for more than one change."
     )
     return {"output_state": "refused", "reasons": [reason]}
 

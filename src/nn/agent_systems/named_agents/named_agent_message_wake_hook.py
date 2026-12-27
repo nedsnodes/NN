@@ -218,7 +218,7 @@ def read_config(path: Path) -> dict:
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}  # a machine with no named agents; named_agent_wake_daemon reports a broken config
+        return {}  # a machine with no named agents; named_agent_wake_daemon reports a broken config, but only when it starts
     return config if isinstance(config, dict) else {}
 
 

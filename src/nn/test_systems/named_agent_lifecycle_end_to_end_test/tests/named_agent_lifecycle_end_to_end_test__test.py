@@ -139,7 +139,7 @@ class FakeLifecycle:
         if not resumed:
             self.session_id = f"session-{self.starts}"
         self.write_transcript(SYNTHETIC if resumed else OPENING_PROMPT)
-        record = self.paths.park_log_folder / f"{NAME}-session.json"
+        record = self.paths.park_log_folder / NAME / "session_record.json"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"session_id": self.session_id}), encoding="utf-8")
         self.write_transcript(TOOL_CALL)
@@ -199,7 +199,7 @@ class FakeLifecycle:
 
     def _on_helper_kills(self, hand_off: bool) -> None:
         self.sessions.pop(NAME, None)
-        (self.paths.park_log_folder / f"{NAME}-session.json").unlink()
+        (self.paths.park_log_folder / NAME / "session_record.json").unlink()
         self.parks += 1
         if not (self.faults.get("final_helper_lingers") and self.parks == 4):
             self.sessions.pop(f"{NAME}-park", None)
@@ -494,6 +494,16 @@ def test_another_name_that_ends_in_trial_is_accepted(paths, capsys) -> None:
     assert (code, out["output_state"]) == (0, "pass"), out
 
 
+def test_a_missing_worktree_is_refused_with_the_command_that_makes_it(paths, capsys) -> None:
+    # Neither the name nor the account is a default, so the command must take both from this run.
+    _write_config(paths, agents={"other-trial": {"github_account": "mac-claude"}})
+    out = _input_error(paths, capsys, None, "--name", "other-trial", "--account", "other-account")
+    _, *after = " ".join(out["reasons"]).split("named_agent_create")
+    assert len(after) == 1, out
+    words = {word.strip("`'\".,;:()") for word in after[0].split()}
+    assert {"other-trial", "other-account", "--trial", "--no-start"} <= words, out
+
+
 def test_missing_haiku_setting_is_refused_with_the_fix(paths, capsys) -> None:
     ((paths.worktrees_folder / NAME) / ".claude" / "settings.local.json").unlink()
     out = _input_error(paths, capsys)
@@ -555,11 +565,11 @@ def test_a_turn_finished_before_the_new_pane_is_seen_still_counts(paths, capsys)
 
 
 def test_a_failure_in_the_park_log_fails_the_step(paths, capsys) -> None:
-    paths.park_log_folder.mkdir(parents=True)
-    (paths.park_log_folder / f"{NAME}-park.log").write_text(
+    (paths.park_log_folder / NAME).mkdir(parents=True)
+    (paths.park_log_folder / NAME / "park.log").write_text(
         "2026-12-07 09:00:00 named_agent_park: FAILED: an old failure from an earlier run\n", encoding="utf-8"
     )
-    world = FakeLifecycle(helper_log_failure=(paths.park_log_folder / f"{NAME}-park.log"))
+    world = FakeLifecycle(helper_log_failure=(paths.park_log_folder / NAME / "park.log"))
     code, out = _run(paths, world, capsys)
     assert code == 1 and out["failed_step"] == "hand_off" and out["reasons"]
 

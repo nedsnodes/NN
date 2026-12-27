@@ -513,7 +513,7 @@ def test_docs_can_be_undone_while_the_renamed_agent_runs(docs: RenameTrial) -> N
     docs.titles()
     docs.texts()
     docs.sessions.write_text("blue_van_manager\n")
-    put(docs.state_folder / "blue_van_manager-session.json", {"session_id": "1"})
+    put(docs.state_folder / "blue_van_manager/session_record.json", {"session_id": "1"})
     assert docs.run("undo")["output_state"] == "undone"
     assert docs.contents() == before
 

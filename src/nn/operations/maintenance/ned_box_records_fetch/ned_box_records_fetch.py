@@ -30,7 +30,8 @@ CHANGING_FOLDERS: dict[str, tuple[str, ...]] = {
     ".codex/sessions": (),
     ".gemini/antigravity-cli/brain": (),
     ".gemini/antigravity-cli/conversations": (),
-    ".local/state/NN_logs": (),
+    # Hard links to the sessions of .claude/projects, and of the Mac, which has its own.
+    ".local/state/NN_logs": ("agent_systems/session_records",),
     # Temporary files, what the Mac sent, and sign-in files, which can be made again.
     ".local/state/nn-agents": ("claude_tmp", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
 }

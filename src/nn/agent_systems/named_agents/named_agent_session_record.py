@@ -1,10 +1,10 @@
 """The record of a named agent's current Claude Code session, so the next start can resume it after a crash, or after a coder's park.
 
-named_agent_start writes NAME-session.json once NAME's tmux session has started, and named_agent_park deletes it just
+named_agent_start writes NAME/session_record.json once NAME's tmux session has started, and named_agent_park deletes it just
 before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed,
 unless it says "parked": true. named_agent_park writes that for a coder whose context still has room or who is in the middle of a
 job, so that the next start reopens the session, with all that it knows of the code (coders_and_test_managers__HLD, section 2).
-See agent_session_continuity__HLD, section 3.1.
+See named_agent_lifecycle__HLD, section 5.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
 """
@@ -37,17 +37,22 @@ class SessionPlan:
     previous_transcript: Path | None = None  # new session only: the session that came before it
     was_parked: bool = False  # resumed session only: it was parked and didn't crash
 
-    def claude_arguments(self) -> list[str]:
-        if not self.is_resume:
-            return [f"--session-id={self.session_id}"]
-        # By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file.
-        return ["--system-prompt-snapshot=off", f"--resume={self.session_id}"]
+    def claude_arguments(self, *, will_be_reopened: bool) -> list[str]:
+        """will_be_reopened: the agent's sessions are resumed after a park, as a coder's are, so this one starts with the options of a resume.
+
+        By default a resumed session keeps its first system prompt, and so misses any change to the agent's instructions file. With the
+        snapshot off, Claude Code orders the start of the prompt differently: a session that was started without the option would lose
+        its whole prompt cache when it is resumed. But a fork of a session that was started with it can't use the session's cache, so only
+        a session that will probably be resumed starts with it.
+        """
+        session = f"--resume={self.session_id}" if self.is_resume else f"--session-id={self.session_id}"
+        return ["--system-prompt-snapshot=off", session] if self.is_resume or will_be_reopened else [session]
 
     def launch_arguments(self) -> list[str]:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
         arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
         arguments += ["--was_parked"] if self.was_parked else []
-        arguments += ["--crashed-transcript", str(self.crashed_transcript)] if self.crashed_transcript else []
+        arguments += ["--crashed_transcript", str(self.crashed_transcript)] if self.crashed_transcript else []
         return arguments + (["--previous_transcript", str(self.previous_transcript)] if self.previous_transcript else [])
 
 

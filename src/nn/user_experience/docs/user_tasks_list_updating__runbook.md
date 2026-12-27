@@ -1,4 +1,4 @@
-Parent: [user\_experience\_\_AA](../user_experience__AA.md) · Exports To: src/nn/user\_experience/docs/user\_tasks\_list\_updating\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-27T05:25Z · #last\_fast\_review: 2026-12-26T10:38Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [user\_experience\_\_AA](../user_experience__AA.md) · Exports To: src/nn/user\_experience/docs/user\_tasks\_list\_updating\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-27T11:35Z · #last\_fast\_review: 2026-12-26T10:38Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: user\_tasks\_\_list (Drive only) (Drive only) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)
 
@@ -6,7 +6,7 @@ Related: user\_tasks\_\_list (Drive only) (Drive only) · [runbook\_writing\_\_r
 
 One page, user\_tasks\_\_list (Drive only), holds everything that needs the user: questions, reviews, concerns, and jobs that only the user can do, most important first. This runbook says how agents keep the page easy to understand and up to date.
 
-When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a refresh point (the end of a round of work, before a compaction, or at half its context window, as in [agent\_reincarnation\_\_runbook](../../agent_systems/named_agents/docs/agent_reincarnation__runbook.md)).
+When to run this: an agent has something only the user can do or decide; the user answers an item; or nn-leader reaches a refresh point (the end of a round of work, before a compaction, or when a hook says that its context is past its limit).
 
 Who does it: any agent adds its own items, without asking nn-leader first (section 5, steps 1 and 2). nn-leader owns the page: it orders the items, watches for answers, passes them on and removes what is finished. It takes an item off only if the item fails the test in section 5, step 1, and then tells the agent why. Two programs also write there, and change none of its items' text: nn-gdocs rename gives a link that shows a doc's old title the new one, and the header check (doc\_header\_sweep), which runs every hour and about 2 minutes after an edit, corrects the header.
 

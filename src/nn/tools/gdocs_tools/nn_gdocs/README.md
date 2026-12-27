@@ -172,7 +172,7 @@ nn-gdocs -a agy export <DOC_ID> --output docs/my-doc.md
 
 # Apply a whole doc_change_list in one call (one read, one write pinned to it, one verify; two when a #suggest doc gets both suggestions and header edits); prefer this over
 # several single edit/suggest/comment/reply calls. Edits or suggests by the doc's #edit/#suggest header tag:
-nn-gdocs -a agy doc_change_list_apply <DOC_ID> --changes changes.json
+nn-gdocs -a agy doc_change_list_apply <DOC_ID> changes.json
 #   changes.json: [{"op": "replace", "find": "old", "text": "new"}, {"op": "insert_after", "find": "x", "text": " y"},
 #                  {"op": "append", "text": "..."}, {"op": "comment", "find": "x", "text": "why?"},
 #                  {"op": "reply", "comment_id": "<ID>", "text": "done", "resolve": true}]  (resolve: only a thread an agent started)
@@ -203,7 +203,7 @@ nn-gdocs -a agy reject-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 
 # Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode). If the title ends in a subtype such as __HLD that has a guide, HLD_writing__runbook, writing_guide in the result links it:
-nn-gdocs -a agy create --title "My Doc" --from-md draft.md
+nn-gdocs -a agy create "My Doc" --from-md draft.md
 
 # Link the names of NN docs that are already in a doc's text (refused on a #suggest doc; no words change; "links" in the result lists them):
 nn-gdocs -a agy link_doc_names <DOC_ID> --dry-run
@@ -216,7 +216,7 @@ nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 # List Pageless tables wider than 648 PT (or --max-width) in every doc in a folder and the folders below it (read-only; exit 1 if any):
 nn-gdocs -a agy check-table-widths <FOLDER_ID>
 
-# Replace body below the first horizontal rule in one live edit (--expected-revision-id is required):
+# Replace body below the first horizontal rule in one live edit (--expected-revision-id is required). Without such a rule it replaces the whole tab, and is refused if that has header lines, unless the new text starts with header lines too:
 nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-id <REV_ID>
 ```
 

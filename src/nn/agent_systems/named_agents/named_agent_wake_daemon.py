@@ -41,10 +41,11 @@ from nn.agent_systems.named_agents.named_agent_start import (
 )
 from nn.agent_systems.named_agents.named_agent_wake_requests import WakeRequest, open_wake_requests_folder, read_wake_requests, refuse_wake_request
 from nn.agent_systems.named_agents.send_named_agent_alert import start_named_agent_alert
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 
 TOOL_NAME = "named_agent_wake_daemon"
 DAEMON_ALERT_SENDER = "named_agent_wake_daemon"
-DEFAULT_NN_AGENTS_CONFIG_PATH = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+DEFAULT_NN_AGENTS_CONFIG_PATH = nn_agents_config_path()
 DEFAULT_WAKE_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"
 WAKE_REQUESTS_INTERVAL_S = 1.0
 TMUX_TIMEOUT_S = 15
@@ -68,9 +69,9 @@ def load_named_agent_wake_daemon_config(path: Path) -> dict[str, str]:
     try:
         agents = {
             check_named_agent_start_argument(name): check_named_agent_start_argument(spec["github_account"])
-            for name, spec in json.loads(path.read_text(encoding="utf-8"))["agents"].items()
+            for name, spec in read_nn_agents_config(path)["agents"].items()
         }
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise NamedAgentWakeDaemonError(f"Can't use config file {path}: {type(exc).__name__}: {exc}") from exc
     if not agents:
         raise NamedAgentWakeDaemonError(f"Can't use config file {path}: it lists no agents")

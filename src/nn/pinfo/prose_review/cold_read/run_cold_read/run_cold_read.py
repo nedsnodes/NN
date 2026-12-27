@@ -18,17 +18,18 @@ SUBTYPE_writing__runbook.md, and gets no context pack. Without --reader, fast-cl
 has a guide and --zero-context isn't given.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
-in the title means, its header line, and what each tag in that line means, both from GLOSSARY_FILE. A file's title
+in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
-By default each reader gets the Minimal-Context pack (the setup's files: AGENTS.md, NN Glossary, NN Naming Rules).
---zero-context gives it no pack: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
+By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, without its pending
+suggestions. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
+--zero-context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
-agent with no other context, such as the pack's own docs.
+agent with no other context, such as NN_glossary itself.
 
 Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
-text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
-sentence, so the author can check what the reader understood, even when the doc read clean.
+text with the sentence ids the reader saw. Every finding is in the doc_change_list or under unplaced, so nobody needs to
+open the report.
 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
@@ -74,7 +75,6 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     MiniAgentStartError,
     _write_mini_agent_file_atomically,
-    build_mini_agent_context_pack,
     check_mini_agent_model,
     read_mini_agent_setup,
     run_mini_agent_job,
@@ -82,6 +82,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
 from nn.pinfo.prose_review.suggestions_accept__common import split_at_suggestions
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -108,7 +109,6 @@ COLD_READ_ZERO_CONTEXT_READERS = {
 COLD_READ_ZERO_CONTEXT_READER_FILE = COLD_READ_DIR / "cold_read_zero_context_reader__prompt.md"
 COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
-GLOSSARY_FILE = REPO_ROOT / "src/nn/pinfo/glossaries/docs/NN_glossary.md"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
@@ -121,7 +121,6 @@ TABLE_ROW = re.compile(r"^[ \t]*\|.*\|[ \t]*$", re.MULTILINE)
 NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
-GLOSSARY_ROW = re.compile(r"^\| (`[^|]+`) \| (.+) \|$", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
 HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|Read to use|Read to change):|this doc exports to\b)")
 LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
@@ -161,14 +160,6 @@ class ColdReadAbout:
     subtype_meaning: str | None
     header: str | None
     tag_meanings: dict[str, str | None]
-
-
-def read_glossary_meanings(glossary_file: Path = GLOSSARY_FILE) -> dict[str, str]:
-    """Each term in the glossary's tables, in lower case, with its meaning. A row may name several forms: `NN_handoff, __handoff`."""
-    text = glossary_file.read_text(encoding="utf-8")
-    return {
-        term.strip().lower(): meaning for terms, meaning in GLOSSARY_ROW.findall(text) for span in re.findall(r"`([^`]+)`", terms) for term in span.split(",")
-    }
 
 
 def visible_text_without_suggestions(text: str) -> str:
@@ -449,22 +440,25 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     p.add_argument(
         "--zero-context",
         action="store_true",
-        help="give readers only the doc's text and metadata, with no AGENTS.md, glossary or naming rules (for foundational and newcomer docs)",
+        help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
     )
-    p.add_argument("--account", default="claude", help="your nn-gdocs agent account, for --doc (default: claude)")
+    p.add_argument("--account", default="claude", help="your nn-gdocs agent account, which reads NN_glossary and --doc (default: claude)")
     p.add_argument("--model", help="override the setup's model")
     p.add_argument("--dry-run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
     return p
 
 
-def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, snapshots_dir: Path) -> dict:
+def _run(
+    args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, snapshots_dir: Path, warnings: list[str]
+) -> dict:
+    glossary = read_glossary(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, runner=runner, warnings=warnings)
     setup = read_mini_agent_setup(COLD_READ_SETUP_FILE)
     if args.model:
         setup = replace(setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
-    pack = no_context_pack if args.zero_context else build_mini_agent_context_pack(setup, REPO_ROOT)
+    pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    about = describe_cold_read_target(target, read_glossary_meanings())
+    about = describe_cold_read_target(target, glossary.list_meanings())
     readers = choose_readers(args.reader, about, zero_context=args.zero_context)
     packs = {reader: no_context_pack if reader == WRITING_GUIDE_READER else pack for reader in readers}
     briefs = {reader: build_cold_read_brief(reader, target, about, zero_context=args.zero_context) for reader in readers}
@@ -480,7 +474,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         "context": "zero" if args.zero_context else "minimal",
     }
     # writing-guide alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
-    keeps_snapshot = target.doc and snapshots_dir.is_dir() and readers != [WRITING_GUIDE_READER]
+    is_cold_read = readers != [WRITING_GUIDE_READER]
+    keeps_snapshot = target.doc and snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the snapshot holds the text they read, not the author's later fixes.
     cold_read_text_snapshot = read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot else None
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if cold_read_text_snapshot else None
@@ -554,12 +549,14 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         result["snapshot_file"] = str(snapshot_file)
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
-    check = (
-        "First read each reader's report_file: fast-clarify's restates the doc sentence by sentence, so check that it understood "
-        "what the doc means to say, and fix the doc where it did not."
-    )
+    finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
+    if is_cold_read:
+        finish += (
+            " When every read that step 1 of the cold-read skill asks for is done and its findings are settled, stamp #last_fast_review in the doc's header, "
+            "as step 4 says."
+        )
     if not changes and not unplaced:
-        return {**result, "output_state": "clean", "next": check}
+        return {**result, "output_state": "clean", "next": finish}
     if target.doc:
         apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} doc_change_list_apply {target.doc} --changes {args.doc_change_list_file}`."
     else:
@@ -568,8 +565,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "If the file is exported from a Google Doc, change that doc instead."
         )
     result["next"] = (
-        f"{check} Then triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
-        f"ones, and turn clear fixes into replace changes. {apply}"
+        "First triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"ones, and turn clear fixes into replace changes. {apply} {finish}"
     )
     return {**result, "output_state": "findings_listed"}
 
@@ -589,12 +586,15 @@ def run_cold_read_cli(
         parser.error("--title is for --file; a Google Doc's own title is used")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
+    warnings: list[str] = []
     try:
-        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir)
-    except (RunColdReadError, MiniAgentStartError) as exc:
+        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir, warnings=warnings)
+    except (RunColdReadError, GlossaryReadError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"unexpected {type(exc).__name__}: {exc}"]}
+    if warnings:
+        result["warnings"] = warnings
     return print_tool_output(RUN_COLD_READ_TOOL_NAME, result, RUN_COLD_READ_EXIT_CODES)
 
 

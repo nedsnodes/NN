@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:50Z · #last\_fast\_review: 2026-12-25T06:44Z · #last\_full\_review: pending
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/skills\_\_list.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T13:11Z · #last\_fast\_review: 2026-12-25T06:44Z · #last\_full\_review: pending
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) · [agent\_instructions\_\_AA](../agent_systems/agent_instructions/agent_instructions__AA.md)
 
@@ -22,6 +22,7 @@ The skills NN needs. A skill is a named, reusable procedure an agent invokes as 
 | /hld-write | Meta-tool based skill that writes or updates a high-level design (HLD) | `#aspirational` |
 | /merge | Merges an approved NN pull request: says when one may merge, how to get it reviewed, and how to merge it through the merge gate. File: .agents/skills/merge/SKILL.md | `#live` |
 | /pr-review-write | Meta-tool based skill that writes or updates a PR review | `#aspirational` |
+| /rename-or-move-everywhere | Renames or moves something everywhere at once, in code, Google Docs, agents and ned-box, with the tool rename\_or\_move\_everywhere: settle the names, plan, change the code, then the docs, and check. File: .agents/skills/rename-or-move-everywhere/SKILL.md (master rename\_or\_move\_everywhere\_skill\_\_instructions (Drive only); see [meta\_tools\_\_HLD](./meta_tools/docs/meta_tools__HLD.md)) | `#live` |
 | /root-cause | Finds and fixes why a problem could happen, in code or prose, instead of patching the one case; used when a fix would correct only the one case, when the cause is unclear or the problem comes back, and when a fix didn't work. File: .agents/skills/root-cause/SKILL.md (master root\_cause\_skill\_\_instructions (Drive only); see [root\_cause](../common/docs/root_cause.md)) | `#live` |
 | /sanity-check | Simplifies, cleans up or stress-tests a design | `#aspirational` |
 

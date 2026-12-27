@@ -1,4 +1,4 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T18:12Z · #last\_fast\_review: 2026-12-26T16:40Z · #last\_full\_review: 2026-12-26T04:39Z
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T15:31Z · #last\_fast\_review: 2026-12-26T16:40Z · #last\_full\_review: 2026-12-26T04:39Z
 
 Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
@@ -72,7 +72,7 @@ In the table, Opus or Sonnet is the model that the mini-agent runs on. Each savi
 | 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Try it first, on old review rounds, with the pass mark set before the first run. Nearly all of these jobs use something that the agent handing over the job already knows, so the brief decides whether it works. |
 | 2 | build\_code\_change: write or change a program with its tests | `smart_meta_tool`, or a `mini_agent` with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Try it second. It has the largest ceiling and the largest risk: weaker code brings more review rounds. |
 | 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | `smart_meta_tool`; extends run\_cold\_read | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
-| 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Later. Much of its cost was one move of NN's files into new folders, which may not come again. |
+| 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Built, as a tool with a skill and no mini-agent, because the user asked for it: see section 13 of tools\_\_contract (Drive only). |
 | 5 | Clean up after a merge: update \~/NN, and delete the branches that the pull request has finished with | `meta_tool`; a new command in task\_to\_pull\_request | 0.6 to 1.4% | Below the bar as a new command: ratio about 1.2 to 2.7 (300 lines with tests). Its owner, git\_and\_github\_manager, may find a cheaper way. |
 | 6 | update\_doc\_to\_match: find the passages a decision makes wrong, and draft new text | `smart_meta_tool`; could start from documentation-expert | 0.8% on Opus, 1.1% on Sonnet (the job is 5%) | Not now. Most of these jobs take 2 turns, too few to gain. |
 | 7 | Google Docs read-then-edit, beyond what doc\_change\_list\_apply covers | `meta_tool`; extends doc\_change\_list\_apply | 1.0% | Not now. |
@@ -83,6 +83,7 @@ Don't build these, because each would save too little:
 - Setting the Status line when an agent starts or parks: agents nearly always do it in the same turn as something else.
 - One command for lint, tests, commit and push: agents already join these in one shell command.
 - A hook that names doc\_change\_list\_apply at the second single Docs edit: its ratio is about 1. Look again if single Docs edits become much more common.
+- A command that replaces several texts in files, each checked to occur once: agents write about 890 such scripts a day, but a command would remove only the few lines around the texts, about $0.80 a day. Its ratio is below 1.
 - locate-then-show, branch-read and pr-context: most of their chains have only two steps.
 - research\_question: Claude Code's Explore subagent already does its read-only part.
 - Starting from a handoff doc: most of its cost is loading the agent's context in the first turn, which a meta-tool can't remove. Shorter instructions can.

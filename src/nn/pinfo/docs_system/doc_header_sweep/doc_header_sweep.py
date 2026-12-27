@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import (
     DOC_URL_RE,
     DocsExportError,
@@ -341,14 +342,15 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
 
 
 def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_owners_path: Path) -> DocHeaderSweepConfig:
-    configs = []
-    for path in (agents_path, settled_owners_path):
-        try:
-            configs.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise DocHeaderSweepError(f"can't read {path}: {error}") from error
-    agents, settled = configs
-    ids = [agents.get(key) if isinstance(agents, dict) else None for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
+    try:
+        agents = read_nn_agents_config(agents_path)
+    except NnAgentsConfigError as error:
+        raise DocHeaderSweepError(str(error)) from error
+    try:
+        settled = json.loads(settled_owners_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise DocHeaderSweepError(f"can't read {settled_owners_path}: {error}") from error
+    ids = [agents.get(key) for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
     if not isinstance(agents.get("agents"), dict) or not agents["agents"]:

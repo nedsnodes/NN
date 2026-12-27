@@ -1,8 +1,8 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/test\_systems\_\_HLD.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:58Z · #last\_fast\_review: 2026-12-27T10:52Z · #last\_full\_review: pending
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/test\_systems\_\_HLD.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:12Z · #last\_fast\_review: 2026-12-27T10:52Z · #last\_full\_review: pending
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md) · [test\_systems\_\_runbook](./test_systems__runbook.md)
 
-Read to change: test\_systems\_\_contract (Drive only) · test\_systems\_\_test\_plan (Drive only) · [fast\_test\_runs\_\_HLD](./fast_test_runs__HLD.md) · [end\_to\_end\_test\_\_HLD](./end_to_end_test__HLD.md)
+Read to change: test\_systems\_\_contract (Drive only) · [fast\_test\_runs\_\_HLD](./fast_test_runs__HLD.md) · [end\_to\_end\_test\_\_HLD](./end_to_end_test__HLD.md)
 
 ---
 
@@ -13,7 +13,7 @@ For whoever changes the test systems, or reviews or tests their code. To use the
 ## 1. The Job
 
 - The job: show that NN's code does what its contracts promise, that the outside programs still behave as NN expects, and that agents do the right thing with a prompt. Tests run as plain-code batch jobs, and an agent hears only of a failure.
-- What makes it happen: GitHub and the merge gate run the unit tests, and timers on ned-box run the end\_to\_end\_tests and outside\_dependency\_tests. An `agent_eval` has nothing that starts it (section 6).
+- What makes it happen: GitHub and the `merge gate` run the unit tests that a change can affect, and timers on ned-box run all unit tests, the end\_to\_end\_tests and the outside\_dependency\_tests. An `agent_eval` has nothing that starts it (section 6).
 - Who reads what: every agent reads [test\_systems\_\_AA](../test_systems__AA.md). Managers, coders, test\_managers and test\_coders read [test\_systems\_\_runbook](./test_systems__runbook.md). Whoever writes an `agent_eval` reads [agent\_eval\_writing\_\_runbook](./agent_eval_writing__runbook.md), and test\_systems\_manager reads [test\_systems\_manager\_\_runbook](./test_systems_manager__runbook.md). Whoever changes the test systems reads this page.
 
 ## 2. The Four Kinds of Test
@@ -22,9 +22,9 @@ A kind of its own is worth having only if we must plan it, use it, treat it or r
 
 | **Kind** | **What it checks** | **Where, and what starts it** | **Protection** | **Who hears of a failure** | **Cost** |
 | --- | --- | --- | --- | --- | --- |
-| unit\_test (NAME\_\_test.py) | NN's code, one piece or a whole tool, with fakes for outside programs | GitHub, on every pull request and every push to main; the merge gate; agents by hand | src/nn/conftest.py: an empty home folder, no logins, no other machine. It catches mistakes and isn't a sandbox | The pull request's author. On main, the merge's author and test\_systems\_manager, from main\_test\_failure\_alert | $0: GitHub's runners are free for public repositories |
+| unit\_test (NAME\_\_test.py) | NN's code, one piece or a whole tool, with fakes for outside programs | The affected ones: GitHub, on every pull request, the `merge gate`, and agents by hand. All of them: ned-box, on the newest main every few hours | src/nn/conftest.py: an empty home folder, no logins, no other machine. It catches mistakes and isn't a sandbox | The pull request's author. On main, the merge's author and test\_systems\_manager, from all\_tests\_timer\_run | $0: GitHub's runners are free for public repositories |
 | `end_to_end_test` | A whole tool against real tmux, claude and Google Docs. One suite so far, the life of a named agent | ned-box: when main changes a file that the suite watches, weekly, and by hand | A config, a checkout and a trial agent of its own | maintenance\_manager, who passes it on | About $0.035 a run |
-| `outside_dependency_test` (NAME\_\_outside\_dependency\_test.py) | That programs, APIs and logins still work as NN expects | ned-box: daily at about 07:00, and by hand | None: it needs the real logins. It writes only to its own test doc | maintenance\_manager, who passes it on | A few cents a day, and a little of the Gemini subscription. The three model runs of git\_and\_github's check aren't measured |
+| `outside_dependency_test` (NAME\_\_outside\_dependency\_test.py) | That programs, APIs and logins still work as NN expects | ned-box: daily at about 07:00, and by hand | None: it needs the real logins. It writes to its own test doc, and to files of its own in \~/.local/state/nn-tests/, which also say when a dear check last passed. It does so with --no\_record too | maintenance\_manager, who passes it on | A few cents a day, and a little of the Gemini subscription. The three model runs of git\_and\_github's check aren't measured |
 | `agent_eval` | Whether agents do the right thing with a text written for them | ned-box, by hand. The author of a change to the text is asked to run it before the merge | A prompt's model gets no tools. A skill's agent runs in a bwrap jail | Whoever started it reads the output | A prompt: up to $1.11 for one command so far (2026-12-25), and $0.05 to $0.17 for one run of the cold-read prompt. A skill: about $4 (2026-12-26) |
 
 ## 3. Parts
@@ -33,8 +33,8 @@ test\_systems\_manager owns them all, except where a row says otherwise. They ar
 
 | **Part** | **What it does** | **What it doesn't do** |
 | --- | --- | --- |
-| affected\_tests\_run | Runs the unit tests that a change can affect | It can't see every link: GitHub's run of all tests catches the rest ([fast\_test\_runs\_\_HLD](./fast_test_runs__HLD.md)) |
-| main\_test\_failure\_alert | Every 5 minutes, looks for the merge after which GitHub's tests on main began to fail, and tells its author once. It reports again only after a run has passed | It doesn't take the merge back |
+| affected\_tests\_run | Runs the unit tests that a change can affect | It can't see every link: the run of all tests on main catches the rest ([fast\_test\_runs\_\_HLD](./fast_test_runs__HLD.md)) |
+| all\_tests\_timer\_run | Runs all unit tests on the newest main every few hours, finds the merge after which a test began to fail, and tells its author | It doesn't take the merge back |
 | end\_to\_end\_test\_timer\_run | Every 15 minutes, runs git fetch and decides whether a suite is due | It doesn't judge the suite's result |
 | named\_agent\_lifecycle\_end\_to\_end\_test | The one suite ([end\_to\_end\_test\_\_HLD](./end_to_end_test__HLD.md)) | It doesn't test the wait before a park |
 | outside\_dependency\_tests\_run | Runs every `outside_dependency_test` under src/nn, so a new file joins by itself once \~/NN is updated after its merge | It doesn't own the checks: each subsystem keeps its own in its tests/ folder. Those of no subsystem (claude, the GitHub tokens, Google Docs) are in outside\_dependency\_tests/. code\_review checks the reviewers' jails, git\_and\_github that claude, codex and agy obey a refused command and that GitHub's rulesets are on, efficiency the token counts that the programs log, maintenance what its tools read from gh and tmux, and agent\_systems headless agy |
@@ -64,7 +64,7 @@ The names of these rules stand only on this page so far. The messages and the co
 - The check that a mini-agent can't read outside its folder asks it for two files: one inside, which it must be able to read, and one outside. Without the first, a mini-agent that reads nothing at all would pass.
 - Checks that cost more, of agy and of claude's subagents, run only when the program has a new version or their last pass is at least 7 days old. On other days they are not\_due, which isn't a failure.
 - A skill's jail has no network but a relay to Claude's API, because one that shared ned-box's network could reach its local databases and file share. Commands that reach outside, such as gh, are fakes at their real paths that log each call. The only login inside is a short-lived Claude token. Code checks all this before any agent starts.
-- For a skill, all 3 runs of a case must be right. That finds gross failures and measures no rate. One agent's run stops at $1, and none starts that could take the runs of one command past $20 in all. agent\_eval\_run has no cap, because its number of runs is fixed before it starts.
+- For a skill, all 3 runs of a case must be right. That finds gross failures and measures no rate. One agent's run stops at $1, and none starts that could take the runs in one output folder past $20 in all. With --pr, all commands on the same commit share a folder. agent\_eval\_run has no cap, because its number of runs is fixed before it starts.
 - A failed eval doesn't block a merge, because we don't know yet how reliable evals are. test\_systems\_manager decides from their record (agent\_eval.jsonl and skill\_evals/ in \~/.local/state/nn-tests/) when that changes. Nothing tells the merge gate whether an eval has run, so that would have to be built first.
 - Claude agents write the tests. In a first trial on code with 7 known bugs, Claude's tests caught 6 on average, agy's 5 and codex's 4. In a second, with 9 bugs, agy's caught 7.3, Claude's 7 and codex's 4.3 (2026-12-24 and 25, with Claude Opus 5.6, Gemini 4 Neon and GPT-6.3-Astra). Claude won one and agy the other, so nothing changed. One tool's tests merged from all three caught no more than Claude's alone. Codex or agy reviews the tests. Giving the test writer part of the design neither helped nor harmed, in three runs.
 - No mutation tests, which put mistakes into the code on purpose: the user's previous project wrote thousands and gave them up, because other tests found the same faults more cheaply.
@@ -82,4 +82,3 @@ The names of these rules stand only on this page so far. The messages and the co
 - When no Claude agent can run, nobody hears of a failure. Nothing is planned for that, because the user sees it himself when Claude is down.
 - Nothing reminds anyone to make the checks by hand on the Mac.
 - test\_systems\_manager has to remember to look at the test times and the testing agents' cost ([test\_systems\_manager\_\_runbook](./test_systems_manager__runbook.md)). A timer could do both. Nobody has worked out whether that is worth it.
-- Whether GitHub should go on running every unit test on a pull request is an open question to the user, "Decide whether GitHub should run every test before a change goes in" on user\_tasks\_\_list (Drive only).

@@ -78,24 +78,17 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     github = Path(__file__).resolve().parents[6] / ".github"
     staged = github / "workflows-staged" / "ci.yml"
     ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    steps = []
+    in_ci = []
     for text in re.split(r"^\s+- ", ci, flags=re.MULTILINE)[1:]:
         step = dict(re.findall(r"^\s*(if|run|working-directory): (.+)", text, re.MULTILINE))
+        assert "if" not in step
         if "run" in step:
-            steps.append((step.get("if"), [step.get("working-directory", ""), step["run"]]))
-    only_on_a_pr, never_on_a_pr = "github.event_name == 'pull_request'", "github.event_name != 'pull_request'"
-    assert {condition for condition, _ in steps} == {None, only_on_a_pr, never_on_a_pr}
+            in_ci.append([step.get("working-directory", ""), step["run"]])
     commands = [["", "uv sync"], *COMMANDS[REPO]["commands"]]
-    affected = commands.index(["", f"{AFFECTED} --base HEAD^ >/dev/null"])
-    before, after = commands[:affected], commands[affected + 1 :]
-    on_a_pr = [command for condition, command in steps if condition != never_on_a_pr]
-    assert on_a_pr == [*before, ["", f"{AFFECTED} --base HEAD^ --then-others"], *after]
-    on_main = [command for condition, command in steps if condition != only_on_a_pr]
-    tests = on_main[len(before) : len(on_main) - len(after)]
-    assert on_main == [*before, *tests, *after]
-    # Main runs both test suites in full: the commands name no tests.
-    assert [folder for folder, _ in tests] == ["", "src/nn/tools/gdocs_tools/nn_gdocs"]
-    assert all(re.fullmatch(r"uv run (--frozen )?pytest( -n \d+)?", command) for _, command in tests)
+    tests = f"{AFFECTED} --base HEAD^"
+    # The gate runs the same commands, but hides the tests' output.
+    assert ["", f"{tests} >/dev/null"] in commands
+    assert in_ci == [["", tests] if command == ["", f"{tests} >/dev/null"] else command for command in commands]
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):

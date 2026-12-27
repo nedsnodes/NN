@@ -3,10 +3,16 @@
     "NN__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/agent_instructions/agent_instructions__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_instructions/docs/agent_instructions__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md": {
@@ -34,6 +40,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/docs/agent_systems__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md": {
@@ -156,9 +165,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/naming__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.mpjax3e9oz05"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": []
@@ -190,6 +197,9 @@
     "src/nn/test_systems/docs/test_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/tests_worth_writing_rules.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/test_systems__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -204,6 +214,7 @@
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
+        "suggest.1y5s1gxiorqp",
         "suggest.5m9sm0t89a2w",
         "suggest.9yvlud7v35y0",
         "suggest.c08iv6qd49p",

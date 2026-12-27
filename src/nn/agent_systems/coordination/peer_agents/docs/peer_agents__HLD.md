@@ -1,6 +1,6 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T02:10Z · #last\_fast\_review: 2026-12-27T01:59Z · #last\_full\_review: 2026-12-26T04:40Z
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:41Z · #last\_fast\_review: 2026-12-27T01:59Z · #last\_full\_review: 2026-12-26T04:40Z
 
-Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md)
+Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 
@@ -25,7 +25,7 @@ Each line says what codex has today. No codex agent works as an independent peer
 - Its own Google account for docs: codex, through nn-gdocs (configured in \~/.codex/config.toml).
 - Its own GitHub account: nn-codex. Today only the merge gate can read its token, to post codex's reviews, so a codex peer would need its own way to sign in.
 - A way to hear about work: codex has none. Starting a codex session when a message comes for it isn't built, and whether to build it is open (section 6).
-- A way to save its state, such as a session handoff note ([agent\_session\_continuity\_\_HLD](../../../agent_memory/docs/agent_session_continuity__HLD.md) §3), so it can be stopped and restored: codex has no handoff. It does save its sessions, and an agent can resume one by its ID ([coordination\_\_AA](../../coordination__AA.md)).
+- A way to save its state, such as a session handoff note ([named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md), section 4), so it can be stopped and restored: codex has no handoff. It does save its sessions, and an agent can resume one by its ID ([coordination\_\_AA](../../coordination__AA.md)).
 - A session the user starts, or a headless session that a watcher starts when a message comes for it. Which of the two codex should use is open (section 6).
 
 ## 4. Testing It on Real History

@@ -25,10 +25,12 @@ COPIED_FOLDERS = ("mac-transcripts", "mac-codex-sessions", "mac-state")
 LOGS = [
     "instructions-drift-check.log",
     "mac-transcripts-push.log",
+    "ned-box-records-fetch.log",
     "nn-follow-agent-tabs.log",
     "nn-leader-park.log",
     "nn-leader-reincarnate.log",
 ]
+LOG_SOURCES = {name: name for name in LOGS} | {"nn-leader-park.log": "nn-leader/park.log"}  # the copy's name: the log on the Mac
 PROGRAM_FILES = {
     ".claude/CLAUDE.md": "claude-CLAUDE.md",
     ".gemini/config/GEMINI.md": "gemini-GEMINI.md",
@@ -88,8 +90,8 @@ class Mac:
         self.shell = root / "ned-box-shell"
         for folder in ("NN", "NN-worktrees/tester", "NN-other", "private", ".codex/sessions", ".claude/projects"):
             (self.home / folder).mkdir(parents=True)
-        for log in LOGS:
-            self.write(f"{STATE}/{log}", f"{CONTENT} {log}\n")
+        for log, source in LOG_SOURCES.items():
+            self.write(f"{STATE}/{source}", f"{CONTENT} {log}\n")
         self.write(".claude/mac-window-opened-for-ned-box.log", f"{CONTENT} window\n")
         self.write(f"{STATE}/agent_tool_call_check.jsonl", "")
         for source in PROGRAM_FILES:
@@ -679,7 +681,8 @@ def test_claude_folders_that_may_not_be_in_nn_are_counted(mac: Mac) -> None:
 
 def test_logs_instructions_and_status(mac: Mac) -> None:
     mac.write(f"{STATE}/other.log", CONTENT)
-    mac.write(f"{STATE}/nn-leader-park.log.1", CONTENT)
+    for name in ("nn-leader/park.log.1", "nn-leader/other.log", "a_tester/park.log", "nn-leader-park.log", "nn-leader-park.log.1"):
+        mac.write(f"{STATE}/{name}", CONTENT)
     mac.write(".claude/other.log", CONTENT)
     mac.write(".config/nn-agents/nn-agents.json", CONTENT)
     mac.write(".config/nn-agents/notes.md", CONTENT)

@@ -1,30 +1,28 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T05:23Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:08Z · #last\_fast\_review: 2026-12-27T11:40Z · #last\_full\_review: 2026-12-26T04:36Z
+
+Read to use: [agent\_systems\_\_runbook](./docs/agent_systems__runbook.md) · [agent\_instructions\_\_AA](./agent_instructions/agent_instructions__AA.md) · [coordination\_\_AA](./coordination/coordination__AA.md) · [agents\_roster](./named_agents/agents_roster.md) · agent\_tasks\_\_list (Drive only)
+
+Read to change: [named\_agent\_lifecycle\_\_HLD](./named_agents/docs/named_agent_lifecycle__HLD.md) · coders\_and\_test\_managers\_\_HLD (Drive only) · [mini\_agents\_\_HLD](./mini_agents/docs/mini_agents__HLD.md) · [agent\_tasks\_\_HLD](./agent_tasks/docs/agent_tasks__HLD.md) · agent\_waits\_\_HLD (Drive only) · agent\_systems\_\_contract (Drive only)
 
 ---
 
-How we create, instruct, run and coordinate AI agents. NN has two kinds of agent. A named agent is long-lived: it has a name, an area that it owns, and a session handoff note that carries its work from session to session ([agent\_session\_continuity\_\_HLD](./agent_memory/docs/agent_session_continuity__HLD.md)). Use one for work that goes on for weeks and needs an owner. A mini-agent does one small job with little context, for the tool or agent that started it, and then ends. Use one when a single step needs judgment. Any agent can also work as another's peer: it does its part in its own session and with its own GitHub and Google accounts, so its work doesn't fill the other agent's context as a subagent's brief and findings do. Each named agent's instructions are in the Drive folder agents/. Which agent owns what is in [agents\_roster](./named_agents/agents_roster.md).
+# NN's agents: which kinds there are, and what you do with them
 
-| **Doc** | **What it covers** |
-| --- | --- |
-| [named\_agent\_lifecycle\_\_HLD](./named_agents/docs/named_agent_lifecycle__HLD.md) | Creating, starting, parking, waking and retiring a named agent, and resuming one after a crash |
-| [agent\_reincarnation\_\_runbook](./named_agents/docs/agent_reincarnation__runbook.md) | The steps for a named agent to hand off to a fresh session of itself, including its session handoff note |
-| [mini\_agents\_\_HLD](./mini_agents/docs/mini_agents__HLD.md) | Small, single-job agents and how they are started |
-| [agent\_instructions\_\_AA](./agent_instructions/agent_instructions__AA.md) | Where each kind of agent instruction belongs |
-| [agent\_context\_loading\_\_best\_practices](./agent_instructions/docs/agent_context_loading__best_practices.md) | What Claude Code, Codex and Antigravity each load into an agent's context, and when |
-| [agent\_memory\_to\_docs\_\_HLD](./agent_memory/docs/agent_memory_to_docs__HLD.md) | Why agents keep no private memory, where their rules go instead, and what is left to move |
-| [agent\_session\_continuity\_\_HLD](./agent_memory/docs/agent_session_continuity__HLD.md) | The design behind handing off and resuming: what an agent saves so that its next session can carry on |
-| [agent\_tasks\_\_HLD](./agent_tasks/docs/agent_tasks__HLD.md) | The design of the shared task list. The list itself, where agents pick work, is agent\_tasks\_\_list (Drive only) (Drive only) |
-| agent\_waits\_\_HLD (Drive only) | A proposal, not decided: how an agent says what it waits for, and is woken when it happens |
-| [coordination\_\_AA](./coordination/coordination__AA.md) | How agents work together and call each other |
-| [agent\_messaging\_\_HLD](./coordination/agent_messaging/docs/agent_messaging__HLD.md) | How agents send messages and learn that one has arrived |
-| [peer\_agents\_\_HLD](./coordination/peer_agents/docs/peer_agents__HLD.md) | When an agent should work as a peer of the agent that needs the work, instead of as its subagent. Codex is the first case |
-| [second\_opinions\_\_runbook](./coordination/docs/second_opinions__runbook.md) | Asking another model for advice |
-| models\_\_AA (Drive only) | Which AI model to use for a job, and the command that runs it |
-| agent\_systems\_\_contract (Drive only) | What the tools that start, park, resume and wake named agents, and the tool that finds an agent's next task, promise. The other agent tools have no contract yet |
-| agent\_systems\_risky\_cases\_\_list (Drive only) | Cases in these tools that are likely to go wrong, for agent\_systems\_test\_manager to check its test plan against |
-| agent\_systems\_\_test\_plan (Drive only) | Which promises of the contract are tested, and which aren't |
-| coders\_and\_test\_managers\_\_HLD (Drive only) | Coders, test managers and test coders: what each does, which subsystems have them, and what they cost |
+NN's work is done by AI agents. A named agent is long-lived: it has a name, an area that it owns, and a session handoff note that carries its work from session to session. Use one for work that goes on for weeks and needs an owner; [agents\_roster](./named_agents/agents_roster.md) says which agent owns what. A mini-agent does one small job with little context, for the tool or agent that started it, and then ends. Any agent can also work as another's peer: it does its part in its own session, with its own GitHub and Google accounts. So the other's context doesn't fill with briefs and findings, as it would with a subagent.
 
-## Notes
+## What You Do
 
-- An idea from the user, not yet decided or assigned: hooks, path-scoped rules and other ways of interrupting an agent may belong together in one design, such as an Interrupting Agents HLD.
+- You learned something that should last: write it on the page where a reader would look for it ([pinfo\_\_runbook](../pinfo/docs/pinfo__runbook.md), "Put Something in Its Place", and if agents must follow it, "Get Agents to Follow a Rule"). Do it as soon as it is settled, not when your session ends. If that page is `#suggest`, suggest it there, and keep no copy. Never save it in your program's own memory, not even as a pointer to a page.
+- A job of yours starts to wait for someone, a merge or a date, or you find a task for another agent or for whoever is free: add a row to agent\_tasks\_\_list (Drive only) then. If you give the row to another agent, message that agent too. No row, merge or date starts a parked agent; a new session of yours gets your rows in its first prompt, but a session that is opened again doesn't, so look at the list yourself then. Your program's own task list is scratch work for one session.
+- You have no work left: if your instructions say that you pick tasks, run uv run --project \~/NN python -m nn.agent\_systems.agent\_tasks.agent\_tasks\_next\_unblocked\_find --pickable-by YOUR-NAME, and take the first task it gives. If its row is unclaimed, first set the Owner cell to your name with table\_cell\_set and "expect": "unclaimed" (nn-gdocs doc\_change\_list\_apply). If that is refused, another agent was faster, so run the command again. If there is none, or you don't pick tasks, park, with the command in your instructions. (Only nn-leader, which coordinates the others, never parks.) Only a message starts you again. So wait for a review or CI before you park. If you wait for the user's answer, put the question on user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../user_experience/docs/user_tasks_list_updating__runbook.md) says, ask nn-leader to message you the answer, and then park.
+- A hook says that your context is past its limit, or the user or nn-leader asks you to hand off: finish the task in hand, then run the command that the hook or your instructions give, and do what its output says. You need nobody's permission. If a subagent or background command of yours still runs, wait for it first, unless somebody wants the hand-off at once. Don't wait for a watcher: name it in your session handoff note, with the command that starts it again.
+- You need another agent, or another AI model: [coordination\_\_AA](./coordination/coordination__AA.md) and the call-agent skill. A message starts an agent that has parked; an issue, a review or a task row doesn't.
+- One step of your work needs judgment but little context: give it to a mini-agent, if everything it needs can be written down beforehand, and its answer is short and in a form that code can check. If the step needs no judgment, write plain code. In any other case, do it yourself. The call-agent skill has the command.
+- An agent hangs, crashed or doesn't answer: tell agent\_systems\_manager, or coordination\_manager if it is agent\_systems\_manager. If it crashed, so that its tmux session is gone, you may start it yourself, as [agent\_systems\_\_runbook](./docs/agent_systems__runbook.md) says.
+- NN needs a new named agent, or no longer needs one: tell agent\_systems\_manager. The user approves both.
+- You write or change an agent's instructions: [agent\_instructions\_\_AA](./agent_instructions/agent_instructions__AA.md).
+
+## Limits
+
+- Nothing notices an agent that crashed or hangs. It stays down until a message comes for it or someone starts it.
+- Starting, parking and waking work only for Claude Code agents, not for codex and agy.

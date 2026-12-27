@@ -23,6 +23,8 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
 
 _TOOL_NAME = "transcript_sweep_timer_run"
@@ -58,25 +60,11 @@ class TimerPaths:
 
     @property
     def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+        return nn_agents_config_path(self.home)
 
 
 def flag_key(flag: dict[str, str]) -> str:
     return "|".join((flag["kind"], flag["agent"], flag["time"], flag["what"], flag["excerpt"][:120]))
-
-
-def read_seen(path: Path, now: datetime) -> dict[str, str]:
-    """Seen flag keys and when each was first seen, dropping entries older than SEEN_KEEP."""
-    if not path.exists():
-        return {}
-    start_fresh = "delete it to start fresh (flags from the last few hours may be reported again)"
-    try:
-        seen = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
-    if not isinstance(seen, dict):
-        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
-    return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
 
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
@@ -158,13 +146,12 @@ def stuck_review_key(pr: dict[str, Any]) -> str:
 def group_by_author(stuck: list[dict[str, Any]], config: Path) -> dict[str, list[dict[str, Any]]]:
     """The stuck PRs of each author, which is the agent its branch (AGENT/TASK) is named for, since several agents share
     a GitHub account. RECIPIENT gets those whose branch names no agent that can be messaged."""
-    agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
+    agents = read_nn_agents_config(config)["agents"]
     if not isinstance(agents, dict) or not agents:
         raise ValueError("its agents is not a non-empty JSON object")
     by_author: dict[str, list[dict[str, Any]]] = {}
     for pr in stuck:
-        name, slash, _ = pr["branch"].partition("/")
-        by_author.setdefault(name if slash and name in agents else RECIPIENT, []).append(pr)
+        by_author.setdefault(find_branch_agent(pr["branch"], agents) or RECIPIENT, []).append(pr)
     return by_author
 
 
@@ -186,7 +173,7 @@ def send_message(body: str, recipient: str, run: Runner) -> str | None:
 
 def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dry_run: bool) -> dict[str, Any]:
     sweep = sweep_transcripts(default_roots(paths.home), WINDOW_MINUTES, now)
-    seen = read_seen(paths.seen_file, now)
+    seen = read_reported_items(paths.seen_file, now, SEEN_KEEP)
     new_flags = [flag for flag in sweep["flags"] if flag_key(flag) not in seen]
     to_judge = [flag for flag in new_flags if flag["kind"] in JUDGE_KINDS]
     stuck, stuck_warnings = find_stuck_reviews(run, now)
@@ -195,7 +182,7 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
     failures: list[str] = []
     try:
         stuck_by_author = group_by_author(new_stuck, paths.config) if new_stuck else {}
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError) as error:
         failures.append(f"couldn't read the agents in {paths.config} ({type(error).__name__}: {error}), so no author was told; the next run will retry")
     result: dict[str, Any] = {
         "output_state": "posted" if to_judge or new_stuck else "nothing_to_judge",

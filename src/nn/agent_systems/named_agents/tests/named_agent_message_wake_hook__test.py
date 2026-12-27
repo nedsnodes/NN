@@ -124,9 +124,10 @@ def test_with_bypass_permissions_the_message_goes_to_the_sessions_socket(sender,
     assert sender.decide(to, mode="bypassPermissions") == {"updatedInput": {"to": f"uds:{socket_path}", "message": "hi", "summary": "s"}}
 
 
-def test_a_message_goes_through_while_the_agent_waits_to_park(sender):
+@pytest.mark.parametrize("helper", [f"{NAME}-quiet-park", f"{NAME}-automatic-park"])
+def test_a_message_goes_through_while_the_agent_waits_to_park(sender, helper):
     sender.box.start_session()
-    sender.box.tmux.add(f"{NAME}-quiet-park")
+    sender.box.tmux.add(helper)
     assert sender.decide() is None
 
 

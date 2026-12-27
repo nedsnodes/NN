@@ -62,13 +62,54 @@ def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command
     assert real.out["document_id"] == google.doc_id and google.doc_id in real.out["url"]
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reject-suggestion", "DOC", "--suggestion-id", "suggest.a", "--suggestion-id", "suggest.b"],
+        ["edit-replace", "DOC", "--find", "beta", "--replace", "NEW", "--replace", "OTHER"],
+        ["--account", "claude", "reject-suggestion", "DOC", "--suggestion-id", "suggest.a"],
+    ],
+    ids=["suggestion_id", "replace", "account"],
+)
+def test_an_option_for_one_value_that_is_given_twice_is_wrong_usage(google, run_command, capsys, argv) -> None:
+    pending = [google.text(f" {name}", inserted_by=f"suggest.{name}") for name in "ab"]
+    doc = google.add(google.text(HEADER + "One beta"), pending[0], google.text(" and"), pending[1], google.text(".\n"))
+    for name in "ab":
+        doc.add_thread("suggestion", f"suggest.{name}", "Agent")
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:  # run_command puts --account claude in front
+        run_command(*(google.doc_id if part == "DOC" else part for part in argv))
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and doc.snapshot() == before
+
+
+def test_a_change_list_and_a_new_docs_title_need_no_option_but_come_once(google, run_command, capsys, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "One beta.\n"))
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}]))
+    for argv in (
+        ["doc_change_list_apply", google.doc_id],
+        ["doc_change_list_apply", google.doc_id, str(changes), "--changes", str(changes)],
+        ["create"],
+        ["create", "Fresh", "--title", "Fresh"],
+    ):
+        with pytest.raises(SystemExit) as wrong_usage:
+            run_command(*argv)
+        assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0, argv
+    assert run_command("doc_change_list_apply", google.doc_id, str(changes)).state == "applied" and doc.view() == HEADER + "One NEW.\n"
+    created = run_command("create", "Fresh page")
+    assert created.state == "ok" and google.docs[created.out["document_id"]].title == "Fresh page", created
+
+
 # Finding text (section 2).
 
 
 def test_text_is_matched_with_its_letter_case_and_without_markdown(google, run_command) -> None:
     doc = google.add(google.text(HEADER), google.text("Heading\n", style="HEADING_1"), google.text("beta\n"))
     assert _replace(run_command, google, "Beta", "NEW").state == "not_found"
-    assert _replace(run_command, google, "# Heading", "NEW").state == "not_found"
+    result = _replace(run_command, google, "# Heading", "NEW")
+    assert result.state == "not_found", result
+    for advice in ("same letter case", "without the marks that read adds", "suggested for deletion is never found", "edit-link doesn't find", "settled first"):
+        assert advice in result.reasons, result
     assert _replace(run_command, google, "Heading", "Title").state == "ok"
     assert doc.view() == HEADER + "Title\nbeta\n"
 
@@ -80,11 +121,11 @@ def test_a_line_with_a_hyphen_matches_a_real_bullet(google, run_command) -> None
     assert _bullets(doc) == ["another", "two"]
 
 
-@pytest.mark.parametrize("item", ["number", "nested bullet"])
-def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item) -> None:
+@pytest.mark.parametrize(("item", "shown"), [("number", "1. one thing"), ("nested bullet", "one thing")])
+def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item, shown) -> None:
     doc = google.add(google.text(HEADER), google.text("top\n", bullet=True), google.text("one thing\n", bullet=item), google.text("End.\n"))
     before = doc.snapshot()
-    assert "- top\none thing\n" in run_command("read", google.doc_id).out["text"]
+    assert f"- top\n{shown}\n" in run_command("read", google.doc_id).out["text"]
     assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
 
 
@@ -755,8 +796,69 @@ def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     assert "HEADING_1" in headings
 
 
-def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
+LOW_TAG_HEADER = "Parent: x\nStatus: #raw\n"  # only its second line has a #tag
+LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
+
+
+@pytest.mark.parametrize(
+    ("header", "text", "options"),
+    [
+        (TIME_HEADER, "NEW", {}),
+        (TIME_HEADER, "Status: done\nNEW", {"dry_run": True}),
+        (TIME_HEADER, "Owner: y\nNEW", {"mode": "edit"}),
+        (TIME_HEADER, LATE_HEADER, {"tab_id": "t.second"}),
+        (SUGGEST_HEADER, "NEW", {"mode": "edit"}),
+        (LOW_TAG_HEADER, "NEW", {}),
+        (TIME_HEADER, "Owner: y\nSome text with a #tag.", {}),
+    ],
+    ids=[
+        "ordinary_text",
+        "a_field_that_starts_no_header",
+        "a_header_line_without_a_tag",
+        "a_header_line_below_five_others",
+        "suggest_doc",
+        "the_old_tag_is_on_the_second_line",
+        "a_tag_in_the_text_below_a_header_line",
+    ],
+)
+def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwrite, header, text, options) -> None:
+    old = google.text(f"{header}Old text.\n")
+    if "tab_id" in options:
+        doc = google.add(google.text("First.\n"))
+        google.add_tab(doc, old)
+    else:
+        doc = google.add(old)
+    before = doc.snapshot()
+    out = overwrite(text, "rev-1", **options)
+    assert out.get("output_state") == "refused" and doc.snapshot() == before and google.writes_received == 0, out
+    reasons = "\n".join(out["reasons"])
+    assert "horizontal line" in reasons and "doc_change_list_apply" in reasons, out
+    assert re.search(r"\bstart\w*\b[^.]*\bheader lines\b", reasons), out  # the other way to go on: a new text that starts with them
+
+
+@pytest.mark.parametrize(
+    ("header", "text"),
+    [(HEADER, "Owner: y · #raw\nNEW"), (HEADER, LATE_HEADER.removeprefix("One\n")), (HEADER, f"{LOW_TAG_HEADER}NEW"), ("Owner: x\n", "NEW")],
+    ids=["a_new_header", "a_new_header_below_four_lines", "the_new_tag_is_on_the_second_line", "the_old_line_has_no_tag"],
+)
+def test_overwriting_a_whole_tab_needs_a_new_header_only_for_an_old_one(google, overwrite, header, text) -> None:
+    doc = google.add(google.text(f"{header}Old text.\n"))
+    out = overwrite(text, "rev-1")
+    assert out.get("output_state") == "ok" and doc.view() == f"{text}\n", (out, doc.view())
+
+
+def test_overwriting_from_a_file_needs_the_new_header_too(google, run_command, tmp_path) -> None:
     doc = google.add(google.text(HEADER + "Old text.\n"))
+    page = tmp_path / "page.md"
+    for text, state in (("NEW\n", "refused"), ("# Title\nOwner: y · #raw\nNEW\n", "ok")):
+        page.write_text(text)
+        result = run_command("edit-replace-all", google.doc_id, "--from-md", str(page), "--expected-revision-id", "rev-1")
+        assert result.state == state and ("Old" in doc.view()) == (state == "refused"), result
+    assert doc.view() == "Title\nOwner: y · #raw\nNEW\n"
+
+
+def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrite) -> None:
+    doc = google.add(google.text(HEADER), google.horizontal_line(), google.text("Old text.\n"))
     doc.revision = 5
     before = doc.snapshot()
     out = overwrite("NEW", "rev-4")

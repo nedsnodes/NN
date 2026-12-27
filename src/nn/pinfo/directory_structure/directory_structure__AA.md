@@ -68,7 +68,7 @@ An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the 
 
 `│    └── documentation_expert__test.py`
 
-`├── documentation_expert__system__prompt (gdoc)`
+`├── documentation_expert_system__prompt (gdoc)`
 
 `└── documentation_expert_ask.py`
 

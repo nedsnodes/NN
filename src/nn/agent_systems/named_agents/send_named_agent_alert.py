@@ -6,7 +6,8 @@ Usage:
 
 It messages the managers in ALERT_RECIPIENTS in turn (send_named_agent_message, which starts a parked one) and stops at
 the first whose session has the message. It skips --about, the agent in trouble, and any manager that --config doesn't
-list, so a test config's alerts never reach a real manager.
+list, so a test config's alerts never reach a real manager. Only a running wake daemon can start a parked manager, so an
+alert about the daemon's own exit reaches only a manager that is already running.
 
 --detach LOG does all that in a background process that logs to LOG. Programs send alerts that way, through
 start_named_agent_alert, because a send can take minutes: the wake daemon must stay free to start the manager that its
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
 TOOL_NAME = "send_named_agent_alert"
 MODULE = f"nn.agent_systems.named_agents.{TOOL_NAME}"
@@ -67,10 +69,10 @@ def _tail(done: subprocess.CompletedProcess) -> str:
 
 def list_managers_to_try(config: Path, about: str) -> list[str]:
     try:
-        agents = json.loads(config.read_text(encoding="utf-8"))["agents"]
+        agents = read_nn_agents_config(config)["agents"]
         if not isinstance(agents, dict):
             raise TypeError('"agents" is not an object')
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (NnAgentsConfigError, KeyError, TypeError) as error:
         raise ValueError(f"can't read the agents in {config} ({type(error).__name__}: {error})") from error
     return [name for name in ALERT_RECIPIENTS if name != about and name in agents]
 

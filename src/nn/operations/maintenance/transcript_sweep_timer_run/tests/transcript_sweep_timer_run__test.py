@@ -14,7 +14,6 @@ from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer
     SENDER,
     TimerPaths,
     build_judge_entry,
-    read_seen,
     run_transcript_sweep_timer_cli,
 )
 
@@ -192,12 +191,6 @@ def test_corrupt_seen_file_exits_2(tmp_path, capsys):
     paths.seen_file.write_text("[]")
     code, out = _run(paths, _Runner(), capsys=capsys)
     assert code == 2 and "delete it to start fresh" in out["reasons"][0]
-
-
-def test_read_seen_drops_old_entries(tmp_path):
-    path = tmp_path / "seen.json"
-    path.write_text(json.dumps({"old": (NOW - timedelta(hours=4)).isoformat(), "new": (NOW - timedelta(minutes=10)).isoformat()}))
-    assert list(read_seen(path, NOW)) == ["new"]
 
 
 def test_build_judge_entry_caps_listed_flags(tmp_path):

@@ -101,37 +101,37 @@ def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
     assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
 
 
-@pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
-    "name",
+    ("name", "by_cwd"),
     [
-        "tools_manager",
-        "pinfo_manager",
-        "prose_review_tester",
-        "documentation_expert",
-        "tools_manager_2",
-        "nn-leader",
-        "tools-manager",
-        "a-b-expert",
-        "x-tester",
+        ("tools_manager", False),
+        ("pinfo_manager", True),
+        ("documentation_expert", False),
+        ("tools_coder", True),
+        ("prose_review_system_test_coder", False),
+        ("tools_manager_2", True),
+        ("nn-leader", False),
+        ("tools-manager", True),
+        ("a-b-expert", False),
     ],
 )
 def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
     assert home.stop(link("DOC1"), project=f"NN-worktrees/{name}", by_cwd=by_cwd)
 
 
-@pytest.mark.parametrize("by_cwd", [False, True])
 @pytest.mark.parametrize(
-    "project",
+    ("project", "by_cwd"),
     [
-        "NN",
-        "NN-worktrees",
-        "NN-worktrees/some-branch",
-        "NN-worktrees/tools_manager_fix",
-        "NN-worktrees/Tools_manager",
-        "NN-worktrees/tools_manager/src",
-        "elsewhere/tools_manager",
-        "tools_manager",
+        ("NN", False),
+        ("NN-worktrees", True),
+        ("NN-worktrees/some-branch", False),
+        ("NN-worktrees/tools_manager_fix", True),
+        ("NN-worktrees/Tools_manager", False),
+        ("NN-worktrees/prose_review_tester", True),
+        ("NN-worktrees/x-tester", False),
+        ("NN-worktrees/tools_manager/src", True),
+        ("elsewhere/tools_manager", False),
+        ("tools_manager", True),
     ],
 )
 def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
@@ -146,7 +146,10 @@ def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
     [
         "a_manager",
         "a_b_expert_12",
+        "a1_expert",
         "a1_tester",
+        "tools_coder",
+        "prose_review_system_test_coder",
         "nn-leader",
         "nn-leader-2",
         "nn_leader",

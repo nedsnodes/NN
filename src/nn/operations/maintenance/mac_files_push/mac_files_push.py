@@ -40,14 +40,15 @@ NED_BOX_STATE = ".local/state/nn-agents"
 TRANSCRIPTS = "mac-transcripts"
 STATE = "mac-state"
 CODEX_SESSIONS = "mac-codex-sessions"
-LOGS = (  # from the home folder
-    ".claude/mac-window-opened-for-ned-box.log",
-    ".local/state/nn-agents/instructions-drift-check.log",
-    ".local/state/nn-agents/mac-transcripts-push.log",
-    ".local/state/nn-agents/nn-follow-agent-tabs.log",
-    ".local/state/nn-agents/nn-leader-park.log",
-    ".local/state/nn-agents/nn-leader-reincarnate.log",
-)
+LOGS = {  # from the home folder, with the name of the copy
+    ".claude/mac-window-opened-for-ned-box.log": "mac-window-opened-for-ned-box.log",
+    ".local/state/nn-agents/instructions-drift-check.log": "instructions-drift-check.log",
+    ".local/state/nn-agents/mac-transcripts-push.log": "mac-transcripts-push.log",
+    ".local/state/nn-agents/ned-box-records-fetch.log": "ned-box-records-fetch.log",
+    ".local/state/nn-agents/nn-follow-agent-tabs.log": "nn-follow-agent-tabs.log",
+    ".local/state/nn-agents/nn-leader/park.log": "nn-leader-park.log",
+    ".local/state/nn-agents/nn-leader-reincarnate.log": "nn-leader-reincarnate.log",
+}
 TOOL_CALL_LOG = ".local/state/nn-agents/agent_tool_call_check.jsonl"  # only its lines about NN folders are copied
 PROGRAM_INSTRUCTIONS = {
     ".claude/CLAUDE.md": "claude-CLAUDE.md",
@@ -259,10 +260,10 @@ def select_nn_tool_calls(log: Path, home: Path) -> tuple[bytes, int]:
 
 def select_logs(home: Path, warnings: list[str]) -> Source:
     source = Source("logs")
-    for name in LOGS:
+    for name, copy in LOGS.items():
         path = home / name
         if path.is_file() and not path.is_symlink():
-            source.files[f"{STATE}/logs/{path.name}"] = path
+            source.files[f"{STATE}/logs/{copy}"] = path
         else:
             warnings.append(f"the log ~/{name} is missing or is a link, so it wasn't copied")
     tool_calls = home / TOOL_CALL_LOG

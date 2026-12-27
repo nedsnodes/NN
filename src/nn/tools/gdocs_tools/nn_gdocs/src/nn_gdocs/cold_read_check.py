@@ -120,7 +120,10 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return answer("unknown", reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc})")
+        return answer(
+            "unknown",
+            reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc}), so it can't tell whether the doc needs a cold read. That alone is no reason to run one or to repair the record",
+        )
     else:
         words = count_words_changed(old, cold_read_text(raw))
         if words <= MAX_WORDS_CHANGED:

@@ -1,8 +1,6 @@
 name: ci
 on:
   pull_request:
-  push:
-    branches: [main]
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
@@ -13,12 +11,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
       - run: uv run ruff check .
-      # On a pull request, every test runs once, and those that the change can affect run first.
-      - if: github.event_name == 'pull_request'
-        run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others
-      - if: github.event_name != 'pull_request'
-        run: uv run pytest -n 6
-      - if: github.event_name != 'pull_request'
-        run: uv run --frozen pytest
-        working-directory: src/nn/tools/gdocs_tools/nn_gdocs
+      # Only the tests that the change can affect. On ned-box, all_tests_timer_run runs all of them on main every few hours.
+      - run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^
       - run: uv run python -m nn.PIA.prose_info.docs_export --verify-gate

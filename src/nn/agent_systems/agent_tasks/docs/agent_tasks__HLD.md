@@ -1,8 +1,10 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T06:54Z · #last\_fast\_review: 2026-12-27T06:54Z · `#last_full_review`: 2026-12-25T23:52Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T12:06Z · #last\_fast\_review: 2026-12-27T06:54Z · `#last_full_review`: 2026-12-25T23:52Z
 
-Related: [NN\_principles](../../../common/docs/NN_principles.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [root\_cause](../../../common/docs/root_cause.md)
+Read to use: agent\_tasks\_\_list (Drive only) · [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) · [NN\_principles](../../../common/docs/NN_principles.md)
 
-Scope: the shared list of work NN's agents do (agent\_tasks\_\_list (Drive only)), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs the user ([user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md)), how experiments are run and budgeted ([benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)), and where tests run ([test\_systems\_\_AA](../../../test_systems/test_systems__AA.md)).
+Read to change: agent\_systems\_\_contract (Drive only) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · agent\_waits\_\_HLD (Drive only)
+
+Scope: the shared list of work NN's agents do (agent\_tasks\_\_list (Drive only)), the record each task carries, the cost-benefit gate every task passes from proposal to done, how tasks are prioritized, and where uncertainty goes. Out of scope: what needs the user ([user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md)), how experiments are run and budgeted ([benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)), and where tests run ([test\_systems\_\_AA](../../../test_systems/test_systems__AA.md)). If you only add, take or finish a task, the introduction of agent\_tasks\_\_list (Drive only) is enough.
 
 ## 1. Why
 
@@ -54,7 +56,7 @@ Picking a task: a named agent with nothing left to do runs agent\_tasks\_next\_u
 
 ## 5. Where Uncertainty Goes
 
-When an agent is not sure a task passes (the estimate is too uncertain, or the decision changes a rule the user set), it does not guess. It adds an anchored comment in the doc that holds the task or its design, saying what it is unsure of and what it recommends, puts user in the task's `#blocked_by` so that no agent picks it meanwhile (and removes it itself once the answer is in), and adds one item to user\_tasks\_\_list (Drive only), which explains the question and links to that doc. The comments and the User Tasks line are two halves of one whole: the line tells the user where to look, and the comments hold the detail.
+When an agent isn't sure that a task passes, because the estimate is too uncertain, it doesn't guess: it asks nn-leader, who also decides whether a new tool is worth its cost. If the task would change a rule that the user set, it waits for the user, because only they can decide that. The agent then puts user in the task's `#blocked_by`, so that no agent picks it meanwhile, and removes it once the answer is in. It says what it is unsure of and what it recommends in an anchored comment in the doc that holds the task or its design, and adds the question to user\_tasks\_\_list (Drive only), with a link to that doc. If no doc fits, the question stands on the list alone.
 
 ## 6. The Sandbox Rule
 
@@ -70,4 +72,4 @@ Aspirational (`#aspirational`): the gate's stages above as a habit every agent f
 
 ## 8. Other Task Lists
 
-A harness task list is scratch work for one session ([agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) §7). user\_tasks\_\_list (Drive only) lists only what needs the user. agent\_tasks\_\_list (Drive only) is the shared, cross-agent list of everything else.
+A harness task list is scratch work for one session ([named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md), section 8). user\_tasks\_\_list (Drive only) lists only what needs the user. agent\_tasks\_\_list (Drive only) is the shared, cross-agent list of everything else.

@@ -27,7 +27,6 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     group_failures,
     load_setup,
     name_command,
-    read_known,
     run_failed_calls_digest_cli,
 )
 from nn.operations.maintenance.tests import command_failure__common as command_failure
@@ -162,15 +161,6 @@ def test_setup_loads_and_its_pack_is_the_prompt():
     assert setup.tools == ()
     assert "Copy each signature exactly as given" in pack.text
     assert "fix_place" in pack.text and "fix_kind" not in pack.text  # else every real answer would count as unsure
-
-
-def test_read_known_drops_old_entries_and_rejects_a_non_object(tmp_path):
-    path = tmp_path / "known.json"
-    path.write_text(json.dumps({"old": (NOW - timedelta(days=15)).isoformat(), "new": (NOW - timedelta(days=1)).isoformat()}))
-    assert list(read_known(path, NOW)) == ["new"]
-    path.write_text("[]")
-    with pytest.raises(TypeError, match="delete it to start fresh"):
-        read_known(path, NOW)
 
 
 # --- the whole run, with transcripts on disk, a fake model and a fake nn-gdocs ---

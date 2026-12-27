@@ -4,7 +4,7 @@ named_agent_park tells the agent the file's path, which holds the session's ID. 
 its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's dialog, and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
-NAME_sessions.jsonl lists the sessions of every agent. named_agent_start adds a
+NAME/session_list.jsonl lists the sessions of every agent. named_agent_start adds a
 "start" line and named_agent_park an "end" line, so a start with no end after it is a session that crashed or still runs.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
@@ -25,6 +25,8 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_agent_tasks_doc_id,
     read_agent_tasks_table,
 )
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOMATIC_PARK_SESSION_SUFFIX
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
@@ -45,7 +47,7 @@ FIRST_PROMPT_MAX_BYTES = 47_999
 # Four such sections fit in it.
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
 NEXT_STEP_CUT_MARK = " (Cut here: read the rest in agent_tasks__list.)"
-SESSION_HANDOFF_NOTE_REPOSITORIES = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
+SESSION_HANDOFF_NOTE_REPOSITORY = "nedsnodes/NN"
 
 
 def add_session_list_line(session_list: Path, event: str, **fields: object) -> None:
@@ -89,7 +91,8 @@ def build_session_handoff_note_first_prompt(
     """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's."""
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
-        return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
+        when_no_work = build_when_no_work_is_left(name, session, config)
+        return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot, when_no_work=when_no_work), provenance])
     if session.is_resume:
         return "\n\n".join([read_prompt_file(RESUMED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
 
@@ -115,6 +118,21 @@ def build_session_handoff_note_first_prompt(
         provenance,
     ]
     return join_first_prompt(parts, at_the_start, instructions)
+
+
+def build_when_no_work_is_left(name: str, session: SessionPlan, config: Path) -> str:
+    """What a coder whose parked session was reopened does when it has no work left."""
+    try:
+        parks_by_itself = read_automatic_park_quiet_wait_s(name, session, config) > 0
+    except NamedAgentParkError:  # start_named_agent has warned its caller
+        parks_by_itself = False
+    if not parks_by_itself:
+        return "run named_agent_park again at once: your session stays open until it has been quiet for a while, and messages still reach it until then."
+    return (
+        "just end your turn: this session parks by itself once it has been quiet for a while, so don't run named_agent_park, even if your instructions say to, and write no note. "
+        "If you wait for a timer or a scheduled wake-up of this session, which that park can't see, "
+        f'cancel it with tmux kill-session -t "={name}{AUTOMATIC_PARK_SESSION_SUFFIX}", and run named_agent_park when you have no work left.'
+    )
 
 
 def join_first_prompt(parts: list[str], at_the_start: str, instructions: Path) -> str:
@@ -206,12 +224,8 @@ def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Pat
 
 def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, str]) -> str:
     jq = f'.[] | select(.headRefName | startswith("{name}/")) | "- \\(.url) \\(.title) (\\(.headRefName))"'
-    return "".join(
-        run_named_agent_start_context_command(
-            ["gh", "pr", "list", "--repo", repository, "--limit", "200", "--json", "url,title,headRefName", "--jq", jq], run, environment
-        )
-        for repository in SESSION_HANDOFF_NOTE_REPOSITORIES
-    )
+    command = ["gh", "pr", "list", "--repo", SESSION_HANDOFF_NOTE_REPOSITORY, "--limit", "200", "--json", "url,title,headRefName", "--jq", jq]
+    return run_named_agent_start_context_command(command, run, environment)
 
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:

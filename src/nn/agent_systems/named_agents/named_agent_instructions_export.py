@@ -7,7 +7,6 @@ instructions_export_drift_check compares its own exports, cleaned by the same st
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -19,9 +18,10 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_start_context import (
     NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT,
-    NamedAgentStartContextError,
     run_named_agent_start_context_nn_gdocs,
 )
+from nn.common.nn_agents_config__common import NN_AGENTS_CONFIG_FILE_NAME, read_nn_agents_config
+from nn.common.nn_gdocs_run__common import NnGdocsError
 
 INSTRUCTIONS_DOC_TITLE_TEMPLATE = "{name}__instructions"
 # Marks a trial's instructions doc as throwaway.
@@ -97,8 +97,8 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
 
     title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     try:
-        config_path = target.parent / "nn-agents.json"
-        folder_id = json.loads(config_path.read_text(encoding="utf-8")).get("folder_id")
+        config_path = target.parent / NN_AGENTS_CONFIG_FILE_NAME
+        folder_id = read_nn_agents_config(config_path).get("folder_id")
         if not isinstance(folder_id, str) or not folder_id:
             raise InstructionsExportError(f"{config_path} has no usable folder_id")
         files = run_nn_gdocs(["list-folder", folder_id]).get("files", [])
@@ -106,7 +106,7 @@ def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run
         if len(ids) != 1:
             raise InstructionsExportError(f"found {len(ids)} docs titled {title!r} in the NN folder; expected exactly one")
         return export_instructions(ids[0], target, run_nn_gdocs)
-    except (NamedAgentStartContextError, OSError, ValueError, AttributeError, KeyError, TypeError) as error:
+    except (NnGdocsError, OSError, ValueError, AttributeError, KeyError, TypeError) as error:
         raise InstructionsExportError(f"{type(error).__name__}: {error} (docs account {NAMED_AGENT_START_CONTEXT_DOCS_ACCOUNT})") from error
 
 

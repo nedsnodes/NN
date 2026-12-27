@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T10:39Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T12:06Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -32,7 +32,7 @@ When a doc passes about 4,000 words, move the longest section that the table giv
 
 A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ## Get Agents to Follow a Rule
 

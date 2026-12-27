@@ -1,8 +1,8 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:59Z · #last\_fast\_review: 2026-12-27T10:59Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:46Z · #last\_fast\_review: 2026-12-27T11:48Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Read to use: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
-Read to change: docs\_system\_\_contract (Drive only) · docs\_system\_\_test\_plan (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md)
+Read to change: docs\_system\_\_contract (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md)
 
 ---
 
@@ -43,7 +43,7 @@ Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only 
 - The aim, from the old home page, where the user marked it important: The documentation system is intended to be a complete information architecture, designed to be agent friendly, and primarily agent maintained, more code like than a traditional IA. For instance the system should be somewhat recursive, in that overviews may contain sections, which may link to their own overviews, or if narrowly focused, a specific document subtype (other than overviews).
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
 - Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
-- [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. The exceptions are a system's `__test_plan` and its \_risky\_cases\_\_list, which no page of the system links: the test\_manager's instructions name them, and their own header links to the parent. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent. In the header, "Read to use:" and "Read to change:" link only to the pages that a reader of this page needs next (section 5). In the text, a page for users, such as an `__AA` page or a `__runbook`, links only to other pages for users. A step may also link to a design, contract or test plan if it tells the reader to open or write that page.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
 
@@ -64,7 +64,7 @@ Every page starts with a header block (its frontmatter), ended by a Google Docs 
 
 1. Parent: \<parent page link\> · Exports To: src/nn/\<subsystem\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · `#edit` or `#suggest` (default `#edit`) · `#last_edit`: TIME · `#last_fast_review`: TIME or pending · `#last_full_review`: TIME or pending · `#last_user_approval`: TIME (left out until the user has approved the page)
 2. Read to use: \<links to pages that help the reader use a system\>. On a design, this is the system's `__AA` page
-3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page for users, these are the system's `__HLD` and every other design that has this page as its parent. On a design, these are its `__contract`, its `__test_plan` and the designs it depends on
+3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page for users, these are the system's `__HLD` and every other design that has this page as its parent. On a design, these are its `__contract` and the designs it depends on. Don't link its `__test_plan`: the system's manager and coder never read it
 
 Leave out a line that would have no links. On an older page, "Related:" stays valid until the page is next rewritten: then sort its links into the two lines, and drop those that the reader doesn't need next.
 
@@ -105,7 +105,6 @@ Only the user's approval moves a page from `#raw` to `#aspirational` or `#live`.
 | **Topic** | **Canonical page** |
 | --- | --- |
 | Citing docs, files, PRs and other evidence | [citations\_\_best\_practices](./docs/citations__best_practices.md) |
-| Mistakes the docs\_system tools could make, and which tests guard against them | docs\_risky\_cases\_\_list (Drive only) and docs\_system\_\_test\_plan (Drive only) |
 | What the docs\_system tools promise (docs export, header and comment sweeps, documentation-expert) | docs\_system\_\_contract (Drive only) |
 | How documentation-expert works, and why | [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md) |
 | Writing a runbook | [runbook\_writing\_\_runbook](./docs/runbook_writing__runbook.md) |

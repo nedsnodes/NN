@@ -5,11 +5,11 @@ Usage (from any folder):
 
 --instructions-md is needed only when the instructions doc doesn't exist yet.
 
-Runs the steps of "How to Create a Named Agent" in NN Named Agent Lifecycle__hld,
+Runs the steps of "Create an Agent" in agent_systems__runbook,
 skipping each one already done, so a run that stopped partway can simply be run
 again:
-  1. vets NAME: SYSTEM_manager, SYSTEM_expert, SYSTEM_tester, SYSTEM_coder or SYSTEM_test_coder, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
-     optionally followed by _N, or an older AREA-leader, AREA-manager, AREA-expert or AREA-tester name,
+  1. vets NAME: SYSTEM_manager, SYSTEM_expert, SYSTEM_coder or SYSTEM_test_coder, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),
+     optionally followed by _N, or an older AREA-leader, AREA-manager or AREA-expert name,
      optionally followed by -N (agents_roster); with --trial, any plain word containing
      "trial", for throwaway test agents;
   2. checks identities: the account's token signs in as GITHUB_ACCOUNT, and the
@@ -41,7 +41,6 @@ failed run stopped. --dry-run reads everything and writes nothing.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -50,7 +49,6 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import (
     INSTRUCTIONS_DOC_TITLE_TEMPLATE,
@@ -60,13 +58,8 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import (
     find_instructions_doc_ids,
 )
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX
-from nn.agent_systems.named_agents.named_agent_park import (
-    NamedAgentParkError,
-    NamedAgentParkPaths,
-    absolute_path,
-    read_named_agent_park_config,
-    with_config,
-)
+from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths, absolute_path, with_config
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_named_agent_park_config
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -77,6 +70,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
     NamedAgentWorktreeGitAuthorError,
     fetch_github_account_id,
 )
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 NAMED_AGENT_CREATE_TOOL_NAME = "named_agent_create"
@@ -84,7 +78,7 @@ NAMED_AGENT_CREATE_MODULE = "nn.agent_systems.named_agents.named_agent_create"
 NAMED_AGENT_CREATE_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_CREATE_MODULE}"
 NAMED_AGENT_CREATE_EXIT_CODES = {"created": 0, "not_in_roster": 1}
 NAMED_AGENT_NAME_PATTERN = re.compile(
-    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|tester|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert|tester)(?:-\d+)?"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert)(?:-\d+)?"
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
@@ -130,7 +124,7 @@ def check_named_agent_name(name: str, *, trial: bool) -> None:
             raise ValueError(f"{name!r} is a trial agent, so its name must contain {NAMED_AGENT_TRIAL_NAME_MARK!r} (for example nn-create-trial).")
     elif not NAMED_AGENT_NAME_PATTERN.fullmatch(name):
         raise ValueError(
-            f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert, SYSTEM_tester, SYSTEM_coder or SYSTEM_test_coder in lowercase, where SYSTEM is the name of the system's __AA page "
+            f"{name!r} isn't a roster name: use SYSTEM_manager, SYSTEM_expert, SYSTEM_coder or SYSTEM_test_coder in lowercase, where SYSTEM is the name of the system's __AA page "
             "(tools_manager for tools__AA), optionally followed by _N (agents_roster). For a throwaway test agent, pass --trial."
         )
 
@@ -215,7 +209,7 @@ def create_named_agent(
     except NamedAgentWorktreeGitAuthorError as error:
         raise NamedAgentCreateError(str(error)) from error
     try:
-        config = read_named_agent_park_config(paths)
+        config = read_named_agent_park_config(paths.config)
     except NamedAgentParkError as error:
         raise NamedAgentCreateError(str(error)) from error
     folder_id = read_folder_id(config, "folder_id", "that holds NN's docs", paths)
@@ -297,18 +291,10 @@ def create_named_agent(
     progress.done.append(f"start {name}: tmux attach -t {name}, or open {name} in claude.ai Remote Control")
 
 
-class NamedAgentCreateArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{NAMED_AGENT_CREATE_TOOL_NAME}: error: {message}\n")
-
-
 def build_named_agent_create_parser() -> argparse.ArgumentParser:
-    parser = NamedAgentCreateArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=NAMED_AGENT_CREATE_TOOL_NAME,
         prog=NAMED_AGENT_CREATE_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in agents_roster, "
             "2 if it could not finish. Creates a named NN agent end to end: worktree, instructions doc "
@@ -334,14 +320,6 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def print_named_agent_create_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{NAMED_AGENT_CREATE_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return NAMED_AGENT_CREATE_EXIT_CODES.get(output["output_state"], 2)
-
-
 def main(
     arguments: Sequence[str],
     paths: NamedAgentCreatePaths | None = None,
@@ -365,7 +343,7 @@ def main(
 
     output: dict = {"output_state": "error", "name": args.name, "account": args.account, "dry_run": args.dry_run}
 
-    def finish(state: str, reasons: list[str], summary: str | None = None) -> int:
+    def finish(state: str, reasons: list[str]) -> int:
         output.update(
             output_state=state,
             changed=bool(progress.done or progress.planned),
@@ -376,14 +354,14 @@ def main(
             reasons=reasons,
             warnings=progress.warnings,
         )
-        return print_named_agent_create_output(output, summary)
+        return print_tool_output(NAMED_AGENT_CREATE_TOOL_NAME, output, NAMED_AGENT_CREATE_EXIT_CODES)
 
     try:
         try:
             check_named_agent_name(args.name, trial=args.trial)
             check_named_agent_start_argument(args.account)
         except ValueError as error:
-            return finish("error", [str(error)], f"error: {error}")
+            return finish("error", [str(error)])
         try:
             create_named_agent(
                 args.name,
@@ -399,17 +377,17 @@ def main(
                 run=run,
             )
         except NamedAgentNotInRosterError as error:
-            return finish("not_in_roster", [str(error)], f"not_in_roster: {error}")
+            return finish("not_in_roster", [str(error)])
         except NamedAgentCreateError as error:
             reason = f"{error}. Done so far: {progress.done or 'nothing'}. Fix the cause and run the same command again; it skips what is done."
-            return finish("error", [reason], f"error: {error}")
+            return finish("error", [reason])
         return finish("created", [])
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = (
             f"unexpected {type(error).__name__}: {error}. Done so far: {progress.done or 'nothing'}; "
             "run the same command again with --dry-run to see what is left."
         )
-        return finish("error", [reason], f"error: {reason}")
+        return finish("error", [reason])
 
 
 if __name__ == "__main__":

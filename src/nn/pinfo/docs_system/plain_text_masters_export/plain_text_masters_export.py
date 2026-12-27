@@ -1,6 +1,6 @@
 """Export the plain-text masters of NN's mini-agent prompts, skills and tool instructions from Google Docs into a repo.
 
-Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (NN Agent Instructions §5). Below the
+Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (agent_instructions__AA, section 5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
 So the file is the doc's text below the rule plus a final newline, byte for byte.
@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 _TOOL_NAME = "plain_text_masters_export"
@@ -41,6 +42,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
     "ask_docs_skill__instructions": ".agents/skills/ask-docs/SKILL.md",
     "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
+    "rename_or_move_everywhere_skill__instructions": ".agents/skills/rename-or-move-everywhere/SKILL.md",
     "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
     "cold_read_answer_format__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_answer_format__prompt.md",
     "cold_read_defect_hunt__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_defect_hunt__prompt.md",
@@ -57,6 +59,8 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "send_named_agent_message_recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient__prompt.md",
     "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
     "named_agent_park_next__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next__prompt.md",
+    "named_agent_park_next_hand_off__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next_hand_off__prompt.md",
+    "named_agent_context_handoff_hook_automatic_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_automatic_park_waits__prompt.md",
     "named_agent_context_handoff_hook_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_park_waits__prompt.md",
     "user_decision_check__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__prompt.md",
     "user_decision_check_role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md",
@@ -73,6 +77,11 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_about_document__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_about_document__prompt.md",
     "cold_read_writing_guide__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md",
     "cold_read_linked_docs_hook__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
+    "changed_paragraphs_cold_read__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
+    "tool_message_list__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
+    "tool_message_read__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",
+    "tool_message_compare__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",
+    "tool_message_notice__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_notice__prompt.md",
     "glossary_definition_check__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
     "glossary_definition_check_reader__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md",
     "pull_request_review_agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review_agy_brief__prompt.md",
@@ -105,7 +114,7 @@ class MastersPaths:
 
     @property
     def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+        return nn_agents_config_path(self.home)
 
     @property
     def nn_gdocs(self) -> Path:
@@ -161,8 +170,8 @@ def write_atomically(path: Path, text: str) -> None:
 
 def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
     try:
-        folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        folder_id = read_nn_agents_config(paths.config)["folder_id"]
+    except (NnAgentsConfigError, KeyError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
     ids = find_master_ids(run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
     staged: dict[str, str] = {}

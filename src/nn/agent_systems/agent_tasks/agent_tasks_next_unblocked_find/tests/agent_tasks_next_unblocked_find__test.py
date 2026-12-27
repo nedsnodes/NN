@@ -55,8 +55,9 @@ class Answer:
 
 
 @pytest.fixture
-def find(tmp_path, capsys):
+def find(tmp_path, capsys, monkeypatch):
     """Runs the command on a doc with this text, or with a run of the test's own, and checks what every answer must have."""
+    monkeypatch.delenv("NN_GDOCS_ACCOUNT", raising=False)
     config = tmp_path / "nn-agents.json"
     config.write_text(json.dumps({"agent_tasks_id": "DOC", "agents": {"agy": {"github_account": "agy-account"}}}))
 
@@ -411,15 +412,19 @@ def test_tasks_without_a_price_come_last_by_id_and_are_named_in_a_warning(find):
 
 
 @pytest.mark.parametrize(
-    ("options", "command"),
+    ("options", "in_environment", "account", "doc"),
     [
-        ([], ["/bin/fake", "read", "DOC", "--link_addresses"]),
-        (["--account", "claude"], ["/bin/fake", "--account", "claude", "read", "DOC", "--link_addresses"]),
-        (["--doc-id", "OTHER"], ["/bin/fake", "read", "OTHER", "--link_addresses"]),
+        ([], None, "claude", "DOC"),
+        ([], "", "claude", "DOC"),
+        ([], "environment-account", "environment-account", "DOC"),
+        (["--account", "given-account"], "environment-account", "given-account", "DOC"),
+        (["--doc-id", "OTHER"], None, "claude", "OTHER"),
     ],
 )
-def test_it_reads_the_doc_once_with_nn_gdocs(find, options, command):
-    assert find(header() + row("a"), *options).commands == [command]
+def test_it_reads_the_doc_once_with_nn_gdocs(find, monkeypatch, options, in_environment, account, doc):
+    if in_environment is not None:
+        monkeypatch.setenv("NN_GDOCS_ACCOUNT", in_environment)
+    assert find(header() + row("a"), *options).commands == [["/bin/fake", "--account", account, "read", doc, "--link_addresses"]]
 
 
 def test_it_runs_the_first_nn_gdocs_of_the_option_the_environment_the_usual_folder_and_path(tmp_path, monkeypatch):

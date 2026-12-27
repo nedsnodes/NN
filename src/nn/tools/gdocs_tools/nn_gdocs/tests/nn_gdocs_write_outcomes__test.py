@@ -74,6 +74,7 @@ def doc(google, monkeypatch):
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     doc = google.add(
         google.text(HEADER),
+        google.horizontal_line(),
         google.text("First words.\nA beta here"),
         google.text(" and more", inserted_by="suggest.a"),
         google.text(".\n"),

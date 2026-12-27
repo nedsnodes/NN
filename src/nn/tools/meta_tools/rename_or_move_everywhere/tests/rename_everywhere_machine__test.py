@@ -37,7 +37,7 @@ def _session(trial: RenameTrial, suffix: str = "", agent: str = OLD) -> None:
 
 
 def _session_file(trial: RenameTrial) -> None:
-    put(trial.state_folder / f"{OLD}-session.json", {"session": 1})
+    put(trial.state_folder / OLD / "session_record.json", {"session": 1})
 
 
 def _branch(trial: RenameTrial) -> None:
@@ -48,6 +48,7 @@ BUSY: dict[str, Callable[[RenameTrial], object]] = {
     "session": _session,
     "park_session": lambda trial: _session(trial, "-park"),
     "quiet_park_session": lambda trial: _session(trial, "-quiet-park"),
+    "automatic_park_session": lambda trial: _session(trial, "-automatic-park"),
     "session_file": _session_file,
     "changed_file": lambda trial: put(trial.home / "NN-worktrees" / OLD / "src/nn/__init__.py", "x = 1\n"),
     "new_file": lambda trial: put(trial.home / "NN-worktrees" / OLD / "new.txt", "new\n"),
@@ -272,7 +273,7 @@ def test_undo_is_refused_while_a_renamed_agent_runs(machine: RenameTrial, kind: 
     if kind == "session":
         _session(machine, agent=NEW)
     else:
-        put(machine.state_folder / f"{NEW}-session.json", {"session": 2})
+        put(machine.state_folder / NEW / "session_record.json", {"session": 2})
     before = snapshot(machine.home)
     assert machine.run("undo", exit_code=1)["output_state"] == "refused"
     assert snapshot(machine.home) == before
@@ -282,7 +283,7 @@ def test_undo_lists_and_keeps_files_made_under_the_new_name(machine: RenameTrial
     machine.run("apply_machine")
     made = [
         put(machine.agents_file.with_name(f"{NEW}__instructions.md.previous"), "made later\n"),
-        put(machine.state_folder / f"{NEW}-park.log", "made later\n"),
+        put(machine.state_folder / f"{NEW}_notes.txt", "made later\n"),
     ]
     result = machine.run("undo")
     assert (result["output_state"], result["left"]) == ("undone", [])
@@ -322,18 +323,38 @@ def test_the_files_of_a_github_app_are_left_to_a_person(machine: RenameTrial, *,
 
 
 def test_a_parked_session_is_set_aside(machine: RenameTrial) -> None:
-    earlier = "session.json.before_rename_2026-01-01_0000"
-    put(machine.state_folder / f"{OLD}-{earlier}", "of an earlier rename\n")
-    record = put(machine.state_folder / f"{OLD}-session.json", {"session": 1, "parked": True})
+    earlier = "session_record.json.before_rename_2026-01-01_0000"
+    put(machine.state_folder / OLD / earlier, "of an earlier rename\n")
+    record = put(machine.state_folder / OLD / "session_record.json", {"session": 1, "parked": True})
     text = record.read_text()
     result = machine.run("apply_machine")
     assert "--fresh" not in str(result["by_hand"])
-    [aside] = set(machine.state_folder.glob(f"{NEW}-session.json.before_rename_*")) - {machine.state_folder / f"{NEW}-{earlier}"}
+    [aside] = set((machine.state_folder / NEW).glob("session_record.json.before_rename_*")) - {machine.state_folder / NEW / earlier}
     assert aside.read_text() == text
-    assert not (machine.state_folder / f"{NEW}-session.json").exists()
+    assert not (machine.state_folder / NEW / "session_record.json").exists()
     _check_renamed(machine)
     machine.run("undo")
     assert record.read_text() == text
+
+
+def test_undo_keeps_both_records_of_an_agent_that_ran_since(machine: RenameTrial) -> None:
+    older = put(machine.state_folder / OLD / "session_record.json", {"session": 1, "parked": True}).read_text()
+    before = snapshot(machine.home)
+    machine.run("apply_machine")
+    newer = put(machine.state_folder / NEW / "session_record.json", {"session": 2, "parked": True}).read_text()
+    put(machine.state_folder / NEW / "park.log", "made later\n")
+    result = machine.run("undo")
+    assert (result["output_state"], result["left"]) == ("undone", [])
+    folder = machine.state_folder / OLD
+    [aside] = folder.glob("session_record.json.before_rename_*")
+    assert ((folder / "session_record.json").read_text(), aside.read_text()) == (newer, older)
+    assert (folder / "park.log").read_text() == "made later\n"
+    assert aside.name in str(result["warnings"]) and "park.log" not in str(result["warnings"])
+    after = snapshot(machine.home)
+    assert {path for path in after if path not in before and after[path] != "folder"} == {str(aside), str(folder / "park.log")}
+    assert {path for path in before if before[path] != after.get(path)} == {str(folder / "session_record.json")}
+    assert machine.run("undo")["changed"] is False
+    assert snapshot(machine.home) == after
 
 
 @pytest.mark.parametrize("kind", ["file", "link"])
@@ -413,7 +434,8 @@ def test_an_agent_that_starts_while_it_runs_keeps_its_worktree(machine: RenameTr
         machine.run("apply_machine")
     done, stopped = ("applied", "partly_applied") if action == "apply_machine" else ("undone", "partly_undone")
     # The agent whose worktree isn't the first to move starts then. Which names count depends on how far its files are.
-    makes_the_sign = f'echo $name >> "{machine.sessions}"' if sign == "tmux" else f'echo "{{}}" > "{machine.state_folder}/$name-session.json"'
+    folder = f"{machine.state_folder}/$name"
+    makes_the_sign = f'echo $name >> "{machine.sessions}"' if sign == "tmux" else f'[ -d "{folder}" ] && echo "{{}}" > "{folder}/session_record.json"'
     starts = f"""if [ ! -e "{machine.folder}/moved" ]; then
   touch "{machine.folder}/moved"
   case "$*" in *{OLD}*|*{NEW}*) second=helper;; *) second=manager;; esac
@@ -431,7 +453,7 @@ fi"""
     assert not (machine.home / "NN-worktrees" / comes).exists()
     git_program.unlink()
     machine.sessions.write_text("")
-    for record in machine.state_folder.glob("*-session.json"):
+    for record in machine.state_folder.glob("*/session_record.json"):
         record.unlink()
     assert machine.run(action)["output_state"] == done
     if action == "apply_machine":
@@ -650,6 +672,21 @@ def test_a_name_that_is_both_old_and_new_is_an_error(machine: RenameTrial, actio
     assert snapshot(machine.home) == before
 
 
+@pytest.mark.parametrize("path", ["~/.local/bin/tool", "~/.local/bin/tool*"], ids=["plain_path", "pattern"])
+@pytest.mark.parametrize("new", ["my_van", None], ids=["change", "keep"])
+def test_a_decision_with_the_path_of_a_link_decides_its_target(machine: RenameTrial, path: str, new: str | None) -> None:
+    longer_name = f"my_{OLD}_2"
+    link = machine.home / ".local/bin/tool"
+    link.symlink_to(f"/nonexistent/{longer_name}/tool")
+    machine.commit({"notes.txt": "nothing\n", "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json": '{"files": {}}'})
+    decision = {"find": longer_name, "new": new, "why": "another tool", "path": path}
+    machine.write_names([AGENT, {"old": "old_helper", "new": "new_helper", "kind": "agent"}], decisions=[decision])
+    machine.run("plan")
+    assert json.loads(machine.plan_file.read_text())["undecided"] == []
+    machine.run("apply_machine")
+    assert str(link.readlink()) == f"/nonexistent/{new or longer_name}/tool"
+
+
 def _undecided_name(trial: RenameTrial) -> str:
     put(trial.home / ".config/nn-agents/notes.txt", f"Take my_{OLD}_2.\n")
     return f"my_{OLD}_2"
@@ -714,7 +751,9 @@ def _keep_by_a_decision(trial: RenameTrial) -> str:
 
 
 def _session_of_the_new_name(trial: RenameTrial) -> str:
-    return put(trial.state_folder / f"{NEW}-session.json", {"session": 2}).name
+    (trial.state_folder / OLD).rename(trial.state_folder / NEW)  # so that only the record is in the way, not a folder
+    put(trial.state_folder / NEW / "session_record.json", {"session": 2})
+    return NEW
 
 
 def _two_files_with_one_new_name(trial: RenameTrial) -> str:

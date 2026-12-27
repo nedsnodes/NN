@@ -1,4 +1,6 @@
-"""tools__contract, section 2: text that occurs more than once, and text to find that is empty, for the commands that find text in a doc."""
+"""tools__contract, section 2: text that occurs more than once, and text to find that is empty, for the commands that find text in a doc.
+
+Also section 8 on text to find that holds the mark of a smart chip."""
 
 from __future__ import annotations
 
@@ -124,6 +126,7 @@ def test_an_occurrence_past_the_last_match_is_not_found(google, run_command, run
     assert (result.state, result.exit_code) == ("not_found", 1), result
     tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=3, **command.tool_arguments)
     assert tool_result.get("output_state") == "not_found", tool_result
+    assert "only 2 times" in result.reasons and "only 2 times" in "\n".join(tool_result["reasons"]), (result, tool_result)
     assert doc.snapshot() == before
 
 
@@ -247,3 +250,97 @@ def test_a_doc_change_list_marks_the_first_three_matches_in_the_changes_matches(
     (entry,) = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])["changes"]
     assert entry["status"] == "ambiguous", entry
     assert [_marked_matches(match) for match in entry["matches"]] == [[(f"before{n}", f"after{n}")] for n in range(1, shown + 1)], entry
+
+
+# The mark of a smart chip, <chip: WORDS>, which read shows but which isn't text in the doc.
+
+CHIP = "<chip: Jan 5>"
+
+
+def _finding(command: FindingCommand, words: str) -> FindingCommand:
+    """The same command, looking for other words than beta."""
+    options, arguments = ({name: words if value == "beta" else value for name, value in old.items()} for old in (command.options, command.tool_arguments))
+    return FindingCommand(command.name, options, arguments, command.result.replace("beta", words))
+
+
+def _speaks_of_a_chip(reason: str) -> bool:
+    return bool(re.search(r"\bchip", reason.replace(CHIP, "")))
+
+
+@pytest.mark.parametrize(("command", "words"), list(zip(COMMANDS, [CHIP, f"Due {CHIP}, then"] * 3, strict=True)), ids=[c.name for c in COMMANDS])
+def test_the_mark_of_a_real_chip_is_no_text_to_find(google, run_command, run_mcp_tool, command, words) -> None:
+    doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\n"))
+    before, looking = doc.snapshot(), _finding(command, words)
+    result = run_command(*looking.argv(google.doc_id))
+    assert (result.state, result.exit_code) == ("error", 2) and _speaks_of_a_chip(result.reasons), result
+    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
+    assert _speaks_of_a_chip(out.get("raised", "")), out
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"op": "replace", "text": "NEW"},
+        {"op": "insert_after", "text": "NEW"},
+        {"op": "insert_before", "text": "NEW"},
+        {"op": "comment", "text": "Why?"},
+        {"op": "paragraph_kind_set", "kind": "h2"},
+        {"op": "table_row_insert", "cells": ["a", "b"]},
+    ],
+    ids=lambda change: change["op"],
+)
+def test_the_mark_of_a_real_chip_makes_only_its_change_in_a_list_invalid(google, run_mcp_tool, change) -> None:
+    table = google.table(["Name", "State"], ["Due X", "on"])
+    place = next(i for i, token in enumerate(table) if token.get("unit") == "X")
+    table[place : place + 1] = google.chip("dateElement", "Jan 5")
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    changes = [change | {"find": f"Due {CHIP}"}, {"op": "replace", "find": "End", "text": "Fin"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [entry["status"] for entry in out["changes"]] == ["invalid", "applied"] and _speaks_of_a_chip(out["changes"][0]["reason"]), out
+    assert doc.text_with_chips() == HEADER + "Name\nState\nDue ⟨Jan 5⟩\non\nFin.\n" and not doc.comments
+
+
+@each_command
+def test_a_match_with_a_real_chip_in_its_middle_is_an_error_that_shows_the_chip(google, run_command, run_mcp_tool, command) -> None:
+    doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\n"))
+    before, looking = doc.snapshot(), _finding(command, "Due , then")
+    result = run_command(*looking.argv(google.doc_id))
+    assert (result.state, result.exit_code) == ("error", 2) and CHIP in result.reasons, result
+    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **looking.tool_arguments)
+    assert CHIP in out.get("raised", "") and doc.snapshot() == before and google.writes_received == 0, out
+
+
+@pytest.mark.parametrize("change", [{"op": "replace", "text": "NEW"}, {"op": "comment", "text": "Why?"}], ids=lambda change: change["op"])
+def test_a_match_with_a_real_chip_in_its_middle_makes_only_its_change_in_a_list_invalid(google, run_mcp_tool, change) -> None:
+    doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\nEnd.\n"))
+    changes = [change | {"find": "Due , then"}, {"op": "replace", "find": "End", "text": "Fin"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [entry["status"] for entry in out["changes"]] == ["invalid", "applied"] and CHIP in out["changes"][0]["reason"], out
+    assert doc.text_with_chips() == HEADER + "Due ⟨Jan 5⟩, then.\nFin.\n" and not doc.comments
+
+
+@each_command
+def test_a_typed_mark_is_found_as_text_and_a_real_chip_does_not_count(google, run_command, command) -> None:
+    doc = google.add(google.text(HEADER + "Real "), google.chip("dateElement", "Jan 5"), google.text(f", typed {CHIP}.\n"))
+    looking = _finding(command, CHIP)
+    result = run_command(*looking.argv(google.doc_id))
+    assert result.state == "ok", result
+    assert doc.view() == f"{HEADER}Real , typed {looking.result}.\n" and "Real ⟨Jan 5⟩, typed" in doc.text_with_chips()
+
+
+@pytest.mark.parametrize(
+    ("change", "after"), [({"op": "replace", "text": "NEW"}, "NEW"), ({"op": "insert_after", "text": " NEW"}, f"{CHIP} NEW")], ids=["replace", "insert_after"]
+)
+def test_a_typed_mark_beside_a_real_chip_is_the_only_match_in_a_doc_change_list(google, run_mcp_tool, change, after) -> None:
+    doc = google.add(google.text(HEADER + "Real "), google.chip("dateElement", "Jan 5"), google.text(f", typed {CHIP}.\n"))
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change | {"find": CHIP}])
+    assert (out["output_state"], doc.text_with_chips()) == ("applied", f"{HEADER}Real ⟨Jan 5⟩, typed {after}.\n"), out
+
+
+@each_command
+def test_words_beside_a_chip_are_found_and_the_chip_stays(google, run_command, command) -> None:
+    doc = google.add(google.text(HEADER + "See beta"), google.chip("dateElement", "Jan 5"), google.text(", then.\n"))
+    result = run_command(*command.argv(google.doc_id))
+    assert result.state == "ok", result
+    assert doc.view() == f"{HEADER}See {command.result}, then.\n" and "⟨Jan 5⟩, then.\n" in doc.text_with_chips()

@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](../../tools__AA.md) · Exports To: src/nn/tools/gdocs\_tools/docs/gdocs\_tools\_\_runbook.md · Owner: tools\_manager · Status: #raw · #suggest · #last\_edit: 2026-12-27T10:58Z · #last\_fast\_review: 2026-12-27T10:58Z · #last\_full\_review: 2026-12-25T04:47Z
+Parent: [tools\_\_AA](../../tools__AA.md) · Exports To: src/nn/tools/gdocs\_tools/docs/gdocs\_tools\_\_runbook.md · Owner: tools\_manager · Status: #raw · #suggest · #last\_edit: 2026-12-27T10:58Z · #last\_fast\_review: 2026-12-27T15:17Z · #last\_full\_review: 2026-12-25T04:47Z
 
 Related: [coordination\_\_AA](../../../agent_systems/coordination/coordination__AA.md) · [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](../../../pinfo/docs_system/docs/prose_code_data__HLD.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [nn-gdocs](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)
 
@@ -85,4 +85,5 @@ Two working docs have their own rules. On the NN AGY-Claude Scratchpad (Drive on
 - A comment can't be anchored on text inside a pending suggested deletion. Anchor it on nearby text.
 - Text inserted inside or next to a link can pick up the link, so check the links after such an insert. To clear one, replace the text with preserve\_link=false.
 - Deleting the newline just before a table fails with HTTP 400. Delete the paragraph's text and leave its newline.
+- To see how Google draws a doc's pending suggestions, export it through the Drive API as application/pdf and run pdftoppm. Insertions are colored, deletions struck through; page breaks differ from Pageless.
 - nn-gdocs can add and delete a table row (table\_row\_insert and table\_row\_delete in a `doc_change_list`), but it can't delete a table. For that, use a small Python script that calls batch\_update on nn\_gdocs's GoogleDocsClient(account=NAME), so that it writes as your own account. In the request's writeControl, set requiredRevisionId to the revision you just read, and on a `#suggest` page set writeMode to SUGGEST, unless the change is `PAC`. Then read the doc to check the result. A row added just below a table's header becomes a header too: undo that with pinTableHeaderRows (pinnedHeaderRowsCount 1), then clear the new row's bold with updateTextStyle.

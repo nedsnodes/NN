@@ -45,6 +45,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_record
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
 from nn.agent_systems.named_agents.named_agent_park import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
@@ -123,10 +124,10 @@ class EndToEndTestPaths:
         return self.results_folder / "alerts"
 
     def park_log(self, name: str) -> Path:
-        return self.park_log_folder / f"{name}{PARK_SESSION_SUFFIX}.log"
+        return self.park_log_folder / name / "park.log"
 
     def session_record(self, name: str) -> Path:
-        return self.park_log_folder / f"{name}-session.json"
+        return find_session_record(self.park_log_folder, name)
 
     def messaging_socket(self, name: str, pid: str) -> Path:
         """Where claude puts its socket when its CLAUDE_CODE_TMPDIR is the folder that named_agent_start gives name."""
@@ -332,7 +333,10 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
     check_end_to_end_test_config(settings.config, settings.name)
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
-        raise EndToEndTestInputError(f"no trial worktree {worktree}; create it as named_agent_lifecycle__HLD says")
+        raise EndToEndTestInputError(
+            f"no trial worktree {worktree}; create it: uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_create "
+            f"{settings.name} {settings.account} --trial --no-start"
+        )
     model_settings = worktree / ".claude" / "settings.local.json"
     try:
         model = json.loads(model_settings.read_text(encoding="utf-8")).get("model")
