@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment
+from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment, measure_fork_own_usage
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.PIA.prose_info.citation_check.quote_match import find_quote, show_visible_text
 from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
@@ -45,14 +45,6 @@ CORPUS_BYTES_PER_TOKEN = 2.5
 EXPERT_ENVIRONMENT = {"DISABLE_AUTO_COMPACT": "1"}
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
-# List prices in dollars per million tokens: input, output, cache read, 1-hour cache write (Claude pricing page, 2026-12-21).
-MODEL_PRICES_PER_MILLION = {
-    "claude-sonnet-5-6": (2.0, 10.0, 0.10, 4.0),
-    "claude-opus-5-6": (4.0, 20.0, 0.20, 8.0),
-    "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
-    "claude-opus-5-5": (4.0, 20.0, 0.20, 8.0),
-}
-
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
 # any change to it rebuilds the warm session (fingerprint_expert).
 DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentation_expert__system__prompt.md")
@@ -360,41 +352,11 @@ def run_warm_session_build(
 
 
 def price_new_model_calls(transcript: Path, source_transcript: Path | None) -> float | None:
-    """Dollars the session's own model calls cost at list prices, leaving out calls it inherited from source_transcript.
-
-    claude -p's total_cost_usd for a resumed fork includes the source session's cost, so it cannot be used.
-    Returns None when the transcript is missing or names a model with no price here.
-    """
-
-    def usage_by_message(path: Path) -> dict[str, tuple[str, dict]]:
-        calls: dict[str, tuple[str, dict]] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            message = entry.get("message") if isinstance(entry, dict) else None
-            if entry.get("type") == "assistant" and isinstance(message, dict) and isinstance(message.get("usage"), dict) and message.get("id"):
-                calls[message["id"]] = (message.get("model", ""), message["usage"])
-        return calls
-
+    """Dollars the session's own model calls cost at list prices, or None if the transcript is missing or names a model with no known price."""
     if not transcript.is_file():
         return None
-    inherited = usage_by_message(source_transcript) if source_transcript and source_transcript.is_file() else {}
-    total = 0.0
-    for message_id, (model, usage) in usage_by_message(transcript).items():
-        if message_id in inherited or model == "<synthetic>":  # Claude Code's placeholder messages make no model call
-            continue
-        if model not in MODEL_PRICES_PER_MILLION:
-            return None
-        input_price, output_price, read_price, write_price = MODEL_PRICES_PER_MILLION[model]
-        total += (
-            int(usage.get("input_tokens") or 0) * input_price
-            + int(usage.get("output_tokens") or 0) * output_price
-            + int(usage.get("cache_read_input_tokens") or 0) * read_price
-            + int(usage.get("cache_creation_input_tokens") or 0) * write_price
-        ) / 1_000_000
-    return round(total, 4)
+    usage, unpriced_warnings = measure_fork_own_usage(transcript, source_transcript if source_transcript and source_transcript.is_file() else None)
+    return None if unpriced_warnings else usage["cost_usd"]
 
 
 def normalize_for_match(text: str) -> str:
