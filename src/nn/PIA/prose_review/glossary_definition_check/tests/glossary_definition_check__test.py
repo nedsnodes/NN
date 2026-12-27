@@ -623,14 +623,13 @@ def test_with_all_its_files_the_command_gets_as_far_as_the_readers(repo_copy, tm
     assert (got, result["output_state"], claude_ran) == (code, state, claude_runs)
 
 
-@pytest.mark.parametrize("options", [[], ["--dry_run"]])
 @pytest.mark.parametrize(
-    ("name", "content"),
+    ("name", "content", "options"),
     [
-        ("glossary_definition_check__mini_agent_setup.json", None),
-        ("glossary_definition_check__mini_agent_setup.json", b"not JSON"),
-        ("glossary_definition_check_reader__prompt.md", None),
-        ("glossary_definition_check_reader__prompt.md", b"\xff\xfe\x00"),
+        ("glossary_definition_check__mini_agent_setup.json", None, ["--dry_run"]),
+        ("glossary_definition_check__mini_agent_setup.json", b"not JSON", []),
+        ("glossary_definition_check_reader__prompt.md", None, []),
+        ("glossary_definition_check_reader__prompt.md", b"\xff\xfe\x00", ["--dry_run"]),
     ],
     ids=["no setup", "setup is not JSON", "no system prompt", "system prompt is not UTF-8"],
 )

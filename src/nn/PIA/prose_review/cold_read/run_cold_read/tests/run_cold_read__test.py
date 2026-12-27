@@ -572,6 +572,21 @@ def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_ch
     assert item["problem"] == "touches" and "suggest" in item["reason"].lower()
 
 
+def test_a_quote_that_ends_where_a_suggestion_begins_or_starts_where_it_ends_is_a_change(tool):
+    text = "One two [+SUGGESTED_INS:new ]three four [-SUGGESTED_DEL:old ]five six [+SUGGESTED_LINK:[the page](https://example.com/page)] seven.\n"
+    tool.read |= {"text": text, "suggestions": pending(text)}
+    quotes = ["One two", "three four", "five six", "the page"]
+    _, result = tool.doc(records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
+    assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
+
+
+def test_a_table_row_is_one_sentence(tool):
+    """A row starts and ends with a bar."""
+    tool.file(text="| Read it. Then stop. | It ends. Go on. |\n| One | Two |\n| Read it. Then stop.\nThe last line.\n")
+    rows = "[s1] | Read it. Then stop. | It ends. Go on. |\n[s2] | One | Two |\n"
+    assert f"{rows}[s3] | Read it. [s4] Then stop.\n[s5] The last line." in tool.briefs["fast-clarify"]
+
+
 @pytest.mark.parametrize(
     "marked",
     [

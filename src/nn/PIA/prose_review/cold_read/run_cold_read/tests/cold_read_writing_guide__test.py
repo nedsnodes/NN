@@ -143,7 +143,8 @@ def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, 
     tool.out.write_text(EARLIER, encoding="utf-8")
     run = tool.file(*argv, title=title)
     assert run.code == 2 and run.started == [] and set(run.result) == {"output_state", "reasons"}
-    assert re.search(reason, " ".join(run.result["reasons"]), re.IGNORECASE)
+    reasons = " ".join(run.result["reasons"])
+    assert re.search(reason, reasons, re.IGNORECASE) and "without --reader writing-guide" in reasons
     assert tool.out.read_text(encoding="utf-8") == EARLIER
 
 
@@ -177,7 +178,9 @@ def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool,
     (call,) = run.calls
     brief = tool.beside("writing-guide", "brief")
     assert call["input"] in brief and brief.count(GUIDE.strip()) == 1
-    _, after = brief.split(GUIDE.strip())
+    before, after = brief.split(GUIDE.strip())
+    opening, closing = before.strip().splitlines()[-1], after.strip().splitlines()[0]
+    assert opening != closing and all("WRITING GUIDE" in line and GUIDED not in line for line in (opening, closing))
     assert after.index(GUIDED) < after.index(TEXT.strip())
     assert not re.search(r"\[s\d+\] (Alpha|Delta|Eta|Kappa)", brief)
     assert not context_lines_in(tool.root, brief + call["context"])
