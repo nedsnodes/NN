@@ -97,14 +97,16 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
         {"op": "replace", "find": "here.\n", "text": ""},
         {"op": "replace", "find": "here.\nBel", "text": "here. Bel"},
         {"op": "replace", "find": "Above.\nSome", "text": "Some"},
+        {"op": "replace", "find": "Above.\n", "text": "New above.\n"},
+        {"op": "insert_after", "find": "words", "text": "\nand"},
         {"op": "insert_before", "find": "Some words", "text": "- New "},
     ],
-    ids=["same op", "bullet mark", "heading mark", "line break", "line break and more", "line break above", "mark in front"],
+    ids=["same op", "bullet mark", "heading mark", "line break", "line break and more", "line break above", "whole line above", "split", "mark in front"],
 )
 @pytest.mark.parametrize("is_first", [True, False])
 def test_a_second_change_of_the_kind_or_the_line_break_overlaps(google, apply, other, is_first) -> None:
     _doc(google, google.text("Some words here.\n"))
-    changes = [_set("Some", "h2"), other]
+    changes = [_set("here", "h2"), other]
     result = apply(*(changes if is_first else reversed(changes)))
     assert result.state == "partly_applied" and _statuses(result) == ["applied", "overlaps_other_change"], result
 
@@ -117,6 +119,33 @@ def test_what_can_not_get_a_kind_is_refused(google, apply) -> None:
     assert "one paragraph" in result.out["changes"][0]["reason"] and "table cell" in result.out["changes"][1]["reason"]
     assert "normal_text" in result.out["changes"][2]["reason"], result
     assert doc.text() == before
+
+
+def test_a_line_above_can_go_while_a_paragraph_gets_its_kind(google, apply) -> None:
+    doc = _doc(google, google.text("Some words here.\n"))
+    result = apply({"op": "replace", "find": "Above.\n", "text": ""}, _set("Some", "h2"))
+    assert result.state == "applied" and doc.lines()[1:] == [("h2", "Some words here."), ("text", "Below.")], (result, doc.lines())
+
+
+def test_a_new_line_above_a_paragraph_that_starts_with_a_chip_is_normal_text(google, apply) -> None:
+    doc = _doc(google, google.chip("dateElement", "Jan 5"), google.text(" is due.\n"))
+    result = apply(_set("due", "h2"), {"op": "insert_after", "find": "Above.\n", "text": "New line.\n"})
+    assert result.state == "applied" and doc.lines()[2:4] == [("text", "New line."), ("h2", " is due.")], (result, doc.lines())
+
+
+def test_a_paragraph_beside_a_code_block(google, apply) -> None:
+    doc = _doc(google, google.text("\ue907uv sync\n\ue907Text.\n"))
+    result = apply(_set("uv sync", "h2"), _set("Text.", "h3"), {"op": "insert_before", "find": "Text.", "text": "New.\n"})
+    assert _statuses(result) == ["invalid", "applied", "applied"] and "code block" in result.out["changes"][0]["reason"], result
+    assert [(kind, words.strip("\ue907")) for kind, words in doc.lines()[2:-1]] == [("text", "uv sync"), ("text", "New."), ("h3", "Text.")], doc.lines()
+
+
+@pytest.mark.parametrize("kind", ["h2", "bullet"])
+def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(google, apply, kind) -> None:
+    _doc(google, google.text("Some words.\n"), header=SUGGEST_HEADER)
+    assert apply(_set("Some", "h2")).state == "applied"
+    result = apply(_set("Some", kind))
+    assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
 
 
 @pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted"])
@@ -157,6 +186,14 @@ def test_ends_list_makes_new_lines_below_an_item_normal_text(google, apply, head
     doc = _doc(google, google.text("an item\n", bullet=True), header=header)
     result = apply({"op": "insert_after", "find": "an item", "text": "\nPlain.", "ends_list": True})
     assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "an item"), ("text", "Plain.")], (result, doc.lines())
+
+
+@HEADERS
+@pytest.mark.parametrize("anchor", [{"op": "insert_after", "find": "one\n"}, {"op": "insert_before", "find": "two"}], ids=["after", "before"])
+def test_ends_list_holds_for_whole_lines_between_two_items(google, apply, header, anchor) -> None:
+    doc = _doc(google, google.text("one\ntwo\n", bullet=True), header=header)
+    result = apply({**anchor, "text": "Plain.\n", "ends_list": True})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "one"), ("text", "Plain."), ("bullet", "two")], (result, doc.lines())
 
 
 @pytest.mark.parametrize("text", ["New.\n", "New "])
