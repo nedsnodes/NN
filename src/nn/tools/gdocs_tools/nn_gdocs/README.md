@@ -216,6 +216,11 @@ nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 # List Pageless tables wider than 648 PT (or --max-width) in every doc in a folder and the folders below it (read-only; exit 1 if any):
 nn-gdocs -a agy check-table-widths <FOLDER_ID>
 
+# A doc's owner, last full review and approval are in Drive's file properties, not in its text; read shows them. Each command also changes the old header field if there still is one:
+nn-gdocs -a claude doc_owner_set <DOC_ID> --owner AGENT
+nn-gdocs -a claude doc_full_review_record <DOC_ID> --fingerprint <FINGERPRINT from check_cold_read>
+nn-gdocs -a claude doc_approval_record <DOC_ID> --tag live --approved_by_user "THE USER'S WORDS" --said_in "WHERE THEY SAID IT"
+
 # Replace body below the first horizontal rule in one live edit (--expected-revision-id is required). Without such a rule it replaces the whole tab, and is refused if that has header lines, unless the new text starts with header lines too, with a #tag if the old ones have one:
 nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-id <REV_ID>
 ```
