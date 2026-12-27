@@ -557,9 +557,11 @@ def test_a_usage_line_with_only_the_short_name_counts_if_the_call_names_the_nn_m
 
 def test_the_excerpt_of_a_usage_error_names_what_was_wrong_after_a_usage_text_of_many_lines(tmp_path, capsys):
     options = "".join(f"       [--option-{number:02} VALUE]\n" for number in range(40))
+    long_message = "unrecognized arguments: " + " ".join(f"--wrong-{number:02}" for number in range(40))
     results = {
         "whole name": f"usage: uv run {MODULE} [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-one",
         "short name": f"usage: transcript_search [-h]\n{options}transcript_search: error: unrecognized arguments: --wrong-two",
+        "long message": f"usage: transcript_search [-h]\n{options}transcript_search: error: {long_message}",
         "real": command_failure.usage_error(capsys),
     }
     records = []
@@ -568,8 +570,8 @@ def test_the_excerpt_of_a_usage_error_names_what_was_wrong_after_a_usage_text_of
         records.append(_result(name, f"Exit code 2\n{result}", is_error=True))
     out = _sweep(_home_with(tmp_path, records), capsys)[1]
     excerpts = [flag["excerpt"] for flag in out["flags"] if flag["kind"] == CLI_USAGE_ERROR]
-    assert len(excerpts) == 3
-    for wrong, excerpt in zip(("--wrong-one", "--wrong-two", "--nope"), excerpts, strict=True):
+    assert len(excerpts) == 4
+    for wrong, excerpt in zip(("--wrong-one", "--wrong-two", long_message[:180], "--nope"), excerpts, strict=True):
         assert wrong in excerpt
 
 
