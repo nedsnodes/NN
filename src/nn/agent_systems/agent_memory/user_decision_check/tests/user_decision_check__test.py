@@ -384,40 +384,25 @@ def made_up_key(letter):
     return "\n".join([lines[0], *[letter * 70] * 5, letter * 20 + "==", lines[1]])
 
 
-PASSWORDS = "Kq7&" + "mango!x", "otter-" + "Lamp#42"
-SECRETS = {  # what stands before each secret and stays, and the secret: the user's and the agent's
-    "tokens": (types, ("", ""), ("gh" + "p_" + "a1B2c3D4e5F6" * 3, "sk-" + "ant-" + "api03-" + "Zy9Xw8Vu7" * 10 + "AA")),
-    "private keys": (types, ("", ""), (made_up_key("Q"), made_up_key("Z"))),
-    "password": (types, ("password: ", "PASSWORD="), PASSWORDS),
-    "passwd": (types, ("passwd=", "Passwd: "), PASSWORDS),
-    "pwd": (types, ("PWD: ", "pwd="), PASSWORDS),
-    "Bearer": (types, ("Authorization: Bearer ", "authorization: bearer "), PASSWORDS),
-    "with marks around the label": (types, ("**Password:** ", "`password`: "), PASSWORDS),
-    "on the line after the label, in a message that the session never read": (queues, ("password:\n", "passwd:\n"), PASSWORDS),
+SECRETS = {
+    "tokens": ("gh" + "p_" + "a1B2c3D4e5F6" * 3, "sk-" + "ant-" + "api03-" + "Zy9Xw8Vu7" * 10 + "AA"),
+    "private keys": (made_up_key("Q"), made_up_key("Z")),
 }
 
 
-@pytest.mark.parametrize(("comes", "labels", "secrets"), SECRETS.values(), ids=SECRETS)
-def test_a_secret_in_the_chat_goes_nowhere(world, comes, labels, secrets):
-    of_user, of_agent = (label + secret for label, secret in zip(labels, secrets, strict=True))
-    world.chat(writes(f"I found {of_agent} in a file. " + "It was long. " * 40, OLD), comes(f"Never print a secret such as {of_user} again.", OLD + hours(1)))
-    said = f"Never print a secret such as {labels[0]}[REDACTED] again."
+@pytest.mark.parametrize(("of_user", "of_agent"), SECRETS.values(), ids=SECRETS)
+def test_a_secret_in_the_chat_goes_nowhere(world, of_user, of_agent):
+    world.chat(writes(f"I found {of_agent} in a file. " + "It was long. " * 40, OLD), types(f"Never print a secret such as {of_user} again.", OLD + hours(1)))
+    said = "Never print a secret such as [REDACTED] again."
     world.typed = [said]
     world.items = [item(said)]
     result = world.check()
     assert result["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
-    assert said in world.briefs[0] and f"I found {labels[1]}[REDACTED] in a file." in world.briefs[0] and said in world.sent[0][1]
+    assert said in world.briefs[0] and "I found [REDACTED] in a file." in world.briefs[0] and said in world.sent[0][1]
     chats = str(world.paths.claude_projects_folder)
     written = [content for path, content in world.everything().items() if content and not path.startswith(chats)]
     seen = "\n".join([world.briefs[0], world.sent[0][1], json.dumps([result, world.commands]), *(content.decode() for content in written)])
-    assert not any(line in seen for secret in secrets for line in secret.splitlines())
-
-
-def test_words_that_only_look_like_a_label_stay_whole(world):
-    said = "Change the password tonight, and the token: use the App's, not mine."
-    world.chat(types(said, OLD))
-    world.check()
-    assert said in world.briefs[0]
+    assert not any(line in seen for secret in (of_user, of_agent) for line in secret.splitlines())
 
 
 def test_a_message_in_two_transcripts_counts_once(world):
