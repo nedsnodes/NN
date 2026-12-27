@@ -9,7 +9,7 @@ It checks, in plain code, and refuses unless every check passes:
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
-It then tells the agent to end its turn with its session handoff note, which the next session gets (named_agent_session_note.py).
+It then tells the agent to end its turn with its session handoff note, which the next session gets (named_agent_session_handoff_note.py).
 Then it starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
@@ -64,7 +64,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
     is_coder,
 )
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
-from nn.agent_systems.named_agents.named_agent_session_note import add_session_list_line
+from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,

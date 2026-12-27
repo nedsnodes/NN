@@ -15,12 +15,8 @@ from typing import Any
 
 import pytest
 
-from nn.agent_systems.named_agents.named_agent_start import (
-    build_named_agent_claude_command,
-    build_named_agent_first_prompt_without_preload,
-    read_named_agent_first_prompt_lines,
-)
-from nn.agent_systems.named_agents.named_agent_start_context import build_named_agent_start_context
+from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
+from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths, exec_named_agent_claude
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.PIA.prose_info.citation_check.citation_check import check_citation, run_citation_check_cli
 from nn.PIA.prose_info.citation_check.session_search import SessionFolders
@@ -172,39 +168,46 @@ def test_a_spot_names_its_speaker_and_only_user_keeps_the_users(sessions: Sessio
         assert sessions.state("No tool", source, only_user=True) == ("found" if speaker == "user" else "not_found")
 
 
-def start_context(folder: Path, is_resume: bool) -> str:
-    """The first prompt that named_agent_start builds when it can read neither Google Docs nor GitHub."""
+def first_prompt(folder: Path, is_resume: bool = False, error: Exception | None = None) -> str:
+    """The first prompt that named_agent_start really gives a session. Each program it starts fails, and nn-gdocs raises error if there is one."""
+    names = ("worktrees_folder", "instructions_folder", "github_token_folder", "state_folder", "claude_projects_folder", "nn_gdocs_bin_folder")
+    folders = {name: folder / name for name in (*names, "transcript_links_folder")}
+    for path in folders.values():
+        path.mkdir()
+    (folders["worktrees_folder"] / AGENT).mkdir()
+    (folders["instructions_folder"] / f"{AGENT}__instructions.md").write_text("Make tea.")
+    (folders["github_token_folder"] / "nn-claude.token").write_text("token")
+    commands: list[list[str]] = []
 
     def fail(command: list[str], **_: Any) -> Any:
+        if error and Path(command[0]).name == "nn-gdocs":
+            raise error
         return subprocess.CompletedProcess(command, 1, "", "no network")
 
-    opening, provenance = read_named_agent_first_prompt_lines(AGENT)
-    return build_named_agent_start_context(
-        AGENT,
-        "claude",
-        instructions_folder=folder,
-        nn_gdocs=folder / "nn-gdocs",
-        environment={},
-        opening=opening,
-        provenance=provenance,
-        run=fail,
-        is_resume=is_resume,
-    )
+    def execvpe(program: str, command: list[str], environment: dict[str, str]) -> None:
+        commands.append(command)
+
+    paths = NamedAgentStartPaths(**folders, claude_json=folder / "claude.json")
+    exec_named_agent_claude(AGENT, "nn-claude", paths, environment={}, execvpe=execvpe, run=fail, session=SessionPlan(ONE, is_resume=is_resume))
+    ((*_, prompt),) = commands
+    return prompt
 
 
-LAUNCHES = {
-    "fresh": lambda folder: start_context(folder, is_resume=False),
-    "resumed": lambda folder: start_context(folder, is_resume=True),
-    "fresh, not preloaded": lambda folder: build_named_agent_first_prompt_without_preload(AGENT, "claude"),
-}
-
-
-@pytest.mark.parametrize("build", LAUNCHES.values(), ids=LAUNCHES.keys())
-def test_the_real_prompts_of_named_agent_start_are_not_the_users(sessions: Sessions, tmp_path: Path, build: Any) -> None:
-    prompt = build_named_agent_claude_command(AGENT, tmp_path / "instructions.md", build(tmp_path))[-1]
+@pytest.mark.parametrize(
+    "launch, words",
+    [
+        ({}, f"Start up as {AGENT}."),
+        ({"error": RuntimeError("unexpected")}, "could not be preloaded"),
+        ({"is_resume": True}, "crash"),
+    ],
+    ids=["fresh", "not preloaded", "resumed after a crash"],
+)
+def test_the_real_prompts_of_named_agent_start_are_not_the_users(sessions: Sessions, tmp_path: Path, launch: dict[str, Any], words: str) -> None:
+    prompt = first_prompt(tmp_path, **launch)
+    assert words in prompt
     sessions.add(ONE, named(), user(prompt), user("Every tool."))
-    words = prompt.split()
-    for quote in (" ".join(words[:4]), " ".join(words[-5:])):
+    parts = prompt.split()
+    for quote in (" ".join(parts[:4]), " ".join(parts[-5:])):
         for source in (ONE, AGENT):
             assert {spot["speaker"] for spot in sessions.check(quote, source)["spots"]} == {"named_agent_start"}
             assert sessions.state(quote, source, only_user=True) == "not_found"
