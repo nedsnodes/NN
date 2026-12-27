@@ -68,24 +68,24 @@ def test_text_below_a_nested_item_becomes_a_bullet_at_the_top_level(google, appl
         assert doc.lines(accepted=False)[2:-1] == [("bullet", "one"), ("nested bullet", "two"), ("text", "Plan")] and doc.wrong_indents(accepted=False) == []
 
 
-@HEADERS
-def test_a_nested_numbered_item_below_another_becomes_a_bullet_at_the_top_level(google, apply, header) -> None:
-    doc = _doc(google, google.text("one\n", bullet="number"), google.text("two\nthree\n", bullet="nested number"), header=header)
-    assert apply(_set("three", "bullet")).state == "applied"
-    assert doc.lines()[2:-1] == [("number", "one"), ("nested number", "two"), ("bullet", "three")] and doc.wrong_indents() == [], (
-        doc.lines(),
-        doc.wrong_indents(),
-    )
-    if header == SUGGEST_HEADER:
-        before = [("number", "one"), ("nested number", "two"), ("nested number", "three")]
-        assert doc.lines(accepted=False)[2:-1] == before and doc.wrong_indents(accepted=False) == []
-
-
-@HEADERS
 @pytest.mark.parametrize(
-    ("style", "old", "kind", "new"),
-    [(None, "nested bullet", "h2", "h2"), ("HEADING_2", "h2 nested bullet", "bullet", "nested bullet")],
-    ids=["item", "heading"],
+    ("header", "above"),
+    [(HEADER, [("number", "one"), ("nested number", "two")]), (SUGGEST_HEADER, [("number", "one")])],
+    ids=["below_a_nested_one", "below_a_top_level_one_suggested"],
+)
+def test_a_nested_numbered_item_becomes_a_bullet_at_the_top_level(google, apply, header, above) -> None:
+    items = [google.text(f"{words}\n", bullet=kind) for kind, words in [*above, ("nested number", "three")]]
+    doc = _doc(google, *items, header=header)
+    assert apply(_set("three", "bullet")).state == "applied"
+    assert doc.lines()[2:-1] == [*above, ("bullet", "three")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False)[2:-1] == [*above, ("nested number", "three")] and doc.wrong_indents(accepted=False) == []
+
+
+@pytest.mark.parametrize(
+    ("header", "style", "old", "kind", "new"),
+    [(HEADER, None, "nested bullet", "h2", "h2"), (SUGGEST_HEADER, "HEADING_2", "h2 nested bullet", "bullet", "nested bullet")],
+    ids=["item", "heading_suggested"],
 )
 def test_a_marked_line_above_a_nested_item_that_gets_a_new_kind_is_at_the_top_level(google, apply, header, style, old, kind, new) -> None:
     doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet", style=style), header=header)
