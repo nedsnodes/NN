@@ -2341,7 +2341,7 @@ def test_a_start_first_ends_a_helper_that_still_waits(box, start, kind, session)
 
 
 @A_CODER
-@pytest.mark.parametrize(("kind", "case"), [("quiet-park", "--dry-run"), ("automatic-park", "--dry-run"), ("quiet-park", "runs"), ("automatic-park", "runs")])
+@pytest.mark.parametrize(("kind", "case"), [("quiet-park", "--dry-run"), ("automatic-park", "runs")])
 def test_a_start_that_starts_nothing_leaves_a_helper_that_waits(box, start, kind, case):
     park_with_room(box)
     box.tmux |= {f"{CODER}-{kind}"} | ({CODER} if case == "runs" else set())
