@@ -21,9 +21,9 @@ from nn_gdocs.doc_text_index import (
     _flatten_tabs,
     _is_contiguous_span,
     _iter_container_elements,
-    bulleted_paragraph_starts,
     find_needle_positions,
     resolve_write_mode,
+    shown_list_marks,
 )
 from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
@@ -81,11 +81,11 @@ def link_addresses(page_html: str) -> Iterator[str]:
 class _View:
     """One reading of a tab's text: with or without the text that pending suggestions insert or delete."""
 
-    def __init__(self, body: list[dict[str, Any]], bullets: frozenset[int], *, skip_insertions: bool, skip_deletions: bool) -> None:
+    def __init__(self, body: list[dict[str, Any]], list_marks: dict[int, str], *, skip_insertions: bool, skip_deletions: bool) -> None:
         self.text, self.starts, self.ends, self.containers, *_, self.link_of_char = _build_char_index_map_with_links(
             body, skip_suggested_insertions=skip_insertions, skip_suggested_deletions=skip_deletions
         )
-        self._bullets = bullets
+        self._list_marks = list_marks
         self._ranks: dict[str, dict[tuple[int, int], int]] = {}
 
     def matches(self, wanted: Sequence[str]) -> dict[tuple[int, int, str], tuple[int, int]]:
@@ -98,7 +98,7 @@ class _View:
             return None
         words = self.text[start:end]
         if words not in self._ranks:
-            self._ranks[words] = {place: n for n, place in enumerate(find_needle_positions(self.text, self.starts, words, self._bullets), 1)}
+            self._ranks[words] = {place: n for n, place in enumerate(find_needle_positions(self.text, self.starts, words, self._list_marks), 1)}
         return self._ranks[words].get((start, end - start))
 
     def links(self) -> Iterator[tuple[int, int, str]]:
@@ -127,10 +127,10 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     doc_tab = tab.get("documentTab") or {}
     body = doc_tab.get("body", {}).get("content", [])
     write_mode = resolve_write_mode(raw, mode, tab_id, True)[0]
-    bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
-    without_suggestions = _View(body, bullets, skip_insertions=True, skip_deletions=True)  # what a direct edit and edit-link see
-    if_accepted = _View(body, bullets, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
-    if_rejected = _View(body, bullets, skip_insertions=True, skip_deletions=False)
+    list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
+    without_suggestions = _View(body, list_marks, skip_insertions=True, skip_deletions=True)  # what a direct edit and edit-link see
+    if_accepted = _View(body, list_marks, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
+    if_rejected = _View(body, list_marks, skip_insertions=True, skip_deletions=False)
     seen_by_a_change = without_suggestions if write_mode == "EDIT" else if_accepted
     restyled = [(start, end) for start, end, _ in _spans_with_suggestion(body, "suggestedTextStyleChanges")]
     return (

@@ -39,6 +39,7 @@ from nn.pinfo.docs_system.citation_check.github_search import GITHUB_URL_RE, sea
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_links_as_text
 from nn.pinfo.docs_system.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
 from nn.pinfo.docs_system.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
+from nn.tools.gdocs_tools.remove_suggestion_markers import drop_bare_item_mark
 
 CITATION_CHECK_TOOL_NAME = "citation_check"
 CITATION_CHECK_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check"
@@ -114,6 +115,11 @@ class _Version:
     text: str = ""
     changes: list[_Change] = field(default_factory=list)
 
+    def cut_to(self, shorter: str) -> None:
+        """Take off the end of the text, down to ``shorter``."""
+        self.text, end = shorter, len(shorter)
+        self.changes = [c._replace(start=min(c.start, end), end=min(c.end, end)) for c in self.changes]
+
     def list_suggestions(self, start: int, end: int, *, at_the_ends: bool = False) -> list[Spot]:
         """The suggestions among the words from start to end; with at_the_ends, also those right before or after them."""
         touched: dict[tuple[str, tuple[str, ...]], str] = {}
@@ -150,6 +156,8 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
         was_inserted = kind == "deletion" and previous.get("type") == "insertion" and previous.get("start") == entry.get("start")
         for version, has_words in ((now, kind != "insertion" and not was_inserted), (accepted, kind != "deletion")):
             version.text += text[done : found.start()]
+            if not has_words:
+                version.cut_to(drop_bare_item_mark(version.text, text[found.end() : found.end() + 1]))
             start = len(version.text)
             version.text += found[1] if has_words else ""
             if kind != "style":  # it changes only a link's address
@@ -342,7 +350,8 @@ USER_WORDS_HELP = r"""to check that the user said something:
         fromjson?
         | (select(.type == "user") | .message.content[]? | select(.type == "tool_result") | .content | (.[]?.text, strings)),
           (select(.origin.kind? == "task-notification") | .message.content),
-          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt)
+          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt),
+          (.attachment | select(.type? == "edited_text_file" and (.filename | strings | test("/tasks/[^/]+[.]output$"))) | .snippet)
         | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
         | select(.document_id == "DOC_ID")'
     The words count only if a report has them as its answer, without the tag coalesced_with_agent_edit, which means that
@@ -353,20 +362,20 @@ USER_WORDS_HELP = r"""to check that the user said something:
   By accepting a suggestion in a Google Doc: there are no words to quote, so this tool can't check it. Ask for the doc
     and the suggestion's ID, and look on ned-box who accepted it. Put them in place of DOC_ID and SUGGESTION_ID, and your
     nn-gdocs account (claude, codex or agy) in place of ACCOUNT:
-      (nn-gdocs --account ACCOUNT read DOC_ID --include-closed | jq '.suggestion_threads[]'
+      (~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account ACCOUNT read DOC_ID --include-closed | jq '.suggestion_threads[]'
        cat ~/.local/state/nn-agents/deleted_threads/DOC_ID/*.json 2>/dev/null | jq '.threads[].thread') | jq -c '
         select(.suggestionId == "SUGGESTION_ID")
         | (.replies // []) as $replies
-        | {status, summaryText,
-           decided_by: ($replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime) | .author.displayName),
-           replies: [$replies[] | select((.content // "") != "") | {author: .author.displayName, createTime, content}]}'
+        | ($replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime)) as $decision
+        | {status, summaryText, decided_by: $decision.author.displayName, decided_at: $decision.createTime,
+           replies: [$replies[] | select((.content // "") != "") | {author: .author.displayName, createTime, updateTime, content}]}'
     The second line reads the copies of suggestions that NN has deleted from the doc since. It counts as the user's yes only
     if status is ACCEPTED and decided_by is the user's own account, and only to the text of that suggestion. The user's own
     words in replies can limit the yes or take it back. If summaryText is cut short, read the whole text in the doc. If
     it isn't there, or was edited after the user accepted it, ask nn-leader what the user saw.
   nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
-  5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
-  approval: ask nn-leader."""
+  5 minutes. The words, or the accepted suggestion, must clearly cover what you are about to do. If you find neither, or
+  what you find doesn't cover it, you have no approval: ask nn-leader."""
 
 
 def build_citation_check_parser() -> argparse.ArgumentParser:

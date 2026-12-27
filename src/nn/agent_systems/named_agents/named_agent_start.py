@@ -28,12 +28,13 @@ new session. Such a session parks by itself: this tool also starts the waiting p
 unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
-(named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
+(named_agent_session_handoff_note.py), and tells the agent to read that session's talk with the user, from a file that this tool writes if there was any
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
-names another one by its transcript, and implies --fresh.
+names another one by its transcript, and implies --fresh. If start_docs_agents in nn-agents.json names the agent, the prompt also names copies of the
+pages that agent_start_files.json lists for its kind, which Claude Code then attaches (named_agent_start_docs.py).
 
 --first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
-previous dialog beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
+previous dialog and the start docs beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
 session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
 
 The first prompt is claude's positional argument, so the agent starts work at
@@ -96,9 +97,11 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     build_session_handoff_note_fallback_prompt,
     build_session_handoff_note_first_prompt,
     find_last_session_transcript,
+    would_write_previous_dialog,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_newest_session_transcript, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
+from nn.agent_systems.named_agents.named_agent_start_docs import build_start_docs_section, read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
@@ -166,6 +169,9 @@ class NamedAgentStartPaths:
     def first_prompt(self, name: str) -> Path:
         return self.state_folder / name / "first_prompt.md"
 
+    def start_docs(self, name: str) -> Path:
+        return self.state_folder / name / "start_docs"
+
     def session_handoff_note(self, name: str, session_id: str) -> Path:
         return find_session_handoff_note(self.state_folder, name, session_id)
 
@@ -215,6 +221,7 @@ class NamedAgentStartResult:
     standing_text_written: bool = False
     worktree_refreshed: bool = False
     automatic_park_wait_s: int = 0  # above 0 if a park helper waits to park the reopened session again
+    gets_start_docs: bool = False  # the new session's first prompt names its start docs
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
     warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
 
@@ -358,7 +365,8 @@ def start_named_agent(
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     instructions_written = standing_text_written = worktree_refreshed = False
-    warnings: list[str] = []
+    gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
+    warnings = [start_docs_warning] if start_docs_warning else []
     automatic_park_wait_s = 0
     try:
         automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
@@ -413,6 +421,7 @@ def start_named_agent(
         standing_text_written=standing_text_written,
         worktree_refreshed=worktree_refreshed,
         automatic_park_wait_s=automatic_park_wait_s,
+        gets_start_docs=gets_start_docs and not session.is_resume,
         github_app_role=role,
         warnings=warnings,
     )
@@ -513,10 +522,13 @@ def build_named_agent_first_prompt(
     run: Callable[..., subprocess.CompletedProcess],
     open_session_environment: Mapping[str, str] | None = None,
 ) -> str:
-    """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the previous session's dialog to its file."""
+    """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the previous session's dialog and the start docs."""
     opening, provenance = read_named_agent_first_prompt_lines(name)
     at_the_start = read_at_the_start_part(paths.instructions(name))
     note_file = paths.session_handoff_note(name, session.previous_transcript.stem) if session.previous_transcript else None
+    start_docs = ""
+    if not session.is_resume and read_gets_start_docs(name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)[0]:
+        start_docs = build_start_docs_section(name, paths.worktree(name), paths.start_docs(name), run, environment)
     try:
         return build_session_handoff_note_first_prompt(
             name,
@@ -535,6 +547,7 @@ def build_named_agent_first_prompt(
             run=run,
             open_session_environment=open_session_environment,
             token_file=paths.github_token(account) if open_session_environment is not None else None,
+            start_docs=start_docs,
         )
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
@@ -550,7 +563,7 @@ def write_named_agent_first_prompt(
     dry_run: bool = False,
     previous_transcript: Path | None = None,
 ) -> Path | None:
-    """For --first_prompt_only: write the first prompt of a new session, and the previous dialog, and start nothing.
+    """For --first_prompt_only: write the first prompt of a new session, the previous dialog and the start docs, and start nothing.
 
     Return the previous session's transcript: previous_transcript, or else the newest one in the worktree that isn't the running session's own.
     """
@@ -695,15 +708,18 @@ def main(
                 previous = write_named_agent_first_prompt(
                     args.name, args.account, paths, run=run, dry_run=args.dry_run, previous_transcript=args.previous_transcript
                 )
+                gets_start_docs, start_docs_warning = read_gets_start_docs(args.name, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
                 output.update(
                     output_state="first_prompt_written",
                     changed=True,
+                    warnings=[start_docs_warning] if start_docs_warning else [],
                     first_prompt_file=str(paths.first_prompt(args.name)),
                     previous_transcript=str(previous) if previous else None,
                 )
                 if args.dry_run:
-                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous and previous.is_file() else [])]
-                    output["planned_actions"] = [f"write {file}" for file in files]
+                    writes_dialog = previous is not None and would_write_previous_dialog(previous, paths.session_handoff_note(args.name, previous.stem))
+                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if writes_dialog else [])]
+                    output["planned_actions"] = [f"write {file}" for file in files] + ([f"write {paths.start_docs(args.name)}/"] if gets_start_docs else [])
                 return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
             result = start_named_agent(
                 args.name,
@@ -779,6 +795,7 @@ def main(
                     else [f"move {paths.worktree(args.name)} to origin/main if it is clean and all its commits were merged"]
                 )
                 + [f"end a park helper of {args.name} that still waits, if there is one"]
+                + ([f"write {paths.start_docs(args.name)}/"] if result.gets_start_docs else [])
                 + [
                     f"start tmux session {args.name} running claude in {paths.worktree(args.name)}"
                     + (

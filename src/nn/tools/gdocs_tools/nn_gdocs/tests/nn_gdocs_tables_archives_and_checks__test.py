@@ -932,6 +932,7 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+        ("#dynamic\n", "Page", False, "exempt", 0),
         ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
         ("Owner: x · #self-readable\n", "Page", False, "exempt", 0),
         (HEADER, "Page__cold_read", False, "exempt", 0),
@@ -939,7 +940,7 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
     ids=[
-        *("current", "never", "candidate", "placeholder", "dynamic", "self_readable", "self-readable"),
+        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags", "self_readable", "self-readable"),
         *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
     ],
 )
@@ -1018,15 +1019,32 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
     assert run_command("check_cold_read", folder.doc_id).state == state
 
 
-@pytest.mark.parametrize("line", ["Read to use:", "Read to change:"])
-def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(folder, run_command, line) -> None:
+@pytest.mark.parametrize(
+    ("header", "line"),
+    [
+        (HEADER, "Read to use:"),
+        (HEADER, "Read to change:"),
+        ("Parent: some_page\n", "Read to use:"),
+        ("#live · #suggest\n", "Read to use:"),
+        ("Parent: some_page · #live · #suggest\n", "Read to use:"),
+    ],
+)
+def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(folder, run_command, cold_read_line, header, line) -> None:
     pages = " ".join(f"page{i}" for i in range(40))
-    doc = folder.add(folder.text(f"{HEADER}{line} {pages}\nRelated: a\n{OLD_TEXT}\n"), title="Page")
+    doc = folder.add(folder.text(f"{header}{line} {pages}\nRelated: a\n{OLD_TEXT}\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, OLD_TEXT)
-    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    assert run_command("check_cold_read", folder.doc_id).state == "current" and not cold_read_line()
     doc.someone_inserts("Some words", MORE)
-    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
+
+
+def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_due(folder, run_command, cold_read_line) -> None:
+    folder.add(folder.text("Parent: x · #raw"), folder.text("\n", inserted_by="suggest.a"), folder.text(f" Related: a\n{OLD_TEXT}\n"), title="Page").drive = {
+        "parents": [folder.nn_folder_id]
+    }
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "never" and cold_read_line()
 
 
 @pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])

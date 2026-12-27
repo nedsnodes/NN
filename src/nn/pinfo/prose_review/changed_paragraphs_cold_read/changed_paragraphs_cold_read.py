@@ -4,7 +4,7 @@ Usage:
     uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--dry_run]
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
-NN_glossary, and nothing else. They report where a careful reader could take a wrong meaning or do the wrong thing. A
+NN_glossary (live from its Google Doc if it can be read), and nothing else. They report where a careful reader could take a wrong meaning or do the wrong thing. A
 paragraph is a line with a letter or digit. Without --old_file, every paragraph counts as changed. The page's header is left out.
 To compare a file with its version on main:
     git show origin/main:PATH | uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file PATH --old_file -
@@ -18,6 +18,7 @@ import bisect
 import json
 import math
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,16 +30,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import read_mini_agent_setup, run_mini_agent_job
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import ANCHOR_TRIM, FENCED_BLOCK, HEADING_MARK, REPO_ROOT, find_header, usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import ANCHOR_TRIM, FENCED_BLOCK, HEADING_MARK, find_header, usable_findings
+from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, read_glossary
 
 TOOL_NAME = "changed_paragraphs_cold_read"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
 SETUP_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__prompt.md")
+NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 LOG_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read")  # in the home folder
 WORDS_PER_READER = 400
@@ -254,7 +257,7 @@ def read_text(source: str, stdin: TextIO) -> str:
         raise ValueError(f"can't read {'stdin' if source == '-' else source}: {error}. Give a text file in UTF-8.") from error
 
 
-def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runner: JobRunner) -> dict[str, Any]:
+def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]) -> dict[str, Any]:
     started = time.monotonic()
     text = read_text(args.file, stdin)
     if not text.strip():
@@ -264,10 +267,11 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runn
     shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
-    pack = build_mini_agent_context_pack(setup, REPO_ROOT)
     title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
     output = {"title": title, "model": setup.model, "changed_paragraphs": len(change.changed), "places": len(places), "readers": len(shares)}
+    if shares:
+        pack = build_glossary_pack(setup, read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings))
     if args.dry_run:
         return {"output_state": "clean", "dry_run": True, **output}
 
@@ -297,7 +301,7 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runn
     }
     if shares and (warning := write_log(output, [part for parts in shown for part in parts], home)):
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
-        output["warnings"] = [warning]
+        warnings.append(warning)
     return output
 
 
@@ -327,15 +331,25 @@ def build_parser() -> ToolArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None, home: Path | None = None, job_runner: JobRunner = run_mini_agent_job) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    stdin: TextIO | None = None,
+    home: Path | None = None,
+    runner: Runner = subprocess.run,
+    job_runner: JobRunner = run_mini_agent_job,
+) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.file == args.old_file == "-":
         parser.error("--file and --old_file can't both be -, because there is only one stdin")
+    warnings: list[str] = []
     try:
-        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), job_runner=job_runner)
+        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner, warnings=warnings)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [str(error) if isinstance(error, ValueError) else f"unexpected {type(error).__name__}: {error}"]}
+    if warnings:
+        output["warnings"] = warnings
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 

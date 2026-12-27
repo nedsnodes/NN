@@ -19,7 +19,7 @@ If only the title of a Google Doc changes, and nothing exports the doc or reads 
 ## 1. Settle the names
 
 1. Check that each new name follows naming__AA (src/nn/pinfo/naming__AA.md), and that nothing else has it. If an earlier rename left old names behind, the new name is settled: skip step 2 here.
-2. If you don't own what you rename, ask its owner, and wait for the answer. You need the user's yes, asked through nn-leader, for a term that the user coined or approved, a named agent's name and a line in AGENTS.md.
+2. If you don't own what you rename, ask its owner, and wait for the answer. You need the user's yes, asked through nn-leader, for a term that the user coined or approved and for a named agent's name.
 3. Write names.json:
 
 ```
@@ -58,7 +58,7 @@ Files and doc titles don't match until this is done, and the export of prompts a
 2. Run each of these with --dry-run first and read what it would do, then without it. NN_FOLDER_ID is folder_id in ~/.config/nn-agents/nn-agents.json.
    - `TOOL apply_titles names.json --docs all --folder NN_FOLDER_ID --account ACCOUNT --journal journal_docs.jsonl`
    - `TOOL apply_text names.json --docs all --account ACCOUNT --journal journal_docs.jsonl`
-3. Exit 1 lists under left what wasn't changed, and why. #suggest docs are among them. If the change there is PAC (NN_glossary says what is), such as a new name that the user has approved everywhere, run apply_text again with `--suggest_docs edit`, and with --docs and the IDs of just these docs. Otherwise suggest it with `GDOCS doc_change_list_apply`. Where a pending suggestion is in the way, tell the doc's owner. The doc of AGENTS.md is never part of all. Suggest the change there, or, if the user has said yes to just this change, make it with --suggest_docs edit and --docs ID. The ID stands beside AGENTS.md in ~/.config/nedsnodes/docs-export.json.
+3. Exit 1 lists under left what wasn't changed, and why. #suggest docs are among them. If the change there is PAC (NN_glossary says what is), such as a new name that the user has approved everywhere, run apply_text again with `--suggest_docs edit`, and with --docs and the IDs of just these docs. Otherwise suggest it with `GDOCS doc_change_list_apply`. Where a pending suggestion is in the way, tell the doc's owner. The doc of AGENTS.md is never part of all. Suggest the change there with `--mode suggest`, without asking the user first, and never edit it directly. Its ID stands beside AGENTS.md in ~/.config/nedsnodes/docs-export.json.
 
 ## 5. Check, and tell
 

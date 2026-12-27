@@ -17,7 +17,7 @@ GLOSSARY = "src/nn/pinfo/glossaries/docs/NN_glossary.md"
 ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
 REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
-OUTSIDE_TESTS_FOLDER = "src/nn/test_systems/outside_dependency_tests"  # for those of no other subsystem: test_systems__AA, section 5
+OUTSIDE_TESTS_FOLDER = "src/nn/test_systems/outside_dependency_tests"  # for those of no other subsystem: test_systems__HLD, section 3
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
 NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions", "list", "skills"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
@@ -115,7 +115,7 @@ def judge(changes: Collection[Change], file_lookup: FileLookup) -> list[Finding]
     pages = {page: file_lookup.read_on_main(page) for page in (GLOSSARY, ROSTER)}
     for page, text in pages.items():
         if text is None:
-            raise FileNotFoundError(f"{page} isn't on origin/main")
+            raise FileNotFoundError(f"{page} isn't on main")
     subtypes, agent_names = read_subtypes(pages[GLOSSARY]), read_agent_names(pages[ROSTER])
     findings = []
     for path in new:

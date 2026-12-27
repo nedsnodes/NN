@@ -88,7 +88,7 @@ class ExportConfig:
     redirect_map: dict[str, str] = field(default_factory=dict)
     drive_only_ids: frozenset[str] = field(default_factory=frozenset)
     retired_files: tuple[str, ...] = ()
-    accepted_only_files: frozenset[str] = field(default_factory=lambda: frozenset({"AGENTS.md"}))
+    hand_exported_files: frozenset[str] = field(default_factory=lambda: frozenset({"AGENTS.md"}))
     never_overwrite_files: frozenset[str] = field(default_factory=lambda: frozenset({"README.md"}))
     forbidden_substrings: tuple[str, ...] = ()
 
@@ -118,7 +118,7 @@ def load_export_config(path: Path) -> ExportConfig:
         redirect_map=raw.get("redirect_map", {}),
         drive_only_ids=frozenset(raw.get("drive_only_ids", ())),
         retired_files=tuple(raw.get("retired_files", ())),
-        accepted_only_files=frozenset(raw.get("accepted_only_files", ("AGENTS.md",))),
+        hand_exported_files=frozenset(raw.get("hand_exported_files", ("AGENTS.md",))),
         never_overwrite_files=frozenset(raw.get("never_overwrite_files", ("README.md",))),
         forbidden_substrings=tuple(forbidden_substrings),
     )
@@ -229,18 +229,10 @@ def load_manifest(path: Path) -> dict[str, list[str]]:
     return {rel: sorted(entry["applied_suggestion_ids"]) for rel, entry in files.items()}
 
 
-def build_manifest_payload(
-    applied_by_file: dict[str, list[str]],
-    *,
-    accepted_only_files: frozenset[str],
-) -> dict[str, Any]:
+def build_manifest_payload(applied_by_file: dict[str, list[str]]) -> dict[str, Any]:
     """Build the deterministic JSON structure written to the manifest."""
     return {
         "version": 1,
-        "pending_suggestions_mode": {
-            "docs": "apply",
-            "accepted_only_files": sorted(accepted_only_files),
-        },
         "files": {rel: {"applied_suggestion_ids": sorted(set(sids))} for rel, sids in sorted(applied_by_file.items())},
     }
 
@@ -286,7 +278,7 @@ def export_docs(
     applied_by_file: dict[str, list[str]] = {}
     unlisted_by_doc: dict[str, list[str]] = {}
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
-        if repo_rel in config.never_overwrite_files or repo_rel in config.accepted_only_files:
+        if repo_rel in config.never_overwrite_files or repo_rel in config.hand_exported_files:
             continue
         res = runner(["export", doc_id, "--pending-suggestions", "apply"])
         markdown = res["markdown"]
@@ -319,7 +311,7 @@ def export_docs(
             removed_retired.append(old_rel)
 
     manifest_diff = diff_manifests(previous_manifest, applied_by_file)
-    manifest_payload = build_manifest_payload(applied_by_file, accepted_only_files=config.accepted_only_files)
+    manifest_payload = build_manifest_payload(applied_by_file)
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

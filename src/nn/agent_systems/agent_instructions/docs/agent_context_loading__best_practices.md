@@ -1,10 +1,10 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-27T07:10Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T10:02Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-27T07:10Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T21:48Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
-[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block, a `reminder_block` included, beats a text that is only shown while the call goes through, and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others and catches what they miss. Where a mistake can be undone, detection that also undoes it (`NUR`) is NN's first choice ([NN\_principles](../../../common/docs/NN_principles.md), section 7), and [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md) says how to build it. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened, or you can show the case that triggers it, and its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity that the guard adds. A hook or refusal that fails that test is `#not_worth_checking`.
+[agent\_instructions\_\_AA](../agent_instructions__AA.md) §2 says where each instruction belongs; this doc adds when and how it reaches the agent. [agent\_instructions\_\_AA](../agent_instructions__AA.md) §3 sets the order of strength, and this doc keeps it: structure or a default (the wrong action isn't possible, or doesn't happen by itself) beats a block (the call is refused), a block, a `reminder_block` included, beats a text that is only shown while the call goes through, and any of those beats a line of prose. After-the-fact detection isn't in that order: it works beside the others and catches what they miss. Where a mistake can be undone, detection that also undoes it (`undo_and_fix`) is NN's first choice ([NN\_principles](../../../common/docs/NN_principles.md), section 7), and [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md) says how to build it. The guard\_worth\_adding\_rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)) decides whether a channel is worth adding at all: the failure has happened, or you can show the case that triggers it, and its harm, priced as `NN_cost` (over 1000 days), outweighs the complexity that the guard adds. A hook or refusal that fails that test is `#not_worth_checking`.
 
 Two facts shape every choice below:
 
@@ -13,9 +13,12 @@ Two facts shape every choice below:
 
 How to choose a channel:
 
-- Almost everything inside NN can be undone, because agents work in worktrees and files reach main through a review. So for most rules that code can check, `NUR` is possible.
+- Almost everything inside NN can be undone, because agents work in worktrees and files reach main through a review. So for most rules that code can check, `undo_and_fix` is possible.
 - What can't be undone gets a check beforehand only if it, or something similar, went wrong before, or if you can show that it will ([NN\_principles](../../../common/docs/NN_principles.md), section 2). For example, screen for secrets and tokens before they reach GitHub. NN's repo is public, so a secret is out as soon as it's pushed, and the screen runs before the push (git\_and\_github\_\_contract (Drive only), section 2).
 - A rule that only prose can carry, and that must hold over many turns, goes in an always-on file such as CLAUDE.md, not in a task prompt.
+- Send a rule at the moment when the agent needs it. As an agent's context grows, the agent finds it harder to tell which rule applies now, even when the rule is still in its context, as AGENTS.md always is. A message that arrives just before the action (`block_and_retry`), or with the undo and before the fix (`undo_and_fix`), is the newest text in the context, so the agent follows it however tangled the rest is. This is what we see in daily work. A single AGENTS.md rule, asked about directly, didn't fade in the one test we ran (Opus 5.6, a session of 200,000 tokens): with the rule, agents acted in 12 of 12 tries, as in a fresh session; without it, in 7 of 12. Not tested: several rules that compete, and an agent that must notice by itself that a rule applies.
+- If a rule has no such moment and agents are shown to forget it, let a hook repeat it, for example every 20,000 tokens.
+- Give work that needs careful judgment to an agent with almost no context: a `mini_agent` or a fresh session.
 - Instructions given at the start last a long time if the agent uses them early, because using them reminds it of them.
 - Each rule has one canonical home. No doc is a lump of everything.
 
@@ -39,13 +42,13 @@ Grades: L = live-checked by an NN agent on that harness, on 2026-12-10 unless th
 
 Notes:
 
-- After-the-fact detection means NN's sweeps and reviews. When it also reverts and corrects, it is `NUR` ([rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md)). Examples: transcript\_sweep, the instructions drift check, and the PR review panel.
+- After-the-fact detection means NN's sweeps and reviews. When it also reverts and corrects, it is `undo_and_fix` ([rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md)). Examples: transcript\_sweep, the instructions drift check, and the PR review panel.
 - MCP proxying (an NN server that runs a third-party server as its own child process, so the inner one is never registered) puts a server's tools behind our refusals and descriptions. It doesn't help the CLI route.
 - A hook's semantics differ per harness, so [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) still holds: enforce in one layer every harness shares (code, CI), and let a rule that must hold on every harness never depend on a hook alone. Codex and Antigravity now have hooks, which makes per-harness hooks possible but not shared.
 
 ## 3. Recommended Default per Kind of Rule
 
-This table is about how a rule reaches the agent. When code can see that the rule was broken and the mistake can be undone, build `NUR` first (section 1).
+This table is about how a rule reaches the agent. When code can see that the rule was broken and the mistake can be undone, build `undo_and_fix` first (section 1).
 
 | **Kind of rule** | **Default channel** | **Why** |
 | --- | --- | --- |
@@ -88,4 +91,4 @@ Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go
 
 nn\_gdocs\_MCP\_\_instructions (Drive only) (the master, in Drive; link to it, not to the exported copy that the server reads) is sent by the nn-gdocs server to every client. Claude Code shows it at session start (L). Codex's source makes it the tool-namespace description (S), but a fresh codex exec on the Mac didn't have it before any tool call (L, nn-leader), likely because Codex defers MCP tools until it searches for them. So codex\_\_instructions (Drive only) (Drive-only) has one line pointing at the exported copy in \~/NN (src/nn/tools/gdocs\_tools/nn\_gdocs/src/nn\_gdocs/nn\_gdocs\_mcp\_\_instructions.md); a fresh codex exec, asked what to do before its first nn-gdocs call, read that file and quoted it (L, nn-leader). It was asked outright, so this doesn't show that an agent busy with another task reads the file. That costs about 40 tokens a turn, and it covers the CLI route too. No Codex agent runs on ned-box today; one that does gets the same line in its own instructions. Copying the essentials into every tool description would cost more, and Codex would see them only after finding a tool. Antigravity saves the server instructions to \~/.gemini/antigravity/mcp/nn-gdocs/instructions.md and doesn't show it (L), so agy\_\_instructions (Drive only) (Drive-only) points at that file. A first-call fallback (send the rules with the server's first result) was dropped: Antigravity Desktop shares one server process across all conversations, so only the first conversation would see it. The lesson for any per-session channel: check what a session is on that harness before relying on it.
 
-How to build `NUR` and `PBR`, with an example: [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md).
+How to build `undo_and_fix` and `block_and_retry`, with an example: [rule\_enforcement\_\_best\_practices](./rule_enforcement__best_practices.md).

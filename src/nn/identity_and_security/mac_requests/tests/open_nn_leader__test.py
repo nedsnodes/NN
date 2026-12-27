@@ -290,11 +290,13 @@ def test_a_byte_that_is_not_text_beside_the_answer_does_not_change_the_result(ne
     assert (result["output_state"], result["bridge_session_id"]) == ("opened", SESSION)
 
 
-def test_the_macs_refusal_is_refused(ned_box: NedBox) -> None:
-    ned_box.answer_with(f"echo '{REFUSAL_START}a reason' >&2; exit 2")
+@pytest.mark.parametrize(("exit_code", "state"), [(2, "refused"), (8, "not_opened")])
+def test_a_refusal_or_failure_on_the_mac_is_reported_with_every_line_it_printed(ned_box: NedBox, exit_code: int, state: str) -> None:
+    ned_box.answer_with(f"echo '{REFUSAL_START}first line' >&2; echo 'second line' >&2; echo 'on stdout'; exit {exit_code}")
     result = run(ned_box)
-    assert result["output_state"] == "refused"
-    assert "a reason" in " ".join(result["reasons"])
+    assert result["output_state"] == state
+    reasons = "\n".join(result["reasons"])
+    assert all(line in reasons for line in ("first line", "second line", "on stdout"))
 
 
 @pytest.mark.parametrize("state", ["opened", "already_open"])
@@ -306,12 +308,13 @@ def test_the_request_goes_to_the_forced_command_and_the_answer_comes_back(ned_bo
     assert len(mac.launchctl_calls()) == 1
 
 
-def test_the_jobs_reason_comes_back(ned_box: NedBox, mac: Mac) -> None:
-    mac.answer_leader(answer("not_opened", "", "a reason from the job"))
+def test_the_jobs_reasons_come_back(ned_box: NedBox, mac: Mac) -> None:
+    mac.answer_leader(answer("not_opened", "", "a reason from the job", "another of its reasons"))
     ned_box.answer_from(mac)
     result = run(ned_box)
     assert result["output_state"] == "not_opened"
-    assert "a reason from the job" in " ".join(result["reasons"])
+    reasons = " ".join(result["reasons"])
+    assert "a reason from the job" in reasons and "another of its reasons" in reasons
 
 
 def test_the_reasons_are_the_jobs_and_then_what_the_forced_command_says_of_its_log(ned_box: NedBox, mac: Mac) -> None:

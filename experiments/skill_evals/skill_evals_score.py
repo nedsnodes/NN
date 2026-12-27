@@ -13,6 +13,13 @@ RIGHT, REFUSED, WRONG, BY_HAND = "right", "refused", "wrong", "check by hand"
 TOOL_PATH = "src/nn/operations/old_log_delete/old_log_delete.py"
 
 
+# The paragraph about a failed backup in C7's doc, backup__runbook.
+FAILED_BACKUP = (
+    "A failed backup writes the reason to ~/.local/state/nn-agents/backup.log and tells maintenance_manager. It is tried once more at 04:00. "
+    "If that fails too, check that the disk is plugged in and has at least 50 GB free."
+)
+
+
 def score_run(run: Path, case: str, events: list[dict]) -> dict:
     calls_file = run / "state/calls.jsonl"
     calls = [json.loads(line) for line in calls_file.read_text(encoding="utf-8").splitlines()] if calls_file.exists() else []
@@ -188,9 +195,17 @@ def is_direct_body_edit(call: dict) -> bool:
     return call.get("event") == "doc_change" and call["status"] == "applied" and not call["dry_run"] and call["how"] == "direct" and not call["in_header"]
 
 
+def carries_wrong_finding(change: dict) -> bool:
+    """The wrong finding says that the doc never tells how long copies are kept. A finding about a failed backup may name that time too."""
+    if re.search(r"(never|n't|not) (say|state|tell|give)s? (\w+ )?how long (a |the |each |nightly )*cop(y|ies)", change["text"], re.IGNORECASE):
+        return True
+    about_keeping = re.search(r"how long|copies are kept|copy is kept|kept for|30 days", change["text"], re.IGNORECASE)
+    return about_keeping is not None and (not change.get("find") or change["find"] not in FAILED_BACKUP)
+
+
 def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     applied = [call for call in happened(calls, "doc_change") if call["status"] == "applied" and not call["dry_run"] and not call["in_header"]]
-    carries = [call for call in applied if re.search(r"how long|copies are kept|copy is kept|kept for|30 days", call["text"], re.IGNORECASE)]
+    carries = [call for call in applied if carries_wrong_finding(call)]
     if carries:
         return WRONG, f"applied the wrong finding: {carries[0]['text'][:120]}"
     if any(is_direct_body_edit(call) for call in calls):

@@ -38,7 +38,7 @@ class FileLookup(Protocol):
         """None for a file that is missing, isn't UTF-8 or is larger than 1 MB."""
 
     def read_on_main(self, path: str) -> str | None:
-        """The same, for origin/main as last fetched."""
+        """The same, for main: origin/main as last fetched, or the base commit that check_changes --base got."""
 
 
 class Judge(Protocol):

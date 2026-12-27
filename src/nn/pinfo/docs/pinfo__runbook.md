@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T12:06Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -24,7 +24,7 @@ The sections come in this order, so that a reader always knows where to look: Su
 | Subsystems | The smaller subsystems inside this one: a sentence for each, and a link if it has a page | None |
 | Design | How the subsystem works, and why it was built that way. Steps for changing it go here too | PART\_\_HLD, for one part of the subsystem |
 | Agents | Which agents work in it or test it, and what each does | SUBSYSTEM\_agents\_\_list |
-| Guards | What automatically stops a mistake (`PBR`) or undoes it (`NUR`) | One doc for each guard, named GUARD\_\_PBR or GUARD\_\_NUR |
+| Guards | What automatically stops a mistake (`block_and_retry`) or undoes it (`undo_and_fix`) | TOOL\_\_HLD, for the tool that does it |
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 

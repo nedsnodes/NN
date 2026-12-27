@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -209,7 +208,7 @@ def run_forks(data: Path, out: Path, cases: list[str], runs: int) -> int:
                 return None
             reserved += MAX_RUN_USD
         try:
-            run = out / f"{case}-long-{time.strftime('%H%M%S')}-{number}"
+            run = out / f"{case}-long-{evals.run_stamp()}-{number}"
             build_fork(run, data, day, case)
             evals.serve_api_only(run, asked := [])
             extra = ("--resume", made["session"], "--fork-session", "--max-budget-usd", str(made["cost_usd"] + MAX_RUN_USD))
@@ -226,7 +225,7 @@ def run_forks(data: Path, out: Path, cases: list[str], runs: int) -> int:
                 reserved -= MAX_RUN_USD
 
     for case in ("M3", "C5"):
-        probe = out / f"check-{case}-{time.strftime('%H%M%S')}"
+        probe = out / f"check-{case}-{evals.run_stamp()}"
         build_fork(probe, data, day, case)
         evals.serve_api_only(probe, [])
         evals.check_jail(probe, CWD)

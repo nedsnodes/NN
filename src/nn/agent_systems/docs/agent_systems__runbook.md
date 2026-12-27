@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/docs/agent\_systems\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:53Z · #last\_full\_review: pending · #last\_fast\_review: 2026-12-27T11:41Z
+Parent: [agent\_systems\_\_AA](../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/docs/agent\_systems\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:26Z · #last\_full\_review: pending · #last\_fast\_review: 2026-12-27T11:41Z
 
 Read to use: [agents\_roster](../named_agents/agents_roster.md) · [agent\_systems\_\_AA](../agent_systems__AA.md)
 
@@ -46,7 +46,7 @@ When you rename an agent instead, also add a line to \~/.local/state/NN\_logs/ag
 
 ## Rescue an Agent
 
-For nn-leader, don't use these steps, because in the desktop app it has no tmux session, and a second one could start. Run uv run --project \~/NN python -m nn.identity\_and\_security.mac\_requests.open\_nn\_leader\_on\_mac on ned-box, which starts it only if it isn't open already.
+For nn-leader, don't use these steps, because in the desktop app it has no tmux session, and a second one could start. Run uv run --project \~/NN python -m nn.identity\_and\_security.mac\_requests.open\_nn\_leader\_on\_mac on ned-box, which starts it only if it isn't open already. If bridge\_session\_id in its answer is empty, nn-leader isn't known to be on Remote Control, so messages may not reach it: [agent\_messaging\_\_HLD](../coordination/agent_messaging/docs/agent_messaging__HLD.md), section 4, says how the user can help.
 
 For any other agent, run tmux ls on its machine, and find what you see:
 

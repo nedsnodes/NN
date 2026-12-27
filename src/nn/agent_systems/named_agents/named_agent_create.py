@@ -21,7 +21,7 @@ again:
   5. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
      instructions_folder_id, with FILE's text as it is;
   6. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
-     (accepted text only, never pending suggestions, with Google's Markdown
+     (with its pending suggestions applied, and Google's Markdown
      backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
   7. runs named_agent_start NAME GITHUB_ACCOUNT (skipped with --no-start), which
      also sets the worktree's git author.

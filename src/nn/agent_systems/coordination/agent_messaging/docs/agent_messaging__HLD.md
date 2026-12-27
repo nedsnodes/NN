@@ -1,8 +1,10 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:56Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-26T23:41Z
+Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/agent\_messaging/docs/agent\_messaging\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:17Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-26T23:41Z
 
 Read to use: [coordination\_\_AA](../../coordination__AA.md)
 
 Read to change: agent\_systems\_\_contract (Drive only) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md)
+
+\---
 
 # How NN's agents message each other, and why: the design
 

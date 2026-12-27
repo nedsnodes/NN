@@ -6,6 +6,7 @@ import re
 import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, run_on_copy
+from nn.pinfo.prose_review.tests.live_glossary__common import LIVE_MEANINGS, UNUSED_MEANING, checkout_texts_in
 
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 GUIDED, OTHER, UNGUIDED = "some page__madeup", "some page__otherkind", "some page__nonsuch"
@@ -163,14 +164,6 @@ def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
 # What the readers get
 
 
-def context_texts(root):
-    return [(root / path).read_text(encoding="utf-8") for path in ("AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md")]
-
-
-def context_lines_in(root, given):
-    return [line for text in context_texts(root) for line in text.splitlines() if len(line) > 80 and line in given]
-
-
 @pytest.mark.parametrize("argv", [[], ["--zero-context"]])
 def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool, argv):
     run = tool.file(*ONLY, *argv)
@@ -183,7 +176,8 @@ def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool,
     assert opening != closing and all("WRITING GUIDE" in line and GUIDED not in line for line in (opening, closing))
     assert after.index(GUIDED) < after.index(TEXT.strip())
     assert not re.search(r"\[s\d+\] (Alpha|Delta|Eta|Kappa)", brief)
-    assert not context_lines_in(tool.root, brief + call["context"])
+    given = brief + call["context"]
+    assert checkout_texts_in(given) == [] and UNUSED_MEANING not in given
 
 
 def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero_context(tool):
@@ -201,8 +195,7 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
 
 
 def test_writing_guide_gets_the_header_the_meanings_of_the_subtype_and_tags_and_the_answer_format(tool):
-    glossary = context_texts(tool.root)[1]
-    meanings = [re.search(rf"^\| `{term}`[^|]*\| (.+?) \|$", glossary, re.MULTILINE)[1] for term in ("__contract", "#raw")]
+    meanings = [LIVE_MEANINGS[term] for term in ("__contract", "#raw")]
     text = f"Owner: someone · Status: #raw\n\n---\n{TEXT}"
     assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing-guide"]
     _, after = tool.beside("writing-guide", "brief").split(GUIDE.strip())
@@ -214,8 +207,8 @@ def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
     assert len(run.calls) == 3
     for reader in ("fast-clarify", "defect-hunt"):
         brief = tool.beside(reader, "brief")
-        assert GUIDE_MARK not in brief and all(text.strip() in brief for text in context_texts(tool.root))
-    assert not context_lines_in(tool.root, tool.beside("writing-guide", "brief"))
+        assert GUIDE_MARK not in brief and all(meaning in brief for meaning in LIVE_MEANINGS.values())
+    assert UNUSED_MEANING not in tool.beside("writing-guide", "brief")
 
 
 # A reader like the others
@@ -270,7 +263,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     run = tool.doc(*ONLY)
     assert run.code == 0 and run.started == ["writing-guide"] and run.result.get("snapshot_file") is None
     assert "undefined" in run.result["next"] and "stamp" not in run.result["next"]
-    assert run.nn_gdocs_calls == ["read"]
+    assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
 
 
@@ -278,7 +271,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
 def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
     run = tool.doc("--reader", beside, *ONLY)
-    assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["read", "check_cold_read"]
+    assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
     assert "stamp" in run.result["next"]
 

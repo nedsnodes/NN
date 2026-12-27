@@ -229,7 +229,7 @@ def test_config_fields_are_attributes_with_the_promised_defaults(setup: Setup) -
     config = load_export_config(setup.config)
     assert config.account == "claude"
     assert config.doc_export_map == {A: "src/nn/a.md", B: "src/nn/sub/b.md"}
-    assert list(config.accepted_only_files) == ["AGENTS.md"]
+    assert list(config.hand_exported_files) == ["AGENTS.md"]
     assert list(config.never_overwrite_files) == ["README.md"]
 
 
@@ -309,16 +309,18 @@ def test_the_reason_says_why_nn_gdocs_failed(setup: Setup, problem: dict[str, An
     assert not any("a warning" in reason for reason in output["reasons"])
 
 
-def test_accepted_only_and_never_overwrite_files_are_never_written(setup: Setup) -> None:
-    setup.configure({A: "src/nn/a.md", AGENTS: "AGENTS.md", B: "README.md"})
-    setup.docs({A: {"markdown": "# A\n"}, AGENTS: {"markdown": "# New\n"}, B: {"markdown": "# New\n"}})
+def test_hand_exported_and_never_overwrite_files_are_never_written(setup: Setup) -> None:
+    doc_export_map = {A: "src/nn/a.md", AGENTS: "AGENTS.md", PRIVATE: "src/nn/by_hand.md", B: "README.md"}
+    setup.configure(doc_export_map, hand_exported_files=["AGENTS.md", "src/nn/by_hand.md"])
+    setup.docs({A: {"markdown": "# A\n"}, **{doc_id: {"markdown": "# New\n"} for doc_id in (AGENTS, PRIVATE, B)}})
     write(setup.repo / "README.md", "# Manifesto\n")
     assert setup.run("--export")[0] == 0
     assert (setup.file("AGENTS.md"), setup.file("README.md")) == ("# Agents\n", "# Manifesto\n")
+    assert not (setup.repo / "src/nn/by_hand.md").exists()
     assert list(json.loads(setup.file(MANIFEST))["files"]) == ["src/nn/a.md"]
 
 
-@pytest.mark.parametrize("field", ["accepted_only_files", "never_overwrite_files"])
+@pytest.mark.parametrize("field", ["hand_exported_files", "never_overwrite_files"])
 def test_a_retired_file_is_deleted_even_if_another_list_has_it(setup: Setup, field: str) -> None:
     setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/old.md"], **{field: ["src/nn/old.md"]})
     write(setup.repo / "src/nn/old.md", "# Retired\n")
@@ -642,7 +644,7 @@ def test_the_gate_checks_the_promised_files(setup: Setup, path: str, checked: bo
 
 
 @pytest.mark.parametrize("path, fails", [*((path, path != "AGENTS.md") for path in CHECKED), *((path, False) for path in SKIPPED)])
-@pytest.mark.parametrize("field", [None, "accepted_only_files", "never_overwrite_files"])
+@pytest.mark.parametrize("field", [None, "hand_exported_files", "never_overwrite_files"])
 def test_a_file_by_hand_where_exports_go_fails_the_gate_whatever_list_it_is_in(setup: Setup, path: str, fails: bool, field: str | None) -> None:
     setup.configure({A: "src/nn/a.md"}, **({field: [path]} if field else {}))
     write(setup.repo / "src/nn/a.md", "# A\n")
@@ -696,14 +698,6 @@ def test_manifest_diff_compares_files_and_suggestions_with_the_last_export(setup
             "removed_suggestion_ids": {"src/nn/a.md": ["suggest.1"], "src/nn/sub/b.md": ["suggest.9"]},
         },
     )
-
-
-def test_an_unreadable_earlier_manifest_is_an_error_before_anything_changes(setup: Setup) -> None:
-    write(setup.repo / MANIFEST, "{")
-    write(setup.repo / "src/nn/a.md", "# Old\n")
-    before = snapshot(setup.repo)
-    assert setup.run("--export")[0] == 2
-    assert snapshot(setup.repo) == before
 
 
 def test_unlisted_links_are_warned_about_without_changing_the_exit_code(setup: Setup) -> None:

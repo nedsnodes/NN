@@ -1,8 +1,25 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T21:49Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 
 ---
+
+## What NN is for
+
+`NN`'s goal is to be the first harness for both code and prose, with an emphasis on improving itself.
+
+Software is now written by agents, and agents work in natural language. People tell them in prose what to build, and agents tell each other. So prose has to improve along with the code, and each makes the other better.
+
+Most harnesses throw the prose away: once the code is written, the design is dropped or goes out of date. Prose that no longer matches the code is worse than none. People and agents stop understanding each other, and the project hits a dead end.
+
+So `NN` is to keep design and code in step, in both directions:
+
+- Design to code (`design_to_main`): build the code from the design.
+- Code to design (`code_to_design`): write an up-to-date design from the code. This is to stop the drift, and to let us go on improving the design with all our tools for prose. `#aspirational`
+
+When you change one, check whether the other must change too.
+
+`NN` is itself code and prose, so it can improve itself in the same way, over the next 1000 days and about 100,000 pull requests.
 
 ## 1. Be impossible to misunderstand
 
@@ -20,7 +37,7 @@ For each problem you meet or think of, go through these in order:
 
 - Did it, or something similar, really happen? Search past commands and sessions. If it didn't, can you show that it will? Name what triggers it: an input, a file or a command that exists today, or that a new function or system gets in ordinary use. "If someone ever..." isn't enough, and how bad it would be is no evidence that it happens. If you can't show the case, it is speculative, so stop here: build nothing against it, write no rule about it, and don't report it, not even as rare or minor.
 - If it did happen, or you can show that it will, fix the system, tool, code, prose or instruction that lets it happen, as [root\_cause](./root_cause.md) says.
-- If it can still happen, follow section 7. A block that just blocks common known cases using a standard command line parser is an easy win. `NUR` can't undo what has left NN or was deleted for good, so a costlier block can be worth it for that.
+- If it can still happen, follow section 7. A block that just blocks common known cases using a standard command line parser is an easy win. `undo_and_fix` can't undo what has left NN or was deleted for good, so a costlier block can be worth it for that.
 
 A plain bug isn't speculative: report or fix code that would do the wrong thing in ordinary use, even if it hasn't run yet. This section is about guards and rules, not about how careful you are with your own actions: what waits for the user is in [AGENTS](../../../../AGENTS.md).
 
@@ -40,24 +57,24 @@ Code, tests, prose and docs should be as easy as possible to reuse, change, test
 
 Pinfo is prose information, NN's docs, prompts and instructions, not code. Something goes in Pinfo only if it will be needed in the future to use, run or change the system. Write it once, where it belongs, and link to it from everywhere else. If no spot in any doc fits, ask pinfo\_manager. Use temp for information that is only needed until a task is finished. Don’t store one-offs.
 
-NN looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of Pinfo. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in Pinfo what code or its data already says.
+`NN` looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of `Pinfo`. There are no user rulings. What the user tells you holds for the work in front of you. In a later session it is out of its context and soon misleads, so what should last goes in `Pinfo`. If you think that `Pinfo` is wrong, suggest a better text, whoever wrote the old one. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in Pinfo what code or its data already says.
 
 [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
 
 ## 7. Let agents act, and put right what breaks a rule
 
-`NUR` (Notice, Undo, Redo) is NN's best way to get rules followed. The agent acts. Code then notices what breaks a rule and undoes it. Code also redoes it properly if only one way is right. Otherwise it tells the agent what to do, and the agent redoes it.
+`undo_and_fix` is `NN`'s best way to get rules followed. The agent acts. Code then detects what breaks a rule and undoes it. Code also fixes it if only one way is right. Otherwise it tells the agent what to do, and the agent fixes it.
 
-- It catches every way of breaking a rule, also those that nobody predicted. An agent can make a file in endless ways, but each of them leaves a file, and code can check that. `PBR` (Parse, Block, Retry) catches only the ways that someone thought of.
+- It catches every way of breaking a rule, also those that nobody predicted. An agent can make a file in endless ways, but each of them leaves a file, and code can check that. `block_and_retry`, which stops a mistake before it happens, catches only the ways that someone thought of.
 - It teaches at the right moment. An agent that is told that its file was moved, where to, and by which rule, takes notice. A page that it read an hour ago, or a polite reminder, is easily passed over.
 - It lets agents work. They don't have to know every rule beforehand, so NN can have many rules while agents have little to read.
 - It is safe inside NN, because almost everything there can be undone, and so can the undo.
 
-AI agents tend to overlook `NUR`, because their training favors preventing a mistake over correcting it. So when you design a guard, first ask whether the mistake can be undone.
+AI agents tend to overlook `undo_and_fix`, because their training favors preventing a mistake over correcting it. So when you design a guard, first ask whether the mistake can be undone.
 
-- If it can, use `NUR`. Add `PBR` only where a block is easy to build. If you build a block and no `NUR`, write one sentence in the design on why `NUR` won't do.
+- If it can, use `undo_and_fix`. Add `block_and_retry` only where a block is easy to build. If you build a block and no `undo_and_fix`, write one sentence in the design on why `undo_and_fix` won't do.
 - If it can't, because it leaves NN or deletes something for good, section 2 of this page says when to block it.
-- If it takes judgment to see that a rule was broken, let a `mini_agent` on a fast, cheap model do the noticing. Where that isn't reliable enough, leave it to a reviewer, or change the rule so that code can see it.
+- If it takes judgment to see that a rule was broken, let a `mini_agent` on a fast, cheap model detect it. Where that isn't reliable enough, leave it to a reviewer, or change the rule so that code can see it.
 
 [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md) explains both methods in full, and what to do when an undo fails.
 

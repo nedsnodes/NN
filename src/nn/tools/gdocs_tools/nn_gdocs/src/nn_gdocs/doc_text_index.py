@@ -8,12 +8,13 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import itertools
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -288,7 +289,7 @@ def needs_chip(doc_tab: dict[str, Any], needle: str, **skipped: bool) -> bool:
         return False
     body = chips_as_text(doc_tab.get("body", {}).get("content", []), as_marks=True)
     text, starts, *_ = _build_char_index_map_with_links(body, **skipped)
-    return bool(find_needle_positions(text, starts, needle, bulleted_paragraph_starts(body, doc_tab.get("lists") or {})))
+    return bool(find_needle_positions(text, starts, needle, shown_list_marks(body, doc_tab.get("lists") or {})))
 
 
 def build_char_index_map(
@@ -364,7 +365,7 @@ def find_text_range(
         skip_suggested_insertions=skip_suggested_insertions,
     )
 
-    hits = find_needle_positions(full_text, starts, needle, bulleted_paragraph_starts(body_content, doc_tab.get("lists") or {}))
+    hits = find_needle_positions(full_text, starts, needle, shown_list_marks(body_content, doc_tab.get("lists") or {}))
     tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
     if occurrence is None and len(hits) > 1:
         shown = "; ".join(repr(text_snippet(full_text, pos, length)) for pos, length in hits[:3])
@@ -448,24 +449,34 @@ def _text_range_at(
 def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -> list[str]:
     """Which of bold and italic new text for ``old`` would take over at ``index``, although not all words of ``old`` have it.
 
-    New text takes the style of the character before it, or at the start of a paragraph of the one after it.
+    See ``styles_taken_at``.
     """
     words: list[dict[str, Any]] = []
-    taken: dict[str, Any] = {}
+    taken = styles_taken_at(body, index)
     for paragraph in _iter_paragraph_elements(body):
-        beside = index - 1 if index > paragraph.get("startIndex", 0) else index
         for element in paragraph["paragraph"].get("elements") or []:
-            run, start, end = element.get("textRun"), element.get("startIndex", 0), element.get("endIndex", 0)
+            run, start = element.get("textRun"), element.get("startIndex", 0)
             if not run:
                 continue
             style = run.get("textStyle") or {}
-            if start <= beside < end:
-                taken = style
             units = str(run.get("content") or "").encode("utf-16-le")
             inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
             if inside.strip() and not run.get("suggestedDeletionIds"):
                 words.append(style)
-    return [name for name in ("bold", "italic") if taken.get(name) and not all(style.get(name) for style in words)]
+    return [name for name in taken if not all(style.get(name) for style in words)]
+
+
+def styles_taken_at(body: list[dict[str, Any]], index: int) -> list[str]:
+    """Which of bold and italic new text at ``index`` takes on: those of the character before it, or at the start of a paragraph of the one after it."""
+    for paragraph in _iter_paragraph_elements(body):
+        first = paragraph.get("startIndex", 0)
+        if not first <= index < paragraph.get("endIndex", 0):
+            continue
+        beside = index - 1 if index > first else index
+        for element in paragraph["paragraph"].get("elements") or []:
+            if element.get("textRun") and element.get("startIndex", 0) <= beside < element.get("endIndex", 0):
+                return [name for name in ("bold", "italic") if (element["textRun"].get("textStyle") or {}).get(name)]
+    return []
 
 
 def split_at_line_breaks(
@@ -493,6 +504,7 @@ def split_at_line_breaks(
 
 LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
+_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab
 
 
 _HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
@@ -556,19 +568,58 @@ def _iter_paragraph_elements(content: list[dict[str, Any]]) -> Any:
                     yield from _iter_paragraph_elements(cell.get("content", []))
 
 
-def bulleted_paragraph_starts(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> frozenset[int]:
-    """Start indices of the list items ``read`` shows as ``- item``: top-level bulleted items outside tables.
+def has_plain_numbers(bullet: dict[str, Any], lists_map: Mapping[str, Any]) -> bool:
+    """Whether the top level of a list item's list has plain numbers, such as 3, whatever mark follows them."""
+    levels = ((lists_map.get(str(bullet.get("listId") or "")) or {}).get("listProperties") or {}).get("nestingLevels") or [{}]
+    return bool(levels[0].get("glyphType") == "DECIMAL")
 
-    A bulleted heading reads as ``# text``, so it is not one.
+
+def numbered_items(content: list[dict[str, Any]], lists_map: Mapping[str, Any]) -> dict[int, int]:
+    """The number that the doc shows for each top-level item of a list with plain numbers, by the start index of its paragraph.
+
+    Google counts all items of a list, wherever they stand, those with a pending suggestion included. So does a paragraph count that is only
+    suggested to become an item, though it has no number here.
     """
-    return frozenset(
-        int(el["startIndex"])
-        for el in content
-        if "paragraph" in el
-        and "startIndex" in el
-        and _is_top_level_unordered(el["paragraph"].get("bullet"), lists_map)
-        and (el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") not in _READ_HEADING_STYLES
-    )
+    numbers: dict[int, int] = {}
+    counts: dict[str, int] = {}
+    for el in _iter_paragraph_elements(content):
+        bullet = el["paragraph"].get("bullet")
+        is_item = isinstance(bullet, dict)
+        if not is_item:
+            changes = (el["paragraph"].get("suggestedBulletChanges") or {}).values()
+            bullet = next((new for change in changes if isinstance(new := change.get("bullet"), dict) and new.get("listId")), None)
+        if bullet is None or int(bullet.get("nestingLevel") or 0) > 0 or not has_plain_numbers(bullet, lists_map):
+            continue
+        list_id = str(bullet["listId"])
+        first = lists_map[list_id]["listProperties"]["nestingLevels"][0].get("startNumber")
+        counts[list_id] = counts.get(list_id, (1 if first is None else int(first)) - 1) + 1
+        if is_item and "startIndex" in el:
+            numbers[int(el["startIndex"])] = counts[list_id]
+    return numbers
+
+
+def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
+    """The mark that ``read`` puts before each list item, by the start index of its paragraph: ``- `` or the number that the doc shows, as in ``3. ``.
+
+    Only top-level items outside tables have one, and of the numbered lists only those with plain numbers. A heading in a list reads as ``# text``.
+    Every other block of the body has an empty mark.
+    """
+    numbers = numbered_items(content, lists_map)
+    marks: dict[int, str] = {}
+    for el in content:
+        paragraph = el.get("paragraph") or {}
+        start, bullet = el.get("startIndex"), paragraph.get("bullet")
+        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
+        if start is None:
+            continue
+        marks[start] = ""
+        if is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
+            continue
+        if start in numbers:
+            marks[start] = f"{numbers[start]}. "
+        elif not _is_numbered(bullet, lists_map):
+            marks[start] = LIST_MARKER
+    return marks
 
 
 @dataclass(frozen=True)
@@ -790,41 +841,56 @@ def short_links_as_words(text: str) -> str:
     return SHORT_LINK_RE.sub(r"\1", text)
 
 
-def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def find_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
-    hits = _find_typed_needle_positions(full_text, starts, needle, bullet_starts)
+    hits = _find_typed_needle_positions(full_text, starts, needle, marks)
     words = short_links_as_words(needle)
-    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, bullet_starts)
+    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, marks)
 
 
-def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
-    ``read`` shows a real list item as ``- item`` although the doc text holds only
-    ``item``. So a needle with line-start ``- `` markers matches two ways, counted
-    together: literally, where it begins a line (an old literal ``- item`` paragraph),
-    and with the markers dropped, where every marked line begins a real list item (so
-    ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when neither form hits
-    does a mid-line literal count, so prose such as ``well - foo`` never shadows a
-    list item while ``- b`` in ``a - b`` is still found.
+    ``read`` shows a real list item as ``- item`` or ``3. item`` although the doc text holds only ``item``. So each line of a needle that
+    starts with such a mark matches two ways: a line that has the mark as text (an old typed list), or, with the mark dropped, the start of a
+    real item with that mark (so ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when there is no such match does a mark
+    in the middle of a line count, so prose such as ``well - foo`` never shadows a list item while ``- b`` in ``a - b`` is still found.
     """
-    stripped, marked = split_list_markers(needle)
-    every_literal = _all_positions(full_text, needle)
-    if not marked or not stripped:
-        return [(pos, len(needle)) for pos in every_literal]
-    hits = [(pos, len(needle)) for pos in every_literal if 0 not in marked or pos == 0 or full_text[pos - 1] == "\n"]
-    line_offsets, off = [], 0
-    for line in stripped.split("\n"):
-        line_offsets.append(off)
-        off += len(line) + 1
-    hits += [
-        (pos, len(stripped))
-        for pos in _all_positions(full_text, stripped)
-        if all(pos + line_offsets[n] < len(starts) and starts[pos + line_offsets[n]] in bullet_starts for n in marked)
-    ]
-    if hits:
-        return sorted(hits)
-    return [(pos, len(needle)) for pos in every_literal]
+    lines, marked = needle.split("\n"), {}
+    fence = None
+    for n, line in enumerate(lines):
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is None and fence is None and (mark := _SHOWN_MARK_RE.match(line)):
+            marked[n] = mark[0]
+    every_literal = [(pos, len(needle)) for pos in _all_positions(full_text, needle)]
+    if not marked:
+        return every_literal
+    blocks = sorted(marks)
+
+    def mark_in_front(pos: int) -> str:
+        """The mark of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
+        block = bisect.bisect_right(blocks, starts[pos]) - 1
+        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ""
+
+    parts = [f"(?P<mark{n}>{re.escape(marked[n])})?{re.escape(line[len(marked[n]) :])}" if n in marked else re.escape(line) for n, line in enumerate(lines)]
+    hits = []
+    for match in re.finditer(f"(?=(?P<all>{chr(10).join(parts)}))", full_text):
+        start, off, is_hit = match.start(), match.start(), True
+        for n, line in enumerate(lines):
+            is_typed = n not in marked or match[f"mark{n}"] is not None
+            if n in marked:
+                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else mark_in_front(off) == marked[n]
+            off += len(line) + 1 - (0 if is_typed else len(marked[n]))
+        if is_hit:
+            hits.append((start, len(match["all"])))
+    return hits or every_literal
+
+
+def is_item_with_mark(find: str, found: str) -> bool:
+    """Whether ``find`` starts with the mark that read shows in front of a list item, and ``found``, the doc's text for it, with that item's words."""
+    line, words = find.split("\n")[0], found.split("\n")[0]
+    mark = _SHOWN_MARK_RE.match(line)
+    return bool(mark) and words in (line[mark.end() :], short_links_as_words(line)[mark.end() :])
 
 
 def _all_positions(text: str, needle: str) -> list[int]:
@@ -972,15 +1038,12 @@ def _render_structural_content(
     *,
     inline: bool = False,
     inherited_deletion_ids: list[str] | None = None,
-    lists_map: dict[str, Any] | None = None,
+    marks: Mapping[int, str] | None = None,
     is_short_link: IsShortLink = _no_short_link,
 ) -> list[str]:
     """Recursively render paragraphs and tables (including nested tables inside cells).
 
-    A real top-level bulleted list item outside a table reads as ``- item``, the way a
-    heading reads with ``#``, so text read from a doc can be written back without
-    losing its lists. Numbered and nested items read as plain text, since the write
-    paths cannot make them.
+    ``marks`` has the list items that read with a mark in front, from shown_list_marks for the whole body. Nested items read as plain text.
     """
     lines: list[str] = []
     for structural in content:
@@ -988,7 +1051,6 @@ def _render_structural_content(
             p = structural["paragraph"]
             p_del_ids = p.get("suggestedDeletionIds") or inherited_deletion_ids
             prefix = ""
-            bullet = p.get("bullet")
             if not inline:
                 style = p.get("paragraphStyle", {}).get("namedStyleType", "NORMAL_TEXT")
                 prefix = {
@@ -1001,9 +1063,9 @@ def _render_structural_content(
                     "HEADING_6": "###### ",
                 }.get(style, "")
             rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
-            if not inline and not prefix and rendered and _is_top_level_unordered(bullet, lists_map or {}):
-                prefix = LIST_MARKER
-                rendered = rendered.removeprefix(LIST_MARKER)
+            if not inline and not prefix and rendered and (mark := (marks or {}).get(structural.get("startIndex", -1))):
+                prefix = mark
+                rendered = rendered.removeprefix(LIST_MARKER) if mark == LIST_MARKER else rendered
             if inline:
                 if rendered:
                     lines.append(rendered)
@@ -1190,6 +1252,48 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
 _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
 _FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
+# The tags (NN_glossary) that a header line without a field may consist of. A line with any other word is ordinary text.
+_DOC_TAGS = (
+    "#raw",
+    "#raw_notes",
+    "#placeholder",
+    "#aspirational",
+    "#live",
+    "#archived",
+    "#reviewed",
+    "#edit",
+    "#suggest",
+    "#stable",
+    "#unstable",
+    "#one_shot",
+    "#dynamic",
+    "#zero_context",
+    "#minimal_context",
+    "#normal_context",
+    "#self_readable",
+    "#writers_own_notes",
+)
+_DATED_TAG = r"#last[-_][a-z_-]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"
+_TAG_IN_LINE = rf"(?:(?:{'|'.join(_DOC_TAGS).replace('_', '[-_]')})(?![\w-])|{_DATED_TAG}(?![\w:-]))"
+_TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]*$")
+
+_TAG_OF_ANY_NAME = rf"(?:{_DATED_TAG}|#[a-z][\w-]*)(?![\w:-])"
+_LINE_OF_TAGS_OF_ANY_NAME_RE = re.compile(rf"^{_TAG_OF_ANY_NAME}(?:[\s·|,]+{_TAG_OF_ANY_NAME})*[\s·|,]*$")
+
+
+def is_tag_line(text: str) -> bool:
+    """Whether every word of a line is one of a doc's tags, as in "#live · #suggest": the header of a doc without a parent."""
+    return _TAG_LINE_RE.match(text) is not None
+
+
+def is_field_line(text: str) -> bool:
+    """Whether a line belongs to the header when it stands directly below a header line."""
+    return _FIELD_LINE_RE.match(text) is not None or is_tag_line(text)
+
+
+def is_tagged_start_line(text: str) -> bool:
+    """Whether a line can start a header by itself: only tags, or a "Parent:", "Index:" or "Owner:" line with a #tag."""
+    return is_tag_line(text) or (_HEADER_LINE_START_RE.match(text) is not None and _HEADER_TAG_RE.search(text) is not None)
 
 
 def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1197,30 +1301,33 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
     The line is the first of the first ``_MAX_HEADER_PARAGRAPHS`` non-empty top-level
     paragraphs whose accepted text starts with ``Parent:``, ``Index:`` or ``Owner:`` and carries a
-    ``#tag``, in a doc with no horizontal rule in its first paragraphs (a doc with one has
+    ``#tag``, or else the first of only tags, in a doc with no horizontal rule in its first paragraphs (a doc with one has
     a header rule, and the rule-based check governs). A table or table of contents before
     the line ends the search. Body prose that
-    mentions a tag never matches, because it neither starts that way nor comes first.
+    mentions a tag never matches, because it has other words and doesn't start that way.
     """
     if _has_rule_near_top(body_content):
         # The doc has a header rule; the rule-based check governs, and it failed closed.
         return []
+    tag_line: list[dict[str, Any]] = []
     non_empty = 0
     for el in body_content:
         if "sectionBreak" in el:
             continue
         if "paragraph" not in el:
-            return []
+            return tag_line
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()
         if not text:
             continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
-            return []
+            return tag_line
         if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
             return [el]
-    return []
+        if not tag_line and is_tag_line(text):
+            tag_line = [el]
+    return tag_line
 
 
 ChangeMode = Literal["auto", "edit", "suggest"]
@@ -1273,12 +1380,12 @@ def _tab_header_text(doc_tab: dict[str, Any]) -> str:
     """Return the accepted text of a tab's header, where its #edit or #suggest tag counts."""
     body = doc_tab.get("body", {}).get("content", [])
     # The header is the block above a horizontal rule near the top (without one, the first tagged header paragraph), and the
-    # header lines: a "Parent:", "Index:" or "Owner:" line among the first few paragraphs, with the field lines directly below
-    # it, if any of them carries a #tag.
+    # header lines: a "Parent:", "Index:" or "Owner:" line, or one of only tags, among the first few paragraphs, with the field
+    # and tag lines directly below it.
     # Body prose never counts, even near the top, since it may mention #suggest (as an instructions doc's rules or a handoff
     # doc's notes do). Accepted text only, so a pending suggestion can neither add nor hide the tag.
     block, *_ = _build_char_index_map_with_links(header_block_elements(body), skip_suggested_deletions=False, skip_suggested_insertions=True)
-    return f"{block}\n{_header_lines_text(body)}\n{_first_tagged_start_line(body)}"
+    return f"{block}\n{_header_lines_text(body)}\n{_tagged_start_lines(body)}"
 
 
 def _header_lines_text(body: list[dict[str, Any]]) -> str:
@@ -1286,52 +1393,63 @@ def _header_lines_text(body: list[dict[str, Any]]) -> str:
     return "\n".join(text for text, _ in find_header_lines(body))
 
 
-def _first_tagged_start_line(body: list[dict[str, Any]]) -> str:
-    """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, or "" when there is none among the first few lines.
+def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
+    """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, and the lines of only tags above it, all among the first few lines.
 
-    It counts for the tag even below a field that ``find_header_lines`` doesn't know, such as "Builds:". A rule or a table below
-    an earlier such line ends the search.
+    Here a tag may have any name, so that a new or misspelled one beside #suggest can't make agents edit the doc directly.
+    They count for the tag even below a line that ``find_header_lines`` doesn't know, such as "Builds:" or a title. A rule or a
+    table below any earlier header line ends the search.
     """
+    found: list[str] = []
     started = False
     non_empty = 0
     for text, _ in _accepted_lines(body):
         if text is None:
             if started:
-                return ""
+                break
             continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
-            return ""
-        if _HEADER_LINE_START_RE.match(text):
-            started = True
-            if _HEADER_TAG_RE.search(text):
-                return text
-    return ""
+            break
+        if is_tagged_start_line(text) or _LINE_OF_TAGS_OF_ANY_NAME_RE.match(text):
+            found.append(text)
+        if _HEADER_LINE_START_RE.match(text) and found and found[-1] == text:
+            break
+        started = started or _HEADER_LINE_START_RE.match(text) is not None or is_tag_line(text)
+    return "\n".join(found)
 
 
 def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
     """Return the header lines, each as its accepted text and the paragraphs that hold it, or [] when there are none.
 
-    They start with a "Parent:", "Index:" or "Owner:" line, go on through the field lines directly below it, and hold a #tag on
-    any of them. Only the first few lines with accepted text are searched for the start, so pending insertions above it
-    can't hide it. A horizontal rule or any other text ends them.
+    They start with a "Parent:", "Index:" or "Owner:" line, or with a line of only tags, and go on through the field and tag
+    lines directly below it. When several groups of lines fit, the first with both a "Parent:", "Index:" or "Owner:" line and a
+    #tag is the header, else the first group: a line of only tags further down may be the tag of a part of the doc.
+    Only the first few lines with accepted text are searched for the start, so pending insertions above it can't hide it.
+    Any other text ends the header, and so does a horizontal rule, below which only a doc without a header line above it can
+    have its header.
     """
+    first: list[tuple[str, list[dict[str, Any]]]] = []
     lines: list[tuple[str, list[dict[str, Any]]]] = []
     non_empty = 0
 
-    def is_tagged() -> bool:
-        return any(_HEADER_TAG_RE.search(text) for text, _ in lines)
+    def has_field() -> bool:
+        return any(_HEADER_LINE_START_RE.match(text) for text, _ in lines)
+
+    def is_whole() -> bool:
+        return has_field() and any(_HEADER_TAG_RE.search(text) for text, _ in lines)
 
     for text, elements in _accepted_lines(body):
         if text is not None:
             non_empty += 1
-            if lines and _FIELD_LINE_RE.match(text):
+            if lines and is_field_line(text):
                 lines.append((text, elements))
                 continue
-        if is_tagged() or (lines and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
+        if is_whole() or (text is None and (first or lines)) or non_empty > _MAX_HEADER_PARAGRAPHS:
             break
-        lines = [(text, elements)] if text is not None and _HEADER_LINE_START_RE.match(text) else []
-    return lines if is_tagged() else []
+        first = first or lines
+        lines = [(text, elements)] if text is not None and (_HEADER_LINE_START_RE.match(text) or is_tag_line(text)) else []
+    return lines if is_whole() else first or lines
 
 
 def _accepted_lines(body: list[dict[str, Any]]) -> Iterator[tuple[str | None, list[dict[str, Any]]]]:
@@ -1523,28 +1641,44 @@ def is_green_term_style(text_style: dict[str, Any]) -> bool:
 def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     """The numbers of the header lines, such as "Owner: ...", at the start of a doc's new text; a title may stand above them.
 
+    When several groups of lines fit, it chooses as ``find_header_lines`` does.
+
     ``in_header`` says that the first line goes on a header line that is already in the doc, so that lines below it count too.
-    Markdown's emphasis marks before a field's name, as in "**Owner:** ...", don't count.
+    Markdown's emphasis marks around a line or before a field's name, as in "**Owner:** ...", don't count.
     """
 
-    def is_field(line: str) -> bool:
-        return _FIELD_LINE_RE.match(line.strip().lstrip("*_")) is not None
+    plain = [line.strip().strip("*_") for line in lines]
 
-    start = -1 if in_header else None
-    if start is None:
-        filled = [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]
-        start = next((n for n in filled if is_field(lines[n])), None)
-        if start is None:
-            return range(0)
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip() or is_field(lines[end])):
-        end += 1
-    return range(max(start, 0), end)
+    def group_from(start: int) -> range:
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or is_field_line(plain[end])):
+            end += 1
+        return range(max(start, 0), end)
+
+    def is_whole(group: range) -> bool:
+        return any(_HEADER_LINE_START_RE.match(plain[n]) for n in group) and any(_HEADER_TAG_RE.search(plain[n]) for n in group)
+
+    if in_header:
+        return group_from(-1)
+    first: range | None = None
+    for n in [n for n, line in enumerate(lines) if line.strip()][:_MAX_HEADER_PARAGRAPHS]:
+        if first and lines[n].strip() == "---":
+            break
+        if is_field_line(plain[n]):
+            group = group_from(n)
+            if is_whole(group):
+                return group
+            first = first or group
+    return first or range(0)
 
 
-def starts_with_header_lines(text: str) -> bool:
-    """Whether a tab that holds only ``text`` has header lines, by the same rule as a doc's own (``find_header_lines``)."""
-    return bool(find_header_lines([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]))
+def loses_header_lines(body: list[dict[str, Any]], text: str) -> bool:
+    """Whether a tab with ``body`` would lose its header lines, or all #tags or the #suggest in them, if it held only ``text``."""
+    new_body: list[dict[str, Any]] = [{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]
+
+    old_lines, new_lines = (f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}" for content in (body, new_body))
+    loses_tag = any(tag.search(old_lines) and not tag.search(new_lines) for tag in (_HEADER_TAG_RE, _SUGGEST_TAG_RE))
+    return loses_tag or bool(find_header_lines(body) and not find_header_lines(new_body))
 
 
 def _is_monospace_font(font_family: str | None) -> bool:
@@ -1858,11 +1992,6 @@ _HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level
 _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 
-def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
-    """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
-
-
 def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
     """Whether a list item has a number or letter at its own nesting level."""
     level = max(0, int(bullet.get("nestingLevel") or 0))
@@ -1877,8 +2006,10 @@ def _list_item_prefix(
     ordered_counters: dict[tuple[str, int], int],
     level_marker_widths: dict[int, int],
     *,
+    shown: str = "",
     inline: bool = False,
 ) -> str:
+    """The item's mark in the export; ``shown`` is the one that read gives it, if any."""
     list_id = str(bullet.get("listId") or "")
     level = max(0, int(bullet.get("nestingLevel") or 0))
     # Reset deeper counters and marker widths on BOTH bullet and ordered paths.
@@ -1894,6 +2025,7 @@ def _list_item_prefix(
     else:
         marker = "- "
 
+    marker = shown or marker
     level_marker_widths[level] = len(marker)
     if inline:
         return marker
@@ -1906,6 +2038,7 @@ def _render_accepted_blocks(
     *,
     lists_map: dict[str, Any],
     dropped: dict[str, int],
+    marks: Mapping[int, str] | None = None,
     inline: bool = False,
 ) -> list[tuple[str, str]]:
     """Render accepted structural elements as ``(block_kind, markdown_line)`` tuples."""
@@ -1961,7 +2094,8 @@ def _render_accepted_blocks(
                 assert isinstance(bullet, dict)
                 if not rendered.strip():
                     continue
-                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, inline=False)
+                shown = (marks or {}).get(structural.get("startIndex", -1), "")
+                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, shown=shown)
                 item_body = rendered.strip()
                 # Strip ONE redundant literal "- " before line-start escaping so "- foo" -> "- foo"
                 # and "- - two" -> "- \- two" (never an empty bullet holding a nested bullet).
@@ -2063,7 +2197,7 @@ def render_accepted_markdown(
     body_content = doc_tab.get("body", {}).get("content", [])
     lists_map = doc_tab.get("lists") or {}
     dropped: dict[str, int] = {}
-    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, inline=False)
+    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, marks=shown_list_marks(body_content, lists_map))
     if not blocks:
         markdown = ""
     else:
@@ -2086,7 +2220,7 @@ def render_accepted_markdown(
     )
 
 
-def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
+def _code_block_spans(body_content: list[dict[str, Any]], marks: Mapping[int, str], is_short_link: IsShortLink) -> list[tuple[int, int]]:
     """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order.
 
     A closing edge at the start of a paragraph ends the block there: the text behind it, such as a heading, is outside.
@@ -2095,7 +2229,7 @@ def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, A
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
-        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content([element], [], [], inline=False, marks=marks, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
         text = "".join(str((e.get("textRun") or {}).get("content") or "") for e in (element.get("paragraph") or {}).get("elements") or [])
         starts_with_edge = text.count(CODE_BLOCK_EDGE) == 1 and text.startswith(CODE_BLOCK_EDGE)
@@ -2128,19 +2262,17 @@ def render_document_markdown(
     links: list[dict[str, str]] = []
     suggestions: list[dict[str, Any]] = []
     hr_idx = _first_horizontal_rule_index(body_content)
-    lists_map = doc_tab.get("lists") or {}
+    marks = shown_list_marks(body_content, doc_tab.get("lists") or {})
     lead_stripped = 0
     if hr_idx is None:
-        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content(body_content, links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
-        header_lines = _render_structural_content(
-            body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link
-        )
-        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
+        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(header_lines + body_lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
@@ -2155,7 +2287,7 @@ def render_document_markdown(
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
     code_blocks = [
-        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map, is_short_link)
+        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, marks, is_short_link)
     ]
 
     return {
