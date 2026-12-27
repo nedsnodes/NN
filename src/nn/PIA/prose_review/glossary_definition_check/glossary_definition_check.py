@@ -122,9 +122,20 @@ def read_cases(source: str, stdin: TextIO) -> list[TermCase]:
     return cases
 
 
-def _read_case(item: object) -> TermCase:
+def _read_case(item: Any) -> TermCase:
     given = read_external_tool_input(CaseInput, item)
+    if nulls := [name for name, value in item.items() if value is None]:
+        # Else a caller whose new wording got lost would have the old one tested, and not notice.
+        raise ExternalToolTypeError(f"{nulls[0]} is null; give it a value, or leave it out")
     case = TermCase(given.term, tuple(read_external_tool_input(Example, example) for example in given.examples), given.definition, given.names)
+    texts = [
+        ("term", case.term),
+        ("definition", case.definition),
+        *(("names", name) for name in case.names or ()),
+        *(("example", e.example) for e in case.examples),
+    ]
+    if blank := [name for name, text in texts if text is not None and not text.strip()]:
+        raise ExternalToolTypeError(f"{blank[0]} holds an empty text")
     if {example.covered for example in case.examples} != {True, False}:
         raise ExternalToolTypeError("examples needs at least one example that is covered and one that isn't")
     if case.names is not None and case.term not in case.names:
