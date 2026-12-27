@@ -16,7 +16,7 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -474,16 +474,19 @@ class _ChangeFinder:
         self.restyled: set[int] = set()  # the numbers of the lines that get another kind
         self.found = DraftChanges()
 
-    def find(self, new: Sequence[str], typed: Sequence[str] = ()) -> DraftChanges:
-        """The changes that make new of the doc's lines. typed has the lines of the edited draft, for the numbers of those that are added."""
-        self.typed = {_TYPED_NUMBER_RE.sub(_NUMBER, line): line for line in typed}
+    def find(self, new: Sequence[str], typed: Iterable[tuple[str, str]] = ()) -> DraftChanges:
+        """The changes that make new of the doc's lines. typed has each line of the edited draft, with _NUMBER for its number and as it was typed."""
+        as_typed: dict[str, list[str]] = {}
+        for line, original in typed:
+            as_typed.setdefault(line, []).append(original)
+        originals = [as_typed[line].pop(0) if as_typed.get(line) else line for line in new]  # two lines can differ only in their numbers
         to = line_changes([line.text for line in self.lines], new)
         self.added = to.added
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
-            if added := [self.typed.get(line, line) for line in to.added.get(n, [])]:
+            if added := originals[at : at + len(to.added.get(n, []))]:
                 self._add_lines(n, added, fenced[at : at + len(added)], gone)
                 at += len(added)
             if n < len(self.lines) and n not in gone:
@@ -492,7 +495,7 @@ class _ChangeFinder:
                         self.lines[n].text, "In the doc this is a real heading or list item, so it can't be code. Leave it out of the code fence."
                     )
                 elif n in to.now:
-                    self._change_line(n, to.now[n] or "", is_fenced=fenced[at])
+                    self._change_line(n, originals[at], is_fenced=fenced[at])
                 at += 1
         for n in sorted(gone):
             if self._ends_code_block(n, gone):
@@ -512,7 +515,7 @@ class _ChangeFinder:
             return
         if old.newline_at is None:
             return  # the row of dashes below a table's first row
-        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if old.number else self.typed.get(new, new)
+        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if old.number else new
         if old.holds_more and not old.words:
             self.found.refuse(new, _HOLDS_MORE)
             return
@@ -1046,7 +1049,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
         finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
-        found = finder.find(merged, typed)
+        found = finder.find(merged, zip(after, typed, strict=True))
         is_changed = before != [line.text for line in lines]
         is_renumbered = items != [line.shown for line in lines if line.number]
         for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=is_changed, is_renumbered=is_renumbered):
