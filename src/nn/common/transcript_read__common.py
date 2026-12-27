@@ -32,7 +32,10 @@ _COMMAND = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</comm
 _NN_FOLDER = re.compile(r"-(?:(?!-NN).)*-NN(-worktrees(-.*)?)?")  # of ~/NN and ~/NN-worktrees, and not of another project such as ~/NN-notes
 # The hook's shapes, but any of them from 20 characters on: a false alarm costs nothing here, a leak does. The widest sk- comes first.
 _SECRET_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]
-_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL)  # one cut off has no end
+_CREDENTIAL_FIELD = re.compile(r"(?:password|passwd|secret|token|api_?key)$", re.IGNORECASE)
+_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.DOTALL
+)  # one cut off has no end
 _SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_SECRET_SHAPES) + rb")")
 
 
@@ -211,5 +214,7 @@ def _list_fields(value: Any, name: str = "") -> Iterator[str]:
     if isinstance(value, dict | list):
         for key, part in value.items() if isinstance(value, dict) else (("", part) for part in value):
             yield from _list_fields(part, ".".join(filter(None, (name, key))))
+    elif isinstance(value, str) and _CREDENTIAL_FIELD.search(name):  # here, because a password has no shape that redact could know
+        yield f"{name}: [REDACTED]"
     else:
         yield f"{name}: {value}"
