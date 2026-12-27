@@ -112,6 +112,9 @@ CREATED_DOCS_LOG = Path.home() / ".local" / "state" / "nn-gdocs" / "created_docs
 _MAX_FOLDER_DEPTH = 32
 # The user's list style: real bullets with half a line (6 pt) below each item.
 LIST_BULLET_PRESET = "BULLET_DISC_CIRCLE_SQUARE"
+# Google puts a new bullet into the list just above it if that has the same preset, at the level of the item above. A bullet made with
+# another preset first starts a list of its own, at the top level, and keeps that level when it then gets ours.
+_OTHER_BULLET_PRESET = "BULLET_STAR_CIRCLE_SQUARE"
 APPEND_REVISION_CONFLICT_ATTEMPTS = 3
 READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made twice."
 LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
@@ -623,7 +626,8 @@ def build_list_paragraph_requests(
 
     Every line first takes the style and bullet of the paragraph it went into. Then:
 
-    - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet.
+    - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet. Beside a
+      nested item, a new list item is at the top level; only the line that takes the old paragraph keeps its level.
     - Text that replaces parts of several paragraphs, not all of them normal text or all list items: the first line gets the
       style and bullet of the first of them, and the last line keeps those of the last.
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
@@ -660,14 +664,19 @@ def build_list_paragraph_requests(
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        # Deleting a bullet leaves its indent behind, so that is cleared with it. New bullets on a numbered item would keep its numbers.
-        if not bulleted or (place.numbered and n in list_lines):
+        # New bullets on a numbered or nested item would keep its numbers or its level.
+        is_old_paragraph = n == (0 if last_line_ends_paragraph else last)
+        is_rebulleted = n in list_lines and (place.numbered or (place.nested and not is_old_paragraph))
+        fields = ["spaceBelow"]
+        if not bulleted or is_rebulleted:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
-        fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
+            fields += ["indentStart", "indentFirstLine"]  # the deleted bullet leaves its indent behind
         paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
         if n in headings or place.in_heading or replaces_mixed:
             paragraph_style, fields = {"namedStyleType": style, **paragraph_style}, ["namedStyleType", *fields]
         reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": paragraph_style, "fields": ",".join(fields)}})
+        if is_rebulleted:
+            reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": _OTHER_BULLET_PRESET}})
         if bulleted:
             reqs.append({"createParagraphBullets": {"range": rng, "bulletPreset": LIST_BULLET_PRESET}})
     return reqs
@@ -922,7 +931,7 @@ def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
         return place
     is_bullet = kind == "bullet"
     named_style = f"HEADING_{kind[1]}" if kind in PARAGRAPH_KINDS[:6] else "NORMAL_TEXT"
-    return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, starts_list=is_bullet)
+    return replace(place, named_style=named_style, bulleted=is_bullet, numbered=False, nested=False, starts_list=is_bullet)
 
 
 def build_insert_after_requests(

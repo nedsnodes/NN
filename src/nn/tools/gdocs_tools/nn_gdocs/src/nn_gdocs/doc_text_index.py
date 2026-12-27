@@ -482,6 +482,7 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     numbered: bool = False  # a list item with a number or letter
+    nested: bool = False  # a list item below the top level
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
@@ -532,6 +533,7 @@ def paragraph_at(
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
+                nested=bulleted and int(el["paragraph"]["bullet"].get("nestingLevel") or 0) > 0,
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
                 paragraph_end=end,
