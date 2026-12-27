@@ -105,6 +105,14 @@ def test_agent_forks_the_session_written_last_that_no_program_started(paths, cap
     assert code == 0 and forked in " ".join(claude) and other not in " ".join(claude)
 
 
+def test_agent_forks_nothing_when_a_program_started_every_session(paths, capsys):
+    transcript = paths.project_dir(paths.worktrees_folder / "tools_manager") / f"{SOURCE_ID}.jsonl"
+    transcript.write_text("".join(json.dumps({**line, "entrypoint": "sdk-cli"}) + "\n" for line in TRANSCRIPT_LINES))
+    run = FakeRun()
+    code, _ = run_main(capsys, paths, run)
+    assert code != 0 and not any(command[0] == "claude" for command in run.commands)
+
+
 def test_allow_docs_keeps_the_docs_login_and_keep_keeps_the_worktree(paths, capsys):
     run = FakeRun()
     code, output = run_main(capsys, paths, run, "--allow-docs", "--keep")

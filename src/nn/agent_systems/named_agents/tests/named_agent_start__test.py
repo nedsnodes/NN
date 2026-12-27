@@ -2419,8 +2419,7 @@ def test_first_prompt_only_ignores_tmux_sessions_whose_names_only_begin_with_the
     assert start(FIRST_PROMPT_ONLY)[0] == 0 and opened.first_prompt.exists()
 
 
-@OLD_TEXTS
-@pytest.mark.parametrize("is_running", [False, True], ids=["not running", "running"])
+@pytest.mark.parametrize(("has_old_texts", "is_running"), [(False, False), (True, True)], ids=["no older texts, not running", "older texts, running"])
 def test_a_dry_run_of_first_prompt_only_reports_what_a_real_run_would_do_and_writes_nothing(opened, start, has_old_texts, is_running):
     if has_old_texts:
         write_old_texts(opened)

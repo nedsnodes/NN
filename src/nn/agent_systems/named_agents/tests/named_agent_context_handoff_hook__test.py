@@ -74,6 +74,18 @@ def test_the_reminder_names_the_percentage_the_limit_and_the_command(home, agent
     assert any("compact" in sentence and re.search(r"\bgo(es)? on\b", sentence) for sentence in re.split(r"(?<=[.;])\s+", reminder))
 
 
+@pytest.mark.parametrize("agent", ["nn-leader", "trial-manager"])
+def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_command_cannot_run(home, agent):
+    reminder = json.loads(run(home, write_transcript(home, assistant(400_000)), project=agent, session="s7"))["hookSpecificOutput"]["additionalContext"]
+    note = str(home / ".local" / "state" / "nn-agents" / agent / "session_handoff_notes" / "s7.md")
+    assert note in reminder
+    text = reminder.replace(note, "THE-NOTE")
+    text = text[text.index("desktop app") :]  # what comes after that is about it
+    assert re.search(r"\b[Ww]rites?\b[^.]*\bTHE-NOTE\b", text)
+    assert re.search(r"\basks?\b[^.]*\bonce\b", text) and re.search(r"\bnew chat\b", text)
+    assert re.search(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b[^.]*\buntil\b", text)
+
+
 def test_past_threshold_reminds_once_per_session(home):
     transcript = write_transcript(home, assistant(100_000), assistant(363_572))
     reminder = json.loads(run(home, transcript))["hookSpecificOutput"]
