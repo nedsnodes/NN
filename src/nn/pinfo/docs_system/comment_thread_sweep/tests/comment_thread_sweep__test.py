@@ -1825,6 +1825,16 @@ def test_a_doc_whose_notified_agents_are_unknown_counts_as_not_read(command: Com
     assert (code, output["errors"], told_to(output)) == (0, [], {name: ["AAAA", "suggest.a"] for name in ("tools_manager", "efficiency_manager")})
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("instead", NO_ANSWER_ON_WHO_IS_NOTIFIED, ids=["null", "missing"])
+def test_without_telling_decisions_too_such_a_doc_counts_as_not_read(command: Command, instead: dict[str, Any], dry_run: bool) -> None:
+    set_doc(command, suggested("suggest.a", (HUMAN, "ACCEPT", 1)), waits=(waiting("AAAA"),), comments=(thread(hours=60),))
+    without_notified_agents(command, instead)
+    output = command.drive.sweep(dry_run=dry_run)
+    assert (output["output_state"], [error["doc_id"] for error in output["errors"]]) == ("error", ["DOC"])
+    assert (output["closed"], output["unanswered"], output["decided_suggestions"], command.drive.resolved) == ([], [], [], [])
+
+
 def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(command: Command) -> None:
     waits = (
         waiting("AAAA", 0.1, now=command.now, words="Why cut this?"),
