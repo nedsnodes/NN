@@ -119,14 +119,15 @@ def find_message_pieces(message: ListedMessage, batch: Batch, programs: Mapping[
     """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch. A text that
     stands only inside a longer piece of the message is no piece of it."""
     pieces = [batch.pieces[number - 1] for number in message.pieces]
-    rest = normalize_text(message.text)
-    for part in sorted((part for piece in pieces for part in list_fixed_parts(piece) if len(part) >= MIN_PART_CHARS), key=len, reverse=True):
-        rest = rest.replace(part, "\n")
     others = {piece for path in batch.programs for piece in programs[path].pieces if piece not in batch.pieces and can_be_counted(piece)}
-    for piece in sorted(others, key=lambda piece: (-len(find_longest_part(piece)), piece)):
-        if (part := find_longest_part(piece)) in rest:
-            pieces.append(piece)
+    parts = [(part, None) for piece in pieces for part in list_fixed_parts(piece) if len(part) >= MIN_PART_CHARS]
+    parts += [(find_longest_part(piece), piece) for piece in sorted(others)]
+    rest = normalize_text(message.text)
+    for part, other in sorted(parts, key=lambda found: len(found[0]), reverse=True):
+        if part in rest:
             rest = rest.replace(part, "\n")
+            if other:
+                pieces.append(other)
     return tuple(pieces)
 
 
