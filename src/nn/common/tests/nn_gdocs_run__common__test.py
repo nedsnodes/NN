@@ -109,8 +109,15 @@ def test_a_failed_exit_gives_the_code_the_arguments_the_cause_and_the_answer(std
     assert all(words in given_cause for words in cause) and (not_cause is None or not_cause not in given_cause), str(error)
 
 
+def test_an_error_names_the_arguments_only_up_to_the_first_option() -> None:
+    """So the same failure gives the same text on every run, whatever temporary file an option names."""
+    paths = ["/tmp/run-1/export.md", "/tmp/run-2/export.md"]
+    errors = [_error(FakeRun(stderr="No.", code=2), ["export", "ID", "-o", path, "Tab"], account="claude") for path in paths]
+    assert [str(error) for error in errors] == ["nn-gdocs exited 2 for export ID: No."] * 2
+
+
 def test_an_argument_with_a_line_break_leaves_the_error_on_one_line() -> None:
-    assert _error(FakeRun(stderr="No.", code=1), ["edit-append", "DOC", "--text", "one\ntwo"]).exit_code == 1
+    assert _error(FakeRun(stderr="No.", code=1), ["edit-append", "DOC\nID", "--text", "one\ntwo"]).exit_code == 1
 
 
 @pytest.mark.parametrize("stdout", ["", "Done.", '["a list"]', '{"cut": '])
