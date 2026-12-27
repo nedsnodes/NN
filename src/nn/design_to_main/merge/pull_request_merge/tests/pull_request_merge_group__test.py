@@ -843,7 +843,9 @@ def test_each_real_run_of_a_ready_pr_leaves_one_log_line_and_no_note(combined_te
 def test_a_log_that_cannot_be_written_is_only_a_warning(state):
     log_of(state).mkdir(parents=True)
     result = merge(GroupGh(7))
-    assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7) and result.warnings
+    assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7)
+    [warning] = result.warnings
+    assert "output_state, changed and reasons are right" in warning and "don't run the merge again because of this warning" in warning
 
 
 @pytest.mark.parametrize("group_state", ["passed", "failed"])
