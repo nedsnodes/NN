@@ -38,7 +38,7 @@ from pathlib import Path
 
 from nn.tools.changed_files_check.rule_set_types import Change
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet, RuleSetError, run_rule_set
-from nn.tools.changed_files_check.worktree_files import WorktreeFiles, list_new_files
+from nn.tools.changed_files_check.worktree_files import WorktreeFiles, list_new_files, list_same_on_main
 
 TIME_LIMIT_S = 5
 TIME_FOR_RULES_S = 4  # the rest is for the moves and the note
@@ -77,6 +77,11 @@ def is_command_running(session_id: str) -> bool:
         except OSError:  # it has ended, or belongs to another user
             continue
     return False
+
+
+def is_inside(path: Path, worktree: Path) -> bool:
+    """Whether path really is in the worktree. A link, .. or an absolute path could lead out of it."""
+    return path.parent.resolve().is_relative_to(worktree.resolve())
 
 
 def move_file(old: Path, new: Path) -> bool:
@@ -131,7 +136,8 @@ def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], sessi
         entry["other_paths"] = sorted(other for other in proposed if other)  # the rules want different places
         entry["untracked"] = path in untracked
         entry["exported"] = next((name for name in maps if f'"{path}"' in (files.worktree / name).read_text(encoding="utf-8")), None)
-        movable = right and not entry["exported"] and entry["untracked"] and old.is_file() and not old.is_symlink() and time.monotonic() < deadline
+        movable = right and not entry["exported"] and entry["untracked"] and old.is_file() and not old.is_symlink()
+        movable = movable and is_inside(old, files.worktree) and is_inside(files.worktree / right, files.worktree) and time.monotonic() < deadline
         moved = bool(movable and may_move() and move_file(old, files.worktree / right))
         entry["action"] = "moved" if moved else "told"
         entry["taken"] = bool(right) and not moved and files.exists(right)
@@ -212,6 +218,9 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         # What the hook itself moved isn't gone: a later file of the same name elsewhere is new.
         untracked, new = list_new_files(worktree, known - set(session["moved_from"]))
         session["known"] = sorted(known | new)
+        for path in list_same_on_main(worktree, new - known):
+            for rule_set in rule_sets:
+                session["judged"].setdefault(rule_set.name, []).append(path)
         entries, failures = judge(new, files, session, now + TIME_FOR_RULES_S, rule_sets)
         settle(entries, files, untracked, session, may_move, now + TIME_LIMIT_S)
         if entries or failures:
@@ -258,7 +267,7 @@ def main(stdin=sys.stdin, stdout=sys.stdout, home: Path | None = None, project: 
     home = home or Path.home()
     call = {}
     try:
-        call = json.load(stdin)
+        call = dict(json.load(stdin))
         note = check_call(call, home, project or os.environ.get("CLAUDE_PROJECT_DIR") or call["cwd"], rule_sets)
     except Exception as error:  # noqa: BLE001 - a broken check must say so and never stop an agent's work
         note = note_failure(call.get("session_id", "unknown"), error, home)

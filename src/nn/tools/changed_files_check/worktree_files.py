@@ -53,6 +53,12 @@ class WorktreeFiles:
             return None
 
 
+def list_same_on_main(worktree: Path, paths: Collection[str]) -> set[str]:
+    """Those of the paths where main has a file with the same content, such as one copied from there."""
+    on_main = set(list_paths(worktree, "ls-tree", "-r", "--name-only", "origin/main")).intersection(paths) if paths else set()
+    return {path for path in on_main if (worktree / path).is_file() and (worktree / path).read_bytes() == run_git(worktree, "show", f"origin/main:{path}")}
+
+
 def is_unfinished(worktree: Path) -> bool:
     """Whether a merge, rebase, cherry-pick or revert is waiting to be finished. Files of other branches look new then."""
     git = worktree / ".git"

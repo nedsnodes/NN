@@ -6,7 +6,9 @@ To add a rule set, follow section 7 of changed_files_check__HLD and add its entr
 from __future__ import annotations
 
 import signal
+import sys
 from collections.abc import Collection
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -49,15 +51,16 @@ def run_rule_set(rule_set: RuleSet, changes: Collection[Change], file_lookup: Fi
     try:
         try:
             signal.setitimer(signal.ITIMER_REAL, time_limit_s)
-            module = import_module(rule_set.module)
-            findings = list(module.judge(changes, file_lookup))
+            with redirect_stdout(sys.stderr):  # stdout is for the caller's one JSON object
+                module = import_module(rule_set.module)
+                findings = list(module.judge(changes, file_lookup))
             messages = read_messages(Path(module.__file__)) if findings else {}
             return [(finding, messages[finding.rule].format_map(finding.values)) for finding in findings]
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
     except _OutOfTime:
         raise RuleSetError(f"stopped after {time_limit_s:.1f} s") from None
-    except Exception as error:
+    except (Exception, SystemExit) as error:
         raise RuleSetError(" ".join(f"{type(error).__name__}: {error}".split())[:300]) from error
     finally:
         signal.signal(signal.SIGALRM, old_handler)
