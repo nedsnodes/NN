@@ -295,6 +295,10 @@ def _shown(lines: Sequence[str]) -> str:
     )
 
 
+def _stay_typed(lines: Sequence[str]) -> str:
+    return f"{_shown(lines)} {'stays' if len(lines) == 1 else 'stay'} as typed text, not a numbered list"
+
+
 class _Settler:
     """Settles the numbered lines of one new text."""
 
@@ -336,6 +340,8 @@ class _Settler:
             keeps = {n: item for n in run if (item := self._item_whose_words_go(slots[n]))}
             is_typed = any(n not in keeps and self._stays_typed(slots[n]) for n in run)
             others = [n for n in run if n not in keeps]
+            if is_typed and (added := [lines[n] for n in others if slots[n].index is None]):
+                settled.reasons.append(f"{_stay_typed(added)}: the numbered line right above or below in the same text is typed text too.")
             for a, b in _runs(others):
                 if is_typed:
                     break
@@ -365,7 +371,7 @@ class _Settler:
                     settled.items_beside += [
                         (item, item is above) for item in (above, below) if item and item.level == 0
                     ]  # an indented one is still there when a list is made
-                    settled.reasons.append(f"{_shown(part)} {'stays' if len(part) == 1 else 'stay'} as typed text, not a numbered list: {reason}")
+                    settled.reasons.append(f"{_stay_typed(part)}: {reason}")
                 if mark == _NEW_LIST:  # beside other changes, Google can still put it into a list
                     settled.counted += [_CountedLine(n, lines[n], "", False, numbers[n], place_of(n)) for n in range(a, b + 1)]
                 marks |= {n: mark for n in range(a, b + 1) if mark}

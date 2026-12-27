@@ -532,7 +532,7 @@ class _ChangeFinder:
         if is_indented and not is_fenced and not self._is_code(old.newline_at):
             self.found.refuse(new, _INDENTED)
             return
-        typed_mark = _MARK_RE.match(new)
+        typed_mark = _MARK_RE.match(new) or (None if NUMBERED_LINE_RE.match(old.text) else NUMBERED_LINE_RE.match(new))
         if typed_mark and not old.text.startswith(typed_mark[0]) and is_fenced != (self.fences[n] is not None) and not self._is_code(old.newline_at):
             self.found.refuse(new, _OTHER_FENCE)
             return
@@ -621,7 +621,7 @@ class _ChangeFinder:
                 parts.append(list(part))
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
-            if not a1 and not b1 and a2 and NUMBERED_LINE_RE.match(text):
+            if not a1 and not b1 and NUMBERED_LINE_RE.match(text) and not NUMBERED_LINE_RE.match(old.text[: offsets[a2]]):
                 text = item_mark + text  # so that a number which the item's own words start with isn't taken for the item's
             if a1 == a2:  # right behind the character before it, or in front of the first one
                 before = next((n for n in reversed(range(offsets[a1])) if old.at[n] != _NO_MARK), None)
