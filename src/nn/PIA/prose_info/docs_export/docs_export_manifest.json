@@ -27,7 +27,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.4bqi7c3f7ny",
+        "suggest.slnmyuecaibe"
+      ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
