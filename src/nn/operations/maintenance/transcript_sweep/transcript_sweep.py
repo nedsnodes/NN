@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.claude_api_price__common import price_turn
-from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
+from nn.common.transcript_read__common import TranscriptRoot, default_roots, list_transcripts, redact
 
 _TOOL_NAME = "transcript_sweep"
 
@@ -143,22 +143,10 @@ _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTA
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
-# The token shapes that the pre-push hook refuses, and any other sk- key. Here 20 characters are enough, because a command
-# can show only a part of a token.
-_TOKEN_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]  # the widest sk- first
-_SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_TOKEN_SHAPES) + rb")")
 
 WASTED_WAKE_CACHE_MIN = 100_000
 WASTED_WAKE_OUTPUT_MAX = 300
 BIG_RESULT_CHARS = 20_000
-
-
-@dataclass
-class TranscriptRoot:
-    machine: str
-    path: Path
-    folder_glob: str
-    required: bool = True  # a missing required root means the sweep could not answer (exit 2)
 
 
 @dataclass
@@ -221,10 +209,6 @@ def is_denial(text: str) -> bool:
 def is_user_interrupt(text: str) -> bool:
     """Whether a failed call's result text says the user rejected the call at the prompt."""
     return bool(_USER_INTERRUPT_TEXT.match(text))
-
-
-def redact(text: str) -> str:
-    return _SECRET.sub(b"[REDACTED]", text.encode(errors="replace")).decode(errors="replace")
 
 
 def excerpt(value: Any, limit: int = 240) -> str:
@@ -402,17 +386,6 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     return sorted(set(found))
 
 
-def label_transcript(machine: str, root: Path, path: Path) -> str:
-    folder = path.relative_to(root).parts[0]
-    agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
-    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", agent):
-        agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
-    label = f"{machine}:{agent}"
-    if "subagents" in path.parts:
-        label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
-    return label
-
-
 def _parse_time(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
         return None
@@ -567,23 +540,14 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
     skipped_lines: list[dict[str, Any]] = []
-    missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
-    if missing_required:
-        raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
     missing = [str(root.path) for root in roots if not root.path.is_dir()]
-    for root in roots:
-        if not root.path.is_dir():
-            continue
-        for folder in sorted(root.path.glob(root.folder_glob)):
-            for path in sorted(folder.rglob("*.jsonl")):
-                if path.stat().st_mtime < since.timestamp():
-                    continue
-                summary, found = sweep_transcript(path, label_transcript(root.machine, root.path, path), since)
-                if summary.skipped_lines:
-                    skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
-                if summary.turns or summary.tool_calls:
-                    summaries.append(summary)
-                    flags += found
+    for path, agent in list_transcripts(roots, since):
+        summary, found = sweep_transcript(path, agent, since)
+        if summary.skipped_lines:
+            skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
+        if summary.turns or summary.tool_calls:
+            summaries.append(summary)
+            flags += found
     summaries.sort(key=lambda s: -s.cost_usd)
     kinds = Counter(flag.kind for flag in flags)
     extra = {"failed_calls": [call for s in summaries for call in s.failed_calls]} if include_failed_calls else {}
@@ -599,13 +563,6 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
         "skipped_lines": skipped_lines,
         "warnings": [f"transcript folder not found, so not swept: {path}" for path in missing],
     }
-
-
-def default_roots(home: Path) -> list[TranscriptRoot]:
-    return [
-        TranscriptRoot("ned-box", home / ".claude" / "projects", f"-{str(home).strip('/').replace('/', '-')}-NN*"),
-        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*", required=False),
-    ]
 
 
 def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = None, now: datetime | None = None) -> int:
