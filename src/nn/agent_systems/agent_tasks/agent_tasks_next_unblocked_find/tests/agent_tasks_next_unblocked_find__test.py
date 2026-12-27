@@ -154,6 +154,16 @@ def test_a_soft_line_break_in_a_cell_does_not_end_the_row(find, line_break):
     assert all(words in answer.output["tasks"][1]["next_step"] for words in ("Ask agy.", "Then rest."))
 
 
+def test_a_typed_vertical_bar_is_part_of_its_cell(find):
+    """In the text it stands as \\|."""
+    typed = line(["b", "Read \\| write", "agy", "$agent_task_priced", "none", "4", "2", "Run a \\| b."])
+    answer = find(header() + row("a", savings="3") + typed + row("c", savings="1"))
+    assert answer.ids == ["a", "b", "c"]
+    task = answer.output["tasks"][1]
+    assert (task["title"], task["next_step"]) == ("Read | write", "Run a | b.")
+    assert (task["owner"], task["state"], task["blocked_by"], task["nn_savings"], task["nn_cost"]) == ("agy", "agent_task_priced", [], 4, 2)
+
+
 def test_pending_suggestions_are_ignored(find):
     inserted = line([f"[+SUGGESTED_INS:{cell}]" for cell in ("c", "C", "agy", "$agent_task_priced", "none", "9", "1", "y")])
     answer = find(
