@@ -4,20 +4,16 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/PIA_prose_information_architecture__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.kazk4kpil5l7"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.1b567ppnd76",
         "suggest.3f3e1b6jf0z4",
         "suggest.6kezlu6mz1or",
-        "suggest.giam717qmihu",
         "suggest.iruarrwshaai",
-        "suggest.n3h7f7qbusld",
         "suggest.tzap01ai48yf",
-        "suggest.vfuqfytcbyr5"
+        "suggest.vfuqfytcbyr5",
+        "suggest.ynt7z58nz5si"
       ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
@@ -29,7 +25,7 @@
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
       "applied_suggestion_ids": [
         "suggest.4bqi7c3f7ny",
-        "suggest.slnmyuecaibe"
+        "suggest.dmfs2uqkpnqq"
       ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {

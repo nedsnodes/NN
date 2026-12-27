@@ -94,6 +94,7 @@ HEADERS = {
     "a_pending_line_break_in_the_tag": ([("text", "Parent: x · #raw\nOwner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_line_break_in_the_first_lines_tag": ([("text", "Owner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #raw\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),
+    "many_pending_lines_above_the_tag": ([("inserted", "New line.\n" * 12), ("text", SUGGEST_HEADER)], True),
     "edit_tag": ([("text", EDIT_HEADER)], False),
     "no_header": ([("text", "Just text.\n")], False),
     "only_in_the_text": ([("text", EDIT_HEADER + "\nDocs with #suggest are different.\n")], False),
@@ -523,6 +524,14 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
 
 
+def test_a_comment_on_header_words_goes_beside_a_header_change_and_not_on_it(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("Parent: NN · Owner: x · #suggest\n"), google.text(BODY))
+    comments = [{"op": "comment", "find": find, "text": "Why?"} for find in ("Owner: x", "Parent: NN")]
+    out = _apply(run_mcp_tool, google, HEADER_CHANGE, *comments)
+    assert [c["status"] for c in out["changes"]] == ["applied", "overlaps_other_change", "applied"], out
+    assert "Owner: y" in doc.text(accepted=False) and [c["quoted"] for c in doc.comments] == ["Parent: NN"], out
+
+
 def test_when_the_suggestions_fail_the_header_is_not_changed(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.text(BODY))
     before = doc.snapshot()
@@ -541,7 +550,8 @@ def test_when_only_the_header_write_fails_the_result_says_so(google, run_command
     result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
     assert (result.state, result.exit_code) == (state, 2), result
     assert [c["status"] for c in result.out["changes"]] == [status, "applied"], result
-    assert "header" in result.reasons.lower() and (status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons)), result
+    assert re.search(r"\bonly\b.*\bheader\b.*\bagain\b|\bagain\b.*\bonly\b.*\bheader\b", result.reasons, re.IGNORECASE | re.DOTALL), result
+    assert status != "unverified" or re.search(r"\bread(ing)?\b", result.reasons), result
     assert "NEW" in doc.view() and "Owner: x" in doc.view()
 
 
@@ -731,6 +741,77 @@ def test_a_header_without_the_tag_does_not_get_one(google, run_command) -> None:
     result = _replace_beta(run_command, google)
     assert result.out["last_edit"]["action"] == "missing" and result.out["last_edit"]["stamped"] is False, result
     assert doc.view().startswith(EDIT_HEADER + "Mentions #last_edit: 2020-01-01 here. ")
+
+
+NOT_EARLY = {
+    "heading": lambda google: google.text("A heading\n", style="HEADING_1"),
+    "table": lambda google: google.table(["a", "b"]),
+    "five_lines": lambda google: google.text("".join(f"Line {number}.\n" for number in range(5))),
+}
+
+
+@pytest.mark.parametrize("above", [None, *NOT_EARLY])
+def test_a_time_above_a_horizontal_line_counts_without_a_header_line_when_the_line_is_early(google, run_command, above) -> None:
+    before = NOT_EARLY[above](google) if above else []
+    doc = google.add(before, google.text(f"Notes · #last_edit: {OLD_TIME}\n"), google.horizontal_line(), google.text(BODY))
+    start = datetime.now(UTC)
+    result = _replace_beta(run_command, google)
+    assert result.state == "ok", result
+    assert any(f"Notes · #last_edit: {time}\n" in doc.view() for time in ([OLD_TIME] if above else _minutes(start))), doc.view()
+
+
+def test_a_time_at_the_start_of_its_line_counts_whatever_its_look(google, run_command) -> None:
+    bold = [token | {"text_style": {"bold": True}} for token in google.text("#last-edit:")]
+    doc = google.add(bold, google.text(" pending\n"), google.horizontal_line(), google.text(BODY))
+    start = datetime.now(UTC)
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "stamp"
+    assert any(doc.text().startswith(f"#last-edit: {time}\n") for time in _minutes(start)), doc.text()
+
+
+def test_a_tag_whose_value_is_no_time_stays(google, run_command) -> None:
+    header = "Owner: x · #edit · #last-edit: YYYY-MM-DD\n"
+    doc = google.add(google.text(header + BODY))
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "missing" and doc.text().startswith(header), doc.text()
+
+
+def test_a_time_in_a_sentence_above_an_early_horizontal_line_is_no_tag(google, run_command) -> None:
+    doc = google.add(google.text("Write #last_edit: pending here.\n"), google.horizontal_line(), google.text(BODY))
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "missing"
+    assert doc.text().startswith("Write #last_edit: pending here.\n"), doc.text()
+
+
+@pytest.mark.parametrize("place", ["header", "other_tab"])
+def test_accepting_a_suggestion_outside_the_first_tabs_text_leaves_the_time(google, run_command, place) -> None:
+    new = google.text(" and y", inserted_by="suggest.a")
+    in_header = place == "header"
+    doc = google.add(google.text("Owner: x"), new if in_header else [], google.text(f" · #edit · #last_edit: {OLD_TIME}\n" + BODY))
+    google.add_tab(doc, google.text("Second"), [] if in_header else new, google.text(".\n"))
+    doc.add_thread("suggestion", "suggest.a", "Agent")
+    result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.a")
+    assert result.state == "ok" and " and y" in doc.text(0 if in_header else 1, accepted=False), result
+    assert f"#last_edit: {OLD_TIME}\n" in doc.text(), doc.text()
+
+
+def test_a_direct_edit_leaves_a_time_that_is_only_suggested(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x · #edit"), google.text(f" · #last_edit: {OLD_TIME}", inserted_by="suggest.a"), google.text("\n" + BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    result = _replace_beta(run_command, google)
+    assert result.out["last_edit"]["action"] == "missing" and doc.text().startswith(f"Owner: x · #edit · #last_edit: {OLD_TIME}\nSome NEW"), result
+
+
+def test_a_direct_edit_leaves_a_time_with_a_pending_deletion_in_it(google, run_command) -> None:
+    parts = [google.text("Owner: x · #edit · #last_edit: 2020-"), google.text("11", deleted_by="suggest.a"), google.text("01-02\n" + BODY)]
+    doc = google.add(*parts)
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).state == "ok" and doc.text().startswith("Owner: x · #edit · #last_edit: 2020-1101-02\nSome NEW"), doc.text()
+
+
+def test_a_pending_change_elsewhere_in_the_header_does_not_stop_the_time(google, run_command) -> None:
+    changed = [google.text("x", deleted_by="suggest.a"), google.text("y", inserted_by="suggest.a")]
+    doc = google.add(google.text("Owner: "), *changed, google.text(f" · #edit · #last_edit: {OLD_TIME}\n" + BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "stamp"
+    assert OLD_TIME not in doc.text() and doc.text().startswith("Owner: xy · #edit · #last_edit: 20"), doc.text()
 
 
 def test_a_time_that_is_already_this_minute_is_unchanged(google, run_command) -> None:

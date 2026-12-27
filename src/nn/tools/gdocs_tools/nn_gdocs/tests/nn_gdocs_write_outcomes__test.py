@@ -130,6 +130,17 @@ def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_lande
     assert doc.snapshot() == before
 
 
+@pytest.mark.parametrize("name", ["comment", "suggest-replace", "doc_change_list_apply"])
+def test_a_comment_or_suggestion_that_google_did_not_save_is_an_error(google, run_command, doc, tmp_path, name) -> None:
+    """Google answers with HTTP 200, and only commentUpdateState says it."""
+    google.write_failure = "NOT_SAVED"
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps(CHANGES))
+    argv = {command.name: command.argv for command in FINDING_COMMANDS}.get(name) or ["--changes", str(path), "--mode", "suggest"]
+    result = run_command(name, google.doc_id, *argv)
+    assert (result.state, result.exit_code) == ("error", 2) and "commentUpdateState" in result.reasons, result
+
+
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
 def test_a_doc_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
     google.write_failure = failure
@@ -237,6 +248,14 @@ def test_the_sweep_that_google_clearly_refuses_does_not_say_that_it_may_have_lan
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
 
 
+@pytest.mark.parametrize("command", [c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all")], ids=lambda c: c.name)
+def test_a_write_that_can_not_be_tied_to_a_version_is_an_error(google, run_command, doc, command) -> None:
+    """Google hides the revision ID from an account that may not edit the doc."""
+    doc.hides_revision = True
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code, google.writes_received) == ("error", 2, 0), result
+
+
 SOMEONE_ELSES_CHANGES = {
     "moves_the_text": lambda doc: doc.someone_inserts("First", "Another line.\n"),
     "adds_the_same_text_above": lambda doc: doc.someone_inserts("First", "A beta that came later.\n"),
@@ -245,7 +264,9 @@ SOMEONE_ELSES_CHANGES = {
 }
 
 
-@pytest.mark.parametrize("command", [*FINDING_COMMANDS, WRITING_COMMANDS[len(FINDING_COMMANDS)]], ids=lambda c: c.name)
+@pytest.mark.parametrize(
+    "command", [*FINDING_COMMANDS, *(c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all"))], ids=lambda c: c.name
+)
 @pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
 @pytest.mark.parametrize("change", SOMEONE_ELSES_CHANGES.values(), ids=SOMEONE_ELSES_CHANGES)
 def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(google, run_command, run_mcp_tool, doc, command, change, through_mcp) -> None:

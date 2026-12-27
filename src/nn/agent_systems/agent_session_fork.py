@@ -9,7 +9,7 @@ messy context, often 200K tokens or more) and costs little, because its prefix
 matches the source's prompt cache. The source session and its transcript are
 never changed. Steps:
   1. picks the source transcript: with --agent NAME, the newest one Claude Code
-     wrote in ~/NN-worktrees/NAME; with --transcript, that file;
+     wrote in ~/NN-worktrees/NAME, but not of a session that claude -p started; with --transcript, that file;
   2. adds a throwaway worktree of ~/NN at the source worktree's HEAD (origin/main
      if it has none) under ~/.local/state/nn-agents/forks/, so the fork's edits
      never touch the source agent's worktree;
@@ -44,7 +44,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import secrets
 import shutil
 import subprocess
@@ -56,6 +55,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
+from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
 from nn.common.claude_api_price__common import price_turn
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -78,8 +78,8 @@ class AgentSessionForkPaths:
     forks_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents" / "forks")
 
     def project_dir(self, folder: Path) -> Path:
-        """Claude Code's transcript folder for a working folder: the absolute path with every character but letters and digits made '-'."""
-        return self.claude_projects / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+        """Claude Code's transcript folder for a working folder."""
+        return find_claude_project_folder(self.claude_projects, folder)
 
 
 class AgentSessionForkError(Exception):
@@ -87,11 +87,14 @@ class AgentSessionForkError(Exception):
 
 
 def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Path:
-    folder = paths.project_dir(paths.worktrees_folder / name)
-    transcripts = sorted(folder.glob("*.jsonl"), key=lambda path: path.stat().st_mtime) if folder.is_dir() else []
-    if not transcripts:
-        raise AgentSessionForkError(f"no transcripts in {folder}: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead.")
-    return transcripts[-1]
+    worktree = paths.worktrees_folder / name
+    transcript = find_newest_session_transcript(paths.claude_projects, worktree)
+    if transcript is None:
+        folder = paths.project_dir(worktree)
+        raise AgentSessionForkError(
+            f"no transcripts in {folder}, except of sessions that claude -p started: has {name} run in ~/NN-worktrees/{name} on this machine? Pass --transcript PATH instead."
+        )
+    return transcript
 
 
 def measure_transcript_context_tokens(transcript: Path) -> int:
@@ -315,7 +318,7 @@ def build_agent_session_fork_parser() -> argparse.ArgumentParser:
         ),
     )
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--agent", metavar="NAME", help="fork NAME's newest session (from ~/NN-worktrees/NAME)")
+    source.add_argument("--agent", metavar="NAME", help="fork NAME's newest session (from ~/NN-worktrees/NAME), but not one that claude -p started")
     source.add_argument("--transcript", type=Path, metavar="PATH", help="fork the session in this .jsonl transcript")
     parser.add_argument("--prompt", required=True, help="the prompt the fork runs; '-' reads it from stdin")
     parser.add_argument("--label", help="the throwaway worktree's folder name (default fork-SOURCE8-TIME)")

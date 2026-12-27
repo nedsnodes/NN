@@ -82,6 +82,15 @@ def test_the_refusal_marks_the_first_three_matches_and_names_both_ways_forward(g
 
 
 @pytest.mark.parametrize("command", [c for c in COMMANDS if c.has_dry_run], ids=lambda c: c.name)
+def test_a_dry_run_of_an_mcp_tool_writes_nothing(google, run_mcp_tool, command) -> None:
+    doc = google.add(google.text(HEADER), google.text("One beta.\n"))
+    before = doc.snapshot()
+    out = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, dry_run=True, **command.tool_arguments)
+    assert (out["output_state"], out["changed"], out["dry_run"], out["revision_id"]) == ("ok", True, True, doc.revision_id), out
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c.has_dry_run], ids=lambda c: c.name)
 def test_a_dry_run_refuses_repeated_text_too(google, run_command, run_mcp_tool, command) -> None:
     doc = google.add(google.text(HEADER), google.text("One beta.\nTwo beta.\n"))
     before = doc.snapshot()

@@ -98,12 +98,16 @@ def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> 
     assert out["output_state"] == "applied" and _rows(doc) == [["one", "State"], ["one", "new"]], out
 
 
-@pytest.mark.parametrize(("new", "shown"), [("old", "old"), ("[old](https://example.org/)", "[old](https://example.org/)")], ids=["removed", "replaced"])
-def test_a_cell_with_the_same_words_and_another_link_is_written(google, run_mcp_tool, new, shown) -> None:
+@pytest.mark.parametrize(
+    ("link", "new"),
+    [("https://example.com/", "old"), ("https://example.com/", "[old](https://example.org/)"), (None, "[old](https://example.org/)")],
+    ids=["removed", "replaced", "added"],
+)
+def test_a_cell_with_the_same_words_and_another_link_is_written(google, run_mcp_tool, link, new) -> None:
     doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "CELL"]), google.text("End.\n"))
-    doc.tokens[slice(*doc.find("CELL"))] = google.text("old", link="https://example.com/")
+    doc.tokens[slice(*doc.find("CELL"))] = google.text("old", link=link)
     out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": new})
-    assert (out["output_state"], out["changed"]) == ("applied", True) and f"one\n{shown}\nEnd." in doc.view(), (out, doc.view())
+    assert (out["output_state"], out["changed"]) == ("applied", True) and f"one\n{new}\nEnd." in doc.view(), (out, doc.view())
 
 
 def test_several_rows_below_the_same_row_stand_in_the_lists_order(google, run_mcp_tool, table_doc) -> None:
@@ -1086,6 +1090,28 @@ def test_a_change_list_that_makes_a_cold_read_due_says_so(google, run_mcp_tool) 
     for text, due in ((" one", False), (" word" * 31, True)):
         out = _apply(run_mcp_tool, google, {"op": "insert_after", "find": "beta", "text": text})
         assert out["output_state"] == "applied" and bool(out.get("cold_read")) is due, out
+
+
+MANY_WORDS = " word" * 31
+
+
+def test_another_command_that_makes_a_cold_read_due_leaves_it_to_the_next_one_to_say_so(google, run_command) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read(google.doc_id, "Some beta.\n")
+    for text, due in ((MANY_WORDS, False), (" one", True)):
+        result = run_command("edit-insert", google.doc_id, "--after", "beta", "--text", text)
+        assert result.state == "ok" and bool(result.out.get("cold_read")) is due, result
+
+
+@pytest.mark.parametrize("in_a_list", [True, False], ids=["doc_change_list_apply", "edit-replace"])
+def test_a_command_that_removes_the_words_that_need_a_cold_read(google, run_command, run_mcp_tool, in_a_list) -> None:
+    google.add(google.text(HEADER + "Some beta" + MANY_WORDS + ".\n"))
+    _save_cold_read(google.doc_id, "Some beta.\n")
+    if in_a_list:
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": MANY_WORDS, "text": ""})
+    else:
+        out = run_command("edit-replace", google.doc_id, "--find", MANY_WORDS, "--replace", "").out
+    assert out["changed"] is True and bool(out.get("cold_read")) is not in_a_list, out
 
 
 BUILDS = "Builds: some_tool\n"

@@ -28,7 +28,16 @@ from pydantic import BaseModel, Field
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
-from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_accept_in_header, may_edit_header_directly, suggestion_is_header_only
+from nn_gdocs.doc_header_edit import (
+    HEADER_DIRECT_REASON,
+    drop_notified_entry,
+    is_calling_agent_settled,
+    is_header_only,
+    may_accept_in_header,
+    may_edit_header_directly,
+    notified_agents,
+    suggestion_is_header_only,
+)
 from nn_gdocs.doc_name_links import (
     DocNameLinker,
     InlineLinkSpan,
@@ -305,6 +314,7 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
     how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
+    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't add the calling agent
 
 
 def _current_UTC_minute() -> str:
@@ -1881,6 +1891,9 @@ def _titles_change() -> Iterator[None]:
                 delete_kept_titles(extract_folder_id(folder))
 
 
+NOTIFIED_HOW = 'nn-gdocs keeps the header entry "Notified of user edits", and a program sends its agents the messages: don\'t edit it by hand, or message them because of it.'
+
+
 def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> str:
     """What an agent may do to the doc in ``raw``, by the tag that holds for this tab, whatever mode a write was asked for.
 
@@ -1900,6 +1913,7 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
         "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
+        f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
     )
 
 
@@ -2094,6 +2108,7 @@ class GoogleDocsClient:
                     tab_id=effective_tab,
                     tab_id_only=tab_id_only,
                 )
+            drop_notified_entry(raw)
             rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             markdown = rendered.markdown
             export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
@@ -2389,6 +2404,7 @@ class GoogleDocsClient:
         if line := cold_read_line(raw):
             out["cold_read"] = line
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
+        out["notified_agents"] = notified_agents(raw) or []
         return out
 
     def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
@@ -2680,7 +2696,14 @@ class GoogleDocsClient:
             )
         result = self.batch_update(doc_id, payload)
         return result.model_copy(
-            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+                "warnings": names.warnings,
+            }
         )
 
     def insert_after(
@@ -2762,7 +2785,14 @@ class GoogleDocsClient:
             )
         result = self.batch_update(doc_id, payload)
         return result.model_copy(
-            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+                "warnings": names.warnings,
+            }
         )
 
     def _build_append_payload(
@@ -2898,6 +2928,7 @@ class GoogleDocsClient:
         return result.model_copy(
             update={
                 "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
+                "is_agent_settled": is_calling_agent_settled(raw),
                 "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
@@ -3427,7 +3458,15 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+            }
+        )
 
     def comment(
         self,
@@ -3450,7 +3489,7 @@ class GoogleDocsClient:
             assignee_email=assignee,
             required_revision_id=raw.get("revisionId"),
         )
-        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how})
+        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how, "is_agent_settled": is_calling_agent_settled(raw)})
 
     def reply(
         self,

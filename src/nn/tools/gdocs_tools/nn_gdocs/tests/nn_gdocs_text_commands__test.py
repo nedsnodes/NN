@@ -79,8 +79,90 @@ def test_a_line_with_a_hyphen_matches_a_real_bullet(google, run_command) -> None
     assert _bullets(doc) == ["another", "two"]
 
 
-def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "Some "), google.text("beta", inserted_by="suggest.a"), google.text(".\n"))
+@pytest.mark.parametrize("item", ["number", "nested bullet"])
+def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item) -> None:
+    doc = google.add(google.text(HEADER), google.text("top\n", bullet=True), google.text("one thing\n", bullet=item), google.text("End.\n"))
+    before = doc.snapshot()
+    assert "- top\none thing\n" in run_command("read", google.doc_id).out["text"]
+    assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_two_lines_with_hyphens_match_two_real_bullets(google, run_command, run_mcp_tool, through_mcp) -> None:
+    doc = google.add(google.text(HEADER), google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
+    if through_mcp:
+        result = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="- one\n- two", replace="- 1\n- 2")
+    else:
+        result = _replace(run_command, google, "- one\n- two", "- 1\n- 2").out
+    assert result.get("output_state") == "ok" and doc.text() == HEADER + "1\n2\nthree\nEnd.\n" and _bullets(doc) == ["1", "2", "three"], (result, doc.view())
+
+
+def test_a_typed_hyphen_and_a_real_bullet_both_count(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "- foo\nBetween.\n"), google.text("foo\n", bullet=True), google.text("End.\n"))
+    result = _replace(run_command, google, "- foo", "- NEW")
+    assert result.state == "refused" and re.search(r"\b2\b", result.reasons), result
+    assert _replace(run_command, google, "- foo", "- NEW", "--occurrence", "2").state == "ok"
+    assert doc.text() == HEADER + "- foo\nBetween.\nNEW\nEnd.\n" and _bullets(doc) == ["NEW"]
+
+
+LIST_ITEM = {"listId": "kix.list"}
+HYPHENS_THAT_READ_DOES_NOT_SHOW = {
+    "heading": (lambda google: google.text("one\n", bullet=True, style="HEADING_2"), "- one"),
+    "table_cell": (lambda google: [t | {"bullet": LIST_ITEM} if t.get("unit") == "\n" else t for t in google.table(["one", "two"])], "- one"),
+    "second_line": (lambda google: google.text("one\n", bullet=True) + google.text("two\n"), "- one\n- two"),
+}
+
+
+@pytest.mark.parametrize(("make", "find"), HYPHENS_THAT_READ_DOES_NOT_SHOW.values(), ids=HYPHENS_THAT_READ_DOES_NOT_SHOW)
+def test_a_hyphen_matches_only_where_read_shows_one(google, run_command, make, find) -> None:
+    doc = google.add(google.text(HEADER), make(google), google.text("End.\n"))
+    before = doc.snapshot()
+    assert find not in run_command("read", google.doc_id).out["text"]
+    assert _replace(run_command, google, find, "- another").state == "not_found" and doc.snapshot() == before
+
+
+def test_a_direct_edit_passes_over_a_row_that_is_only_suggested(google, run_command) -> None:
+    """Only the row is marked as suggested, and not its text."""
+    table = google.table(["beta", "x"], ["beta", "y"])
+    next(token for token in table if token["kind"] == "row")["inserted_by"] = ["suggest.a"]
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace(run_command, google, "beta", "NEW").state == "ok"
+    assert doc.text() == HEADER + "beta\nx\nNEW\ny\nEnd.\n"
+
+
+def test_text_suggested_in_a_row_that_is_pending_deletion_is_not_found(google, run_command) -> None:
+    table = google.table(["1", "2"], ["beta", "3"])
+    [token for token in table if token["kind"] == "row"][1]["deleted_by"] = ["suggest.a"]
+    for token in table:
+        if token.get("unit", " ") in "beta":
+            token["inserted_by"] = ["suggest.b"]
+    doc = google.add(google.text(HEADER), table, google.text("Live beta.\n"))
+    for name in ("a", "b"):
+        doc.add_thread("suggestion", f"suggest.{name}", "The user")
+    out = run_command("read", google.doc_id).out
+    found = json.dumps(out["suggestions"])
+    assert "suggest.a" in found and "suggest.b" in found, found
+    assert "[-SUGGESTED_DEL:beta]" in out["text"] and "[+SUGGESTED_INS:beta" not in out["text"], out["text"]
+    assert run_command("comment", google.doc_id, "--quote", "beta", "--text", "Why?").state == "ok"
+    assert doc.comments[0]["quoted_from"] == len(doc.tokens) - len("beta.\n"), doc.comments
+
+
+def test_a_match_across_a_pending_deletion_keeps_its_number(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A"), google.text("gone", deleted_by="suggest.a"), google.text("B and AB.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    result = _replace(run_command, google, "AB", "NEW", "--occurrence", "1")
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    assert _replace(run_command, google, "AB", "NEW", "--occurrence", "2").state == "ok" and doc.text() == HEADER + "AgoneB and NEW.\n"
+
+
+@pytest.mark.parametrize("in_a_new_row", [False, True], ids=["words", "table_row"])
+def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command, in_a_new_row) -> None:
+    if in_a_new_row:
+        doc = google.add(google.text(HEADER), google.table(["beta", "x"], inserted_by="suggest.a"), google.text("End.\n"))
+    else:
+        doc = google.add(google.text(HEADER + "Some "), google.text("beta", inserted_by="suggest.a"), google.text(".\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.snapshot()
     assert _replace(run_command, google, "beta", "NEW").state == "not_found"
@@ -102,6 +184,41 @@ def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(
     out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "replace", "find": "End", "text": "Fin"}, dry_run=True)
     assert [c["status"] for c in out["changes"]] == ["invalid", "would_apply"], out
     assert doc.snapshot() == before
+
+
+CODE_BLOCK = "Intro\n\ue907uv sync\nls\n\ue907\nAfter.\n"  # Google puts a hidden character at each edge
+
+
+@pytest.mark.parametrize(
+    ("command", "tool", "find"),
+    [
+        ("edit-replace", "gdocs_edit_replace", "Intro\nuv"),
+        ("suggest-replace", "gdocs_suggest_replace", "ls\n\nAfter"),
+        ("comment", "gdocs_comment", "Intro\nuv"),
+        ("edit-replace", "gdocs_edit_replace", "ls\n\nAfter"),
+    ],
+    ids=["edit_first_edge", "suggestion_last_edge", "comment_first_edge", "edit_last_edge"],
+)
+def test_a_match_across_the_edge_of_a_code_block_is_an_error(google, run_command, run_mcp_tool, command, tool, find) -> None:
+    doc = google.add(google.text(HEADER + CODE_BLOCK))
+    before = doc.snapshot()
+    options = ["--quote", find, "--text", "Why?"] if command == "comment" else ["--find", find, "--replace", "NEW"]
+    result = run_command(command, google.doc_id, *options)
+    assert (result.state, result.exit_code) == ("error", 2) and re.search(r"\bone side\b", result.reasons), result
+    arguments = {"quote": find, "text": "Why?"} if command == "comment" else {"find": find, "replace": "NEW"}
+    out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **arguments)
+    assert re.search(r"\bone side\b", out.get("raised", "")) and doc.snapshot() == before, out
+    change = {"op": "comment" if command == "comment" else "replace", "find": find, "text": "NEW"}
+    mode = {"mode": "suggest"} if command == "suggest-replace" else {}
+    out = _apply(run_mcp_tool, google, change, {"op": "replace", "find": "sync", "text": "run"}, dry_run=True, **mode)
+    assert [c["status"] for c in out["changes"]] == ["invalid", "would_apply"], out
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("find", ["Intro", "uv sync\nls", "After"])
+def test_text_from_one_side_of_a_code_blocks_edge_is_changed(google, run_command, find) -> None:
+    doc = google.add(google.text(HEADER + CODE_BLOCK))
+    assert _replace(run_command, google, find, "NEW").state == "ok" and doc.text() == HEADER + CODE_BLOCK.replace(find, "NEW"), doc.text()
 
 
 def test_emoji_before_the_text_and_in_the_new_text_do_not_shift_the_change(google, run_command) -> None:
@@ -182,14 +299,15 @@ def test_a_tabs_id_wins_over_another_tabs_title(google, run_command, run_mcp_too
         (f"[wiki]({URL}A_(b))", f"[wiki]({URL}A_(b))"),
         ("[x] (y) # z **b** 1. c", "[x] (y) # z **b** 1. c"),
         ("[mail](mailto:a@example.com)", "[mail](mailto:a@example.com)"),
+        ("[run](javascript:alert(1))", "[run](javascript:alert(1))"),
     ],
-    ids=["two_links", "brackets_in_the_address", "as_typed", "not_a_web_address"],
+    ids=["two_links", "brackets_in_the_address", "as_typed", "not_a_web_address", "a_script"],
 )
 def test_links_in_new_text_become_real_and_the_rest_stays_as_typed(google, run_command, new, expected) -> None:
     doc = google.add(google.text(HEADER + "A beta.\n"))
     result = _replace(run_command, google, "beta", new)
     assert result.state == "ok" and doc.view() == f"{HEADER}A {expected}.\n", doc.view()
-    assert "mailto" not in new or "[mail]" in doc.text()
+    assert URL in new or new in doc.text()  # without a web address, nothing becomes a link
 
 
 @pytest.mark.parametrize("command", ["edit-insert", "edit-append"])
@@ -645,6 +763,7 @@ def test_an_occurrence_that_is_not_there_refuses_only_its_change(google, run_mcp
     changes = [{"op": "replace", "find": "beta", "text": "NEW", "occurrence": occurrence}, {"op": "replace", "find": "gamma", "text": "G"}]
     out = _apply(run_mcp_tool, google, *changes)
     assert [c["status"] for c in out["changes"]] == [status, "applied"] and doc.view() == HEADER + "beta beta G\n", out
+    assert out["changes"][1]["paragraph"].startswith("beta beta G") and out["revision_id"] == doc.revision_id, out
 
 
 def test_an_error_of_one_doc_makes_the_whole_result_an_error(google, run_command, tmp_path) -> None:
@@ -690,3 +809,20 @@ def test_a_dry_run_of_a_partly_refused_list_foretells_the_real_run(google, run_c
     assert [c["status"] for c in real.out["changes"]] == ["applied", "not_found"] and "NEW" in doc.view(), real
     assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
     assert [dry.out[f] for f in ("changed", "write_mode")] == [real.out[f] for f in ("changed", "write_mode")], (dry, real)
+
+
+@pytest.mark.parametrize("failure", [503, httpx.ReadTimeout], ids=["503", "timeout"])
+def test_the_result_for_two_docs_says_which_write_may_have_landed(google, run_command, tmp_path, failure) -> None:
+    google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([change, {**change, "doc": second.doc_id}]))
+    google.after_write = lambda: setattr(google, "write_failure", failure)  # after the first doc's write
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    applied, unclear = result.out["docs"]
+    assert (result.state, applied["output_state"], applied["changed"], unclear["output_state"]) == ("error", "applied", True, "error"), result
+    assert (unclear["document_id"], unclear["changed"], result.out["changed"]) == (second.doc_id, None, True), result
+    assert (failure.__name__ if failure != 503 else "503") in result.reasons, result
+    assert re.search(r"\b(may|might|could) have\b", json.dumps(unclear)) and re.search(r"\bread\b", json.dumps(unclear), re.IGNORECASE), result
+    assert second.doc_id in result.reasons, result

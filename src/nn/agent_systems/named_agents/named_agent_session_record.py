@@ -2,8 +2,8 @@
 
 named_agent_start writes NAME-session.json once NAME's tmux session has started, and named_agent_park deletes it just
 before it ends that session. A record with no running tmux session therefore means that the session crashed or was killed,
-unless it says "parked": true. named_agent_park writes that for a coder whose context still has room, so that the next start
-reopens the session, with all that it knows of the code (coders_and_test_managers__HLD, section 2).
+unless it says "parked": true. named_agent_park writes that for a coder whose context still has room or who is in the middle of a
+job, so that the next start reopens the session, with all that it knows of the code (coders_and_test_managers__HLD, section 2).
 See agent_session_continuity__HLD, section 3.1.
 
 It is a helper of named_agent_start and named_agent_park, not a command.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -22,6 +23,8 @@ from pathlib import Path
 
 # A resumed session that dies this soon would probably die again, so the next start is fresh.
 RESUME_MIN_LIFETIME_S = 600
+# What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
+PROGRAM_ENTRYPOINT = "sdk-cli"
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,35 @@ class SessionPlan:
 def find_session_transcript(session_id: str, claude_projects_folder: Path) -> Path | None:
     """The session's transcript. agent_session_fork leaves copies in other project folders; the session's own is the one written last."""
     return max(claude_projects_folder.glob(f"*/{session_id}.jsonl"), key=lambda file: file.stat().st_mtime, default=None)
+
+
+def find_claude_project_folder(claude_projects_folder: Path, folder: Path) -> Path:
+    """Where Claude Code keeps the transcripts of sessions in folder: named for its absolute path, with every character but letters and digits made "-"."""
+    return claude_projects_folder / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+
+
+def find_newest_session_transcript(claude_projects_folder: Path, folder: Path, *, except_session_id: str | None = None) -> Path | None:
+    """The transcript, of the sessions in folder, that was written last, but not except_session_id's or one of a session that a program started."""
+    transcripts = sorted(find_claude_project_folder(claude_projects_folder, folder).glob("*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
+    return next((file for file in transcripts if file.stem != except_session_id and not was_started_by_program(file)), None)
+
+
+def was_started_by_program(transcript: Path) -> bool:
+    """Whether the first entrypoint in the transcript is claude -p's; a session opened again somewhere else has a second one.
+
+    False if the transcript has none or can't be read."""
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and "entrypoint" in record:
+                    return record["entrypoint"] == PROGRAM_ENTRYPOINT
+    except OSError:
+        pass
+    return False
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:

@@ -51,7 +51,6 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "named_agent_start_context__resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__resumed__prompt.md",
     "named_agent_start_context__crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__crashed_again__prompt.md",
     "named_agent_session_handoff_note__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__prompt.md",
-    "named_agent_session_handoff_note__nn_leader__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__nn_leader__prompt.md",
     "named_agent_session_handoff_note__reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__reopened__prompt.md",
     "named_agent_session_handoff_note__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__previous_dialog__prompt.md",
     "send_named_agent_message__sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__sender__prompt.md",

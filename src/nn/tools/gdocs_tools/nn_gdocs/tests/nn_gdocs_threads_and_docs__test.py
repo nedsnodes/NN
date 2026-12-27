@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -150,12 +152,15 @@ def test_a_change_beside_an_older_suggestion_gives_the_ids_of_all_that_hold_it(g
     assert set(out["changes"][0]["suggestion_ids"]) == new_ids | ({"suggest.old"} if joins else set()), out
 
 
-@pytest.mark.parametrize("joins", [True, False], ids=["joined_to_an_older_one", "right_before_a_chip"])
-def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, joins) -> None:
-    beside = google.text(" and", inserted_by="suggest.old") if joins else []
+@pytest.mark.parametrize(
+    ("beside_an_older_one", "joins"), [(True, True), (True, False), (False, False)], ids=["joined_to_an_older_one", "beside_one", "right_before_a_chip"]
+)
+def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, beside_an_older_one, joins) -> None:
+    beside = google.text(" and", inserted_by="suggest.old") if beside_an_older_one else []
     doc = google.add(google.text("Owner: x · #suggest\nAsk"), beside, google.text(" two"), google.chip("person", "Ann Lee"), google.text(" today.\n"))
-    if joins:
+    if beside_an_older_one:
         doc.add_thread("suggestion", "suggest.old", USER)
+    if joins:
 
         def google_joins_them() -> None:
             for token in doc.tokens[slice(*doc.find(" two"))]:
@@ -164,7 +169,7 @@ def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp
         google.after_write = google_joins_them
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": " two", "text": ""}])
     ids = doc.tokens[doc.find(" two")[0]]["deleted_by"]
-    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids, out
+    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids and (ids == ["suggest.old"]) is joins, out
 
 
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
@@ -450,10 +455,12 @@ def test_on_a_suggest_doc_a_suggestion_that_changes_the_header_lines_or_a_format
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
 
 
-def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_command, doc) -> None:
+def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     result = run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.user")
-    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+    assert (result.state, result.exit_code) == ("refused", 1), result
+    out = run_mcp_tool("gdocs_reject_suggestion", doc_id_or_url=google.doc_id, suggestion_id="suggest.user")
+    assert out.get("output_state") == "refused" and doc.snapshot() == before, out
     assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
     assert doc.view() == HEADER + "Text user's.\n"
 
@@ -658,6 +665,22 @@ def test_create_puts_a_pageless_doc_in_the_folder(google, run_command, monkeypat
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     again = google.docs[run_command("create", "--title", "Fresh").out["document_id"]]
     assert again is not new and again.drive["parents"] == [google.nn_folder_id]
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_without_pageless_a_doc_keeps_its_pages(google, run_command, run_mcp_tool, through_mcp) -> None:
+    def run(name: str, *options: str, **arguments) -> dict:
+        if through_mcp:
+            return run_mcp_tool("gdocs_" + name.replace("-", "_"), pageless=False, **arguments)
+        return run_command(name, *options, "--no-pageless").out
+
+    new = google.docs[run("create", "--title", "Fresh", title="Fresh")["document_id"]]
+    assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
+    doc = google.add(google.text(HEADER), google.table(["n" * 16] * 5 + ["Notes"], ["x"] * 5 + ["word " * 60]), google.text("End.\n"))
+    doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
+    assert run("format-tables", google.doc_id, doc_id_or_url=google.doc_id)["changed"] is True
+    widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert 0 < sum(widths) <= 468 and doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
 
 
 def test_create_whose_layout_fails_gives_the_new_docs_id(google, run_command) -> None:
@@ -870,6 +893,116 @@ def test_export_can_apply_the_pending_suggestions(google, run_command, doc) -> N
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
     assert "Old gone." in run_command("export", google.doc_id).out["markdown"]
     assert "Old new." in run_command("export", google.doc_id, "--pending-suggestions", "apply").out["markdown"]
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["with_suggestions", "without"])
+def test_export_names_the_suggestions_that_it_applied(google, run_command, run_mcp_tool, tmp_path, pending) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\nMore.\n"))
+    if pending:
+        doc.tokens[slice(*doc.find("Old"))] = [*google.text("Old", deleted_by="suggest.a"), *google.text("New", inserted_by="suggest.b")]
+        doc.tokens[slice(*doc.find("More"))] = google.text("More", deleted_by="suggest.a")
+        for token in doc.tokens[slice(*doc.find("text"))]:
+            token["style_changes"] = {"suggest.link": {"link": {"url": "https://example.com/"}}}
+        google.add_tab(doc, google.text("Another tab.\n", inserted_by="suggest.other_tab"))
+        for name in ("a", "b", "link", "other_tab"):
+            doc.add_thread("suggestion", f"suggest.{name}", USER)
+    ids = ["suggest.a", "suggest.b", "suggest.link"] if pending else []
+    apply = ["export", google.doc_id, "--pending-suggestions", "apply"]
+    to_file = run_command(*apply, "-o", str(tmp_path / "page.md")).out
+    assert to_file["output_path"] == str(tmp_path / "page.md"), to_file
+    for out in (run_command(*apply).out, to_file, run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply")):
+        assert sorted(out["applied_suggestion_ids"]) == ids, out
+        assert ("markdown" in out) != ("output_path" in out), out
+        markdown = out["markdown"] if "markdown" in out else Path(out["output_path"]).read_text()
+        assert ("New [text](https://example.com/)." if pending else "Old text.") in markdown and ("More" in markdown) is not pending, markdown
+
+
+def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command, run_mcp_tool) -> None:
+    google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in out["text"], out
+
+
+def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> None:
+    """The exact Markdown isn't promised."""
+    google.add(
+        google.text(HEADER),
+        google.text("A part\n", style="HEADING_2"),
+        google.text("one\n", bullet=True),
+        google.text("Between.\n"),
+        google.text("two\n", bullet="number"),
+        google.table(["Name", "State"], ["three", "done"]),
+        google.text("\ue907uv sync\n\ue907\nEnd.\n"),
+    )
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    for line in (
+        r"## +A part",
+        r"[-*] +one",
+        r"\d+\. +two",
+        r"\| *Name *\| *State *\|",
+        r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|",
+        r"\| *three *\| *done *\|",
+        r" *uv sync",
+    ):
+        assert re.search(rf"^{line} *$", markdown, re.MULTILINE), (line, markdown)
+    assert "\ue907" not in markdown
+
+
+COMMAND = 'ls *_a_*.md <in_put_ && echo "$HOME" #1'
+
+
+def _code(google, words: str) -> list[dict]:
+    return [token | {"text_style": google.code_style} for token in google.text(words)]
+
+
+def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_command, run_mcp_tool) -> None:
+    google.add(
+        google.text(HEADER + "Run "),
+        _code(google, f"{COMMAND} -x"),
+        google.text(" now.\nOr these:\n"),
+        _code(google, f"\ue907{COMMAND} && one\ntwo {COMMAND}\n\ue907"),
+        google.text("\nEnd.\n"),
+        google.table(["Name", "x"], ["CELL", "c"]),
+        google.text("End.\n"),
+    )
+    doc = google.docs[google.doc_id]
+    doc.tokens[slice(*doc.find("CELL"))] = _code(google, f"{COMMAND} | wc")
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
+    for words in (f"{COMMAND} -x", f"{COMMAND} && one", f"two {COMMAND}", f"{COMMAND} \\| wc"):
+        assert words in markdown, (words, markdown)
+    outside_code = re.sub(r"```.*?```|`[^`]*`", "", markdown, flags=re.DOTALL)
+    assert "HOME" not in outside_code and re.search(r"Run +now\.", outside_code), markdown
+
+
+def test_export_keeps_typed_marks_as_text(google, run_command, run_mcp_tool) -> None:
+    """Words that look like Markdown or HTML stay words. How they are escaped isn't promised."""
+    google.add(google.text(HEADER + "Give <name> here.\n# not a heading\n1. not an item\n"), google.table(["Name", "x"], ["a | b", "c"]), google.text("End.\n"))
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
+    assert re.search(r"(\\<|&lt;)name", markdown) and "not a heading" in markdown and "not an item" in markdown, markdown
+    assert not re.search(r"^ *(# |1\. )", markdown, re.MULTILINE), markdown
+    (row,) = [line for line in markdown.splitlines() if re.search(r"\ba\b.*\bb\b.*\bc\b", line)]
+    assert len(re.findall(r"(?<!\\)\|", row)) == 3, row
+    as_words = html.unescape(re.sub(r"\\([^\w\s])", r"\1", markdown))
+    assert all(words in as_words for words in ("Give <name> here.", "# not a heading", "1. not an item", "a | b")), markdown
+
+
+@pytest.mark.parametrize(
+    ("has_line", "below"),
+    [(False, "Body.\n"), (True, ""), (True, "\nBody.\n"), (True, "Body.\n")],
+    ids=["no_line", "line_at_the_end", "blank_line_below", "text"],
+)
+def test_read_gives_the_text_up_to_the_first_horizontal_line(google, run_command, has_line, below) -> None:
+    blank = "\n" if below.startswith("\n") else ""
+    google.add(google.text(blank + HEADER + "Above.\n"), google.horizontal_line() if has_line else [], google.text(below))
+    out = run_command("read", google.doc_id).out
+    header = out["header_before_first_hr"]
+    if has_line:
+        assert out["text"].startswith(header) and "Above." in header, out
+        assert out["text"][len(header) :] == below.rstrip("\n"), out
+    else:
+        assert header == "", out
 
 
 def test_export_counts_what_markdown_can_not_hold(google, run_command) -> None:
