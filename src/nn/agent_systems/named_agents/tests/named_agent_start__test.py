@@ -1004,8 +1004,6 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
     assert f"--name={NAME}" in command and flag in command
     assert sum(part.startswith(("--session-id", "--resume")) for part in command) == 1
-    # It stands in a new session too: a resumed one gets the newest standing text, and keeps its prompt cache if that text is the same.
-    assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"]
 
 
 @pytest.mark.parametrize(
@@ -1013,16 +1011,20 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     [
         ("trial_coder", True, False),
         ("trial_coder_2", True, True),
-        ("trial_test_coder", True, True),
+        ("trial_test_coder", True, False),
         (NAME, False, True),
+        (NAME, False, False),
         ("trial_coder_x", False, False),
         ("nn-leader", False, False),
     ],
 )
-def test_claude_gets_high_effort_only_for_a_coder_and_one_compaction_size_for_all(launch, is_resume, is_coder):
+def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compaction_size_for_all(launch, is_resume, is_coder):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
     assert [part for part in command[:-1] if part.startswith("--effort")] == ["--effort=high"] * is_coder
     assert [part for part in command[:-1] if part.startswith("--autocompact")] == ["--autocompact=645000"]
+    # A resumed session gets the newest standing text with it. A coder's parked session is often reopened, and keeps its prompt cache only if both starts had it.
+    has_no_snapshot = is_coder or is_resume
+    assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"] * has_no_snapshot
 
 
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
