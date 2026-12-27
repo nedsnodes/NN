@@ -716,7 +716,7 @@ def run_pull_request_mini_agent_review_cli(
         "--replay-head",  # the old name, which the merge gate's launcher still passes: remove it once the launcher passes the new one
         type=parse_commit_sha,
         metavar="SHA",
-        help="review this commit of the PR, post and log nothing, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
+        help="review this commit of the PR, post nothing, add nothing to the review log, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
     )
     parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --review_past_commit: claude's effort (default: claude's own default)")
     args = parser.parse_args(argv)

@@ -75,4 +75,4 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

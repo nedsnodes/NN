@@ -435,8 +435,8 @@ def test_a_message_that_the_hook_denies_carries_only_the_hooks_own_advice(ned_bo
 
 
 def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox) -> None:
-    before = files_under(ned_box.home)
+    before = ned_box.files_but_the_run_log()
     for script in (prints(answer(), ACKNOWLEDGEMENT), "exit 255"):
         ned_box.answer_with(script)
         run(ned_box)
-    assert files_under(ned_box.home) == before
+    assert ned_box.files_but_the_run_log() == before

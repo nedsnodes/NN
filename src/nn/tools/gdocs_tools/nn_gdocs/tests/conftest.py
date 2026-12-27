@@ -175,6 +175,10 @@ def _without_backslashes(words: str) -> str:
     return re.sub(r"\\([_\[\]()`*#.-])", r"\1", words)
 
 
+def _ends_with_empty_paragraph(tokens: list[Token]) -> bool:
+    return bool(tokens) and tokens[-1].get("unit") == "\n" and (len(tokens) == 1 or tokens[-2].get("unit", "\n") == "\n")
+
+
 def from_markdown(markdown: str) -> list[Token]:
     """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does."""
     tokens: list[Token] = []
@@ -184,8 +188,16 @@ def from_markdown(markdown: str) -> list[Token]:
         if line.startswith("```") and "```" in lines:
             end = lines.index("```")
             edge = _styled("\ue907", "foregroundColor")
-            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge), *text("\n")]
+            while _ends_with_empty_paragraph(tokens):
+                tokens.pop()
+            if tokens and not tokens[-1].get("paragraph_style", {}).get("namedStyleType", "").startswith("HEADING") and tokens[-2].get("unit") != "\ue907":
+                tokens += text("\n")
+            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge)]
             del lines[: end + 1]
+            while lines and not lines[0]:
+                del lines[0]
+            if not (lines and re.match(r"#{1,6} ", lines[0])):  # else the closing edge is the first character of the heading
+                tokens += text("\n")
         elif line.startswith("|") and lines and re.fullmatch(r"[|\s:-]+", lines[0]):
             del lines[0]
             rows = [line]
