@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,11 +26,12 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.affected_tests_run.affected_tests_run import AFFECTED_TESTS_MAX_PROCESSES, NN_GDOCS_PROJECT
-from nn.test_systems.main_test_failure_alert.main_test_failure_alert import GITHUB_REPO, fetch_github_json, find_merge_branch
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 ALL_TESTS_TIMER_TOOL_NAME = "all_tests_timer_run"
 ALL_TESTS_TIMER_EXIT_CODES = {"not_due": 0, "due": 0, "passed": 0, "failed": 0}
+GITHUB_REPO = "nedsnodes/NN"
+GITHUB_API = f"https://api.github.com/repos/{GITHUB_REPO}"
 ALL_TESTS_OWNER = "test_systems_manager"
 ALL_TESTS_WAIT_S = 3 * 3600
 ALL_TESTS_WAIT_FACTOR = 20  # the tests take at most a twentieth of the time, however long they get
@@ -71,6 +73,18 @@ class AllTestsTimerPaths:
 
 class AllTestsTimerError(Exception):
     """git or pytest gave no verdict, or a failure could be reported to nobody."""
+
+
+def fetch_github_json(path: str) -> object:
+    request = urllib.request.Request(GITHUB_API + path, headers={"Accept": "application/vnd.github+json", "User-Agent": ALL_TESTS_TIMER_TOOL_NAME})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+
+
+def find_merge_branch(sha: str, fetch: Fetch) -> str:
+    """The branch of the pull request that was merged as this commit, or an empty text."""
+    pulls = fetch(f"/commits/{sha}/pulls")
+    return next((pull["head"]["ref"] for pull in pulls if pull.get("merge_commit_sha") == sha), "")
 
 
 def git(checkout: Path, run: Runner, *arguments: str) -> str:
