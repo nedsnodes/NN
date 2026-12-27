@@ -30,9 +30,9 @@ LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__pro
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
-PARK_COMMAND_PATTERN = re.compile(r"python -m nn\.[\w.]*named_agent_park ([^\n;|&]*)")
-# The output may be cut, by head for example, or hold only the state's value, as from jq -r.
-PARK_WENT_THROUGH_PATTERN = re.compile(r'"output_state":\s*"(?:parking|handing_off)"|^(?:parking|handing_off)\b', re.MULTILINE)
+PARK_COMMAND_PATTERN = re.compile(r"python\s+-m\s+nn\.[\w.]*named_agent_park\s+([^\n;|&]*)")
+# The output may be cut, by head for example, or hold only the state's value, as from jq.
+PARK_WENT_THROUGH_PATTERN = re.compile(r'"output_state":\s*"(?:parking|handing_off)"|^"?(?:parking|handing_off)\b', re.MULTILINE)
 LEFT_OUT_NOTE = "(session handoff note, left out: a later one follows)"
 # Openings of text that Claude Code, not the user, puts into a user record or the message queue.
 INJECTED_TEXT_OPENINGS = (
@@ -87,8 +87,8 @@ class NoteFinder:
 
     def read_tool_results(self, results: list[dict]) -> None:
         for result in results:
-            if result.get("tool_use_id") in self.park_calls and PARK_WENT_THROUGH_PATTERN.search(join_text(result.get("content"))):
-                self.has_parked = True
+            if result.get("tool_use_id") in self.park_calls:  # a second park in the turn cancels the first, even if it is refused
+                self.has_parked = bool(PARK_WENT_THROUGH_PATTERN.search(join_text(result.get("content"))))
 
     def end_turn(self) -> None:
         if self.last_text is not None and not self.user_wrote:
@@ -164,15 +164,14 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             elif kind == "user":
                 origin = record.get("origin")
                 results = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"] if isinstance(content, list) else []
-                if results:
-                    note_finder.read_tool_results(results)
-                else:  # what the user or a program sends an idle agent starts its next turn
-                    note_finder.end_turn()
+                note_finder.read_tool_results(results)
             else:
                 continue
             origin = origin if isinstance(origin, dict) else {}
-            if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
+            if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder; the turn goes on
                 continue
+            if kind == "user" and not results:  # what the user or a program sends an idle agent starts its next turn
+                note_finder.end_turn()
             turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
             if turn:
                 dialog.turns.append(turn)
