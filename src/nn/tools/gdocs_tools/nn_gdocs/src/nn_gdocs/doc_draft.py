@@ -35,7 +35,7 @@ from nn_gdocs.doc_text_index import (
     select_tab,
     utf16_len,
 )
-from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url
+from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
@@ -659,10 +659,11 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     after = _without_added_blank_lines(before, after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
-    nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
     for attempt in range(1, _ATTEMPTS + 1):
         raw = client.get_raw_doc(doc_id, include_comments=True)
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
+        nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
+        nothing["how_to_change"] = how_to_change(raw, tab, tab_id_only)
         lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
         merged, clashes = merge_lines(before, [line.text for line in lines], after)
         if clashes:

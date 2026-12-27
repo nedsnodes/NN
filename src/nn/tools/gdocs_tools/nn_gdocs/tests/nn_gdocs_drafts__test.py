@@ -36,6 +36,7 @@ def _apply_refused(run_command, doc, file: Path, *reasons: str):
     before = doc.text(), doc.lines(), len(doc.comments)
     result = run_command("doc_draft_apply", str(file))
     assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
+    assert "doc_change_list_apply" in result.out["how_to_change"]
     assert (doc.text(), doc.lines(), len(doc.comments)) == before
     assert all(reason in result.reasons for reason in (*reasons, "Nothing was written.")), result.reasons
     return result
