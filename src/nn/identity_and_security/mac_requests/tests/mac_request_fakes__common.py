@@ -27,6 +27,8 @@ OPEN_NAME = "open_doc_on_mac"
 OPEN_REQUEST = f"open {DOC_ID}"
 OPEN_ACKNOWLEDGEMENT = f"nn-open-ack {DOC_ID}"
 REFUSAL_START = "mac-request-from-ned-box-forced-command: "
+LEADER_LOOK_SECONDS = 0.05  # between two looks of the forced command for nn-leader's answer
+LATER_SECONDS = 6 * LEADER_LOOK_SECONDS  # an answer this late comes after several looks
 
 
 def write_program(path: Path, script: str) -> None:
@@ -168,6 +170,7 @@ class Mac:
             f"module.OPEN_PROGRAM = {str(self.open_program)!r}\n{timeout}"
             f"module.LAUNCHCTL_PROGRAM = {str(self.launchctl_program)!r}\n"
             f"module.OPEN_NN_LEADER_TIMEOUT_SECONDS = {self.leader_timeout}\n"
+            f"module.OPEN_NN_LEADER_LOOK_SECONDS = {LEADER_LOOK_SECONDS}\n"
             "sys.exit(module.main())\n",
             encoding="utf-8",
         )

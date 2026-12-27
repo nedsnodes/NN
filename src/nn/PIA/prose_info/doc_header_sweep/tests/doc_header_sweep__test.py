@@ -2427,7 +2427,7 @@ def test_records_from_before_authors_were_told_still_work(sweep: Sweep) -> None:
 
 FAKE_NN_GDOCS = """#!{python}
 import json, sys
-assert sys.argv[1:3] == ["-a", "codex"]
+assert sys.argv[1:3] == ["--account", "codex"]
 if sys.argv[3] == "doc_change_list_apply":
     sys.exit(print('{{"output_state": "refused", "reasons": ["change 0: overlaps_pending_suggestion"]}}') or 1)
 print(json.dumps({outputs!r}[sys.argv[3] if sys.argv[3] == "list-folder" else sys.argv[4]]))

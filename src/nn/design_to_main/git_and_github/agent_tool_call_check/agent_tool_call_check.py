@@ -8,8 +8,8 @@ Usage (from .claude/settings.json, .codex/hooks.json and .agents/hooks.json; std
 It runs ~/NN's copy, so a branch can't change its own check. It looks at shell commands and at file-edit tools, and refuses:
   - a change to a file in ~/NN, the shared checkout;
   - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, or -n on commit);
-  - in any folder, rm $VAR/*, or another wildcard or a brace list right after $VAR/. Claude Code refuses most of these itself, but only
-    after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
+  - in any folder, rm $VAR/*, or another wildcard, a brace list or a whole name from a second variable ($VAR/$NAME) right after $VAR/.
+    Claude Code refuses most of these itself, but only after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
 Reading is always allowed, and so is every git command that keeps the Git hooks.
 
 shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
@@ -30,7 +30,6 @@ in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and r
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import re
@@ -47,7 +46,8 @@ WRITE_REDIRECTS = {">", ">>", "&>", "&>>", ">|", "<>"}
 OPTIONS_WITH_VALUE = {"mkdir": ("-m",), "touch": ("-d", "-r", "-t")}
 CHANGES_EVERY_PATH = {"chmod", "mkdir", "mv", "rm", "rmdir", "tee", "touch"}
 CHANGES_LAST_PATH = {"cp", "ln", "rsync"}
-ROOT_WILDCARD = re.compile(r"/+(?:[*?\[]|\{[^}]*(?:,|\.\.))")  # what follows $VAR in rm $VAR/*, $VAR/[ab].txt or $VAR/{a,b}
+NAMED, NUMBERED, OTHER = "\0\1\2"  # in an rm path's shape: $VAR; $1 or $@; anything else that isn't unquoted text or a slash
+UNGUARDED_RM_PATH = re.compile(rf"[{NAMED}{NUMBERED}]/+(?:[*?\[]|\{{[^}}{NAMED}{NUMBERED}{OTHER}]*(?:,|\.\.)|{NAMED}(?:/|$))")  # $VAR/*, $VAR/{a,b}, $VAR/$NAME
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 
 TOOL_WRITING_PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
@@ -175,20 +175,43 @@ class ShellCheck:
         if not words or os.path.basename(words[0] or "") != "rm":
             return None
         for node in nodes[1:]:
-            first, *rest = node["Parts"]
-            if first.get("Type") == "DblQuoted" and first.get("Parts"):  # "$VAR"/* or "$VAR/"*
-                first, *quoted = first["Parts"]
-                if any(part.get("Type") != "Lit" or part["Value"].strip("/") for part in quoted):
-                    continue
-                rest = quoted + rest
-            after = "".join(part["Value"] for part in itertools.takewhile(lambda part: part.get("Type") == "Lit", rest))
-            if self.is_variable(first) and ROOT_WILDCARD.match(after):
-                name = first["Param"]["Value"]
-                return (
-                    f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
-                    f'Write "${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*, or write the folder\'s full path.'
-                )
+            unguarded = UNGUARDED_RM_PATH.match(self.path_shape(node["Parts"]))
+            if not unguarded:
+                continue
+            name, *others = self.variable_names(node["Parts"])
+            if NAMED in unguarded[0][1:]:  # $VAR/$NAME
+                rewrite = f'"${{{name}:?}}"/"${{{others[0]}:?}}" instead of ${name}/${others[0]}, with any wildcard outside the quotes'
+            else:
+                rewrite = f'"${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*'
+            return (
+                f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
+                f"Write {rewrite}, or write the folder's full path."
+            )
         return None
+
+    def variable_names(self, parts: list) -> list[str]:
+        """The names of a word's $VARs, in order, inside double quotes too."""
+        names = []
+        for part in parts:
+            if part.get("Type") == "DblQuoted":
+                names += self.variable_names(part.get("Parts") or [])
+            elif self.is_variable(part):
+                names.append(part["Param"]["Value"])
+        return names
+
+    def path_shape(self, parts: list, quoted: bool = False) -> str:
+        """A word with one character for each variable, so that a pattern can tell $VAR/* from "$VAR/*" and $VAR/$NAME from $VAR/a."""
+        shape = ""
+        for part in parts:
+            if part.get("Type") == "DblQuoted":
+                shape += self.path_shape(part.get("Parts") or [], quoted=True)
+            elif part.get("Type") == "Lit":
+                shape += re.sub("[^/]", OTHER, part["Value"]) if quoted else part["Value"]
+            elif self.is_variable(part):
+                shape += NAMED if part["Param"]["Value"].isidentifier() else NUMBERED
+            else:
+                shape += OTHER
+        return shape
 
     def resolve(self, text: str | None, cwd: Path | None) -> Path | None:
         if not text or (cwd is None and not text.startswith("/")):

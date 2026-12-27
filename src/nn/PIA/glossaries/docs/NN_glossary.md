@@ -55,7 +55,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `trivial_change, #trivial_change` | A change to a single line. `any_of` `PAC`. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
 | `user_task` | Something that needs the user: a question, a decision, a review, a concern, or a job only they can do. Not one of Claude Code's own tasks. |
-| `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is cold-read when it changes, so that someone who knows nothing about it understands it. See [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md). |
+| `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is cold-read when it changes, so that someone who knows nothing about it understands it. See [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md). |
 
 ## agent\_systems
 
