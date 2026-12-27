@@ -16,9 +16,10 @@ nn-merge, with a token minted for this run), once a PR is ready:
     the base and the pinned Gemini model (the user, 2026-12-22);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
-(pull_request_combined_test) and merges only if every test passes. A lock per
-repo keeps it to one PR at a time, since each merge changes what the next is
-combined with.
+(pull_request_combined_test) and merges only if the tests pass: for NN, those
+that the PR can affect, since GitHub runs all of them on main after each merge.
+A lock per repo keeps it to one PR at a time, since each merge changes what the
+next is combined with.
 It squash-merges with the head commit pinned (so a push after the checks
 can't slip in), then deletes the branch if it lives in the same repo and no other
 open PR is based on it (GitHub would close that PR).
@@ -398,7 +399,7 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
                     f"If it shows nothing, the branch is gone, and nothing is left to do.\n"
                     f"If it shows {head}, the merged head, make sure that no open PR is based on the branch (gh pr list --repo {repo} --base {branch}), "
                     f"because GitHub would close that PR. Then run: {build_branch_deletion_command(repo, branch, head)}\n"
-                    f"If it shows another commit, the branch has changed since the merge. Leave it to its author: what is new there isn't on {pr['base']['ref']}"
+                    f"If it shows another commit, the branch has changed since the merge. Leave it to its author"
                 )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
