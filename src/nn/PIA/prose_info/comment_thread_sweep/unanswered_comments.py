@@ -64,7 +64,7 @@ def build_question_on_gone_text(doc: dict[str, Any], doc_id: str, doc_title: str
         "owner": read_owner(doc),
         "kind": QUESTION_ON_GONE_TEXT,
         "id": comment["commentId"],
-        "on": " ".join(html.unescape(comment.get("plainTextQuote") or "").split()),
+        "on": " ".join(html.unescape(comment.get("plainTextQuote") or "").split())[:200],
         "last_message": last_post.get("content") or "",
         "time": last_post["createTime"],
     }
@@ -85,6 +85,12 @@ def find_unanswered_threads(doc: dict[str, Any], doc_id: str, doc_title: str, hu
         for thread in doc.get("threads_awaiting_agent") or []
         if (post := find_users_last_post(thread, doc, human_user_ids)) is not None and now - datetime.fromisoformat(post["createTime"]) > WAIT
     ]
+
+
+def find_recipient(owner: str, agents: dict[str, Any]) -> str:
+    """Who gets a message about a doc with this Owner. agents has a key for each live agent."""
+    owner = normalize_agent_name(owner)
+    return LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
 
 
 def build_message(threads: list[dict[str, str]]) -> str:
@@ -147,8 +153,7 @@ def tell_owners_of_unanswered_threads(
     by_recipient: dict[str, list[dict[str, str]]] = {}
     for thread in threads:
         if ages.get(build_told_key(thread), FORGET_AFTER) >= (FORGET_AFTER if thread["kind"] == QUESTION_ON_GONE_TEXT else REPEAT_AFTER):
-            owner = normalize_agent_name(thread["owner"])
-            recipient = LEADER_CONTACT if owner == LEADER else owner if owner in agents else NO_OWNER_RECIPIENT
+            recipient = find_recipient(thread["owner"], agents)
             by_recipient.setdefault(recipient, []).append({**thread, "to": recipient})
 
     reported, errors = [], []
