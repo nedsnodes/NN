@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T11:44Z · #last\_fast\_review: 2026-12-27T06:54Z · `#last_full_review`: 2026-12-25T23:52Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/agent\_tasks/docs/agent\_tasks\_\_HLD.md · Owner: agent\_systems\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T12:06Z · #last\_fast\_review: 2026-12-27T06:54Z · `#last_full_review`: 2026-12-25T23:52Z
 
 Read to use: agent\_tasks\_\_list (Drive only) · [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) · [NN\_principles](../../../common/docs/NN_principles.md)
 
@@ -56,7 +56,7 @@ Picking a task: a named agent with nothing left to do runs agent\_tasks\_next\_u
 
 ## 5. Where Uncertainty Goes
 
-When an agent isn't sure that a task passes, because the estimate is too uncertain, it doesn't guess: it asks nn-leader, who also decides whether a new tool is worth its cost. If the task would change a rule that the user set, it waits for the user, because only they can decide that. The agent then puts user in the task's `#blocked_by`, so that no agent picks it meanwhile, and removes it once the answer is in. It adds the question, with what it recommends, to user\_tasks\_\_list (Drive only), with a link to the doc that holds the task or its design. If the question needs detail, that stands in an anchored comment in that doc.
+When an agent isn't sure that a task passes, because the estimate is too uncertain, it doesn't guess: it asks nn-leader, who also decides whether a new tool is worth its cost. If the task would change a rule that the user set, it waits for the user, because only they can decide that. The agent then puts user in the task's `#blocked_by`, so that no agent picks it meanwhile, and removes it once the answer is in. It says what it is unsure of and what it recommends in an anchored comment in the doc that holds the task or its design, and adds the question to user\_tasks\_\_list (Drive only), with a link to that doc. If no doc fits, the question stands on the list alone.
 
 ## 6. The Sandbox Rule
 

@@ -1,4 +1,4 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_instructions\_\_HLD.md · Owner: agent\_instructions\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T11:33Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_instructions\_\_HLD.md · Owner: agent\_instructions\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:54Z · #last\_fast\_review: 2026-12-27T11:33Z · #last\_full\_review: pending
 
 Read to use: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md)
 
@@ -13,7 +13,7 @@ For whoever changes where NN keeps its agent instructions, or the code that expo
 ## 1. The Job
 
 - The job: each instruction has one source that the user can read and review, and the agent runs on the current text of it.
-- What makes it happen: named\_agent\_start exports a named agent's doc at each start, and a hook does so after each compaction. For all exported files, instructions\_export\_drift\_check compares each one with its master once a day. Nothing makes an agent put a rule in the right kind of place: the writer has to know [agent\_instructions\_\_AA](../agent_instructions__AA.md) (section 7).
+- What makes it happen: named\_agent\_start exports a named agent's doc at each start, and a hook does so after each compaction. instructions\_export\_drift\_check compares each exported file with its master once a day, except the repo's AGENTS.md: agent\_instructions\_manager exports that by hand, and no code compares it. Nothing makes an agent put a rule in the right kind of place: the writer has to know [agent\_instructions\_\_AA](../agent_instructions__AA.md) (section 7).
 - Who reads what: whoever writes an instruction reads [agent\_instructions\_\_AA](../agent_instructions__AA.md), and finds the master in [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md). Whoever changes the code named below reads this page.
 
 ## 2. Parts
@@ -23,12 +23,12 @@ For whoever changes where NN keeps its agent instructions, or the code that expo
 | Google Doc masters | Hold the source of every instruction that agents load again and again | One-off prompts, task files, and messages of a sentence or two in a tool's code have none |
 | named\_agent\_start | Exports the agent's own doc and builds its standing text, which it adds to the system prompt (section 3) | It doesn't export the shared texts (section 3): it takes them from \~/NN. If the export of the agent's own doc fails, the agent starts with the file as it was, and whoever started it gets a warning |
 | named\_agent\_standing\_text\_hook | After a compaction, exports the agent's own doc, builds the standing text again, and prints it if it differs from the one in the system prompt. If it is unchanged, the hook says so. If the changed text is over 10,000 characters, which is where Claude Code cuts what a hook prints, it names the files to read instead | It doesn't export the shared texts either |
-| plain\_text\_masters\_export | Writes the masters of prompts, skills and shared texts into a worktree. Whoever changed a master runs it and opens the PR. It leaves out pending suggestions, and exports only the docs in PLAIN\_TEXT\_MASTERS in its code | It doesn't open the PR |
+| plain\_text\_masters\_export | Writes the masters of prompts, skills and shared texts into a worktree. Whoever changed a master runs it and opens the PR. If any of these masters has a pending suggestion, it writes nothing. It exports only the docs in PLAIN\_TEXT\_MASTERS in its code | It doesn't open the PR |
 | instructions\_export\_drift\_check (maintenance\_manager, who also gets its reports) | Runs daily on the Mac and on ned-box, with --apply: each run rewrites the files on its own machine that differ from their master, which are the named agents' instructions and files such as CLAUDE.md. On ned-box it also reports prompt and skill files that differ from their masters, and masters that [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md) doesn't link | It never rewrites prompt and skill files or the list |
 
 ## 3. What a Named Agent on ned-box Gets
 
-- In the system prompt, in this order: the part Durable of its own doc, and then the shared texts, which are the text for its kind, if there is one, which the end of the agent's name shows (\_test\_coder is tried before \_coder); the text for all named agents; and the after-compaction text, one line on what the hook does then. Together these are its standing text, kept in \~/.local/state/nn-agents/NAME\_standing\_text.md.
+- In the system prompt, in this order: the part Durable of its own doc, and then the shared texts, which are the text for its kind, if there is one, which the end of the agent's name shows (\_test\_coder is tried before \_coder); the text for all named agents; and the after-compaction text, one line on what the hook does then. Together these are its standing text, kept in \~/.local/state/nn-agents/NAME/standing\_text.md.
 - In the first prompt of a new session: the part At the Start.
 - A doc without the heading Durable goes into the system prompt whole, without the shared texts.
 - A change to the agent's own doc counts at its next start, or for Durable also after its next compaction. A change to a shared text counts once its export is merged and in \~/NN, and then at the same moments.
@@ -57,7 +57,7 @@ For whoever changes where NN keeps its agent instructions, or the code that expo
 
 - [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md): instructions\_export\_drift\_check finds it by its title. Renaming the page needs a change to MASTERS\_PAGE\_TITLE in the same hour, or the check ends in an error.
 - The headings Durable and At the Start: named\_agent\_standing\_text.py looks for these exact words. No check reports a doc without Durable: its agent just gets the whole doc and no shared text.
-- The kinds of agent: SHARED\_TEXTS\_FOR\_KINDS in named\_agent\_standing\_text.py says which end of a name gets which text. A new kind needs a line there, a master, and an entry in PLAIN\_TEXT\_MASTERS. The line, the entry and the exported file must be merged in one PR. The shared texts' files are in src/nn/agent\_systems/agent\_instructions/.
+- The kinds of agent: SHARED\_TEXTS\_FOR\_KINDS in named\_agent\_standing\_text.py says which end of a name gets which text. A new kind needs a line there, a master, and an entry in PLAIN\_TEXT\_MASTERS. The line, the entry and the exported file must be merged in one PR. The shared texts' files are in src/nn/agent\_systems/agent\_instructions/, except the after-compaction text, which is in src/nn/agent\_systems/named\_agents/.
 - The shared texts are filled in by Python's str.format: {instructions}, the path of the agent's instructions file, in the after-compaction text, and {name} in all the others. Another field, a single literal brace or a missing file makes the text unusable. The agent then starts with its whole own doc as its instructions, and without any shared text.
 
 ## 7. Not Built Yet
