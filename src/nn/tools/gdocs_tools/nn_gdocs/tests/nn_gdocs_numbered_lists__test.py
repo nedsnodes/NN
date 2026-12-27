@@ -826,6 +826,22 @@ BESIDE_EACH_OTHER = {
         [{"one"}, {"1. prefix two"}],
         [],
     ),
+    "whose_last_line_gets_more_words": (
+        "edit",
+        [("text", "Intro."), *ONE_TWO, BELOW],
+        [_change("insert_after", "Intro.", "!!!"), _change("replace", "Intro.", "Intro.\n1. x")],
+        [("text", "Intro."), ("number", "x!!!"), *ONE_TWO, BELOW],
+        [{"x!!!", "one", "two"}],
+        [],
+    ),
+    "above_a_new_plain_line": (
+        "suggest",
+        [*ONE_TWO, BELOW],
+        [_change("replace", "1. one", "1. ONE\n2. x"), {**_change("insert_after", "one", "\nPlain"), "ends_list": True}],
+        [("number", "ONE"), ("number", "x"), ("text", "Plain"), ONE_TWO[1], BELOW],
+        [{"ONE", "x", "two"}],
+        [],
+    ),
     "below_a_typed_number": (
         "edit",
         [("text", "1. old"), BELOW],
