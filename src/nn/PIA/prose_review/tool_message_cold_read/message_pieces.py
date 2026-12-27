@@ -33,7 +33,7 @@ class Program:
 
     @property
     def line_count(self) -> int:
-        return self.code.count("\n") + 1
+        return self.code.removesuffix("\n").count("\n") + 1
 
 
 @dataclass(frozen=True)
