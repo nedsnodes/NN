@@ -2313,6 +2313,31 @@ def _looks_like_drive_id(text: str) -> bool:
     return len(text) >= DRIVE_ID_MIN_LENGTH and any(c.isupper() for c in text) and any(c.isdigit() for c in text)
 
 
+def is_doc_title(doc_ref: str, folder_id_or_url: str | None) -> bool:
+    """Whether a doc argument is to be looked up as a title in the NN folder; if not, it is a doc's ID or URL. A malformed URL is an error.
+
+    Snake_case titles such as ``merge__hld`` use only characters an ID may hold, so plain text counts as an ID only if it also
+    looks like one (_looks_like_drive_id), or if there is no folder to look titles up in.
+    """
+    try:
+        extract_doc_and_tab(doc_ref)
+    except ValueError as exc:
+        if "://" in doc_ref or "docs.google.com" in doc_ref:
+            raise
+        if not folder_id_or_url:
+            raise ValueError(f"Invalid Google Doc ID or URL: {doc_ref!r}. To name a doc by its exact title, set NN_GDOCS_DEFAULT_FOLDER.") from exc
+        return True
+    return bool(folder_id_or_url) and "/" not in doc_ref and not _looks_like_drive_id(doc_ref.strip())
+
+
+def find_doc_id_of_title(doc_ref: str, open_client: Callable[[], GoogleDocsClient]) -> tuple[str, str | None]:
+    """``(doc ID or URL, title it was found by)``; a client is opened only for a title."""
+    if not is_doc_title(doc_ref, nn_folder()):
+        return doc_ref, None
+    with open_client() as client:
+        return client.resolve_doc_title(doc_ref, nn_folder())
+
+
 @functools.cache
 def _shared_ssl_context() -> ssl.SSLContext:
     """One TLS context for every client: each new one leaves about 0.6 MB behind once it has connected, and a watch makes thousands of clients."""
@@ -2779,29 +2804,20 @@ class GoogleDocsClient:
             params = {**params, "pageToken": data["nextPageToken"]}
 
     def resolve_doc_title(self, doc_id_or_url: str, folder_id_or_url: str | None) -> tuple[str, str | None]:
-        """Return ``(doc ID or URL, title it was resolved from)`` for a read.
+        """Return ``(doc ID or URL, title it was resolved from)``.
 
-        A doc ID or URL passes through untouched, with no Drive call. Anything else is taken as a doc's exact
-        title and looked up among the Google Docs in ``folder_id_or_url`` (the NN folder) and the folders below it;
-        no match or more than one is refused, so a read never lands on a guess. Snake_case titles such as
-        ``merge__hld`` use only characters an ID may hold, so plain text counts as an ID only if it also looks
-        like one (_looks_like_drive_id), or if there is no folder to look titles up in.
+        A doc ID or URL passes through untouched, with no Drive call. Anything else (is_doc_title) is looked up among the titles of
+        the Google Docs in ``folder_id_or_url`` (the NN folder) and the folders below it; no match or more than one is refused, so a
+        read or a write never lands on a guess.
         """
-        try:
-            extract_doc_and_tab(doc_id_or_url)
-            if not folder_id_or_url or "/" in doc_id_or_url or _looks_like_drive_id(doc_id_or_url.strip()):
-                return doc_id_or_url, None
-        except ValueError:
-            if "://" in doc_id_or_url or "docs.google.com" in doc_id_or_url:
-                raise  # A malformed URL keeps its own error; only plain text is looked up as a title.
+        if not is_doc_title(doc_id_or_url, folder_id_or_url):
+            return doc_id_or_url, None
         title = doc_id_or_url.strip()
-        if not folder_id_or_url:
-            raise ValueError(f"Invalid Google Doc ID or URL: {doc_id_or_url!r}. To read a doc by its exact title, set NN_GDOCS_DEFAULT_FOLDER.")
         docs = [f for f in self.list_folder(folder_id_or_url) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE and f.get("name") == title]
         if not docs:
             raise TargetNotFoundError(
                 f"{title!r} is not a doc ID or URL, and no Google Doc in the NN folder has exactly that title. "
-                "Pass a doc ID or URL; list-folder (MCP gdocs_list_folder) lists the folder's titles and IDs."
+                "Pass a doc ID, URL or exact title; list-folder (MCP gdocs_list_folder) lists the folder's titles and IDs."
             )
         if len(docs) > 1:
             ids = ", ".join(f["id"] for f in docs)
@@ -2837,7 +2853,7 @@ class GoogleDocsClient:
                 return accepted, inline
         raise RevisionConflictError(
             f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted and its list of suggestions don't fit together. "
-            "Run the same command again once. If it fails the same way, someone is editing the doc: wait until they have stopped."
+            "Run the same command again once. If it fails the same way, someone may be editing the doc: try once more after some minutes."
         )
 
     def read_doc(

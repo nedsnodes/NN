@@ -19,7 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
-from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher
+from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher, find_doc_id_of_title
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
@@ -79,7 +79,9 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
 
 
 def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-    """Return a refusal as {"output_state", "reasons"}, and raise any other error as a ToolError that keeps its text.
+    """Take a doc's exact title in place of its ID; return a refusal as {"output_state", "reasons"}, and raise any other error as a ToolError that keeps its text.
+
+    A result names the doc that was found by its title.
 
     The MCP server hides the text of every exception that isn't a ToolError, so without this an agent sees only
     "Error executing tool X" and spends turns guessing why.
@@ -87,15 +89,22 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        found: dict[str, str] = {}
         try:
-            return fn(*args, **kwargs)
+            for parameter, prefix in (("doc_id_or_url", ""), ("beside", "beside_")):
+                if doc_ref := kwargs.get(parameter):
+                    doc_id, title = find_doc_id_of_title(doc_ref, _client)
+                    if title:
+                        kwargs[parameter] = doc_id
+                        found |= {f"{prefix}resolved_from_title": title, f"{prefix}document_id": doc_id}
+            return {**found, **fn(*args, **kwargs)}
         except ToolError:
             raise
         except Exception as exc:
             msg = " ".join(str(exc).split()) or type(exc).__name__
             for kinds, state in _REFUSALS:
                 if isinstance(exc, kinds):
-                    return {"output_state": state, "reasons": [msg]}
+                    return {**found, "output_state": state, "reasons": [msg]}
             raise ToolError(msg) from exc
 
     return wrapper
@@ -162,7 +171,7 @@ def gdocs_read(
     When a count is nonzero and you will act on the doc, read again with include_comments or
     include_suggestions (open threads only). include_links lists links with their addresses. Narrow the text
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
-    with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
+    with include_comments fetches the threads without re-reading the text. In every tool, doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
     A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns those line starts
     back into a real list item or heading, but numbered lines only if they count up from 1 right below each other, or stand beside an item
@@ -172,9 +181,8 @@ def gdocs_read(
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
     with _client() as client:
-        doc_ref, from_title = client.resolve_doc_title(doc_id_or_url, _folder(None))
-        result = add_threads_awaiting_agent(client.read_doc(doc_ref, tab_id=tab_id, short_links=not include_links, drive_values=True))
-    trimmed = trim_doc_read(
+        result = add_threads_awaiting_agent(client.read_doc(doc_id_or_url, tab_id=tab_id, short_links=not include_links, drive_values=True))
+    return trim_doc_read(
         result,
         include_comments=include_comments,
         include_suggestions=include_suggestions,
@@ -183,7 +191,6 @@ def gdocs_read(
         outline_only=outline_only,
         tail_chars=tail_chars,
     )
-    return {**trimmed, "resolved_from_title": from_title} if from_title else trimmed
 
 
 @_tool
@@ -245,7 +252,7 @@ def gdocs_create(
     pageless: bool = True,
     beside: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID or URL) (Pageless + tables fitted to the fewest lines by default). writing_guide in the result, if there, links the guide for that kind of page."""
+    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID, URL or exact title) (Pageless + tables fitted to the fewest lines by default). writing_guide in the result, if there, links the guide for that kind of page."""
     with _client() as client:
         return client.create_doc(
             title,
