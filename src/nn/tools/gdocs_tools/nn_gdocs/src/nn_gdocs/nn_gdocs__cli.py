@@ -41,6 +41,7 @@ from nn_gdocs.google_docs_client import (
     DEFAULT_MIN_COL_PT,
     WIDE_MAX_TABLE_WIDTH_PT,
     GoogleDocsClient,
+    WriteResult,
     add_threads_awaiting_agent,
     agent_account_matcher,
     extract_doc_and_tab,
@@ -87,6 +88,11 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
     if "output_state" in data:
         return data
     return {"output_state": state, **data}
+
+
+def _with_how_to_change(result: WriteResult) -> dict[str, Any]:
+    """Return a write's result as the command prints it, with the rules for changing the doc near the top, as in a read."""
+    return {"output_state": result.output_state, "how_to_change": result.how_to_change, **result.model_dump()}
 
 
 OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
@@ -407,7 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
             "(watch streams events and may exit 130 on Ctrl-C)."
         ),
         epilog=(
-            "Read a doc before you change it: read's how_to_change says what its #edit or #suggest tag allows. Before your first change in a "
+            "Read a doc before you change it, and follow how_to_change, which says what the doc's #edit or #suggest tag allows. read gives it, and so does the result of each command that "
+            "places a change or a comment in a doc's text, for a doc that you haven't read. Before your first change in a "
             "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
             "whoever gave you the task."
         ),
@@ -1305,7 +1312,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 preserve_link=not args.no_preserve_link,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command in ("suggest-insert", "edit-insert"):
             mode = "SUGGEST" if args.command == "suggest-insert" else _edit_write_mode(args.mode)
             res = client.insert_after(
@@ -1317,7 +1324,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command == "edit-append":
             res = client.append_text(
                 args.doc,
@@ -1326,7 +1333,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command == "edit-replace-all":
             new_text = args.from_md.read_text(encoding="utf-8") if args.from_md else args.text
             res = client.replace_all(
@@ -1337,7 +1344,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command == "doc_change_list_apply":
             changes = _load_json_list(args.changes)
             out = apply_doc_change_list(client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run)
@@ -1353,7 +1360,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command == "link_doc_names":
             if args.unattended and args.tab is not None:
                 parser.error("--unattended works on the first tab, so it can't go with --tab.")
@@ -1388,7 +1395,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 assignee=args.assignee,
                 tab_id=args.tab,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_how_to_change(res))
         elif args.command == "reply":
             res = client.reply(
                 args.doc,
