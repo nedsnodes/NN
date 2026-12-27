@@ -598,6 +598,31 @@ def test_a_marked_line_suggested_below_a_nested_item_has_all_its_suggestions_in_
     assert in_text and in_format and made == in_text | in_format == set(out["changes"][0]["suggestion_ids"]), (in_text, in_format, out)
 
 
+@pytest.mark.parametrize(
+    ("write", "op", "new", "added"),
+    [
+        ("edit", "insert", "\n- new", [("nested bullet", "alpha"), ("bullet", "new beta")]),
+        ("suggest", "insert", "\n- new", [("nested bullet", "alpha"), ("bullet", "new beta")]),
+        ("doc_change_list", "insert", "\n- new\n", [("nested bullet", "alpha"), ("bullet", "new"), ("nested bullet", " beta")]),
+        ("suggest", "replace", "- new\n- more", [("nested bullet", "new"), ("bullet", "more beta")]),
+    ],
+    ids=["direct", "suggested", "whole_line", "replacement"],
+    indirect=["write"],
+)
+def test_a_marked_line_put_into_the_middle_of_a_nested_item_is_at_the_top_level(google, write, op, new, added) -> None:
+    before = [("bullet", "a"), ("nested bullet", "alpha beta"), ("nested bullet", "c"), ("text", "End.")]
+    doc = _add(google, before)
+    write(op, "alpha", new)
+    _assert_lines(doc, [before[0], *added, *before[2:]], before)
+
+
+@pytest.mark.parametrize("item", ["bullet", "nested bullet"])
+def test_a_marked_line_suggested_in_an_items_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, "old"), ("text", "End.")])
+    out = apply({"op": "replace", "find": "old", "text": "- new"})
+    assert set(out["changes"][0]["suggestion_ids"]) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
+
+
 def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) -> None:
     doc = _add(google, NESTED)
     write("replace", "b", "- New")
@@ -685,7 +710,8 @@ def test_as_many_lines_as_before_keep_each_paragraphs_kind_level_and_list(google
     pending = _suggestions(doc)
     assert [bool(ids) for ids in pending] == ([False, True, True, False, True, True, True, False] if suggested else [False] * 8), pending
     if suggested:
-        assert set(out.get("changes", [out])[0]["suggestion_ids"]) == set().union(*pending) == {s["suggestionId"] for s in doc.suggestions}, out
+        made = {suggestion["suggestionId"] for suggestion in doc.suggestions}
+        assert set().union(*pending) == made and ("changes" not in out or set(out["changes"][0]["suggestion_ids"]) == made), (pending, out)
 
 
 @pytest.mark.parametrize("write", ["edit", "suggest"], indirect=True)

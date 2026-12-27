@@ -428,6 +428,7 @@ class FakeDoc:
     suggestions: list[dict[str, Any]] = field(default_factory=list)
     new_ids: int = 0
     list_presets: dict[str, str] = field(default_factory=lambda: dict(PRESET_OF_LIST))  # by the list's ID
+    suggested_lists: dict[str, str] = field(default_factory=dict)  # the ID of the suggestion that made a list, by the list's ID
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
     hides_revision: bool = False  # as Google does in a read for an account that may not edit the doc. Here it goes for the answer to a write too
@@ -672,6 +673,7 @@ class FakeDoc:
         if end == len(tab.tokens) or not whole_tables:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
+            self._join_paragraphs(tab, start, end)
             del tab.tokens[start:end]
             return
         kept = [t for t in tab.tokens[start:end] if suggestion not in t.get("inserted_by", [])]
@@ -679,6 +681,14 @@ class FakeDoc:
             if token["kind"] == "char":
                 token["deleted_by"] = [*token["deleted_by"], suggestion]
         tab.tokens[start:end] = kept
+
+    def _join_paragraphs(self, tab: FakeTab, start: int, end: int) -> None:
+        """Before a range is deleted: from inside a paragraph over its line break, the joined paragraph keeps the first one's style and bullet, else the last one's."""
+        first = next((t for t in tab.tokens[start:end] if t.get("unit") == "\n"), None)
+        starts_inside = start > 0 and tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n"
+        if first and starts_inside and tab.tokens[end]["kind"] != "table":
+            joined = next(t for t in tab.tokens[end:] if t.get("unit") == "\n")
+            joined |= {"bullet": first["bullet"], "paragraph_style": dict(first["paragraph_style"])}
 
     def _links_cut_by(self, tokens: list[Token], start: int, end: int, suggestion: str | None) -> set[int]:
         """The positions of all the words of each link that lies partly in the range and partly outside it."""
@@ -779,8 +789,15 @@ class FakeDoc:
         """As the real Google does it. An item of a list with the same preset stays as it is. One with another preset keeps its level and indent.
 
         A paragraph without a bullet joins the list right above it, at the level of the item there, if that has the same preset, and else starts a new list.
-        When this batch has taken its bullet off, it keeps the indent that it has."""
+        When this batch has taken its bullet off, it keeps the indent that it has. A suggestion for an old item with the same preset changes nothing there, but
+        leaves an unused list with a suggestion of its own."""
         tab, preset = self._tab(arguments["range"]), arguments["bulletPreset"]
+        old_ends = [t for t in self._paragraph_ends(arguments["range"]) if suggestion and suggestion not in t["inserted_by"]]
+        bullets = [end["paragraph_changes"].get(suggestion, end)["bullet"] for end in old_ends]
+        if any(bullet and self.list_presets[bullet["listId"]] == preset for bullet in bullets):
+            list_id = f"kix.new{len(self.list_presets)}"
+            self.list_presets[list_id], self.suggested_lists[list_id] = preset, self.new_id("suggest")
+            self.add_thread("suggestion", self.suggested_lists[list_id], AGENT, "")
         for token in self._paragraph_ends(arguments["range"]):
             above = self._item_above(tab, token, suggestion)
             was_ended = self.items_ended.pop(id(token), None) is not None
@@ -888,6 +905,7 @@ class FakeDoc:
 
     def _settle(self, suggestion_id: str, *, accept: bool) -> None:
         self.suggestions.remove(self._thread("suggestion", suggestion_id))
+        self.suggested_lists = {name: made_by for name, made_by in self.suggested_lists.items() if made_by != suggestion_id}
         removed, cleared = ("deleted_by", "inserted_by") if accept else ("inserted_by", "deleted_by")
         for tab in self.tabs:
             tab.tokens[:] = _without(tab.tokens, lambda token: suggestion_id in token.get(removed, []))
@@ -952,7 +970,11 @@ class FakeDoc:
             body = {
                 "body": {"content": tab.content()},
                 "documentStyle": copy.deepcopy(tab.document_style),
-                "lists": {list_id: numbers if preset.startswith("NUMBERED") else bullets for list_id, preset in self.list_presets.items()},
+                "lists": {
+                    list_id: (numbers if preset.startswith("NUMBERED") else bullets)
+                    | ({"suggestedInsertionId": self.suggested_lists[list_id]} if list_id in self.suggested_lists else {})
+                    for list_id, preset in self.list_presets.items()
+                },
             }
             body |= tab.segments_as_json()
             if any(token["kind"] == "picture" for token in tab.tokens):
