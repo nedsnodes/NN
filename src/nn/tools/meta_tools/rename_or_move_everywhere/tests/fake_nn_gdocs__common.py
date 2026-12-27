@@ -237,15 +237,17 @@ class FakeNnGdocs:
 
     def replace(self, doc: Json, tab_id: str, mode: str, start: int, end: int, new: str, result: Json) -> None:
         tab, at = doc["tabs"][tab_id], 0
-        old = render(tab, mode)[0][start:end]
+        text = render(tab, mode)[0]
+        old = text[start:end]
         for number, piece in enumerate(tab):
             length = len(render([piece], mode)[0])
             if isinstance(piece, str) and at <= start and end <= at + length:
                 before, after = piece[: start - at], piece[end - at :]
                 if mode == "edit":
                     for link in doc["links"]:
-                        if link["tab"] == tab_id and old in link["words"]:
-                            link["words"] = link["words"].replace(old, new)
+                        at_link = text.find(link["words"]) if link["tab"] == tab_id else -1
+                        if at_link >= 0 and at_link <= start and end <= at_link + len(link["words"]):
+                            link["words"] = link["words"][: start - at_link] + new + link["words"][end - at_link :]
                     tab[number : number + 1] = [before + new + after]
                 else:
                     self.state["last_id"] += 1

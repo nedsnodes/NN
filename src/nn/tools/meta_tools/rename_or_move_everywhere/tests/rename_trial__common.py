@@ -190,7 +190,9 @@ class RenameTrial:
             worktree = self.home / "NN-worktrees" / name
             git(checkout, "worktree", "add", "--detach", str(worktree))
             put(worktree / ".claude/settings.local.json", {"folder": str(worktree)})
+            subprocess.run([str(self.programs / "uv"), "sync"], cwd=worktree, check=True)
         put(self.agents_file, config)
+        self.calls.write_text("")
 
     @property
     def agents_file(self) -> Path:
