@@ -1004,7 +1004,7 @@ def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command,
     _save_cold_read(folder.doc_id, "Text.\n")
     (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{folder.doc_id}.json").write_text(record)
     result = run_command("check_cold_read", folder.doc_id)
-    assert (result.state, result.exit_code) == ("unknown", 2), result
+    assert (result.state, result.exit_code) == ("unknown", 2) and "no reason to run one" in result.reasons, result
 
 
 def test_without_the_nn_folder_a_doc_that_needs_a_cold_read_is_unknown(google, run_command) -> None:

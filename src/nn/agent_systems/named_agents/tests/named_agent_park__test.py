@@ -58,6 +58,7 @@ def assert_says_to_leave_it_to_the_running_helper(output, helper):
     assert re.search(r"\bdo what\b[^.]*\b(says?|reasons?)\b", said), said
     again = [part for part in re.split(r"(?<=[.;:])\s+", said) if re.search(r"\bagain\b", part)]
     assert again and all(re.search(r"(\bnot|n't|\bnever)\b[^.]*\bagain\b", part) for part in again), said
+    assert any(re.search(r"\b(unless|until|once|before)\b[^.]*\bcancel", part) for part in again), said  # after that, it may park again
     if len(output["reasons"]) > 1:
         first = r"\bfirst fix\b|\bfix\b[^.]*\b(before|then)\b|\bbefore\b[^.]*\bfix\b"  # that reason says to end the turn
         assert re.search(first, said), said
