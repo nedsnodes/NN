@@ -22,7 +22,11 @@ LAUNCHER_COMMANDS = {  # run by the merge gate's launcher
     "pull_request_agy_review": "agy-review",
     "pull_request_needed_reviews": "needed-reviews",
 }
-NAMED_IN_ERRORS = ["pull_request_needed_reviews", "late_agy_finding_alert", "pull_request_review_replay"]  # the error line of a bad argument starts with their name
+NAMED_IN_ERRORS = [
+    "pull_request_needed_reviews",
+    "late_agy_finding_alert",
+    "pull_request_review_replay",
+]  # the error line of a bad argument starts with their name
 
 
 @pytest.mark.parametrize("command", COMMANDS)
