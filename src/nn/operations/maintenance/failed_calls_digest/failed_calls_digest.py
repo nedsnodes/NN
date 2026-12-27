@@ -84,7 +84,9 @@ _TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been
 _STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
 # The second part is how NN's own tools say it.
-_TIMEOUT = re.compile(r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b")
+_TIMEOUT = re.compile(
+    r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b"
+)
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
