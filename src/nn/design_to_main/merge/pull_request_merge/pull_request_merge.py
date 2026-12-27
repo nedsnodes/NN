@@ -394,9 +394,11 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
                 result.branch_deleted = True
             except GhError as exc:
                 result.warnings.append(
-                    f"merged, but the call that deletes the branch {branch} failed: {exc}. See where the branch is now: git ls-remote {url} refs/heads/{branch} . "
-                    f"Nothing: it was deleted all the same. {head[:7]}, the merged head: delete it with {build_branch_deletion_command(repo, branch, head)} . "
-                    f"Another commit: somebody pushed after the merged head, and that isn't on {pr['base']['ref']}. Leave the branch to its author, who opens a new PR for it or drops it"
+                    f"merged, but the call that deletes the branch {branch} failed: {exc}. See where the branch is now: git ls-remote {url} refs/heads/{branch}\n"
+                    f"If it shows nothing, the branch is gone, and nothing is left to do.\n"
+                    f"If it shows {head}, the merged head, make sure that no open PR is based on the branch (gh pr list --repo {repo} --base {branch}), "
+                    f"because GitHub would close that PR. Then run: {build_branch_deletion_command(repo, branch, head)}\n"
+                    f"If it shows another commit, the branch has changed since the merge. Leave it to its author: what is new there isn't on {pr['base']['ref']}"
                 )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
