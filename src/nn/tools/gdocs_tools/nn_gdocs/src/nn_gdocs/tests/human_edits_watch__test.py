@@ -994,3 +994,18 @@ def test_the_entry_of_notified_agents_and_the_last_edit_time_raise_no_alert(befo
     rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=before))
     assert rc == 0 and [event["kind"] for event in events] == (["text"] if owner == "misc_manager" else []), events
     assert owner == "nn-leader" or "misc_manager" in json.dumps(events[0]["changed_lines"])
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("Write #last_edit: 2026-01-01", "Write #last_edit: 2026-01-02"),
+        ("Owner: x · Notified of user edits: tester_one", "Owner: x · Notified of user edits: tester_two"),
+    ],
+    ids=["last_edit", "entry"],
+)
+def test_the_same_words_below_the_header_do_raise_an_alert(before: str, after: str) -> None:
+    changed = _user_tasks_doc(header=_header(), extra_prose=after)
+    steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": changed}, {"at": 80.0}, {"at": 300.0}]
+    _, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=_header(), extra_prose=before))
+    assert [event["kind"] for event in events] == ["text"], events
