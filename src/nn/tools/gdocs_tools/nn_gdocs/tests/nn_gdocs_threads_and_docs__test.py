@@ -675,7 +675,7 @@ def test_without_pageless_a_doc_keeps_its_pages(google, run_command, run_mcp_too
 
     new = google.docs[run("create", "--title", "Fresh", title="Fresh")["document_id"]]
     assert new.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGES"
-    doc = google.add(google.text(HEADER), google.table(["Name", "Meaning"], ["one", "Several words that need a lot of room. " * 8]), google.text("End.\n"))
+    doc = google.add(google.text(HEADER), google.table(["n" * 16] * 5 + ["Notes"], ["x"] * 5 + ["word " * 60]), google.text("End.\n"))
     doc.tabs[0].document_style = {"documentFormat": {"documentMode": "PAGES"}}
     assert run("format-tables", google.doc_id, doc_id_or_url=google.doc_id)["changed"] is True
     widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
