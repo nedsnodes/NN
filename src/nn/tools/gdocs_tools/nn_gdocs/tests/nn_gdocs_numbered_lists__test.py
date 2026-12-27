@@ -66,6 +66,12 @@ def test_read_shows_the_number_that_the_doc_shows(add, read, paragraphs, lines) 
     assert read() == lines
 
 
+def test_an_item_that_is_also_a_heading_shows_no_number_and_counts(google, read) -> None:
+    parts = [google.text(f"{words}\n", bullet="number", style=style) for words, style in (("one", None), ("Part", "HEADING_2"), ("three", None))]
+    google.add(google.text(HEADER), *parts, google.text("End.\n"))
+    assert read() == ["1. one", "## Part", "3. three", "End."]
+
+
 def test_an_item_in_a_table_shows_no_number(google, read) -> None:
     table = [token | {"bullet": {"listId": "kix.second"}} if token.get("unit") == "\n" else token for token in google.table(["one", "two"])]
     google.add(google.text(HEADER), table, google.text("End.\n"))
@@ -210,3 +216,11 @@ def test_export_gives_items_the_numbers_that_read_shows(google, run_command, run
     assert [item for item in numbered if item[1] != "letter one"] == shown, markdown
     assert re.search(r"^ *([-*+]|\d+[.)]) +letter one *$", markdown, re.MULTILINE), markdown
     assert "2. typed" in re.sub(r"\\([^\w\s])", r"\1", markdown), markdown
+
+
+def test_an_export_counts_a_suggested_item_only_when_it_applies_the_suggestions(google, run_command) -> None:
+    items = [google.text(f"{words}\n", bullet="number", inserted_by=by) for words, by in (("one", None), ("two", "suggest.a"), ("three", None))]
+    google.add(google.text(HEADER), *items, google.text("End.\n")).add_thread("suggestion", "suggest.a", "The user")
+    for options, shown in (([], ["1. one", "2. three"]), (["--pending-suggestions", "apply"], ["1. one", "2. two", "3. three"])):
+        markdown = run_command("export", google.doc_id, *options).out["markdown"]
+        assert [" ".join(item) for item in re.findall(r"^(\d+\.) +(\w+)", markdown, re.MULTILINE)] == shown, markdown
