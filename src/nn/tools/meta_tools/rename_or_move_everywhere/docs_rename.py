@@ -36,9 +36,10 @@ class DocsScope:
     only: frozenset[str] | None  # the documents that may be changed; None is every NN doc
     mode: str = "auto"  # auto: suggestions in the text of a #suggest doc; edit: direct edits there too
     what: str = ALL  # names, sentences whose wording was decided by hand, or all
+    only_if_named: frozenset[str] = frozenset()  # documents that "every NN doc" leaves out, because each change to them needs the user's yes
 
     def allows(self, document_id: str) -> bool:
-        return self.only is None or document_id in self.only
+        return document_id not in self.only_if_named if self.only is None else document_id in self.only
 
 
 @dataclass
@@ -196,6 +197,8 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
             report["kept"][doc["title"]] = f"{why} ({len(doc['hits'])} places)"
             continue
         if not scope.allows(doc["document_id"]):
+            if scope.only is None:
+                report["kept"][doc["title"]] = f"the user must say yes to each change; then give its ID in --docs ({len(doc['hits'])} places)"
             continue
         for link in doc["link_hits"]:
             if changes_in(doc["title"], link["address"], matcher, job.decisions, is_code=True)[0]:

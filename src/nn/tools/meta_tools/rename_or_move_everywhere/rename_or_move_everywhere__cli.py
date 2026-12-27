@@ -15,6 +15,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere import docs_rename, machine_r
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import KINDS, NameMatcher
 from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
+    AGENTS_MD,
     REPO,
     TOOL_NAME,
     Job,
@@ -77,7 +78,8 @@ def _parser() -> argparse.ArgumentParser:
         help="all actions that change something, except apply_repo: the file that records each step, for undo. It holds old and new texts",
     )
     parser.add_argument(
-        "--docs", help="apply_titles and apply_text: the IDs of the docs and Drive folders that may be changed, with commas between them, or all"
+        "--docs",
+        help="apply_titles and apply_text: the IDs of the docs and Drive folders that may be changed, with commas between them, or all, which leaves out the doc of AGENTS.md",
     )
     parser.add_argument("--account", default="claude", help="the account nn-gdocs uses (default: claude)")
     parser.add_argument("--folder", help="apply_titles: the ID of the NN folder")
@@ -133,9 +135,20 @@ def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     }
 
 
+def _docs_only_if_named(home: Path) -> frozenset[str]:
+    """The ID of the doc that is exported to AGENTS.md."""
+    config = json.loads((home / machine_rename.EXPORT_CONFIG.removeprefix("~/")).read_text(encoding="utf-8"))
+    ids = frozenset(document_id for document_id, path in config["doc_export_map"].items() if path == AGENTS_MD)
+    if not ids:
+        raise ValueError(f"{machine_rename.EXPORT_CONFIG} maps no doc to {AGENTS_MD}, so the doc that --docs all must leave out isn't known")
+    return ids
+
+
 def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[str, Any]:
     only = None if args.docs == "all" else frozenset(args.docs.split(","))
-    scope = docs_rename.DocsScope(args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what)
+    scope = docs_rename.DocsScope(
+        args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(args.home) if only is None else frozenset()
+    )
     docs = docs_rename.Docs(args.account, journal)
     before = len(journal.steps)
     apply = docs_rename.rename_titles if args.action == TITLES else docs_rename.rename_text
