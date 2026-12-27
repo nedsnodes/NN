@@ -404,6 +404,23 @@ def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name
     assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
 
 
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ('export DB_PASSWORD="hunter2 and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
+        ("export DB_PASSWORD='hunter2 and more' && boom", "export DB_PASSWORD=[REDACTED] && boom"),
+        ("env DB_PASSWORD=hunter2 boom", "env DB_PASSWORD=[REDACTED] boom"),
+        ('env GH_TOKEN="$(cat token_file)" boom', 'env GH_TOKEN="$(cat token_file)" boom'),
+    ],
+    ids=["double quotes", "single quotes", "no quotes", "worked out"],
+)
+def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, command: str, shown: str) -> None:
+    transcripts.write(_call("Bash", {"command": command}))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert shown in hit
+    assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
+
+
 def test_other_variables_are_searched(transcripts: Transcripts) -> None:
     transcripts.write(_result("MAX_TOKENS=731\nTOKEN_COUNT=732"))
     assert [transcripts.search(value)["count"] for value in ("731", "732")] == [1, 1]
