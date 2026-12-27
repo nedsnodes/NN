@@ -6,6 +6,8 @@ import json
 import subprocess
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -43,6 +45,10 @@ FAILS = "fails"  # exit 2
 NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
 SILENT = "silent"  # says that it approved, but GitHub has no such review
+# When an agy that was started with start does its work
+AT_ONCE = "at once"  # before start returns
+AFTER_CODEX = "after codex"  # as soon as codex's review is posted
+LATE = "late"  # only if the command waits for it
 
 
 def posted(reviewer: str, verdict: str, sha: str = HEAD, *, base: str = "main", account: str | None = None, state: str | None = None) -> dict:
@@ -58,21 +64,40 @@ def time_of(place: int) -> str:
     return f"2026-12-20T10:{place:02}:00Z"
 
 
+class StartedAgy:
+    """What FakeLauncher.start returns: an agy that writes its JSON to the file it was given."""
+
+    def __init__(self, launcher: FakeLauncher, does, stdout) -> None:
+        self.launcher, self.does, self.stdout, self.code = launcher, does, stdout, None
+
+    def work(self) -> None:
+        if self.code is None:
+            self.code, result = self.launcher.review("agy", self.does)
+            self.stdout.write("" if result is None else json.dumps(result))
+            self.stdout.flush()
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.launcher.waited = True
+        self.work()
+        return self.code
+
+
 class FakeLauncher:
-    """The merge gate's launcher, given as run. Each reviewer does the same in every run, or a list with one thing for each run.
+    """The merge gate's launcher, given as run, and its start as start. Each reviewer does the same in every run, or a list with one thing for each run.
 
     A thing to do is one of the words above, or the exit code, the result and the review on GitHub of a real tool's run.
-    during(reviewer) runs while the review does. The reviewers in in_turn finish in that order.
+    during(reviewer) runs while the review does. agy_works says when an agy that was started with start does its work.
     """
 
-    def __init__(self, github: FakeGitHub, during: Callable[[str], None] | None = None, in_turn: tuple[str, ...] = (), **does) -> None:
-        self.github, self.during, self.lock = github, during, threading.Lock()
-        self.wait_for = dict(zip(in_turn[1:], in_turn, strict=False))
-        self.finished = {reviewer: threading.Event() for reviewer in ACCOUNTS}
+    def __init__(self, github: FakeGitHub, during: Callable[[str], None] | None = None, agy_works: str = AT_ONCE, **does) -> None:
+        self.github, self.during, self.agy_works, self.lock = github, during, agy_works, threading.RLock()
+        self.codex_is_done = self.waited = False
+        self.started: list[StartedAgy] = []
         self.does = {reviewer: list(given) if isinstance(given, list) else given for reviewer, given in does.items()}
-        self.ran: list[str] = []
+        self.ran: list[str] = []  # those that were started with start too
 
-    def __call__(self, argv, **options):
+    def begin(self, argv: list[str]) -> tuple[str, str | tuple]:
+        """The reviewer that argv runs, and what it does this time."""
         assert [argv[0], *argv[2:]] == [LAUNCHER, str(NUMBER), "--repo", REPO]
         reviewer = COMMANDS[argv[1]]
         with self.lock:
@@ -82,10 +107,27 @@ class FakeLauncher:
                 does = does.pop(0)
         if self.during:
             self.during(reviewer)
-        if reviewer in self.wait_for:
-            assert self.finished[self.wait_for[reviewer]].wait(timeout=20)
-        code, result = self.review(reviewer, does)
-        self.finished[reviewer].set()
+        return reviewer, does
+
+    def start(self, argv, *, stdin, stdout, stderr, start_new_session, cwd):
+        assert start_new_session is True and Path(cwd) == Path.home()
+        reviewer, does = self.begin(argv)
+        assert reviewer == "agy"
+        with self.lock:
+            self.started.append(StartedAgy(self, does, stdout))
+            if self.agy_works == AT_ONCE or (self.agy_works == AFTER_CODEX and self.codex_is_done):
+                self.started[-1].work()
+        return self.started[-1]
+
+    def __call__(self, argv, **options):
+        reviewer, does = self.begin(argv)
+        with self.lock:
+            code, result = self.review(reviewer, does)
+            if reviewer == "codex":
+                self.codex_is_done = True
+                if self.agy_works == AFTER_CODEX:
+                    for agy in self.started:
+                        agy.work()
         out = "" if result is None else json.dumps(result)
         is_text = options.get("text") or options.get("encoding") or options.get("universal_newlines")
         return subprocess.CompletedProcess(argv, code, out if is_text else out.encode(), "" if is_text else b"")
@@ -125,14 +167,20 @@ class FakeLauncher:
 
 
 @pytest.fixture
-def run(capsys):
+def not_awaited_log(tmp_path) -> Path:
+    return tmp_path / "missing folder" / "agy_not_awaited.jsonl"
+
+
+@pytest.fixture
+def run(capsys, not_awaited_log):
     """Runs the command, and returns its exit code, its result and the fake launcher."""
 
-    def run_it(*reviews: dict, argv: tuple[str, ...] = (), during=None, in_turn=(), github: FakeGitHub | None = None, **does):
+    def run_it(*reviews: dict, argv: tuple[str, ...] = (), during=None, agy_works=AT_ONCE, github: FakeGitHub | None = None, **does):
         github = github or FakeGitHub()
         github.reviews = [review | {"submitted_at": time_of(place)} for place, review in enumerate(reviews)]
-        launcher = FakeLauncher(github, during, in_turn, **does)
-        code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, build_gh=lambda: github, run=launcher)
+        launcher = FakeLauncher(github, during, agy_works, **does)
+        fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log}
+        code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
         github.assert_only_read()
         return code, result, launcher
 
@@ -152,11 +200,11 @@ WHO_MUST_REVIEW = {
     ),
     "new commit, only claude had": ([posted("claude", NO, OLD), posted("codex", YES, OLD), posted("agy", YES, OLD)], ["claude", "codex"]),
     "new commit, codex had": ([posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", YES, OLD)], ["claude", "codex"]),
-    "new commit, agy had": ([posted("claude", YES, OLD), posted("codex", YES, OLD), posted("agy", NO, OLD)], ["claude", "agy"]),
+    "new commit, agy had": ([posted("claude", YES, OLD), posted("codex", YES, OLD), posted("agy", NO, OLD)], ["claude", "codex", "agy"]),
     "new commit, both had": ([posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)], ["claude", "codex", "agy"]),
     "agy requested changes, then approved": ([posted("agy", NO, OLDER), posted("agy", YES, OLD)], ["claude", "codex"]),
-    "agy approved, then requested changes": ([posted("agy", YES, OLDER), posted("agy", NO, OLD)], ["claude", "agy"]),
-    "new commit, partly done": ([posted("agy", NO, OLD), posted("claude", YES)], ["agy"]),
+    "agy approved, then requested changes": ([posted("agy", YES, OLDER), posted("agy", NO, OLD)], ["claude", "codex", "agy"]),
+    "new commit, partly done": ([posted("agy", NO, OLD), posted("claude", YES)], ["codex", "agy"]),
     "new commit, only agy left, who had requested changes": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES)], ["agy"]),
     "new commit, only codex left, who had requested changes": ([posted("codex", NO, OLD), posted("claude", YES), posted("agy", YES)], ["codex"]),
     "both had to review again, and one repeats its request": (
@@ -165,7 +213,8 @@ WHO_MUST_REVIEW = {
     ),
     "all done": ([posted("claude", YES, OLD), posted("claude", YES), posted("codex", YES)], []),
     "codex repeats its request": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], ["agy"]),
-    "agy repeats its request": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], ["codex"]),
+    "agy repeats its request, and codex has not reviewed": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], ["codex"]),
+    "agy repeats its request, and codex approves": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)], []),
     "a first request on the head": ([posted("codex", YES, OLD), posted("claude", YES), posted("codex", NO)], []),
     "a request, an approval and a new request": (
         [posted("codex", NO, OLDER), posted("codex", YES, OLD), posted("claude", YES), posted("codex", NO)],
@@ -176,11 +225,11 @@ WHO_MUST_REVIEW = {
 
 
 @pytest.mark.parametrize("case", WHO_MUST_REVIEW)
-def test_who_must_review(run, case):
+def test_who_must_review(run, not_awaited_log, case):
     reviews, wanted = WHO_MUST_REVIEW[case]
     code, result, launcher = run(*reviews, argv=("--dry-run",))
     assert (code, result["output_state"], result["changed"], result["dry_run"]) == (0, "planned", bool(wanted), True)
-    assert sorted(result["planned"]) == sorted(wanted) and launcher.ran == []
+    assert sorted(result["planned"]) == sorted(wanted) and launcher.ran == [] and not not_awaited_log.exists()
     assert (result["repo"], result["number"], result["head_sha"]) == (REPO, NUMBER, HEAD)
 
 
@@ -221,8 +270,16 @@ def test_reviews_on_later_pages_count(run):
 
 
 def test_the_reviews_run_at_the_same_time_and_one_answer_holds_them_all(run):
-    all_started = threading.Barrier(3, timeout=20)
-    code, result, launcher = run(during=lambda _: all_started.wait(), codex=NO)
+    claude_and_codex, agy_started = threading.Barrier(2, timeout=20), threading.Event()
+
+    def wait_for_the_others(reviewer):
+        if reviewer == "agy":
+            agy_started.set()
+        else:
+            claude_and_codex.wait()
+            assert agy_started.wait(timeout=20)
+
+    code, result, launcher = run(during=wait_for_the_others, codex=NO)
     assert (code, result["output_state"], result["changed"], result["dry_run"]) == (1, NO, True, False)
     assert sorted(launcher.ran) == ["agy", "claude", "codex"]
     reviews = {review["reviewer"]: review for review in result["reviews"]}
@@ -243,29 +300,27 @@ def test_a_review_that_stood_already_is_listed_without_a_summary(run):
 
 
 @pytest.mark.parametrize("fails", [FAILS, NO_JSON])
-@pytest.mark.parametrize("reviewer", ["claude", "codex", "agy"])
-def test_a_review_that_fails_is_run_once_more(run, reviewer, fails):
-    code, result, launcher = run(**{reviewer: [fails, YES]})
-    assert (code, result["output_state"], launcher.ran.count(reviewer), len(launcher.ran)) == (0, YES, 2, 4)
+@pytest.mark.parametrize(("reviewer", "branch"), [("claude", "some_agent/a-task"), ("codex", "some_agent/a-task"), ("agy", "codex/a-task")])
+def test_a_review_that_fails_is_run_once_more(run, reviewer, branch, fails):
+    code, result, launcher = run(github=FakeGitHub(branch=branch), **{reviewer: [fails, YES]})
+    others = {"claude", "agy"} if reviewer == "agy" else set(ACCOUNTS)
+    assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == sorted([*others, reviewer])
     assert not result["couldnt_review"]
 
 
-@pytest.mark.parametrize(("fails", "other"), [("codex", "agy"), ("agy", "codex")])
-def test_the_other_reviewer_replaces_one_that_fails_twice(run, fails, other):
-    earlier = [posted("claude", YES, OLD), posted(fails, NO, OLD)]
-    code, result, launcher = run(*earlier, **{fails: FAILS})
-    assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == sorted(["claude", fails, fails, other])
+def test_agy_replaces_codex_when_it_fails_twice(run):
+    code, result, launcher = run(posted("claude", YES, OLD), posted("codex", NO, OLD), codex=FAILS)
+    assert (code, result["output_state"]) == (0, YES) and sorted(launcher.ran) == ["agy", "claude", "codex", "codex"]
     (failed,) = result["couldnt_review"]
-    assert failed["reviewer"] == fails and any("no usable answer" in reason for reason in failed["reasons"])
+    assert failed["reviewer"] == "codex" and any("no usable answer" in reason for reason in failed["reasons"])
 
 
-@pytest.mark.parametrize(("fails", "other"), [("codex", "agy"), ("agy", "codex")])
-def test_one_who_had_to_review_anyway_does_not_replace_one_that_fails_twice(run, fails, other):
+def test_an_agy_that_had_to_review_anyway_does_not_replace_a_codex_that_fails_twice(run):
     earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)]
-    for on_head, ran in (([], ["claude", other]), ([posted("claude", YES), posted(other, YES)], [])):
-        code, result, launcher = run(*earlier, *on_head, **{fails: FAILS})
-        assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == sorted([*ran, fails, fails])
-        assert [failed["reviewer"] for failed in result["couldnt_review"]] == [fails]
+    for on_head, ran in (([], ["agy", "claude"]), ([posted("claude", YES), posted("agy", YES)], [])):
+        code, result, launcher = run(*earlier, *on_head, codex=FAILS)
+        assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == [*ran, "codex", "codex"]
+        assert [failed["reviewer"] for failed in result["couldnt_review"]] == ["codex"]
         assert_says(result, "nn-leader")
 
 
@@ -302,6 +357,71 @@ def test_a_review_that_is_still_going_is_not_run_again_or_replaced(run, reviewer
     assert_says(result, "wait", reviewer, "push nothing", "run this command again")
 
 
+# An agy that isn't awaited
+
+
+@pytest.mark.parametrize("earlier", [[], [posted("codex", YES, OLD), posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
+@pytest.mark.parametrize(("codex", "code"), [(YES, 0), (NO, 1)])
+def test_it_answers_without_an_agy_that_posts_after_claude_and_codex(run, not_awaited_log, earlier, codex, code):
+    exit_code, result, launcher = run(*earlier, agy_works=LATE, codex=codex, agy=NO)
+    assert (exit_code, result["output_state"], result["not_awaited"]) == (code, codex, ["agy"])
+    assert len(launcher.started) == 1 and not launcher.waited and sorted(launcher.ran) == ["agy", "claude", "codex"]
+    assert not result["couldnt_review"] and not result["still_running"]
+    assert "agy" not in [found["reviewer"] for found in result["findings"]] + [review["reviewer"] for review in result["reviews"]]
+    assert_says(result, "don't wait", *(["merge", "decline"] if codex == YES else ["push"]), "run this command again")
+    (line,) = map(json.loads, not_awaited_log.read_text().splitlines())
+    assert line.items() >= {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "branch": "some_agent/a-task"}.items()
+    at = datetime.fromisoformat(line["at"])
+    assert abs(datetime.now(UTC) - (at if at.tzinfo else at.replace(tzinfo=UTC))) < timedelta(minutes=5)
+
+
+def test_each_run_that_does_not_wait_adds_a_line_to_the_log(run, not_awaited_log):
+    for head in (HEAD, "d" * 40):
+        run(github=FakeGitHub(head=head), agy_works=LATE)
+    assert [json.loads(line)["head_sha"] for line in not_awaited_log.read_text().splitlines()] == [HEAD, "d" * 40]
+
+
+@pytest.mark.parametrize("agy_works", [AT_ONCE, AFTER_CODEX])
+def test_the_answer_holds_the_findings_of_an_agy_that_posts_in_time(run, not_awaited_log, agy_works):
+    code, result, launcher = run(agy_works=agy_works, agy=NO)
+    assert (code, result["output_state"], len(launcher.started)) == (1, NO, 1)
+    assert not result["not_awaited"] and not not_awaited_log.exists()
+    assert [(found["reviewer"], found["summary"]) for found in result["findings"]] == [("agy", "Found by agy.")]
+    (review,) = [review for review in result["reviews"] if review["reviewer"] == "agy"]
+    assert (review["verdict"], review["summary"]) == (NO, "Summary of agy.")
+
+
+@pytest.mark.parametrize("does", [FAILS, NO_JSON, STILL_GOING])
+@pytest.mark.parametrize("earlier", [[], [posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
+def test_an_agy_that_is_not_awaited_may_fail(run, earlier, does):
+    code, result, launcher = run(*earlier, agy=does)
+    assert (code, result["output_state"], result["not_awaited"]) == (0, YES, ["agy"]) and launcher.ran.count("agy") == 1
+
+
+AWAITED = {
+    "codex wrote it": ([], "codex/a-task"),
+    "tie-break": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], "some_agent/a-task"),
+}
+
+
+@pytest.mark.parametrize("case", AWAITED)
+def test_it_waits_for_agy_when_codex_is_the_author_and_in_a_tie_break(run, not_awaited_log, case):
+    reviews, branch = AWAITED[case]
+    code, result, launcher = run(*reviews, github=FakeGitHub(branch=branch), agy_works=LATE)
+    assert (code, result["output_state"]) == (0, YES)
+    assert launcher.ran.count("agy") == 1 and launcher.started == []
+    assert not result["not_awaited"] and not not_awaited_log.exists()
+
+
+@pytest.mark.parametrize(("agy", "runs"), [(YES, 1), ([FAILS, YES], 2), ([NO_JSON, YES], 2)], ids=str)
+def test_when_codex_fails_twice_it_waits_for_the_agy_that_it_started(run, not_awaited_log, agy, runs):
+    code, result, launcher = run(agy_works=LATE, codex=FAILS, agy=agy)
+    assert (code, result["output_state"], launcher.waited) == (0, YES, True)
+    assert launcher.ran.count("agy") == runs and len(launcher.started) == 1
+    assert [failed["reviewer"] for failed in result["couldnt_review"]] == ["codex"]
+    assert not result["not_awaited"] and not not_awaited_log.exists()
+
+
 # The verdict
 
 
@@ -315,38 +435,57 @@ def test_one_request_for_changes_on_the_head_is_open(run, asks):
 
 
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
-@pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
-def test_the_other_reviewer_decides_when_one_had_repeated_its_request(run, repeats, other, verdict, code):
-    reviews = [posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO)]
-    exit_code, result, launcher = run(*reviews, **{other: verdict})
-    assert (exit_code, result["output_state"], launcher.ran) == (code, verdict, [other])
+def test_agy_decides_when_codex_had_repeated_its_request(run, verdict, code):
+    exit_code, result, launcher = run(posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO), agy=verdict)
+    assert (exit_code, result["output_state"], launcher.ran) == (code, verdict, ["agy"])
 
 
-@pytest.mark.parametrize("in_turn", [("codex", "agy"), ("agy", "codex")], ids=["codex first", "agy first"])
-@pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
-def test_an_approval_by_one_who_had_to_review_anyway_does_not_close_the_others_request(run, repeats, other, in_turn):
+AGY_ASKS_AND_CODEX_APPROVES = {
+    "first request": ([], {"agy": NO}),
+    "repeated request": ([posted("agy", NO, OLD)], {"agy": NO}),
+    "first request, already on the head": ([posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
+    "repeated request, already on the head": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
+    "repeated request, and codex approves after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], {}),
+}
+
+
+@pytest.mark.parametrize("case", AGY_ASKS_AND_CODEX_APPROVES)
+def test_a_request_by_agy_alone_stays_open_and_the_author_settles_it(run, case):
+    reviews, does = AGY_ASKS_AND_CODEX_APPROVES[case]
+    code, result, _ = run(*reviews, **does)
+    assert (code, result["output_state"]) == (1, NO) and not says(result, "nn-leader")
+    assert_says(result, "decline", "push nothing", "codex has approved", "merge")
+
+
+@pytest.mark.parametrize(("agy_works", "in_turn"), [(AFTER_CODEX, ("codex", "agy")), (AT_ONCE, ("agy", "codex"))], ids=["codex first", "agy first"])
+def test_an_approval_by_an_agy_that_had_to_review_anyway_does_not_close_codexs_request(run, agy_works, in_turn):
     earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)]
-    code, result, launcher = run(*earlier, in_turn=in_turn, **{repeats: NO, other: YES})
+    code, result, launcher = run(*earlier, agy_works=agy_works, codex=NO)
     assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["agy", "claude", "codex"]
     assert_says(result, "push nothing", "nn-leader")
-    on_head = [posted("claude", YES), *(posted(reviewer, NO if reviewer == repeats else YES) for reviewer in in_turn)]
+    on_head = [posted("claude", YES), *(posted(reviewer, NO if reviewer == "codex" else YES) for reviewer in in_turn)]
     code, result, launcher = run(*earlier, *on_head)
     assert (code, result["output_state"], launcher.ran) == (1, NO, [])
 
 
-@pytest.mark.parametrize("repeats", ["codex", "agy"])
-def test_the_tie_break_does_not_start_in_the_run_that_repeats_the_request(run, repeats):
-    code, result, launcher = run(posted(repeats, NO, OLD), **{repeats: NO})
-    assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == sorted(["claude", repeats])
+def test_the_tie_break_does_not_start_in_the_run_that_repeats_the_request(run):
+    code, result, launcher = run(posted("codex", NO, OLD), codex=NO)
+    assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["claude", "codex"]
 
 
-@pytest.mark.parametrize(("does", "code", "state"), [(FAILS, 0, YES), (STILL_GOING, 1, "incomplete")])
-@pytest.mark.parametrize("reviewer", ["codex", "agy"])
-def test_one_approval_of_codex_and_agy_is_enough_if_the_other_failed_but_not_if_it_still_runs(run, reviewer, does, code, state):
-    exit_code, result, _ = run(**{reviewer: does})
-    assert (exit_code, result["output_state"]) == (code, state)
-    assert [failed["reviewer"] for failed in result["couldnt_review"]] == ([reviewer] if does == FAILS else [])
-    assert result["still_running"] == ([reviewer] if does == STILL_GOING else [])
+AGYS_APPROVAL = {
+    "codex failed": ({"codex": FAILS}, 0, YES, ["codex"], []),
+    "codex still runs": ({"codex": STILL_GOING}, 1, "incomplete", [], ["codex"]),
+    "codex failed and agy still runs": ({"codex": FAILS, "agy": STILL_GOING}, 1, "incomplete", ["codex"], ["agy"]),
+}
+
+
+@pytest.mark.parametrize("case", AGYS_APPROVAL)
+def test_agys_approval_is_enough_if_codex_failed_but_not_if_a_review_still_runs(run, case):
+    does, code, state, failed, still_running = AGYS_APPROVAL[case]
+    exit_code, result, _ = run(**does)
+    assert (exit_code, result["output_state"], result["still_running"]) == (code, state, still_running)
+    assert [each["reviewer"] for each in result["couldnt_review"]] == failed
 
 
 def test_an_approval_of_the_other_does_not_close_claudes_request(run):
@@ -420,12 +559,13 @@ def assert_says(result: dict, *promised: str) -> None:
 
 def test_after_an_approval_the_next_step_is_to_merge(run):
     assert_says(run()[1], "decline", "merge", "run this command again")
-    for fails in ("codex", "agy"):
-        assert_says(run(**{fails: FAILS})[1], "merge", fails, "couldn't review")
+    assert_says(run(codex=FAILS)[1], "merge", "codex", "couldn't review")
 
 
 FIRST_REQUESTS = {
-    "first round": ([], {"agy": NO}),
+    "first round": ([], {"codex": NO}),
+    "first round, claude and agy": ([], {"claude": NO, "agy": NO}),
+    "first round, codex and agy": ([], {"codex": NO, "agy": NO}),
     "claude had requested changes, and codex does now": ([posted("claude", NO, OLD), posted("codex", YES, OLD)], {"codex": NO}),
     "codex had requested changes, and claude does now": ([posted("claude", YES, OLD), posted("codex", NO, OLD)], {"claude": NO}),
 }
@@ -442,7 +582,8 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
 def test_after_a_repeated_request_the_next_step_names_who_decides(run, repeats, other):
     earlier = [posted("claude", YES, OLD), posted(repeats, NO, OLD)]
-    assert_says(run(*earlier, **{repeats: NO})[1], "push nothing", "run this command again", other)
+    if repeats == "codex":
+        assert_says(run(*earlier, codex=NO)[1], "push nothing", "run this command again", "agy")
     by_the_other = FakeGitHub(branch=f"{other}/a-task")
     assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", "nn-leader")
 
@@ -458,7 +599,7 @@ def test_after_claude_repeats_its_request_nn_leader_decides_and_codexs_still_has
 
 @pytest.mark.parametrize("does", [NO, FAILS])
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
-def test_when_the_tie_break_does_not_approve_nn_leader_decides(run, repeats, other, does):
+def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_decides(run, repeats, other, does):
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
@@ -472,7 +613,6 @@ def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
 
 
 REQUEST_BESIDE_A_FAILURE = {
-    "codex asks, agy fails": ([], {"codex": NO, "agy": FAILS}, ["agy"]),
     "agy asks, codex fails": ([], {"agy": NO, "codex": FAILS}, ["codex"]),
     "claude asks, codex fails and agy stands in": ([posted("claude", YES, OLD), posted("codex", YES, OLD)], {"claude": NO, "codex": FAILS}, ["codex"]),
     "claude asks, codex and agy fail": ([], {"claude": NO, "codex": FAILS, "agy": FAILS}, ["codex", "agy"]),
@@ -485,6 +625,12 @@ def test_beside_a_first_request_the_next_step_names_who_could_not_review(run, ca
     _, result, _ = run(*earlier, **does)
     assert result["output_state"] == NO and not says(result, "nn-leader")
     assert_says(result, "push", "run this command again", "couldn't review", *failed)
+
+
+def test_beside_a_request_on_codexs_pr_the_next_step_names_an_agy_that_could_not_review(run):
+    _, result, _ = run(github=FakeGitHub(branch="codex/a-task"), claude=NO, agy=FAILS)
+    assert result["output_state"] == NO and not says(result, "nn-leader")
+    assert_says(result, "push", "run this command again", "couldn't review", "agy")
 
 
 NEITHER_CODEX_NOR_AGY = {
