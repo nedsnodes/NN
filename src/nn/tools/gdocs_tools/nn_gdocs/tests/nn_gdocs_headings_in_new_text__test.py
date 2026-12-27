@@ -11,8 +11,9 @@ NEW_PARAGRAPHS = [("h2", "🙂 Sub"), ("bullet", "one"), ("text", "Plain")]
 
 
 def paragraph(google, kind: str, words: str) -> list[dict]:
-    """A paragraph of the kind that doc.lines() names: text, bullet, h1 to h6, or a heading with a bullet, such as h2 bullet."""
-    return google.text(words + "\n", bullet=kind.endswith("bullet"), style=f"HEADING_{kind[1]}" if kind.startswith("h") else None)
+    """A paragraph of the kind that doc.lines() names: text, a list item such as nested bullet, h1 to h6, or a heading with a bullet, such as h2 bullet."""
+    heading, item = (kind[:2], kind[3:]) if kind.startswith("h") else (None, kind.removeprefix("text"))
+    return google.text(words + "\n", bullet=item or False, style=f"HEADING_{heading[1]}" if heading else None)
 
 
 @pytest.fixture
@@ -441,6 +442,72 @@ def test_lines_that_take_a_list_items_place_lose_its_bullet_and_indent(google, w
     write("replace", "two", "# Title\nPlain")
     assert doc.lines() == [("bullet", "one"), ("h1", "Title"), ("text", "Plain"), ("bullet", "three"), ("text", "End.")]
     assert doc.indented_lines() == ["one", "three"]
+
+
+NESTED = [("bullet", "a"), ("nested bullet", "b"), ("nested bullet", "c"), ("bullet", "d"), ("nested bullet", "e"), ("text", "Words."), ("nested number", "f")]
+
+
+def _assert_lines(doc, lines: list[tuple[str, str]]) -> None:
+    assert doc.lines() == lines and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+
+
+@pytest.mark.parametrize(
+    ("op", "find", "new", "added"),
+    [
+        ("insert", "b", "\n- new", [("bullet", "new")]),
+        ("insert", "c", "\n- new", [("bullet", "new")]),
+        ("insert", "e", "\n- new", [("bullet", "new")]),
+        ("insert", "f", "\n- new", [("bullet", "new")]),
+        ("insert", "b", "\n- new\n- more", [("bullet", "new"), ("bullet", "more")]),
+        ("insert", "b", "\n- new\nPlain", [("bullet", "new"), ("text", "Plain")]),
+        ("replace", "b", "b\n- new", [("bullet", "new")]),
+        ("insert", "a\n", "- new\n", [("bullet", "new")]),
+        ("insert", "b\n", "- new\n", [("bullet", "new")]),
+        ("insert", "Words.\n", "- new\n", [("bullet", "new")]),
+        ("insert", "c\n", "- new\n", [("bullet", "new")]),
+    ],
+    ids=[
+        "below_one_above_a_nested_item",
+        "below_one_above_a_top_level_item",
+        "below_one_above_text",
+        "below_a_nested_number",
+        "two_items",
+        "item_and_text",
+        "replacement_that_adds_a_line",
+        "right_above_the_first_nested_item",
+        "right_above_a_second_nested_item",
+        "right_above_a_nested_number",
+        "right_above_a_top_level_item",
+    ],
+)
+def test_a_new_marked_line_beside_a_nested_item_is_at_the_top_level(google, write, op, find, new, added) -> None:
+    doc = google.add(*(paragraph(google, *line) for line in [*NESTED, ("text", "End.")]))
+    write(op, find, new)
+    place = [words for _, words in NESTED].index(find.strip()) + 1
+    _assert_lines(doc, [*NESTED[:place], *added, *NESTED[place:], ("text", "End.")])
+
+
+@pytest.mark.parametrize("header", ["Owner: x · #edit", "Owner: x · #suggest"], ids=["edit_doc", "suggest_doc"])
+def test_marked_lines_inserted_before_nested_items_are_at_the_top_level(google, apply, header) -> None:
+    doc = google.add(*(paragraph(google, *line) for line in [("text", header), *NESTED, ("text", "End.")]))
+    apply(*({"op": "insert_before", "find": f"{words}\n", "text": f"- new {words}\n"} for words in ("b", "c", "f")))
+    a, b, c, d, e, text, f = NESTED
+    new_b, new_c, new_f = (("bullet", f"new {words}") for words in ("b", "c", "f"))
+    _assert_lines(doc, [("text", header), a, new_b, b, new_c, c, d, e, text, new_f, f, ("text", "End.")])
+
+
+@pytest.mark.parametrize("options", [[], ["--suggest"]], ids=["direct", "suggested"])
+@pytest.mark.parametrize("last", ["nested bullet", "nested number"])
+def test_a_marked_line_appended_below_a_nested_item_is_at_the_top_level(google, run_ok, last, options) -> None:
+    doc = google.add(paragraph(google, "bullet", "a"), paragraph(google, last, "b"))
+    run_ok("edit-append", "--text", "\n- new", *options)
+    _assert_lines(doc, [("bullet", "a"), (last, "b"), ("bullet", "new")])
+
+
+def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) -> None:
+    doc = google.add(*(paragraph(google, *line) for line in NESTED))
+    write("replace", "b", "- New")
+    _assert_lines(doc, [NESTED[0], ("nested bullet", "New"), *NESTED[2:]])
 
 
 def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:
