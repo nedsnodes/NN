@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.claude_api_price__common import price_turn
+from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
 
 _TOOL_NAME = "transcript_sweep"
 
@@ -139,7 +140,10 @@ _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTA
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
-_SECRET = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ya29\.[\w-]{20,}|sk-[\w-]{20,}|AIza[\w-]{30,})")
+# The token shapes that the pre-push hook refuses, and any other sk- key. Here 20 characters are enough, because a command
+# can show only a part of a token.
+_TOKEN_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]  # the widest sk- first
+_SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_TOKEN_SHAPES) + rb")")
 
 WASTED_WAKE_CACHE_MIN = 100_000
 WASTED_WAKE_OUTPUT_MAX = 300
@@ -217,7 +221,7 @@ def is_user_interrupt(text: str) -> bool:
 
 
 def redact(text: str) -> str:
-    return _SECRET.sub("[REDACTED]", text)
+    return _SECRET.sub(b"[REDACTED]", text.encode(errors="replace")).decode(errors="replace")
 
 
 def excerpt(value: Any, limit: int = 240) -> str:

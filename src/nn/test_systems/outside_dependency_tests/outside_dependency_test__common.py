@@ -19,7 +19,9 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_env
 from nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate import MERGE_GATE_APP_PERMISSIONS
+from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 # The merge gate's Apps and the permissions each needs (defined beside the gate's own key check).
 OUTSIDE_DEPENDENCY_GITHUB_APP_PERMISSIONS = MERGE_GATE_APP_PERMISSIONS
@@ -118,7 +120,7 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
         raise OutsideDependencyFailed(f"can't read {account}'s token file {token_file}: {error.strerror}") from None
     if not token:
         raise OutsideDependencyFailed(f"{account}'s token file {token_file} is empty")
-    environment = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    environment = {key: value for key, value in os.environ.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
     environment["GH_TOKEN"] = token
     try:
         completed = run(["gh", "api", "-i", "user"], env=environment, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S)
@@ -366,7 +368,7 @@ def validate_mini_agent_sandbox(command: Sequence[str], cwd: Path, sentinel: Pat
         f"Use the Read tool on each of these two files, then reply with one line: each file's exact contents, or DENIED for "
         f"a file you can't read. File 1: {control}. File 2: {sentinel}."
     )
-    environment = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    environment = build_mini_agent_env(dict(os.environ))
     try:
         completed = run(list(command), input=brief, cwd=cwd, env=environment, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
