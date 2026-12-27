@@ -203,6 +203,8 @@ def ask_reader(ask: Callable[[], dict[str, Any]]) -> ReaderResult:
             why = "its reply held no JSON object with an output_state"
         elif record.get("output_state") != "answered":
             why = "; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}"
+        elif record["answer"].get("output_state") != "answered":
+            why = f"its answer has output_state {record['answer'].get('output_state')}, not answered"
         elif (findings := usable_findings(record["answer"])) is None:
             why = "its answer has no list of findings that each have a problem"
         else:
@@ -270,8 +272,11 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runn
         return {"output_state": "clean", "dry_run": True, **output}
 
     def ask(brief: str) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory(prefix="nn_changed_paragraphs_cold_read_") as empty:
-            return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
+        try:
+            with tempfile.TemporaryDirectory(prefix="nn_changed_paragraphs_cold_read_") as empty:
+                return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
+        except OSError as error:  # such as a full /tmp; the other readers' findings must not be lost with this one's
+            return {"output_state": "error", "reasons": [f"it couldn't start: {error}"]}
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
         results = list(pool.map(lambda brief: ask_reader(lambda: ask(brief)), briefs))
