@@ -243,13 +243,47 @@ def test_a_group_comes_whole(tool, word):
         assert brief.splitlines().count(f"- #raw: {new}") == 1 and tool.rows_in(brief, group) == set(group) - {"#raw"}
 
 
+STATE_GROUP = {
+    "state": "How far a page is. one_of: #raw, #done.",
+    "#raw": "Nobody has read it yet.",
+    "#done": "Everybody has read it.",
+    "#late": "It should have been read. one_of state.",
+}
+
+
+@pytest.mark.parametrize(
+    ("one", "rows"),
+    [
+        (case("topic", "Something to read. `one_of` `state`.", new=True), set(STATE_GROUP)),
+        (case("state", "How far it is. `one_of`: `#raw`, `cold_read`."), {"#raw", "#late", "cold_read"}),
+    ],
+    ids=["a member", "a group"],
+)
+def test_backticks_in_a_new_wording_do_not_matter_for_its_group(tool, one, rows):
+    tool.text = glossary(ROWS | STATE_GROUP)
+    [brief] = tool.plan(one)
+    assert tool.rows_in(brief, ROWS | STATE_GROUP) == rows
+
+
+@pytest.mark.parametrize(
+    ("member", "group", "rows_with_member", "rows_with_group"),
+    [
+        pytest.param(case("#raw"), case("state", "How far it is. one_of: #done."), {"#raw"}, {"#done", "#late"}, id="the group leaves it out"),
+        pytest.param(case("#late", "Nobody read it in time."), case("state"), set(), {"state", "#raw", "#done"}, id="it no longer names the group"),
+    ],
+)
+def test_new_wordings_decide_who_is_a_member(tool, member, group, rows_with_member, rows_with_group):
+    tool.text = glossary(ROWS | STATE_GROUP)
+    first, second = tool.plan(member, *fillers(7), group)
+    assert tool.rows_in(first, STATE_GROUP) == rows_with_member and "- state:" not in first
+    assert tool.rows_in(second, STATE_GROUP) == rows_with_group and f"- {member['term']}:" not in second
+
+
 @pytest.mark.parametrize("used", ["#raw", "#late"], ids=["listed by the group", "naming the group"])
 def test_a_term_that_a_wording_only_uses_does_not_bring_its_group(tool, used):
-    group = {"state": "How far a page is. one_of: #raw, #done.", "#raw": "Nobody has read it yet.", "#done": "Everybody has read it."}
-    group["#late"] = "It should have been read. one_of state."
-    tool.text = glossary(ROWS | group)
+    tool.text = glossary(ROWS | STATE_GROUP)
     [brief] = tool.plan(case("topic", f"A page that is {used} now.", new=True))
-    assert tool.rows_in(brief, ROWS | group) == {used}
+    assert tool.rows_in(brief, ROWS | STATE_GROUP) == {used}
 
 
 def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
@@ -275,6 +309,7 @@ def test_a_new_term_is_a_member_of_the_group_that_its_wording_names(tool):
         ("Look at the __HLD of it.", {"__HLD"}),
         ("Look at the HLD of it.", set()),
         ("Start with a deep_check of it.", {"deep_check"}),
+        ("Start with a `cold_read` of a `#live` page.", {"cold_read", "#live"}),
         ("Start with a Cold_Read of it.", set()),
         ("Look at the cold_read_tier of it.", {"cold_read_tier"}),
         ("Look at the cold read tier of it.", {"cold_read_tier"}),
@@ -310,16 +345,22 @@ def test_how_the_glossary_is_read(tool):
         "edited": "It is [-SUGGESTED_DEL:never ]read[+SUGGESTED_INS: often] and kept.",
         "linked": "Read[+SUGGESTED_INS: [[other_page]] and then] this.",
     }
+    rows["with_links"] = "Read [the page](https://example.com/a), [+SUGGESTED_LINK:[that one](https://example.com/b)] or [-SUGGESTED_LINK:this one]."
     rows["[-SUGGESTED_DEL:old_page]"] = "It is gone from here."
     tool.text = glossary(ROWS | rows) + "\n## More\n| Term | Meaning |\n| --- | --- |\n| second_table | It stands further down. |\n"
-    [brief] = tool.plan(case("#small_change"), case("edited"), case("linked"), case("topic", "Every term in a second table of an old_page.", new=True))
-    lines = [line for line in brief.splitlines() if line.startswith(("- small", "- edited", "- linked", "- second", "- topic", "- Term", "- ---"))]
+    [brief] = tool.plan(
+        case("#small_change"), case("edited"), case("linked"), case("with_links"), case("topic", "Every term in a second table of an old_page.", new=True)
+    )
+    lines = [
+        line for line in brief.splitlines() if line.startswith(("- small", "- edited", "- linked", "- with_links", "- second", "- topic", "- Term", "- ---"))
+    ]
     assert sorted(lines) == [
         "- edited: It is read often and kept.",
         "- linked: Read other_page and then this.",
         "- second_table: It stands further down.",
         "- small_change, #small_change: A change to some_page only.",
         "- topic: Every term in a second table of an old_page.",
+        "- with_links: Read the page, that one or this one.",
     ]
     assert "It is gone from here." not in brief
 
@@ -454,13 +495,38 @@ def test_cases_that_break_a_rule_reach_no_reader(tool, cases):
         assert code == 2 and tool.briefs == [] and cases[-1]["term"] in " ".join(result["reasons"])
 
 
+def with_first_example(**fields):
+    one = case("#live")
+    one["examples"][0] |= fields
+    return one
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        *(case("#live") | {field: value} for field in ("term", "definition") for value in (None, "  ", 5)),
+        *(case("topic", "Something new.") | {"names": names} for names in (None, "topic", ["topic", None], ["topic", " "])),
+        *(case("#live") | {"examples": examples} for examples in (None, "One", [None, *case("#live")["examples"]])),
+        *(with_first_example(example=value) for value in (None, "  ", 5)),
+        *(with_first_example(covered=value) for value in (None, "true", 1)),
+    ],
+    ids=lambda bad: json.dumps({key: value for key, value in bad.items() if value != case("#live").get(key)}),
+)
+def test_a_field_without_a_real_value_reaches_no_reader(tool, bad):
+    for options in ([], ["--dry_run"]):
+        code, result = tool.read_output(tool.start("--cases", "-", *options, stdin=json.dumps([case("cold_read"), bad])))
+        assert code == 2 and tool.briefs == []
+        assert bad["term"] not in ("#live", "topic") or bad["term"] in " ".join(result["reasons"])
+
+
 @pytest.mark.parametrize("content", [None, "not JSON", '{"term": "#live"}', "[]"], ids=["missing", "not JSON", "not a list", "an empty list"])
 def test_cases_that_cannot_be_read_reach_no_reader(tool, content):
     path = tool.folder / "given.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
     for options in ([], ["--dry_run"]):
-        assert tool.read_output(tool.start("--cases", str(path), *options))[0] == 2 and tool.briefs == []
+        code, result = tool.read_output(tool.start("--cases", str(path), *options))
+        assert code == 2 and tool.briefs == [] and (content in ('{"term": "#live"}', "[]") or str(path) in " ".join(result["reasons"]))
 
 
 @pytest.mark.parametrize(
@@ -477,7 +543,10 @@ def test_cases_that_cannot_be_read_reach_no_reader(tool, content):
 def test_without_the_glossary_no_reader_runs(tool, answer):
     tool.nn_gdocs_answer = answer
     for options in ([], ["--dry_run"]):
-        assert tool.run(case("topic", "Something new.", new=True), options=options)[0] == 2 and tool.briefs == []
+        code, result = tool.run(case("topic", "Something new.", new=True), options=options)
+        assert code == 2 and tool.briefs == []
+        if isinstance(answer, subprocess.CompletedProcess):
+            assert answer.stderr.strip() in " ".join(result["reasons"])
 
 
 @pytest.mark.parametrize("argv", [(), ("--cases",), ("--cases", "-", "--dry-run-now")], ids=["no cases", "no value", "unknown option"])
