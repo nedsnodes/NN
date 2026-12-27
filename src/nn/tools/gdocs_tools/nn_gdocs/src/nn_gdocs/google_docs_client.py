@@ -589,6 +589,7 @@ def build_list_paragraph_requests(
     list_lines: frozenset[int],
     last_line_ends_paragraph: bool,
     clear_inherited_bullets: bool = False,
+    ends_list: bool = False,
     headings: Mapping[int, int] | None = None,
     place: ParagraphPlace = _PLAIN_PLACE,
     tab_id: str | None = None,
@@ -603,7 +604,8 @@ def build_list_paragraph_requests(
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
     - Otherwise the first line, and a last line that shares its paragraph with old text (``last_line_ends_paragraph`` is false), stay as they are.
     - Every other line is normal text, unless the text went into plain list items and has no marked line: then it continues the
-      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` (an append, or an insert_after with ends_list) ends the list instead.
+      list, which is the only way to add to a numbered one. ``clear_inherited_bullets`` ends the list instead, and so does ``ends_list``,
+      which also leaves a list item as it is when whole lines are inserted right above it. (An append into an empty last item fills that item.)
 
     ``parse_write_text`` never marks a first line that lands mid-paragraph. The requests never shift indices, so they can sit
     anywhere after the ``insertText``.
@@ -613,8 +615,8 @@ def build_list_paragraph_requests(
     lines = plain_text.split("\n")
     last = len(lines) - 1
     replaces_mixed = _replaces_mixed(place)
-    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=clear_inherited_bullets)
-    if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
+    if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or replaces_mixed or goes_above):
         return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph
     reqs: list[dict[str, Any]] = []
@@ -957,7 +959,7 @@ def build_insert_after_requests(
             plain_text=plain_text,
             list_lines=list_lines,
             last_line_ends_paragraph=at_paragraph_end,
-            clear_inherited_bullets=ends_list,
+            ends_list=ends_list,
             headings=headings,
             place=place,
             tab_id=anchor.tab_id,

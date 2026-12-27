@@ -102,7 +102,8 @@ class _Located:
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
-    starts_line: bool = False  # a replace of text from the start of a paragraph on
+    starts_line: bool = False  # a replace of text from the start of a paragraph on, or an insertion there
+    next_char: str = ""  # what follows the text that a replace replaces
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
@@ -300,6 +301,9 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "invalid", f"op must be one of {', '.join(CHANGE_OPS)}"))
             continue
         cells = change.get("cells")
+        if not isinstance(change.get("ends_list", False), bool):
+            plan.results.append(_refuse(i, op, "invalid", f"ends_list must be true or false, not {change['ends_list']!r}"))
+            continue
         if op == "table_row_insert":
             if not isinstance(cells, list) or not cells or not all(isinstance(c, str) for c in cells):
                 plan.results.append(_refuse(i, op, "invalid", "cells must be a non-empty list of strings, one per column"))
@@ -400,7 +404,7 @@ def plan_doc_changes(
                         _insert_requests, target, text, write_mode=write_mode, find_names=find_names_at(*span), ends_list=change.get("ends_list") is True
                     )
                     new_text, _, list_lines, headings = parse_new_text(text, place, at_start=place.at_start)
-                    loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text)
+                    loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text, starts_line=place.at_start)
                     if place.bulleted and "\n" in new_text and not (list_lines or headings or change.get("ends_list") is True):
                         loc.build_off_list = partial(build, place, ends_list=True)
                     if place.at_start:
@@ -434,6 +438,7 @@ def plan_doc_changes(
                     plain, _, list_lines, headings = parse_new_text(new, place, at_start=at_start)
                     new_text = full_text[pos : pos + match_len] if is_same else plain
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
+                    loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and place.bulleted and "\n" in new_text and not (list_lines or headings):
                         loc.build_off_list = partial(build, leaves_list=True)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
@@ -592,8 +597,8 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
 def _clash(a: _Located, b: _Located) -> bool:
     """Whether two changes can't both be made.
 
-    A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, or splits it in front of
-    the text found.
+    A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it in front
+    of the text found or in it, or leaves a tab at the start of a new bullet.
     """
     if not a.kind and not b.kind:
         return _overlaps((a.start, a.end), (b.start, b.end))
@@ -607,8 +612,11 @@ def _clash(a: _Located, b: _Located) -> bool:
     removes_lines = other.end == first and other.starts_line and not other.new_text
     joins_above = other.start < first <= other.end and not removes_lines
     # A line break in front of the text found, or in its place, may leave that text in a new paragraph.
-    splits = "\n" in other.new_text and first <= other.start <= kind_set.found_at and kind_set.start < other.end
-    return joins_above or splits or other.start <= line_break < other.end
+    splits = "\n" in other.new_text and first <= other.start <= kind_set.found_at and (kind_set.start < other.end or not other.starts_line)
+    # Google deletes the tabs that a paragraph starts with when it makes a bullet, and that is written last.
+    leads_with = other.new_text.rsplit("\n", 1)[-1] or other.next_char
+    shows_tab = kind_set.kind == "bullet" and bool(kind_set.requests) and other.start == kind_set.start and leads_with.startswith("\t")
+    return joins_above or splits or shows_tab or other.start <= line_break < other.end
 
 
 def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
@@ -1008,7 +1016,7 @@ def apply_doc_changes(
     rest = [i for i in everything if i not in direct]
     # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
     first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
-    if any(o.requests and changes[rest[o.indices[0]]]["op"] != "comment" for o in first_write.located):
+    if any(o.requests and changes[rest[o.indices[0]]]["op"] not in ("comment", "paragraph_kind_set") for o in first_write.located):
         direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
         rest = [i for i in everything if i not in direct]
     if all(changes[i]["op"] == "comment" for i in direct):
