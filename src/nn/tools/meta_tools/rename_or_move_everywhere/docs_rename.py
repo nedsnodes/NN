@@ -252,7 +252,7 @@ def _leads_to_doc(address: str, document_id: str) -> bool:
 def _texts_to_find(job: Job, matcher: NameMatcher) -> list[str]:
     """Every spelling of an old name that a text search can find, and the new names, so that undo can tell what stood there before."""
     decided = [text for decision in job.decisions if decision.new is not None for text in (decision.find, decision.new)]
-    names = [text for rename in job.renames for text in (rename.new, *rename.old, *matcher.spellings(rename.old))]
+    names = [text for rename in job.renames for text in (rename.new, rename.old, *matcher.spellings(rename.old))]
     return [text for text in [*names, *decided] if text.strip() and "\n" not in text]
 
 
