@@ -125,6 +125,7 @@ HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
 HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|Read to use|Read to change):|this doc exports to\b)")
 PARENT_LINE = re.compile(r"^\W*Parent(?: Doc)?:")
+EXPORT_MARKS = re.compile(r"[*`]|\\(?=#)|</?(?:strong|em)>")  # what an exported doc can have around or in a line of tags
 LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
 HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
@@ -170,8 +171,8 @@ def visible_text_without_suggestions(text: str) -> str:
 
 
 def is_header_line(line: str) -> bool:
-    """Whether a line starts with a header field or holds only tags, as in "#live · #suggest" (an exported doc has \\# for #)."""
-    return HEADER_LINE.search(line) is not None or is_tag_line(line.replace("\\#", "#"))
+    """Whether a line starts with a header field or holds only tags, as in "#live · #suggest"."""
+    return HEADER_LINE.search(line) is not None or is_tag_line(EXPORT_MARKS.sub("", line))
 
 
 def find_header(text: str, before_rule: str | None = None) -> str | None:

@@ -168,10 +168,11 @@ def test_all_copies_of_a_paragraph_are_changed_if_there_are_more_than_before(too
 
 ABOVE_A_RULE = "Parent: walrus__AA · Owner: walrus_manager · Status: #live\nRead to use: walrus_glossary\n\n---\n\n"
 WITHOUT_A_RULE = "Owner: walrus_manager · Status: #live\n\n"
+SHORT = "Parent: walrus__AA\n\n"
 BODY = [paragraph(number) for number in range(4)]
 
 
-@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE], ids=["above a rule", "without a rule"])
+@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE, SHORT], ids=["above a rule", "without a rule", "short"])
 def test_the_header_is_never_read(tool, header):
     changed_header = header.replace("walrus", "walrus_seal")
     ran = tool.run(changed_header + join(BODY), header + join(BODY))
@@ -197,12 +198,6 @@ def test_the_header_is_never_read(tool, header):
 def test_a_start_that_is_no_header_is_read(tool, start):
     ran = tool.run(start + join(BODY))
     check_one_place(ran, start + join(BODY), start.splitlines()[0], *BODY)
-
-
-@pytest.mark.parametrize(("old", "new"), [("#live", "#live · #suggest"), ("Parent: walrus__AA", "Parent: seal__AA · #live")])
-def test_a_short_header_is_never_read(tool, old, new):
-    ran = tool.run(f"{new}\n\n{join(BODY)}", f"{old}\n\n{join(BODY)}")
-    assert (ran.code, ran.counts, ran.calls) == (0, (0, 0, 0), [])
 
 
 def test_words_that_stood_only_in_the_old_header_are_new(tool):

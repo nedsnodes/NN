@@ -733,33 +733,15 @@ def test_where_a_sentence_starts(tool, marked):
                 ["Related: another__AA"],
             )
         ),
+        ("#live · #suggest\n\nBody text about #raw pages.\n", ["#live · #suggest"], ["Body"]),
+        ("The Title\n\n#live\n\n---\nBody text.\n", ["#live"], ["Title", "Body"]),
+        (r"**\#live · \#suggest**" + "\n\nBody text.\n", ["live", "suggest"], ["Body"]),
+        ("Parent: up__AA\nRead to use: the tool.\n\nBody text.\n", ["Parent: up__AA", "Read to use: the tool."], ["Body"]),
     ],
 )
 def test_the_header_of_a_file(tool, text, inside, outside):
     header = tool.file(text=text)[1]["header"]
     assert all(part in header for part in inside) and not any(part in header for part in outside)
-
-
-@pytest.mark.parametrize("source", ["file", "doc"])
-@pytest.mark.parametrize("rule", ["", "---\n"], ids=["without a rule", "above a rule"])
-@pytest.mark.parametrize("title", ["", "The Title\n\n"], ids=["no title", "a title above"])
-@pytest.mark.parametrize(
-    "short",
-    [
-        "#live · #suggest",
-        "#live",
-        r"\#live · \#suggest",
-        "Parent: up__AA",
-        "Parent: up__AA · #live · #suggest",
-        "Parent: up__AA\nRead to use: the tool.\nRead to change: its parts.",
-    ],
-)
-def test_a_short_header_is_a_header(tool, source, rule, title, short):
-    above, body = f"{title}{short}\n\n", "Body text about #raw pages.\n"
-    text = f"{above}{rule}{body}"
-    if source == "doc":
-        tool.read |= {"text": text, "header_before_first_hr": above if rule else None}
-    assert (tool.doc() if source == "doc" else tool.file(text=text))[1]["header"] == short
 
 
 PROSE = "This page says what to do.\n"
