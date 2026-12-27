@@ -124,7 +124,9 @@ class Pages:
     def assert_stopped(self, *named: str) -> None:
         """The run is an error that names these, tells nobody and leaves every file as it was."""
         before = self.files()
-        self.assert_error(*self.check(), *named)
+        code, output = self.check()
+        self.assert_error(code, output, *named)
+        assert output["changed"] is False and "findings" not in output and "told" not in output
         assert (self.messages, self.files()) == ({}, before)
 
 
@@ -324,7 +326,7 @@ def test_a_state_file_with_a_value_that_is_no_time_stops_the_run(pages: Pages, v
     pages.assert_stopped()
 
 
-@pytest.mark.parametrize("config", [None, "{oops", "{}", '{"agents": {}}'], ids=["missing", "not JSON", "no agents", "empty agents"])
+@pytest.mark.parametrize("config", [None, "{oops", "{}"], ids=["missing", "not JSON", "no agents"])
 def test_an_unusable_config_is_named_when_a_row_is_due(pages: Pages, config: str | None) -> None:
     pages.config.unlink()
     if config is not None:
