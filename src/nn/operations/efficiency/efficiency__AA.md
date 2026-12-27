@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:27Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:06Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
 
 Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -74,6 +74,7 @@ Any change that adds to what agents load or carry (AGENTS.md, CLAUDE.md, a skill
 - Warm-start choices per harness (system-prompt file, fork, stateless).
 - Advisor consults (/advisor-consult) and cold-read tiers.
 - The bare-citation rewrite as a hook: what its output adds to context per call.
+- How long an idea waits before its author starts on it, and how long test writing takes by itself.
 
 ## 7. Running the Tools
 
@@ -119,7 +120,7 @@ $/merged PR is the number to price with. Multiply it by 20 PRs a day, the volume
 | 6 | Experiments and benchmarks | 50 | 3% | 0.46 |
 | 7 | Testing (dedicated test sessions) | 35 | 2% | 0.32 |
 
-NN's own cost: a review by nn-review1 costs $1.99 (two passes, Opus 5.6, high effort) and an author's fix round $0.79. With about two reviews and one fix round per PR, that is about $5 a PR, or $99 a day at 20 PRs a day (checked 2026-12-22). Reviews by codex and agy aren't included.
+NN's own cost: a review by nn-review1 costs $1.99 (two passes, Opus 5.6, high effort) and an author's fix round $0.79. With about two reviews and one fix round per PR, that is about $5 a PR, or $99 a day at 20 PRs a day (checked 2026-12-22). Reviews by codex and agy aren't included. If a fix round comes to cost more than about $1, propose running fix rounds from a short brief instead of the author's full context.
 
 Keep nn-review1 at two passes, one to find problems and one to check them, for repeat reviews too. On 7 PRs with one known bug each, reviewed 3 times each, two passes found the bug in 19 of 21 reviews and one pass in 10 of 21 (checked 2026-12-22, Opus 5.6, high effort; repeat reviews weren't tested). Scripts that price transcripts and reviews are in \~/.local/state/nn-agents/efficiency\_manager/mining/ on ned-box.
 
@@ -129,7 +130,7 @@ The shares and prices below come from the old project (section 9), where a call 
 
 - Batch. Ask for independent tools in one turn, and fold repeated calls of one kind into one, such as a list of doc edits applied by one tool. In the old project, 15% of spend was single tool calls that repeated the kind of call before them.
 - Keep contexts small and agents narrow. Start a narrow agent with just the brief it needs, and use a fork only when the inherited context is the point. A rework fork inherited a median of 152K tokens, and re-reading them over its 30 calls cost about $0.91 of the session's $1.72.
-- Move mechanical steps from prompts into tools. In 41% of the old project's spend, the model was only picking the next command. Each agent turn that a tool removes saves about $0.09 in NN ([meta\_tools\_\_HLD](../../tools/meta_tools/docs/meta_tools__HLD.md), section 1). Return short, structured results: every 1K tokens a tool returns costs about $0.008 to write into the cache and $0.0002 on every later call.
+- Move mechanical steps from prompts into tools. In 41% of the old project's spend, the model was only picking the next command. Each agent turn that a tool removes saves about $0.09 in NN ([meta\_tools\_\_HLD](../../tools/meta_tools/docs/meta_tools__HLD.md), section 1). Return short, structured results: every 1K tokens a tool returns costs about $0.008 to write into the cache and $0.0002 on every later call. To price repeated failed calls, count two calls for each failure at the day's cost per call (mining/percall.py, in the folder that section 9.1 names), and leave out normal nonzero exits, such as a check that is still pending.
 - Longer prompts cost little, so A/B them (section 4). Each 1K tokens of standing prompt costs about $0.008 per session start and $0.0002 per call. A prompt 5K tokens longer costs about $0.05 in a session of 12.5 calls, so it pays for itself if it prevents one $1.72 rework session in about 30.
 
 ## 11. The Critical Path from Design to Main

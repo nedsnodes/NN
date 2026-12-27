@@ -171,6 +171,29 @@ def test_create_that_google_clearly_refuses_does_not_say_that_it_may_have_landed
     assert "raised" in tool_result and not MAY_HAVE_LANDED.search(tool_result["raised"]), tool_result
 
 
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=_name)
+def test_a_new_doc_whose_answer_was_lost_is_not_made_twice(google, run_command, failure) -> None:
+    google.write_failure, google.write_lands = failure, True
+    result = run_command("create", "--title", "Fresh page")
+    assert result.state == "error" and MAY_HAVE_LANDED.search(result.reasons), result
+    assert [doc.title for doc in google.docs.values()] == ["Fresh page"] and google.writes_received == 1
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, 503], ids=_name)
+def test_a_doc_change_list_whose_answer_was_lost_is_not_sent_twice(google, run_mcp_tool, failure) -> None:
+    first = google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+
+    def lose_only_the_first_answer() -> None:
+        google.write_failure = failure if google.writes_received == 1 else None
+
+    google.before_write, google.write_lands = lose_only_the_first_answer, True
+    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=[CHANGES[0] | {"doc": doc.doc_id} for doc in (first, second)])
+    assert google.writes_received == 2 and "A NEW." in first.view() and "B NEW." in second.view(), out
+    states = {d["document_id"]: (d["output_state"], d["changed"]) for d in out["docs"]}
+    assert states == {first.doc_id: ("error", None), second.doc_id: ("applied", True)} and out["output_state"] == "error", out
+
+
 def _sweep(google, run_sweep_resolve):
     thread = ["--comment_id", "comment.a", "--last_reply_post_id", "post.a", "--text", "Auto-resolved by comment-thread-sweep: settled."]
     return run_sweep_resolve(google.doc_id, *thread)
@@ -197,6 +220,14 @@ def test_the_sweep_with_no_clear_answer_says_that_it_may_have_landed(google, run
     result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
     assert _names_the_cause(result.reasons, failure), result.reasons
+
+
+@pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
+def test_the_sweep_that_can_not_read_claims_no_change(google, run_sweep_resolve, settled_doc, failure) -> None:
+    google.read_failure = failure
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    assert google.writes_received == 0 and settled_doc.comments[0]["status"] == "OPEN"
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -233,6 +264,25 @@ def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(
         result = run_command(command.name, google.doc_id, *command.argv)
         assert (result.state, result.exit_code) == ("conflict", 1), result
     assert after_their_change == [doc.snapshot()]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [lambda doc: doc.someone_replies("comment.a", "Wait, not yet."), lambda doc: doc.someone_inserts("Text", "More ")],
+    ids=["reply_in_the_thread", "other_text"],
+)
+def test_the_sweep_closes_nothing_when_the_doc_changed_after_its_read(google, run_sweep_resolve, settled_doc, change) -> None:
+    after_their_change = []
+
+    def someone_changes_the_doc() -> None:
+        if not after_their_change:
+            change(settled_doc)
+            after_their_change.append(settled_doc.snapshot())
+
+    google.before_write = someone_changes_the_doc
+    result = _sweep(google, run_sweep_resolve)
+    assert (result.state, result.exit_code) == ("conflict", 1) and result.reasons, result
+    assert after_their_change == [settled_doc.snapshot()] and settled_doc.comments[0]["status"] == "OPEN"
 
 
 BODY = "First words.\nA beta here.\nLast words.\n"

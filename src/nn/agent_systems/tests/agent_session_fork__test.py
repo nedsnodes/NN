@@ -278,6 +278,7 @@ def test_fork_own_usage_counts_only_new_responses_once_each(tmp_path):
             response("new", cache_read_input_tokens=184_881, output_tokens=1),  # first record of a response
             response("new", cache_read_input_tokens=184_881, output_tokens=40),  # its last record: the final count
             {"type": "user", "message": {"id": "u", "usage": {"input_tokens": 7}}},
+            response("placeholder", model="<synthetic>", input_tokens=3, output_tokens=10),  # Claude Code's own: no model call
         ],
     )
     usage, warnings = measure_fork_own_usage(fork, source)
@@ -294,7 +295,7 @@ def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
     write_transcript(source, [])
     write_transcript(fork, [response("a", model="claude-made-up-9", output_tokens=10)])
     usage, warnings = measure_fork_own_usage(fork, source)
-    assert usage["requests"] == 1 and usage["cost_usd"] == 0
+    assert (usage["requests"], usage["output_tokens"], usage["cost_usd"]) == (1, 10, 0)
     assert len(warnings) == 1 and "claude-made-up-9" in warnings[0]
 
 
