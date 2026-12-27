@@ -113,6 +113,7 @@ WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/PIA/prose_info/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 SENTENCE_END = re.compile(r"[.!?][\"'”’»)\]}]*\s+(?=\S)")
+TABLE_ROW = re.compile(r"\s*\|.*\|\s*")
 # What stands before a period that ends no sentence: a list item's number (an exported doc has 1\. for it), or an abbreviation.
 NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
@@ -236,13 +237,14 @@ def visible_text_from_gdocs_read(text: str) -> str:
 
 
 def add_sentence_ids(text: str) -> str:
-    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it."""
+    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it. A table row is one sentence."""
     n, out = 0, []
     for line in text.splitlines():
         if not line.strip() or line.strip() == "---":
             out.append(line)
             continue
-        starts = [0, *(end.end() for end in SENTENCE_END.finditer(line) if not (end[0][0] == "." and NO_SENTENCE_END.search(line[: end.start()])))]
+        ends = [] if TABLE_ROW.fullmatch(line) else SENTENCE_END.finditer(line)
+        starts = [0, *(end.end() for end in ends if not (end[0][0] == "." and NO_SENTENCE_END.search(line[: end.start()])))]
         tagged = []
         for start, stop in itertools.pairwise([*starts, len(line)]):
             n += 1
