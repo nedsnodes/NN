@@ -88,6 +88,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
     launch_provenance = read_prompt_file(LAUNCH_PROVENANCE_PROMPT_FILE)
     peer_names: dict[str, str] = {}  # a reply goes to the sender's address, so this turns it back into a name
+    queued_since_user_turn: list[Turn] = []  # the user's messages whose next USER turn is still to come
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             try:
@@ -108,7 +109,9 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 if record.get("operation") == "popAll":  # the user took their queued messages back into the input box
                     dialog.unread = [queued for queued in dialog.unread if queued.speaker != "USER"]
                 turn = read_incoming_turn(join_text(record.get("content")), timestamp, launch_provenance) if record.get("operation") == "enqueue" else None
-                dialog.unread += [turn] if turn else []
+                if turn:
+                    dialog.unread.append(turn)
+                    queued_since_user_turn += [turn] if turn.speaker == "USER" else []
                 continue
             attachment = record.get("attachment")
             if kind == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command":  # sent while the agent worked
@@ -123,9 +126,13 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             turn = read_incoming_turn(join_text(content), timestamp, launch_provenance, is_human=origin.get("kind") == "human")
             if turn:
                 dialog.turns.append(turn)
-                delivered = next((queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)), None)
-                if delivered:
-                    dialog.unread.remove(delivered)
+                delivered = [queued for queued in dialog.unread if (queued.speaker, queued.text) == (turn.speaker, turn.text)][:1]
+                if turn.speaker == "USER":
+                    # Claude Code may join several queued messages into one turn, or queue a message twice for one turn. Only the
+                    # next turn counts for this, so that a much later one doesn't hide a short message that was never read.
+                    delivered += [queued for queued in queued_since_user_turn if f"\n{queued.text}\n" in f"\n{turn.text}\n"]
+                    queued_since_user_turn = []
+                dialog.unread = [queued for queued in dialog.unread if queued not in delivered]
                 if origin.get("kind") == "peer" and origin.get("name"):
                     peer_names[str(origin.get("from"))] = str(origin["name"])
     return dialog
