@@ -62,6 +62,7 @@ class FakeGh:
             f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
             f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
             f"repos/{REPO}/git/refs/heads/claude/topic": {},
+            f"repos/{REPO}/git/ref/heads/claude/topic": {"object": {"sha": HEAD}},
             f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
         }
         self.calls = []

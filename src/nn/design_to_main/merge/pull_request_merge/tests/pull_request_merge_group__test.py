@@ -48,6 +48,7 @@ class GroupGh(FakeGh):
         self.responses = {f"repos/{REPO}/git/ref/heads/{base}": {"object": {"sha": MAIN}} for base in ("main", "release")}
         self.merge_calls, self.merged, self.deleted = [], [], []
         self.merge_errors = {}  # the errors of a PR's next merge calls, by its number
+        self.after_merge = {}  # what to do right after a PR has merged, by its number
         for number in numbers:
             self.put(number)
 
@@ -61,6 +62,7 @@ class GroupGh(FakeGh):
             f"repos/{REPO}/pulls/{number}": pr() | {"number": number, "head": its_head, "base": its_base} | changes,
             f"repos/{REPO}/pulls/{number}/reviews": [approvals if reviews is None else reviews],
             f"repos/{REPO}/commits/{head}/check-runs": {"check_runs": [check()] if checks is None else checks},
+            f"repos/{REPO}/git/ref/heads/claude/topic-{number}": {"object": {"sha": head}},
         }
 
     def set_merged(self, number):
@@ -80,6 +82,7 @@ class GroupGh(FakeGh):
             raise self.merge_errors[number].pop(0)
         self.set_merged(number)
         self.merged.append(number)
+        self.after_merge.get(number, lambda: None)()
         return json.dumps({"sha": merged_sha_of(number), "merged": True})
 
 
@@ -93,6 +96,10 @@ def state(tmp_path):
 
 def note_of(state, number):
     return state / "nedsnodes-NN.waiting" / f"{number}.json"
+
+
+def log_of(state):
+    return state.parent / "NN_logs/design_to_main/merge/merge_runs.jsonl"
 
 
 def read_note(state, number):
@@ -294,22 +301,33 @@ class NoGoodAnswerGh(GroupGh):
         return answer
 
 
-@pytest.mark.parametrize("during_the_test", [False, True])
+@pytest.mark.parametrize("starts", ["before the test", "during the test", "after its own merge"])
 @pytest.mark.parametrize("trouble", ["error", "changes while read", "too few checks"])
-def test_no_answer_about_another_pr_never_makes_an_error(monkeypatch, combined_tests, wait, trouble, during_the_test):
+def test_no_answer_about_another_pr_never_makes_an_error(monkeypatch, combined_tests, state, wait, trouble, starts):
     gh = NoGoodAnswerGh(7, 8)
     wait(8)
 
-    def test_group(*_args, **_options):
+    def start_trouble():
         gh.trouble = trouble
+
+    def test_group(*_args, **_options):
+        if starts == "during the test":
+            start_trouble()
         return CombinedTestResult("passed", MAIN)
 
     monkeypatch.setattr(node, "run_pull_request_group_combined_test", test_group)
-    if not during_the_test:
-        gh.trouble = trouble
+    if starts == "before the test":
+        start_trouble()
+    if starts == "after its own merge":
+        gh.after_merge[7] = start_trouble
     result = merge(gh)
-    assert result.output_state == "merged" and gh.merge_calls == [7] and len(combined_tests["calls"]) == 1
-    assert (result.group, result.group_state) == (([7, 8], "member_not_ready") if during_the_test else ([], None))
+    assert result.output_state == "merged" and result.reasons == [] and gh.merge_calls == [7]
+    if starts == "after its own merge":
+        assert result.group == [7, 8] and combined_tests["calls"] == []
+        assert_still_waits(state, 8)
+    else:
+        assert (result.group, result.group_state) == (([7, 8], "member_not_ready") if starts == "during the test" else ([], None))
+        assert len(combined_tests["calls"]) == 1
 
 
 def move_head(gh):
@@ -374,6 +392,36 @@ def test_after_a_merge_call_that_failed_no_later_pr_is_merged(state, wait, error
         assert_still_waits(state, 10)
 
 
+def dismiss_second_approval(gh, number):
+    approvals = [review(login, "APPROVED", commit=head_of(number)) for login in (BOT, "nn-codex")]
+    gh.put(number, reviews=[*approvals, review("nn-codex", "DISMISSED", commit=head_of(number), at="2026-12-08T11:00:00Z")])
+
+
+@pytest.mark.parametrize(("changed", "why"), [(8, "second approval dismissed"), *((9, why) for why in [*NOT_GOOD, "killed"])])
+def test_a_pr_that_changes_after_the_merge_before_it_is_not_merged(combined_tests, state, wait, changed, why):
+    """The run looks at each PR again right before its merge, not only once after the test."""
+    gh = GroupGh(7, 8, 9, 10)
+    runs = {number: wait(number) for number in (8, 9, 10)}
+
+    def change():
+        if why == "killed":
+            runs[changed].close()
+        elif why == "second approval dismissed":
+            dismiss_second_approval(gh, changed)
+        else:
+            gh.put(changed, **NOT_GOOD[why])
+
+    gh.after_merge[changed - 1] = change
+    result = merge(gh)
+    merged, later = list(range(7, changed)), list(range(changed + 1, 11))
+    assert (result.output_state, result.changed, result.merged_sha, result.reasons) == ("merged", True, merged_sha_of(7), [])
+    assert gh.merge_calls == merged and result.group == [7, 8, 9, 10] and combined_tests["calls"] == []
+    assert all(read_note(state, number)["state"] == "merged" for number in merged[1:])
+    assert_still_waits(state, changed, *later)
+    gh.put(11)
+    assert merge(gh, number=11).group == [11, *later] and gh.merged == [*merged, 11, *later]
+
+
 @pytest.fixture
 def sleeps(monkeypatch):
     """The tool's sleeps, which take no time."""
@@ -433,23 +481,28 @@ def assert_merged_by_another_run(gh, combined_tests, result):
     assert result.wait_s > 0 and result.test_s is None
 
 
-@pytest.mark.parametrize("has_dependents", [False, True])
-def test_a_run_whose_pr_another_run_merged_reports_it_as_its_own(combined_tests, state, wait_for_lock, has_dependents):
+@pytest.mark.parametrize("branch_kept_for", [None, "PR 99", "ddddddd"])
+def test_a_run_whose_pr_another_run_merged_reports_it_as_its_own(combined_tests, state, wait_for_lock, branch_kept_for):
     gh = GroupGh(8)
-    gh.open_prs = {99: "claude/topic-8"} if has_dependents else {}
+    gh.open_prs = {99: "claude/topic-8"} if branch_kept_for == "PR 99" else {}
 
     def merge_8():
         assert read_note(state, 8) == {"number": 8, "head": head_of(8), "base": "main", "state": "waiting", "group": [], "merged_sha": None}
         with note_of(state, 8).open() as other, pytest.raises(BlockingIOError):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         gh.set_merged(8)
+        if branch_kept_for == "ddddddd":  # a commit pushed after the merge
+            gh.responses[f"repos/{REPO}/git/ref/heads/claude/topic-8"] = {"object": {"sha": "d" * 40}}
         write_note(state, 8, state="merged", group=[7, 8], merged_sha=merged_sha_of(8))
 
     result = wait_for_lock(gh, merge_8)
     assert_merged_by_another_run(gh, combined_tests, result)
     assert (result.group, result.group_state) == ([7, 8], "passed")
-    assert gh.deleted == ([] if has_dependents else ["claude/topic-8"]) and result.branch_deleted is not has_dependents
-    assert any("99" in warning for warning in result.warnings) is has_dependents
+    assert gh.deleted == ([] if branch_kept_for else ["claude/topic-8"]) and result.branch_deleted is (branch_kept_for is None)
+    if branch_kept_for:
+        assert any(branch_kept_for.removeprefix("PR ") in warning for warning in result.warnings), result.warnings
+    else:
+        assert result.warnings == []
     assert not note_of(state, 8).exists()
 
 
@@ -506,7 +559,7 @@ def test_a_dry_run_is_never_in_a_group_and_writes_nothing(combined_tests, state,
     assert result.output_state == "merged" and len(combined_tests["calls"]) == 1 and combined_tests["group_calls"] == []
     assert (result.group, result.group_state, result.wait_s) == ([], None, None) and result.test_s is not None
     assert gh.merge_calls == [] and note_of(state, 8).read_text() == before
-    assert not note_of(state, 7).exists() and not (state / "merge_runs.jsonl").exists()
+    assert not note_of(state, 7).exists() and not log_of(state).exists()
 
 
 def test_a_dry_run_that_waits_has_no_note(state, wait_for_lock):
@@ -537,7 +590,7 @@ def test_a_second_run_for_the_same_pr_is_in_no_group_and_leaves_the_firsts_note(
 
 
 def read_log(state):
-    path = state / "merge_runs.jsonl"
+    path = log_of(state)
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
@@ -561,7 +614,7 @@ def test_each_real_run_of_a_ready_pr_leaves_one_log_line_and_no_note(combined_te
 
 
 def test_a_log_that_cannot_be_written_is_only_a_warning(state):
-    (state / "merge_runs.jsonl").mkdir()
+    log_of(state).mkdir(parents=True)
     result = merge(GroupGh(7))
     assert result.output_state == "merged" and result.changed is True and result.merged_sha == merged_sha_of(7) and result.warnings
 

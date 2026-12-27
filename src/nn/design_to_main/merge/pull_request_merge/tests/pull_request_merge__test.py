@@ -223,6 +223,17 @@ def test_open_prs_with_other_bases_do_not_keep_the_branch():
     assert result.branch_deleted is True and is_delete_called(gh) and result.warnings == []
 
 
+def test_a_branch_with_newer_commits_than_the_merged_head_is_kept():
+    """Somebody pushed to it after the merge, and deleting it would lose their work."""
+    gh = FakeGh(pr(), APPROVALS, [check()])
+    gh.responses[f"repos/{REPO}/git/ref/heads/claude/topic"] = {"object": {"sha": "d" * 40}}
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert (result.output_state, result.changed, result.merged_sha, result.reasons) == ("merged", True, "c" * 40, [])
+    assert result.branch_deleted is False and not is_delete_called(gh)
+    [warning] = result.warnings
+    assert all(part in warning for part in (HEAD[:7], "d" * 7, "main", DELETE_TOPIC)), warning
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("head_repo", ["someone/NN", None])
 def test_a_forks_branch_is_left_alone_without_asking_or_warning(head_repo, dry_run):
@@ -261,13 +272,23 @@ def test_cli_merged_exits_0_with_nothing_on_stderr(capsys):
     assert err == ""
 
 
-@pytest.mark.parametrize("why", [{"fail_on": "git/refs"}, {"open_prs": {8: "claude/topic"}}, {"pulls_error": GhError("HTTP 502")}])
+@pytest.mark.parametrize(
+    "why",
+    [
+        {"fail_on": "git/refs"},
+        {"fail_on": "git/ref/heads/claude/topic"},
+        {"fail_on": "git/ref/heads/claude/topic", "error": GhTimeoutError("timed out")},
+        {"open_prs": {8: "claude/topic"}},
+        {"pulls_error": GhError("HTTP 502")},
+    ],
+)
 def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(capsys, why):
     gh = FakeGh(pr(), APPROVALS, [check()], **why)
     code, output, err = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 0 and output["changed"] is True and output["branch_deleted"] is False and output["reasons"] == []
     assert any(DELETE_TOPIC in warning for warning in output["warnings"])
     assert len(err.splitlines()) == len(output["warnings"]) and DELETE_TOPIC in err
+    assert is_delete_called(gh) is (why.get("fail_on") == "git/refs")
 
 
 def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(capsys):
