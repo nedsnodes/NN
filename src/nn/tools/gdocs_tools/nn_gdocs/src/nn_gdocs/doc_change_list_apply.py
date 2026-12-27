@@ -838,6 +838,8 @@ def _apply_in_one_mode(
         )
         if dry_run or not plan.requests:
             break
+        if not may_plan_again and pinned_to is None and any("reason" in result for result in plan.results):
+            raise RevisionConflictError(f"A change to doc {doc_id} that could be made a moment ago can't be made now, so nothing was written.")
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": pinned_to or plan.revision_id}}
         try:
             write_result = client.batch_update(doc_id, payload)
@@ -1000,7 +1002,7 @@ def apply_doc_changes(
     suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
     when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
     message uses the caller's numbering. read is the doc, with its comments, that the caller found the changes in. Then nothing is
-    written if the doc has changed since: RevisionConflictError, or for the second of two writes, a conflict in the result.
+    written if the doc has changed since or a change can't be made: RevisionConflictError, or for the second of two writes, a conflict in the result.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -1052,6 +1054,12 @@ def apply_doc_changes(
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
         return with_name_warnings(run(everything, header_only=True, first=True))
 
+    if read is not None and not dry_run:
+        edits = plan_doc_changes(
+            raw, [changes[i] for i in direct], mode="edit", tab_id=tab, tab_id_only=tab_id_only, dry_run=True, header_only=True, names=names
+        )
+        if any("reason" in result for result in edits.results):
+            raise RevisionConflictError(f"A change to the header of doc {doc_id} that could be made a moment ago can't be made now, so nothing was written.")
     suggested = run(rest, header_only=False, first=True)
     failure, conflict = "", False
     try:

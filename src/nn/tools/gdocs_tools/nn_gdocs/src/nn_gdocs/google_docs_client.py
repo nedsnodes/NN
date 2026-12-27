@@ -510,7 +510,7 @@ def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: b
     if place.takes_headings:
         text, headings = split_heading_marks(_normalize_docs_text(text), first_line=at_start, last_line=place.at_text_end, fence=place.fence)
     plain, links, list_lines = parse_write_text(
-        text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table, headings=headings, fence=place.fence
+        text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table and not place.in_code_block, headings=headings, fence=place.fence
     )
     return plain, links, list_lines, headings
 
