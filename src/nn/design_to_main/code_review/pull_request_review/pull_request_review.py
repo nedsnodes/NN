@@ -47,9 +47,12 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    REVIEW_FINDING_KEYS,
+    REVIEW_FINDING_KINDS,
     PullRequestMiniAgentReviewError,
     build_check_brief,
     build_review_briefs,
+    drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
 
@@ -69,12 +72,15 @@ ANSWER_SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["severity", "file", "line", "summary"],
+                "required": list(REVIEW_FINDING_KEYS),
                 "properties": {
                     "severity": {"type": "string", "enum": list(PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES)},
                     "file": {"type": "string"},
                     "line": {"type": ["integer", "null"]},
                     "summary": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(REVIEW_FINDING_KINDS)},
+                    "evidence_file": {"type": ["string", "null"]},
+                    "evidence_quote": {"type": ["string", "null"]},
                 },
             },
         },
@@ -129,6 +135,7 @@ class ReviewerOutcome:
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
     candidates: int | None = None  # how many findings the first pass handed to the second
+    dropped: list[dict] = field(default_factory=list)  # findings whose evidence isn't there, for the log only
     problems: list[str] = field(default_factory=list)
 
 
@@ -382,7 +389,7 @@ def review_pull_request(
             (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
-        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock)
+        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -392,7 +399,9 @@ def review_pull_request(
     return result
 
 
-def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float]) -> list[ReviewerOutcome]:
+def run_reviewers_in_parallel(
+    jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float], description: str | None
+) -> list[ReviewerOutcome]:
     """Run each (reviewer, review_dir, argv, stdin, env) job in its own thread; return their outcomes in job order."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -428,7 +437,7 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
             outcome.problems += [*problems, f"exit {code}: {' | '.join(tail)[:500]}"]
             return False
         outcome.output_state, outcome.summary = answer["output_state"], answer["summary"]
-        outcome.findings = [{key: finding.get(key) for key in ("severity", "file", "line", "summary")} for finding in answer["findings"]]
+        outcome.findings = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         return True
 
     def run_one(job: tuple) -> ReviewerOutcome:
@@ -437,7 +446,10 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
         pack, brief, find_brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md", "find-brief.md"))
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
-        if not run_pass(job, outcome, timeout_s) or not outcome.findings:
+        if not run_pass(job, outcome, timeout_s):
+            return outcome
+        if not outcome.findings:
+            outcome.output_state = "approve"
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
         outcome.candidates = len(candidates)
@@ -448,7 +460,10 @@ def run_reviewers_in_parallel(jobs: list[tuple], runner: ReviewerRunner, timeout
         else:
             (review_dir / "codex-home" / "answer.json").unlink()  # so a second pass that writes no answer can't pass off the first's
             stdin_text = "\n\n".join((read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH), pack, check_brief))
-        run_pass((reviewer, review_dir, argv, stdin_text, env), outcome, max(timeout_s - outcome.wall_s, 1))
+        if run_pass((reviewer, review_dir, argv, stdin_text, env), outcome, max(timeout_s - outcome.wall_s, 1)):
+            answer = {"findings": outcome.findings}
+            outcome.dropped = drop_findings_without_evidence(answer, head_dir=review_dir / "tree", pack_text=pack, description=description)
+            outcome.findings, outcome.output_state = answer["findings"], answer["output_state"]
         return outcome
 
     with ThreadPoolExecutor(max_workers=max(len(jobs), 1)) as pool:

@@ -111,6 +111,35 @@ def test_only_queued_messages_the_session_never_read_come_last(read, tmp_path):
     )
 
 
+TWO_LINES = "Merge it.\nThen rest."
+
+
+@pytest.mark.parametrize(
+    ("messages", "turn"),
+    [([TWO_LINES, "Tell agy too."], f"{TWO_LINES}\nTell agy too."), ([TWO_LINES, TWO_LINES], TWO_LINES)],
+    ids=["two joined into one turn", "one queued twice"],
+)
+def test_queued_messages_that_became_one_turn_count_as_read(read, messages, turn):
+    dialog = read(*map(enqueue, messages), user(turn), agent(text("ok")))
+    assert said(dialog) == [("USER", turn), ("AGENT", "ok")] and dialog.unread == []
+
+
+@pytest.mark.parametrize(("queued_times", "later_turns", "listed"), [(1, 1, 0), (2, 1, 1), (2, 2, 0)])
+def test_a_later_turn_with_exactly_its_text_clears_one_queued_message(read, queued_times, later_turns, listed):
+    dialog = read(*[enqueue("yes")] * queued_times, user("Wait."), agent(text("ok")), *[user("yes")] * later_turns)
+    assert [turn.text for turn in dialog.unread] == ["yes"] * listed
+
+
+@pytest.mark.parametrize(
+    ("message", "turns"),
+    [(TWO_LINES, ["Merge it."]), ("yes", ["no", "Wait.\nyes"]), ("yes", ["yes, but wait for the merge"])],
+    ids=["no turn has all of it", "only a line of a later turn", "only a part of a line"],
+)
+def test_a_queued_message_that_the_next_turn_does_not_hold_is_listed_whole(read, message, turns):
+    dialog = read(enqueue(message), *map(user, turns))
+    assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", message)]
+
+
 def test_a_queued_message_the_user_took_back_is_not_shown_as_unread(read):
     pop_all = {"type": "queue-operation", "operation": "popAll", "content": "delete the branch"}
     dialog = read(enqueue("delete the branch"), enqueue(PEER_TEXT), pop_all, enqueue("keep the branch"), user("keep the branch"), enqueue("thanks"))

@@ -118,7 +118,13 @@ def test_spaces_in_a_transcripts_json_make_no_difference(tmp_path, capsys, separ
 
 
 def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
-    texts = ["boom, says root_cause_signs", 'boom {"known_case": 1}', "boom " + "x" * 3500 + " root_cause_signs " + "x" * 1500, "boom, a known_case"]
+    texts = [
+        "boom, says root_cause_signs",
+        'boom {"known_case": 1}',
+        '{"by_kind": {}} boom',
+        "boom " + "x" * 3500 + " root_cause_signs " + "x" * 1500,
+        "boom, a known_case",
+    ]
     records = [record for n, text in enumerate(texts) for record in _call(RECENT, text, n)]
     records += [_record(RECENT, "user", text, 100 + n) for n, text in enumerate(texts)] + [_said(RECENT, text, 200 + n) for n, text in enumerate(texts)]
     _write(tmp_path, records)
@@ -400,3 +406,11 @@ def test_the_signs_in_the_repo_can_be_read(tmp_path, capsys):
     signs_file = Path(root_cause_signs.__file__).with_name("root_cause_signs.json")
     code, out = _run_paths(SignPaths(home=tmp_path, signs_file=signs_file), capsys)
     assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
+
+
+def test_the_transcripts_of_another_project_are_not_searched(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    assert _hits(tmp_path, capsys) == 1
+    (folder,) = tmp_path.glob(".claude/projects/*")
+    folder.rename(folder.with_name(f"{str(tmp_path).replace('/', '-')}-NN-notes"))
+    assert _hits(tmp_path, capsys) == 0

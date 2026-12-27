@@ -1,4 +1,4 @@
-"""tools__contract, section 2: text that occurs more than once, for the commands that find text in a doc."""
+"""tools__contract, section 2: text that occurs more than once, and text to find that is empty, for the commands that find text in a doc."""
 
 from __future__ import annotations
 
@@ -137,6 +137,33 @@ def test_an_occurrence_below_one_is_an_error(google, run_command, run_mcp_tool, 
     tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, occurrence=occurrence, **command.tool_arguments)
     assert "raised" in tool_result, tool_result
     assert doc.snapshot() == before
+
+
+@each_command
+def test_empty_text_to_find_is_an_error(google, run_command, run_mcp_tool, command) -> None:
+    doc = google.add(google.text("One\ntwo words\n"))
+    before = doc.snapshot()
+    result = run_command(*["" if part == "beta" else part for part in command.argv(google.doc_id)])
+    assert (result.state, result.exit_code) == ("error", 2), result
+    tool_arguments = {name: "" if value == "beta" else value for name, value in command.tool_arguments.items()}
+    tool_result = run_mcp_tool(command.tool, doc_id_or_url=google.doc_id, **tool_arguments)
+    assert "raised" in tool_result, tool_result
+    assert doc.snapshot() == before
+
+
+def test_empty_text_to_find_is_invalid_in_a_doc_change_list(google, run_mcp_tool) -> None:
+    doc = google.add(google.text("One\ntwo words\n"))
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": "", "text": "x"}])
+    assert [change["status"] for change in out["changes"]] == ["invalid"] and doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize("nothing", ["", " "], ids=["empty", "only_whitespace"])
+def test_a_section_without_words_is_an_error(google, run_command, run_mcp_tool, nothing) -> None:
+    google.add(google.text("First part\n", style="HEADING_1"), google.text("A beta.\n"))
+    result = run_command("read", google.doc_id, "--section", nothing)
+    assert (result.state, result.exit_code) == ("error", 2), result
+    assert "raised" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, section=nothing)
 
 
 @each_command

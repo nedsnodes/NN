@@ -45,6 +45,10 @@ REAL_PROMPT_FILES = {
         "helper": "trial-manager-quiet-park",
         "later_turn": " A later turn does not cancel the park.",
     },
+    **{
+        REPO_ROOT / f"src/nn/agent_systems/agent_memory/user_decision_check/{name}__prompt.md": fields
+        for name, fields in {"user_decision_check": {}, "user_decision_check__role": {}, "user_decision_check__message": {"chat": "nn-leader"}}.items()
+    },
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
     expert.DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE: {"commit": "0123456789ab", "deleted": ""},
@@ -59,18 +63,27 @@ REAL_PROMPT_FILES = {
     pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
+    REPO_ROOT / "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
 }
 
 
-@pytest.mark.parametrize("path", cold_read.COLD_READ_ZERO_CONTEXT_READERS.values(), ids=lambda path: path.name)
-def test_each_zero_context_reader_prompt_has_a_master(path):
+# Prompt files whose text shows an answer as JSON, which the test of REAL_PROMPT_FILES would take for a field that wasn't filled in.
+PROMPT_FILES_WITH_JSON = [
+    REPO_ROOT / "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
+]
+
+
+@pytest.mark.parametrize("path", [*cold_read.COLD_READ_ZERO_CONTEXT_READERS.values(), *PROMPT_FILES_WITH_JSON], ids=lambda path: path.name)
+def test_each_of_these_prompt_files_has_a_master(path):
+    assert path.is_file()
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 
 @pytest.mark.parametrize(("path", "fields"), REAL_PROMPT_FILES.items(), ids=lambda value: getattr(value, "name", ""))
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
-    assert text.strip() and "{" not in text and not text.endswith("\n")
+    assert text.strip() and not text.endswith("\n")
+    assert "{" not in text or path.name == "user_decision_check__prompt.md"  # which shows JSON
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 

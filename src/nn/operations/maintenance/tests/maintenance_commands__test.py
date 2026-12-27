@@ -7,9 +7,11 @@ from typing import Any, NoReturn
 
 import pytest
 
+from nn.operations.maintenance.agent_task_user_questions_check.agent_task_user_questions_check import run_agent_task_user_questions_check_cli
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import DigestPaths, run_failed_calls_digest_cli
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import DriftPaths, run_instructions_export_drift_check_cli
 from nn.operations.maintenance.ned_box_records_fetch.ned_box_records_fetch import run_ned_box_records_fetch_cli
+from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import run_transcript_sweep_cli
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import TimerPaths, run_transcript_sweep_timer_cli
 
@@ -20,10 +22,12 @@ def _refuse(*args: Any, **kwargs: Any) -> NoReturn:
 
 COMMANDS: dict[str, tuple[Callable[[list[str], Path], int], str]] = {
     "sweep": (lambda argv, home: run_transcript_sweep_cli(argv, home=home), "--minute=5"),
+    "search": (lambda argv, home: run_transcript_search_cli(["boom", *argv], home=home), "--limi=5"),
     "timer": (lambda argv, home: run_transcript_sweep_timer_cli(argv, paths=TimerPaths(home=home), run=_refuse), "--dry"),
     "digest": (lambda argv, home: run_failed_calls_digest_cli(argv, paths=DigestPaths(home=home), run=_refuse, job_runner=_refuse), "--dry"),
     "drift": (lambda argv, home: run_instructions_export_drift_check_cli(argv, paths=DriftPaths(home=home), run=_refuse, masters_check=_refuse), "--appl"),
     "fetch": (lambda argv, home: run_ned_box_records_fetch_cli(argv, home=home, run=_refuse, platform=lambda: "darwin"), "--appl"),
+    "questions": (lambda argv, home: run_agent_task_user_questions_check_cli(argv, home=home, run=_refuse), "--dry"),
 }
 
 

@@ -84,6 +84,12 @@ class NedBox:
     def requests_sent(self) -> list[str]:
         return self.requests_file.read_text(encoding="utf-8").splitlines() if self.requests_file.exists() else []
 
+    def files_but_the_run_log(self) -> dict[str, bytes | None]:
+        """files_under its HOME, without the log of program runs, which every run may add to, and the folders that hold it."""
+        log = self.home / ".local" / "state" / "NN_logs" / "tools" / "program_runs"
+        files = files_under(self.home).items()
+        return {name: content for name, content in files if not (log.is_relative_to(self.home / name) or (self.home / name).is_relative_to(log))}
+
     def environment(self, **changes: str) -> dict[str, str]:
         return {"PATH": os.environ["PATH"], "HOME": str(self.home), "NN_MAC_SSH_PROGRAM": str(self.ssh), **changes}
 
