@@ -32,7 +32,6 @@ from nn_gdocs.doc_text_index import (
     _has_insertion_marker,
     _is_top_level_unordered,
     _keeps_marks_as_typed,
-    bulleted_paragraph_starts,
     chip_mark,
     fence_after,
     find_needle_positions,
@@ -40,6 +39,7 @@ from nn_gdocs.doc_text_index import (
     resolve_write_mode,
     select_tab,
     short_links_as_words,
+    shown_list_marks,
     utf16_len,
 )
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
@@ -430,7 +430,7 @@ class _ChangeFinder:
         self.text, self.starts, *_, self.links = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
         self.position_of = {index: pos for pos, index in enumerate(self.starts)}  # without what is pending deletion, which the draft shows
         self.body = body
-        self.bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
+        self.list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
         self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         self.is_edit = is_edit
         self.chips = {at for line in lines for part in (line, *line.cells) for at in part.chips}
@@ -759,7 +759,7 @@ class _ChangeFinder:
 
     def places_of(self, words: str) -> list[int]:
         """The doc index of each match that doc_change_list_apply counts."""
-        return [self.starts[pos] for pos, _ in find_needle_positions(self.text, self.starts, words, self.bullets)]
+        return [self.starts[pos] for pos, _ in find_needle_positions(self.text, self.starts, words, self.list_marks)]
 
     def _end_before(self, pos: int) -> int:
         """The doc index just behind the character before this one."""
@@ -824,7 +824,7 @@ class _ChangeFinder:
             self.found.refuse(line, _NO_SUCH_CHIP)
             return
         # "- x" is found only as a real bullet when there is one. Then other text around the same place has to do.
-        while pos not in (hits := [at for at, _ in find_needle_positions(self.text, self.starts, found, self.bullets)]):
+        while pos not in (hits := [at for at, _ in find_needle_positions(self.text, self.starts, found, self.list_marks)]):
             if op == "insert_after" and end - pos > 1:
                 pos += 1
             elif op in ("insert_before", "paragraph_kind_set", "table_row_insert") and end - pos > 1:
@@ -840,7 +840,7 @@ class _ChangeFinder:
         if op == "replace" and len(hits) > 1 and not self.is_edit and is_header_only(self.body, self.starts[pos], self.starts[end], ""):
             # With an occurrence, a change to the header would only be suggested, so more of the line in front goes with it.
             def is_only_match(first: int) -> bool:
-                return find_needle_positions(self.text, self.starts, self.text[first:end], self.bullets) == [(first, end - first)]
+                return find_needle_positions(self.text, self.starts, self.text[first:end], self.list_marks) == [(first, end - first)]
 
             first = pos
             while not is_only_match(first) and first and self.text[first - 1] != "\n" and not self.links[first - 1] and self._is_unbroken(first - 1, first + 1):
