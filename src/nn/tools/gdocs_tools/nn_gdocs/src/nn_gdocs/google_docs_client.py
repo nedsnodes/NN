@@ -65,6 +65,7 @@ from nn_gdocs.doc_text_index import (
     find_header_last_edit_range,
     find_header_lines,
     find_text_range,
+    is_item_with_mark,
     paragraph_at,
     render_accepted_markdown,
     render_document_markdown,
@@ -1177,7 +1178,7 @@ class Replacement:
             text,
             write_mode=write_mode,
             preserve_link=self.preserve_link if preserve_link is None else preserve_link,
-            at_paragraph_start=self._place_at(words.start_index).at_start,
+            at_paragraph_start=(self.first if words.start_index == self.target.start_index else self._place_at(words.start_index)).at_start,
             at_paragraph_end=place.at_text_end and not is_above,
             place=place,
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
@@ -1269,6 +1270,8 @@ def plan_replacement(
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link."""
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
+    if is_item_with_mark(find, target.text):
+        first = replace(first, at_start=True)  # also behind words of the item that are pending deletion
     find, text = _without_shown_numbers(find, text, target.text)
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
     written = text
