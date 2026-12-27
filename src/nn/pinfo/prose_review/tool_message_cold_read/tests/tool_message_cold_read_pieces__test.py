@@ -33,6 +33,13 @@ CODE = [
     ('print(f"There was no folder {name!r:>9} today")', ["There was no folder {..} today"]),
     ('print("There was no file {} in {folder}".format(name, folder=name))', ["There was no file {..} in {..}"]),
     ('print("There was no branch %s after %d tries" % (name, 3))', ["There was no branch {..} after {..} tries"]),
+    ('print("There was no {number}")', []),
+    ('print("There was no {number} here")', ["There was no {..} here"]),
+    ("""print('Send {"op": "replace"} for each of them')""", ['Send {"op": "replace"} for each of them']),
+    ('print(f"There was no {{number}} in the text")', ["There was no {number} in the text"]),
+    ('print(f"tasks[{name}].prompt_file is missing")', []),
+    ('print(f"tasks[{name}].prompt_file is missing there")', ["tasks[{..}].prompt_file is missing there"]),
+    ("print(FILLED_IN_HERE.format(number=name))", []),
     ("""print(f"Tell the owner this: {name or 'nothing at all was found'}")""", ["Tell the owner this: {..}", "nothing at all was found"]),
     ('parser = argparse.ArgumentParser(description="What this program is for", epilog="And how it ends then")', []),
     ('parser.add_argument("--name", help="The name of the task")', []),
@@ -50,6 +57,8 @@ CODE = [
 CONSTANTS = [
     ('ONLY_HELP = "A constant that only help uses"', []),
     ('HELP_AND_MESSAGE = "A constant that messages use too"', ["A constant that messages use too"]),
+    ('FILLED_IN_HERE = "agy requests changes on pull request {number}"', ["agy requests changes on pull request {..}"]),
+    ('FILLED_IN_ELSEWHERE = "codex requests changes on pull request {number}"', ["codex requests changes on pull request {..}"]),
 ]
 TEST_FILES = [
     "src/nn/tools/tests/helper.py",

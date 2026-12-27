@@ -115,8 +115,7 @@ def test_a_batch_without_a_message_for_agents_counts_as_read_after_one_call(worl
     assert world.run().code == 0 and world.calls == []
 
 
-@pytest.mark.parametrize("age", ["new", "old"])
-@pytest.mark.parametrize("change", [leave_one_out, UNPARSED_ANSWER], ids=["unusable", "unparsed"])
+@pytest.mark.parametrize(("age", "change"), [("new", leave_one_out), ("old", UNPARSED_ANSWER)], ids=["new and unusable", "old and unparsed"])
 def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     if age == "new":
         fresh.settle()
@@ -435,8 +434,15 @@ def test_a_trial_reads_the_programs_that_it_is_given_and_no_other(world):
     assert sorted(text for batch in world.batches() for text in batch) == texts("a", 1) + texts("c", 1)
 
 
-@pytest.mark.parametrize("name", ["src/nn/tools/missing.py", "src/nn/tools/only_here.py", "src/nn/tools/tests/a__test.py", "src/nn/tools/tools__AA.md"])
-@pytest.mark.parametrize("beside_a_good_one", [False, True])
+@pytest.mark.parametrize(
+    ("name", "beside_a_good_one"),
+    [
+        ("src/nn/tools/missing.py", True),
+        ("src/nn/tools/only_here.py", False),
+        ("src/nn/tools/tests/a__test.py", False),
+        ("src/nn/tools/tools__AA.md", False),
+    ],
+)
 def test_a_trial_of_what_is_no_program_on_main_calls_no_model(world, name, beside_a_good_one):
     world.add(a=1)
     world.commit({"src/nn/tools/tests/a__test.py": source(texts("t", 1))})

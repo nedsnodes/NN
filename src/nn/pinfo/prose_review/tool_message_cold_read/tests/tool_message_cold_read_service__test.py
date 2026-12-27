@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-[UNIT_FILE] = Path(__file__).resolve().parents[1].glob("*.service")
+UNIT_FILE = Path(__file__).resolve().parents[1] / "nn-tool-message-cold-read.service"  # its name lets affected_tests_run find these tests
 SRC = next(parent for parent in UNIT_FILE.parents if parent.name == "src")
 MODULE = "nn/pinfo/prose_review/tool_message_cold_read/tool_message_cold_read.py"
 FAKE_UV = f"""#!/bin/bash
