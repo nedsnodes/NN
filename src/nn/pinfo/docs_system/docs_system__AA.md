@@ -1,10 +1,12 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:01Z · #last\_fast\_review: 2026-12-27T06:22Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs\_system\_\_AA.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:43Z · #last\_fast\_review: 2026-12-27T10:43Z · #last\_full\_review: 2026-12-26T06:44Z
 
-Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
+Read to use: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
+
+Read to change: docs\_system\_\_contract (Drive only) · docs\_system\_\_test\_plan (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md)
 
 ---
 
-NN's documentation subsystem: what it is, how it works and why
+NN's docs system: what it is for, how to use it, and its limits
 
 ## 1. Summary
 
@@ -42,26 +44,29 @@ Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
 - Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
 - [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
-- Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
+- Lower-level docs link to their parent. In the header, "Read to use:" and "Read to change:" link only to the pages that a reader of this page needs next (section 5). In the text, a page for users, such as an `__AA` page or a `__runbook`, links only to other pages for users.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
 
 ## 4. Page Titles and File Names
 
 - Do not repeat the Drive file name at the top of the page. The first line below the header block is a title in normal words (section 5).
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
-- To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The copies in Git don't have the IDs, so documentation-expert doesn't know them.
+- To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The copies in Git don't have the IDs, so documentation-expert, the agent that the ask-docs skill asks, doesn't know them.
 - A page's path in Git is in its own header (Exports To), not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens ([naming\_\_AA](../naming__AA.md)). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - File names start with the thing they are about, such as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), so that a subsystem's pages sort together.
-- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first. Only handoffs, scratchpads, the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So before a page is added to the export, docs\_manager reads it for anything else private. After that, everyone who edits or suggests text in an exported page keeps private content out of it, because both reach the public repo. docs\_manager reads the changes in each export for private content before it opens the PR. It also runs the export; to have a page added, ask it. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. A doc's owner doesn't open an export PR of its own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. If main needs your doc soon, message docs\_manager with the doc's name and the reason; it can export just that doc.
+- What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first. Only handoffs, scratchpads, the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So before a page is added to the export, docs\_manager reads it for anything else private. After that, everyone who edits or suggests text in an exported page keeps private content out of it, because both reach the public repo. docs\_manager reads the changes in each export for private content before it opens the PR. It also runs the export; to have a page added, ask it. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. A doc's owner doesn't open an export PR of its own, even for one doc (only AGENTS.md, prompts and skills go another way: section 10), because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. If main needs your doc soon, message docs\_manager with the doc's name and the reason; it can export just that doc.
 - Suggestions on Git export: the copy of a doc in Git includes its pending suggestions, as if the user had already accepted them. So agents reading Git may see wording the user hasn't approved. If the user rejects a suggestion, its text leaves Git at the next export. The export tool (nn.pinfo.docs\_system.docs\_export) lists the suggestions it included in its manifest (src/nn/pinfo/docs\_system/docs\_export/docs\_export\_manifest.json), and at each export reports which were added or removed since the last one. Files that agents load as instructions are the exception: AGENTS.md and the masters of agent instructions, prompts and skills are exported with accepted text only.
 
 ## 5. Page Header
 
-Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds two short paragraphs:
+Every page starts with a header block (its frontmatter), ended by a Google Docs horizontal line (Insert › Horizontal line). Everything above the line is metadata about the page, and everything below it is the page's content. A doc created from Markdown gets the line automatically from a --- line, and the Markdown export writes the horizontal line back as ---. The Docs API cannot insert a horizontal line into an existing doc, so on an existing doc a human inserts it, or an agent leaves a plain --- line as a placeholder for a human to convert. The block holds up to three short paragraphs:
 
 1. Parent: \<parent page link\> · Exports To: src/nn/\<subsystem\>/\<file\>.md (left out on Drive-only docs) · Owner: \<named agent\> · Status: \<status\> · `#edit` or `#suggest` (default `#edit`) · `#last_edit`: TIME · `#last_fast_review`: TIME or pending · `#last_full_review`: TIME or pending · `#last_user_approval`: TIME (left out until the user has approved the page)
-2. Related: \<links to sibling docs\>. Every header has this line, even if it is blank, except in a `__handoff` doc
+2. Read to use: \<links to pages that help the reader use a system\>. On a design, this is the system's `__AA` page
+3. Read to change: \<links to the design of the system, and what belongs to it\>. On a page for users, this is the system's `__HLD`. On a design, these are its `__contract`, its `__test_plan` and the designs it depends on
+
+Leave out a line that would have no links. On an older page, "Related:" stays valid until the page is next rewritten: then sort its links into the two lines, and drop those that the reader doesn't need next.
 
 The owner is a named agent from [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The overall information architecture is owned by pinfo\_manager. The owner keeps the page correct, so when something in a page is wrong, send a message to the owner that its header names. The owner of a named agent's own instructions doc is nn-leader.
 
@@ -72,7 +77,7 @@ The first line of the page's content, below the header block, is a title in norm
 - An `__AA` page: "The Pinfo system: what it is for, how to use it, and its limits"
 - A `__runbook` page: "How to park a named agent: the steps"
 
-If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. A `__handoff` doc has no title line, Related line or other metadata line. The tools that start and park agents read the first line of text below its header line, so that line must be the status line: Last updated: DATE · Status: active or parked · Wake on: WHAT · Last scratchpad entry handled: ENTRY HEADER. The last field is the cursor: at the next start, the agent gets the scratchpad entries after that one.
+If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. A `__handoff` doc has no title line or other metadata line. The tools that start and park agents read the first line of text below its header line, so that line must be the status line: Last updated: DATE · Status: active or parked · Wake on: WHAT · Last scratchpad entry handled: ENTRY HEADER. The last field is the cursor: at the next start, the agent gets the scratchpad entries after that one.
 
 ## 6. Document Statuses. See [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -124,7 +129,7 @@ Prompts and skills: plain\_text\_masters\_export copies the text of each Google 
 
 AGENTS.md: agent\_instructions\_manager exports it, scrubs it by hand and opens the PR. The rules of the scrub:
 
-Drop the header block and the Related line.
+Drop the header block.
 
 Drop every part that doesn't work yet, whether it is tagged `#aspirational`, `#raw` or `#placeholder`. An agent reading an instruction file follows everything in it as if it were real.
 
@@ -140,7 +145,7 @@ The scrubbed file lands through a PR and is reviewed like code. To make it, expo
 
 - How to add or delete a table row is in [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md).
 - docs\_export --export takes about a minute and reads every doc once or twice, so start no other bulk Google Docs reads beside it.
-- An export over 200,000 bytes is too large for the review tool. Commit it all on one branch, one commit per part, then cherry-pick each part onto its own branch from main. New files go in the same PR as the manifest, and before the docs that link to them. A renamed page goes in the same PR as every link to it. A page that is deleted goes in the same PR as the manifest, and its incoming links go in that PR or an earlier one. Without new, renamed or deleted files, the PRs are independent.
+- An export whose git diff is over 200,000 bytes is too large for pull\_request\_needed\_reviews. Commit it all on one branch, one commit per part, then cherry-pick each part onto its own branch from main. New files go in the same PR as the manifest, and before the docs that link to them. A renamed page goes in the same PR as every link to it. A page that is deleted goes in the same PR as the manifest, and its incoming links go in that PR or an earlier one. Without new, renamed or deleted files, the PRs are independent.
 - NN\_\_AA.md is at the repo's root, so git add src misses it.
 - To rename an exported page, change its path in doc\_export\_map and add the old path to retired\_files, both in \~/.config/nedsnodes/docs-export.json on ned-box.
 - Anyone who has the link can open the Google Doc What is NedsNodes (NN), so keep its ID out of Git.

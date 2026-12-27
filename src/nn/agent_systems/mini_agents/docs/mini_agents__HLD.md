@@ -1,4 +1,4 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T09:49Z · #last\_fast\_review: 2026-12-26T06:45Z · #last\_full\_review: 2026-12-26T06:45Z
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/mini\_agents/docs/mini\_agents\_\_HLD.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:20Z · #last\_fast\_review: 2026-12-26T06:45Z · #last\_full\_review: 2026-12-26T06:45Z
 
 Related: [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [coordination\_\_AA](../../coordination/coordination__AA.md)
 
@@ -59,7 +59,7 @@ A kind whose pack holds AGENTS.md, the glossary or the naming rules: the six-tas
 
 cold-read: the planted-defect A/B in [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md), section 3, finds as many planted defects as with the current pack, with no more wrong findings.
 
-code-review: a replay of past PRs with known bugs (pull\_request\_review\_replay, in [code\_review\_\_AA](../../../design_to_main/code_review/code_review__AA.md)) finds as many of them, with no more wrong findings. code\_review\_system\_manager picks the PRs, and uses the same ones for both packs. Run both arms on the same machine with the same CASE.json, so that only the pack differs: pull\_request\_review\_replay run CASE.json for the pack on main, and the same with --review\_rules\_commit COMMIT for the new one, after you commit the changed setup locally. It takes the setup and its files from that commit. Don't use the merge gate's review-replay for either arm: its account, effort and PR description can differ, and a later description may name the bugs.
+code-review: a replay of past PRs with known bugs (pull\_request\_review\_replay, in [code\_review\_\_AA](../../../design_to_main/code_review/code_review__AA.md)) finds as many of them, with no more wrong findings. code\_review\_system\_manager picks the PRs, and uses the same ones for both packs. Run both arms on the same machine with the same CASE.json, so that only the pack differs: uv run python -m nn.design\_to\_main.code\_review.pull\_request\_review\_replay run CASE.json for the pack on main, and the same with --review\_rules\_commit COMMIT for the new one, after you commit the changed setup locally. It takes the setup and its files from that commit. Don't use the merge gate's review-replay for either arm: its account, effort and PR description can differ, and a later description may name the bugs.
 
 ## 6. Open Questions
 

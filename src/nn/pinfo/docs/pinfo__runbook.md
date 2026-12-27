@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T10:39Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -11,7 +11,7 @@ A subsystem has two main docs, one for each thing that a reader may be about to 
 - SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has one.
 - SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
 
-An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its last line, which says that it is for changing the subsystem. Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing.
+An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, after "Read to change:". Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing.
 
 The sections come in this order, so that a reader always knows where to look: Summary to Subsystems in the `__AA`, and Design to Notes in the `__HLD`. Leave out any that would be empty.
 
@@ -46,7 +46,7 @@ Agents forget most of what they read once on a page. So before you write a rule 
 
 4\. A page says it: the `__AA` of its subsystem, or AGENTS.md if every named agent needs the rule for all its work.
 
-A message that code sends to agents needs as much care as a page, so cold-read every one, even a single line. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
+A message that code sends to agents needs as much care as a page. When more than 30 words of it are new or changed since its last cold read, cold-read it. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
 
 To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md).
 
