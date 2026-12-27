@@ -1,6 +1,6 @@
 Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T18:12Z · #last\_fast\_review: 2026-12-26T16:40Z · #last\_full\_review: 2026-12-26T04:39Z
 
-Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
+Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
 ---
 
@@ -10,7 +10,7 @@ Scope: what a meta-tool is, when it pays, what the one generic runner must do, w
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. There are two kinds. A `meta_tool` needs no AI step: its steps are plain code and other tools. A `smart_meta_tool` also has at least one step that asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means either kind. The definitions are in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. There are two kinds. A `meta_tool` needs no AI step: its steps are plain code and other tools. A `smart_meta_tool` also has at least one step that asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means either kind. The definitions are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
 
 The design: one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -98,7 +98,7 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 
 ## 5. State Machine Language
 
-Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and `CPC`. The design: the machine is in its `__state_machine` JSON file and, once the runner is needed (§3), a small loop runs it. Parts fit together because every step reports one of the same standard states (`NN_state` in [NN\_glossary](../../../PIA/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
+Write the code of state machines in Python. Machines must be easy to assemble, rearrange and change component by component, with one canonical place for each function, mini-agent, meta-tool and `CPC`. The design: the machine is in its `__state_machine` JSON file and, once the runner is needed (§3), a small loop runs it. Parts fit together because every step reports one of the same standard states (`NN_state` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), not because they share a state machine library. Python's standard library has no state machine module; transitions, python-statemachine and pydantic-graph are outside packages to compare if the small loop isn't enough.
 
 ## 6. Claude Code's Own Features
 
