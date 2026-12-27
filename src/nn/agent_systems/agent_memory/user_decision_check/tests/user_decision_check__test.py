@@ -488,12 +488,17 @@ def test_only_docs_that_changed_are_read_again(world, check_again):
 def test_some_docs_are_left_out(world, check_again):
     world.add_doc("A", "agents_Scratchpad_2026")
     world.add_doc("B", "old_ARCHIVE__AA")
-    world.add_doc("C", "trial_manager__handoff")
+    world.add_doc("C", "tools_manager__handoff")
     world.add_doc("D", "a_picture", mimeType="image/png")
     world.add_doc("E", "session__handoff_rules")
     world.add_doc("F", "a_scratchpad")
     world.add_doc("G", "archived_plans")
-    assert check_again()[1] == ["E", "STYLE"]
+    world.add_doc("H", "NN Test — a table")
+    world.add_doc("I", "trial_manager__instructions")
+    world.add_doc("J", "a_plan", folder="temp")
+    world.add_doc("K", "another_plan", folder="temp/PIA/docs")
+    world.add_doc("L", "how_a_trial_runs__AA")  # its name only holds it
+    assert check_again()[1] == ["E", "L", "STYLE"]
 
 
 def test_archived_docs_are_left_out_and_a_doc_that_moves_there_loses_its_file(world, check_again):
@@ -568,6 +573,13 @@ def test_the_real_mini_agent_start_takes_the_command_and_its_answer_is_read(worl
     monkeypatch.setattr(world, "run_mini_agent", run_for_real)
     assert world.check()["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
     assert "DECIDED: Always use tabs." in world.sent[0][1]
+
+
+@pytest.mark.parametrize(("quote", "is_sent"), [("Yes", False), ("you can", False), ("Yesterday you", True)])
+def test_a_quote_is_made_of_whole_words(world, quote, is_sent):
+    world.chat(types("Yesterday you can't have meant tabs.", OLD))
+    world.items = [item(quote)]
+    assert world.check()["output_state"] == "checked" and len(world.sent) == is_sent
 
 
 @pytest.mark.parametrize(
