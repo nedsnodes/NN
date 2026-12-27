@@ -236,10 +236,10 @@ CANNOT_CHECK = {
 }
 
 
-@pytest.mark.parametrize("change", CANNOT_CHECK.values(), ids=CANNOT_CHECK)
-def test_a_park_that_cannot_check_is_an_error(ready, park, change):
-    change(ready)
-    code, output = park()
+@pytest.mark.parametrize(("case", "options"), [*((case, []) for case in CANNOT_CHECK), *((case, ["--hand-off"]) for case in CANNOT_CHECK if "config" in case)])
+def test_a_park_or_a_hand_off_that_cannot_check_is_an_error(ready, park, case, options):
+    CANNOT_CHECK[case](ready)
+    code, output = park(*options)
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (2, "error", False, []) and output["reasons"]
     assert ready.tmux == {NAME}
 

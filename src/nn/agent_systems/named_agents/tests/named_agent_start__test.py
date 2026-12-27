@@ -1743,6 +1743,7 @@ def test_a_coder_that_crashed_is_treated_as_any_agent(stocked, start_and_read_pr
 CONFIGS = {
     "not in agents": lambda box: box.write_config(agents={}),
     "no agents": lambda box: box.write_config(agents=None),
+    "no session_note": lambda box: box.write_config(),
     "ignored keys, session_note false": lambda box: box.write_ignored_keys(session_note=False),
     "ignored keys, session_note not a boolean": lambda box: box.write_ignored_keys(session_note="x"),
 }
@@ -1750,8 +1751,11 @@ CONFIGS = {
 
 @pytest.mark.parametrize("agent_name", [NAME, CODER])
 @pytest.mark.parametrize("change", CONFIGS.values(), ids=CONFIGS)
-def test_a_new_session_is_told_everything_whatever_these_keys_of_the_config_say(stocked, start_and_read_prompt, agent_name, change):
+def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_the_config_say(stocked, start, close, start_and_read_prompt, agent_name, change):
     change(stocked)
-    _, text = start_and_read_prompt("--previous_transcript", str(write_noted_transcript(stocked, OLD_ID)))
+    old = start()[1]["session_id"]
+    write_noted_transcript(stocked, old)
+    close(old)
+    _, text = start_and_read_prompt()
     assert text.startswith(f"Start up as {agent_name}.") and all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
     assert_holds_the_last_session(stocked, text)
