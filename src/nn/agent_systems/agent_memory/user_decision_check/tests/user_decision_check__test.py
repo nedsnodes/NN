@@ -219,11 +219,20 @@ OLD = NOW - hours(10)
 # --- a whole run
 
 
-SENT = {  # for each status: the user's words, the decision, what the docs lack, the doc where it belongs, and its owner
-    "partly": ("Never merge on a Friday.", "No merges before a weekend", "Only Sunday is named", "merge__AA", "merge_manager"),
-    "contradicted": ("Use tabs in every file.", "Indent without spaces", "Four blanks are wanted", "style__AA", "tools_manager"),
-    "missing": ("Reports go to the wiki.", "Findings have one home", "Nothing names a place", "wiki__AA", "wiki_manager"),
-}
+SENT = {  # for each status: the user's words, the decision, what the docs lack, the doc where it belongs, its owner, and a doc found with its words
+    "partly": (
+        "Never merge on a Friday.", "No merges before a weekend", "Only one day is named", "merge__AA", "merge_manager",
+        "calendar__AA.md", "Sundays are for rest",
+    ),
+    "contradicted": (
+        "Use tabs in every file.", "Indent without spaces", "Four blanks are wanted", "style__AA", "tools_manager",
+        "editor__AA.md", "Press the long key",
+    ),
+    "missing": (
+        "Reports go to the wiki.", "Findings have one home", "Nothing names a place", "wiki__AA", "wiki_manager",
+        "report__AA.md", "Write it up at once",
+    ),
+}  # fmt: skip
 ON_A_PAGE = ("Blue is our color.", "The brand has one shade")
 
 
@@ -235,9 +244,9 @@ def run_whole(folder, *, private=None):
     world.chat(types(f"Listen. {SENT['partly'][0]} {ON_A_PAGE[0]}", OLD), number=1)
     world.chat(types(f"{SENT['contradicted'][0]} {SENT['missing'][0]}", OLD + hours(1)), number=2)
     world.items = [
-        item(quote, status, decision=decision, gap=gap, belongs_in=doc, private=status == private) for status, (quote, decision, gap, doc, _) in SENT.items()
+        item(quote, status, decision=decision, gap=gap, belongs_in=doc, private=status == private, file=file, doc_quote=doc_quote)
+        for status, (quote, decision, gap, doc, _, file, doc_quote) in SENT.items()
     ]
-    world.items[0].update(file="merge__AA.md", doc_quote="a doc's words")
     world.items.append(item(ON_A_PAGE[0], "on_a_page", decision=ON_A_PAGE[1], gap=None, file="style__AA.md", doc_quote="Blue."))
     return world, world.check()
 
@@ -281,6 +290,17 @@ def test_only_a_private_item_has_the_mark(tmp_path):
         place = len(os.path.commonprefix([plain, text]))
         start, end = part_about(plain, status)
         assert len(text) > len(plain) and text.endswith(plain[place:]) and start <= place <= end, (status, text)
+
+
+def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_or_nothing(tmp_path):
+    texts = set()
+    for status in SENT:
+        world = World(tmp_path / status)
+        world.chat(types("Always use tabs.", OLD))
+        world.items = [item("Always use tabs.", status, file="style__AA.md", doc_quote="Use spaces.")]
+        world.check()
+        texts.add(world.sent[0][1])
+    assert len(texts) == 3
 
 
 def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
