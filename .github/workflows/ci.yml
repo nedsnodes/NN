@@ -13,9 +13,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
       - run: uv run ruff check .
-      # On a pull request, every test runs once, and those that the change can affect run first.
+      # On a pull request, only the tests that the change can affect run. On main, all of them do.
       - if: github.event_name == 'pull_request'
-        run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others
+        run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^
       - if: github.event_name != 'pull_request'
         run: uv run pytest -n 6
       - if: github.event_name != 'pull_request'
