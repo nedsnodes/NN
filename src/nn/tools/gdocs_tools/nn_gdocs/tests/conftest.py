@@ -393,7 +393,7 @@ class FakeDoc:
     new_ids: int = 0
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
-    hides_revision: bool = False  # as Google does for an account that may not edit the doc
+    hides_revision: bool = False  # as Google does in a read for an account that may not edit the doc. Here it goes for the answer to a write too
     revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
 
     @property
@@ -539,7 +539,7 @@ class FakeDoc:
         return {
             "documentId": self.doc_id,
             "replies": [{} for _ in body["requests"]],
-            "writeControl": {"requiredRevisionId": self.revision_id},
+            "writeControl": {} if self.hides_revision else {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
 

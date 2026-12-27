@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -61,7 +63,9 @@ def test_an_older_version_is_a_conflict_and_nothing_is_written(google, doc, appl
     revision_id = doc.revision_id
     doc.someone_inserts("Some", "Another line.\n")
     before = doc.snapshot()
-    _assert_conflict(apply(revision_id, CHANGES[kind], options=options))
+    result = apply(revision_id, CHANGES[kind], options=options)
+    _assert_conflict(result)
+    assert not options or result.out["dry_run"] is True, result
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
@@ -78,6 +82,15 @@ def test_a_change_between_the_read_and_the_write_is_a_conflict_without_another_t
     assert google.writes_received == 1
 
 
+def test_a_tab_that_was_deleted_since_is_a_conflict(google, doc, apply) -> None:
+    google.add_tab(doc, google.text("Second beta.\n"))
+    revision_id = doc.revision_id
+    del doc.tabs[1]
+    doc.revision += 1
+    _assert_conflict(apply(revision_id, REPLACE, options=("--tab", "t.second")))
+    assert google.writes_received == 0 and "beta" in doc.view()
+
+
 def test_without_a_version_from_google_nothing_is_written(google, run_command, doc, apply) -> None:
     revision_id = doc.revision_id
     doc.hides_revision = True
@@ -88,8 +101,33 @@ def test_without_a_version_from_google_nothing_is_written(google, run_command, d
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+@pytest.mark.parametrize("in_between", ["nothing", "someone_writes", "no_version_in_the_answer"])
+def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google, apply, in_between) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER + "Some beta text.\n"))
+
+    def someone_changes_the_doc() -> None:
+        google.after_write = None
+        doc.someone_inserts("Some", "Another line.\n")
+
+    if in_between == "someone_writes":
+        google.after_write = someone_changes_the_doc
+    elif in_between == "no_version_in_the_answer":
+        google.before_write = lambda: setattr(doc, "hides_revision", True)
+    result = apply(doc.revision_id, REPLACE, {"op": "replace", "find": "Owner: x", "text": "Owner: y"})
+    state, exit_code, second, owner = ("applied", 0, "applied", "y") if in_between == "nothing" else ("partly_applied", 1, "not_written", "x")
+    assert (result.state, result.exit_code) == (state, exit_code), result
+    assert [change["status"] for change in result.out["changes"]] == ["applied", second], result
+    assert "Some NEW text." in doc.view() and doc.view(accepted=False).startswith(f"Owner: {owner} ·"), doc.view()
+    assert in_between != "no_version_in_the_answer" or google.writes_received == 1
+
+
 @pytest.mark.parametrize("someone_writes", [False, True], ids=["alone", "someone_writes_in_between"])
-def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google, apply, someone_writes) -> None:
+def test_the_version_that_a_write_gives_counts_the_header_entry_but_hides_no_change_before_it(google, apply, monkeypatch, someone_writes) -> None:
+    """Section 12: after a suggestion, the agent is added to the header, in a write of its own."""
+    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"agents": {"tester_one": {}}}))
+    monkeypatch.setenv("NN_AGENT_NAME", "tester_one")
     doc = google.add(google.text(SUGGEST_HEADER + "Some beta text.\n"))
 
     def someone_changes_the_doc() -> None:
@@ -97,11 +135,13 @@ def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google
         doc.someone_inserts("Some", "Another line.\n")
 
     google.after_write = someone_changes_the_doc if someone_writes else None
-    result = apply(doc.revision_id, REPLACE, {"op": "replace", "find": "Owner: x", "text": "Owner: y"})
-    state, exit_code, second, owner = ("partly_applied", 1, "not_written", "x") if someone_writes else ("applied", 0, "applied", "y")
-    assert (result.state, result.exit_code) == (state, exit_code), result
-    assert [change["status"] for change in result.out["changes"]] == ["applied", second], result
-    assert "Some NEW text." in doc.view() and doc.view(accepted=False).startswith(f"Owner: {owner} ·"), doc.view()
+    first = apply(doc.revision_id, REPLACE)
+    assert first.state == "applied" and "Notified of user edits: tester_one" in doc.text(accepted=False), (first, doc.text())
+    second = apply(first.out["revision_id"], REPLACE | {"find": "text", "text": "words"})
+    if someone_writes:
+        _assert_conflict(second)
+    else:
+        assert second.state == "applied" and "Some NEW words." in doc.view(), second
 
 
 def test_the_version_that_a_write_gives_does_not_hide_a_change_made_right_after_it(google, doc, apply) -> None:
