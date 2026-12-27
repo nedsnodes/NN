@@ -35,7 +35,8 @@ from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgu
 from nn.common.external_tool_wrapper__common import read_external_tool_input
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import parse_doc_header
+from nn.PIA.prose_info.citation_check.quote_match import find_quote
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import TEST_DOC_PREFIXES, parse_doc_header
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import append_json_line, hold_lock
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -135,6 +136,16 @@ def plan_agent_try(paths: UserDecisionCheckPaths, agent: str, checked_until: str
     return AgentTry(agent, taken, "; ".join(problems) or None)
 
 
+def is_left_out(title: str, folder: str) -> bool:
+    """Whether a decision that stands only in this doc isn't written down for good. folder is the doc's path in NN's folder."""
+    return (
+        folder.split("/")[0] in ("archived", "temp")
+        or title.startswith(TEST_DOC_PREFIXES)
+        or title.endswith("__handoff")
+        or any(word in title.lower() for word in ("scratchpad", "archive"))
+    )
+
+
 def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runner) -> list[str]:
     """Bring the copy of NN's Google Docs up to date, reading only those that changed; return a warning for each that can't be read.
 
@@ -150,7 +161,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
     index, warnings = {}, []
     for file in files:
         title, doc_id = file["name"], file["id"]
-        if file["mimeType"] != GOOGLE_DOC_MIME_TYPE or title.endswith("__handoff") or any(word in title.lower() for word in ("scratchpad", "archive")):
+        if file["mimeType"] != GOOGLE_DOC_MIME_TYPE or is_left_out(title, file.get("folder") or ""):
             continue
         entry = {"file": f"{title.replace('/', '_')}.md", "modified_time": file["modifiedTime"]}
         if old_index.get(doc_id) != entry:
@@ -213,10 +224,9 @@ def read_decision_item(item: object) -> DecisionItem:
 
 
 def find_quoted_message(item: DecisionItem, messages: list[UserMessage]) -> UserMessage | None:
-    """The message that holds the item's quote, whatever its white space: the one that the item names, or else the first."""
-    quote = "".join(item.user_quote.split())
+    """The message that holds the item's quote: the one that the item names, or else the first."""
     named = [messages[item.message - 1]] if isinstance(item.message, int) and 1 <= item.message <= len(messages) else []
-    return next((message for message in [*named, *messages] if quote in "".join(message.text.split())), None) if quote else None
+    return next((message for message in [*named, *messages] if find_quote(item.user_quote, message.text, is_prose=True)), None)
 
 
 def find_doc_owner(docs_folder: Path, belongs_in: str) -> str:
