@@ -2545,7 +2545,7 @@ class GoogleDocsClient:
                 for item in self._list_folder_children(batch, page_size, ",properties" if drive_values else ""):
                     parent = next((p for p in item.pop("parents", []) if p in batch), batch[0])
                     if item.get("mimeType") != GOOGLE_FOLDER_MIME_TYPE:
-                        values = {"drive_values": parse_drive_values(item).as_json()} if drive_values and item.get("mimeType") == GOOGLE_DOC_MIME_TYPE else {}
+                        values = {"drive_values": parse_drive_values(item).as_JSON()} if drive_values and item.get("mimeType") == GOOGLE_DOC_MIME_TYPE else {}
                         item.pop("properties", None)
                         files.append({**item, "folder": paths[parent], **values})
                     elif item["id"] not in paths:

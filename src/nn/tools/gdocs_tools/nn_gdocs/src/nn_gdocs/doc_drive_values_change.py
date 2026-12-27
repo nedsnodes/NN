@@ -68,7 +68,7 @@ def _plan_date(raw: dict[str, Any], name: str, time: str) -> list[HeaderEdit]:
 
 
 def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValues) -> dict[str, Any]:
-    return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_json(), "reasons": [reason], "warnings": []}
+    return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_JSON(), "reasons": [reason], "warnings": []}
 
 
 def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, approved_at: str | None) -> str:
@@ -113,13 +113,13 @@ def _change(
             "changed": bool(edits or properties),
             **found,
             "header_changes": header_changes,
-            **new.as_json(),
+            **new.as_JSON(),
             "reasons": [],
             "warnings": [],
         }
         if dry_run or not done["changed"]:
             return done
-        entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}
+        entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_JSON(), "new": new.as_JSON(), **why}
         is_header_done = False
         try:
             if edits:

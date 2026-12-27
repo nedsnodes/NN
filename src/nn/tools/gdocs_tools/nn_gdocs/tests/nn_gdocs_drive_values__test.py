@@ -184,11 +184,28 @@ def test_an_approval_without_a_clear_place_for_its_tag_is_refused(google, add, r
     assert run(LIVE).state == "refused" and google.writes_received == 0 and not _properties(doc)
 
 
-@pytest.mark.parametrize("change", [{"deleted_by": "suggest.a"}, {"inserted_by": "suggest.a"}], ids=["deletes_it", "goes_on_behind_it"])
-def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(google, run, change) -> None:
-    tag = google.text("#raw", **change) if "deleted_by" in change else [*google.text("#raw"), *google.text("_notes", **change)]
-    google.add(google.text("Parent: NN · "), tag, google.text(f" · #suggest\n{BODY}"))
+@pytest.mark.parametrize("place", ["on_it", "behind_it", "in_front_of_it", "at_the_end_of_a_line_without_one"])
+def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(google, run, place) -> None:
+    new = google.text("words", inserted_by="suggest.a")
+    tag = {
+        "on_it": [google.text("#raw", deleted_by="suggest.a")],
+        "behind_it": [google.text("#raw"), new],
+        "in_front_of_it": [new, google.text("#raw")],
+        "at_the_end_of_a_line_without_one": [new],
+    }[place]
+    google.add(google.text("Parent: NN" if place.startswith("at_the_end") else "Parent: NN · "), *tag, google.text(f"\n{BODY}"))
     assert run(LIVE).state == "refused" and google.writes_received == 0
+
+
+@pytest.mark.parametrize("line", ["Parent: NN\vBody text.", "Parent: NN\vStarts as #raw."])
+def test_an_approval_leaves_text_behind_a_soft_line_break_alone(google, add, run, line) -> None:
+    add(f"{line}\n")
+    assert run(LIVE).state == "refused" and google.writes_received == 0
+
+
+def test_a_new_tag_stands_behind_a_smart_chip_at_the_end_of_the_line(google, run) -> None:
+    google.add(google.text("Parent: "), google.chip("richLink", "NN"), google.text(f"\n{BODY}"))
+    assert run(LIVE).state == "ok" and "Parent: <chip: NN> · #live\n" in run(["read"]).out["text"]
 
 
 def test_neither_an_approval_nor_its_withdrawal_leaves_a_tag_that_a_pending_line_break_hides(add, run) -> None:

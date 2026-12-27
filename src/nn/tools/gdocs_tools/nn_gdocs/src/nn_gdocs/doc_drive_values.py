@@ -41,7 +41,7 @@ class DatedValue:
     def as_property(self) -> str:
         return f"{self.time} {self.fingerprint}" if self.fingerprint else self.time
 
-    def as_json(self) -> dict[str, Any]:
+    def as_JSON(self) -> dict[str, Any]:
         return {"time": self.time, "fingerprint": self.fingerprint}
 
 
@@ -54,12 +54,12 @@ class DriveValues:
     last_full_review: DatedValue | None = None
     user_approval: DatedValue | None = None
 
-    def as_json(self) -> dict[str, Any]:
+    def as_JSON(self) -> dict[str, Any]:
         return {
             "owner": self.owner,
             "owner_is_chosen": self.owner_is_chosen,
-            "last_full_review": self.last_full_review and self.last_full_review.as_json(),
-            "user_approval": self.user_approval and self.user_approval.as_json(),
+            "last_full_review": self.last_full_review and self.last_full_review.as_JSON(),
+            "user_approval": self.user_approval and self.user_approval.as_JSON(),
         }
 
     def as_properties(self) -> dict[str, str | None]:

@@ -247,11 +247,22 @@ def _own_header_lines(raw: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _edit_in_line(line: dict[str, Any], first: int, last: int, new_text: str) -> HeaderEdit:
     """The edit that puts new_text in place of the line's characters first to last."""
-    _text, starts, ends = _accepted_chars(line)
+    text, starts, ends = _accepted_chars(line)
     start, end = (starts[first], ends[last - 1]) if first < last else (starts[first],) * 2
-    if (first < last and ends[first : last - 1] != starts[first + 1 : last]) or _touches_pending(line, start, end) or _inserted_at(line, end):
+    if first < last and ends[first : last - 1] != starts[first + 1 : last]:
         raise HeaderEntryError("a pending suggestion, a smart chip or a picture stands in the part of the header to change; settle or move it first")
+    _check_place_in_line(line, text, start, end)
     return start, end, new_text
+
+
+def _check_place_in_line(line: dict[str, Any], text: str, start: int, end: int) -> None:
+    if _LINE_BREAK_RE.search(text.removesuffix("\n")):
+        raise HeaderEntryError(
+            "the header line to change has a line break (Shift+Enter) in it, and ordinary text may stand behind that; make it two paragraphs first"
+        )
+    is_behind_new_text = any(pe.get("endIndex") == start and (pe.get("textRun") or {}).get("suggestedInsertionIds") for pe in line["paragraph"]["elements"])
+    if _touches_pending(line, start, end) or _inserted_at(line, end) or is_behind_new_text:
+        raise HeaderEntryError("a pending suggestion touches the part of the header to change; settle it first")
 
 
 def plan_header_value(raw: dict[str, Any], pattern: re.Pattern[str], new_text: str, *, first_name_only: bool = False) -> HeaderEdit:
@@ -302,8 +313,11 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
     for line in lines:
         if m := _EDIT_MODE_TAG_RE.search(_accepted_chars(line)[0]):
             return [_edit_in_line(line, m.start(), m.start(), f"#{tag} · ")]
-    end = len(_accepted_chars(lines[0])[0].rstrip())
-    _start, at, _ = _edit_in_line(lines[0], end - 1, end, "")
+    text, _starts, ends = _accepted_chars(lines[0])
+    at = ends[len(text.rstrip()) - 1]
+    if any(pe["startIndex"] >= at and "textRun" not in pe for pe in lines[0]["paragraph"]["elements"]):
+        at = lines[0]["endIndex"] - 1  # behind a smart chip or a picture
+    _check_place_in_line(lines[0], text, at, at)
     return [(at, at, f" · #{tag}")]
 
 
