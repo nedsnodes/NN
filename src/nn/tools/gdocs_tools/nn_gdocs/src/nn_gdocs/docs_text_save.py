@@ -79,8 +79,12 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
     is_same = file.is_file() and file.stat().st_mode & 0o777 == 0o600 and file.read_text(encoding="utf-8") == text
     if not is_same:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=file.parent, suffix=".tmp", delete=False) as new_file:  # only its owner may read it
-            new_file.write(text)
-        Path(new_file.name).replace(file)
+            try:
+                new_file.write(text)
+                new_file.close()
+                Path(new_file.name).replace(file)
+            finally:
+                Path(new_file.name).unlink(missing_ok=True)
     failed = [{**_about(doc), "why": doc["error"]} for doc in docs if "error" in doc]
     reasons = [f"couldn't read {doc['title']} ({doc['document_id']}), so its text isn't in {file}: {doc['why']}" for doc in failed]
     if failed:

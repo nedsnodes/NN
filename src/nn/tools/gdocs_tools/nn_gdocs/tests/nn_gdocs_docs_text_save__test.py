@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import stat
+import threading
+import time
 
+import httpx
 import pytest
 
 from nn_gdocs.docs_text_save import _text_and_hrefs
@@ -29,7 +32,14 @@ def _two_docs(google):
         google.text("End.\n"),
         title="first__AA",
     )
-    google.add_tab(first, google.text("In the second tab.\n"))
+    google.add_tab(
+        first,
+        google.text("In the second tab.\n"),
+        google.text("other", link="https://example.com/other"),
+        google.text(" and "),
+        google.text("the page", link="https://example.com/a%20b"),
+        google.text("\n"),
+    )
     first.comment_on("more", "comment.1", "The user")
     first.drive = {"parents": [google.nn_folder_id]}
     second = google.add(google.text(HEADER + "Short.\n"), doc_id="1secondDocOfTheFolder", title="second__AA")
@@ -57,10 +67,13 @@ def test_the_file_holds_each_docs_text_and_addresses(google, run_command, tmp_pa
     text = docs["first__AA"]["text"]
     assert all(words in text for words in ("See the page & more. Going.", "cell one", "cell two", "End.", "In the second tab.")), text
     assert "Only suggested" not in text and "Please look" not in text and "[a]" not in text, text
-    assert docs["first__AA"]["hrefs"] == ["https://example.com/a%20b"]
+    assert docs["first__AA"]["hrefs"] == ["https://example.com/a%20b", "https://example.com/other"]
     assert stat.S_IMODE(file.stat().st_mode) == 0o600 and first.snapshot() == before and list(tmp_path.glob("*.tmp")) == []
+    inode = file.stat().st_ino
     again = run_command("docs_text_save", str(file))
-    assert (result.out["changed"], again.out["changed"], again.state) == (True, False, "saved")
+    assert (result.out["changed"], again.out["changed"], again.state) == (True, False, "saved") and file.stat().st_ino == inode
+    file.chmod(0o644)
+    assert run_command("docs_text_save", str(file)).out["changed"] is True and stat.S_IMODE(file.stat().st_mode) == 0o600
 
 
 def test_a_doc_that_can_not_be_read_has_an_error_in_the_file(google, run_command, tmp_path) -> None:
@@ -90,3 +103,27 @@ def test_each_paragraph_item_and_cell_ends_a_line() -> None:
     )
     lines = [line for line in _text_and_hrefs(page)["text"].split("\n") if line]
     assert lines == ["Head", "onetwo", "three", "four five", "item a", "item b", "cell a", "cell b", "last"]
+
+
+def test_docs_that_can_not_be_exported_are_read_two_at_once_at_most(google, run_command, tmp_path) -> None:
+    for number in range(6):
+        doc = google.add(google.text(HEADER), doc_id=f"1largeDocOfTheFolder{number}", title=f"large_{number}")
+        doc.drive = {"parents": [google.nn_folder_id]}
+        google.drive_failures[doc.doc_id, "export"] = 403
+    lock, under_way, most, answer = threading.Lock(), [0], [0], google.answer
+
+    def slow_answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "docs.googleapis.com":
+            return answer(request)
+        with lock:
+            under_way[0] += 1
+            most[0] = max(most[0], under_way[0])
+        time.sleep(0.02)
+        try:
+            return answer(request)
+        finally:
+            with lock:
+                under_way[0] -= 1
+
+    google.answer = slow_answer
+    assert run_command("docs_text_save", str(tmp_path / "docs.json")).out["docs"] == 6 and 1 <= most[0] <= 2
