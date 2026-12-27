@@ -31,6 +31,12 @@ def assert_reason_on_stderr(result: subprocess.CompletedProcess[str]) -> None:
     assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines()), result.stderr
 
 
+def assert_says_what_to_send(result: subprocess.CompletedProcess[str]) -> None:
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Send exactly:")]
+    for text in ("wake nn-leader", "open ", "open_doc_on_mac", "open_nn_leader_on_mac"):
+        assert text in line
+
+
 def assert_says_the_log_failed(mac: Mac, result: subprocess.CompletedProcess[str]) -> None:
     assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test, so its path may hold "log"
 
@@ -82,6 +88,7 @@ def test_anything_else_is_refused_logged_on_one_line_and_does_nothing(mac: Mac, 
     result = mac.run(request_text)
     assert (result.returncode, result.stdout) == (2, "")
     assert_reason_on_stderr(result)
+    assert_says_what_to_send(result)
     assert (mac.open_calls(), mac.launchctl_calls()) == ([], [])
     (line,) = mac.log_lines()
     time, outcome, request = line.split(" ", 2)

@@ -90,8 +90,8 @@ class NedBox:
         package = "nn.identity_and_security.mac_requests"
         start = ["-m", f"{package}.{OPEN_NAME}"]
         if time_limit is not None:
-            change = f"mac_request_send.SSH_TIMEOUT_SECONDS = {time_limit}"
-            start = ["-c", f"import sys\nfrom {package} import mac_request_send, {OPEN_NAME}\n{change}\nsys.exit({OPEN_NAME}.main())"]
+            change = f"mac_request_send__common.SSH_TIMEOUT_SECONDS = {time_limit}"
+            start = ["-c", f"import sys\nfrom {package} import mac_request_send__common, {OPEN_NAME}\n{change}\nsys.exit({OPEN_NAME}.main())"]
         return subprocess.run(
             [sys.executable, *start, *arguments],
             check=False,

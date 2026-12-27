@@ -208,7 +208,7 @@ def run_raw(ned_box: NedBox, *arguments: str, change: str = "", **environment: s
     module = f"nn.identity_and_security.mac_requests.{NAME}"
     start = ["-m", module]
     if change:
-        imports = f"import sys\nfrom nn.identity_and_security.mac_requests import mac_request_send, {NAME}"
+        imports = f"import sys\nfrom nn.identity_and_security.mac_requests import mac_request_send__common, {NAME}"
         start = ["-c", f"{imports}\n{change}\nsys.exit({NAME}.main())"]
     return subprocess.run(
         [sys.executable, *start, *arguments], check=False, capture_output=True, timeout=60, env=ned_box.environment(**environment), input=b"not for ssh\n"
@@ -277,6 +277,13 @@ def test_anything_less_is_not_confirmed_and_not_tried_again(ned_box: NedBox, scr
     result = run(ned_box)
     assert (result["output_state"], result["request"]) == ("not_opened", REQUEST)
     assert ned_box.requests_sent() == [REQUEST]
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_byte_that_is_not_text_beside_the_answer_does_not_change_the_result(ned_box: NedBox, stream: str) -> None:
+    ned_box.answer_with(rf"printf '\377\n' >&{1 if stream == 'stdout' else 2}" + "\n" + prints(answer(), ACKNOWLEDGEMENT))
+    result = run(ned_box)
+    assert (result["output_state"], result["bridge_session_id"]) == ("opened", SESSION)
 
 
 def test_the_macs_refusal_is_refused(ned_box: NedBox) -> None:
@@ -368,7 +375,7 @@ def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox) -> No
 
 def test_the_time_limit_of_open_doc_on_mac_does_not_apply(ned_box: NedBox) -> None:
     ned_box.answer_with("sleep 2\n" + prints(answer(), ACKNOWLEDGEMENT))
-    assert run(ned_box, change="mac_request_send.SSH_TIMEOUT_SECONDS = 0.5")["output_state"] == "opened"
+    assert run(ned_box, change="mac_request_send__common.SSH_TIMEOUT_SECONDS = 0.5")["output_state"] == "opened"
 
 
 def test_each_end_waits_longer_than_the_one_behind_it() -> None:
