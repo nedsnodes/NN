@@ -196,10 +196,15 @@ def test_the_input_of_other_calls_is_searched_as_its_text(transcripts: Transcrip
         assert transcripts.kinds(text) == {"call": 1}, text
 
 
+def test_a_message_call_without_a_message_holds_no_none(transcripts: Transcripts) -> None:
+    transcripts.write(_call("SendMessage", {"to": "beta"}))
+    assert transcripts.kinds("beta") == {"call": 1} and transcripts.kinds("none") == {}
+
+
 def test_nested_input_of_a_call_is_searched_as_its_text(transcripts: Transcripts) -> None:
     changes = [{"op": "append", "text": "quiet"}, {"op": "replace", "find": "x", "text": 'say "yes"\nto the café'}]
-    transcripts.write(_call("mcp__gdocs__apply", {"doc": "d1", "changes": changes}))
-    for text in ('say "yes" to the café', 'text: say "yes"', "op: replace"):
+    transcripts.write(_call("mcp__gdocs__apply", {"doc": "d1", "changes": changes, "style": {"kind": "h2"}}))
+    for text in ('say "yes" to the café', 'text: say "yes"', "op: replace", "style.kind: h2"):
         assert transcripts.kinds(text) == {"call": 1}, text
 
 
@@ -237,6 +242,7 @@ def test_the_time_of_a_record_decides(transcripts: Transcripts) -> None:
     assert transcripts.search("boom")["count"] == 3
     assert transcripts.search("boom", "--days", "0.5")["count"] == 1
     assert transcripts.search("boom", "--days", "4")["count"] == 4
+    assert transcripts.search("boom", "--days", "36500")["count"] == 4
 
 
 def test_agent_keeps_the_transcripts_of_matching_agents(transcripts: Transcripts) -> None:
@@ -258,6 +264,22 @@ def test_a_copied_record_counts_once(transcripts: Transcripts) -> None:
     transcripts.write(*records, _said("boom"), file="resumed.jsonl")
     transcripts.write(*records, folder="NN-worktrees-beta", mac=True)
     assert transcripts.kinds() == {"agent": 2, "user": 2}
+
+
+@pytest.mark.parametrize("session", ["00000000-1", "zzzzzzzz-1"])
+def test_a_copy_in_a_subagents_transcript_gives_way(transcripts: Transcripts, session: str) -> None:
+    record = _said("boom") | {"uuid": "copy-1"}
+    transcripts.write(record, file=f"{SESSION}/subagents/agent-abcdef1234.jsonl")
+    path = transcripts.write(record, file=f"{session}.jsonl")
+    output = transcripts.search("boom")
+    assert (output["count"], output["counts"]["by_agent"], output["transcripts"]) == (1, {"ned-box:alpha": 1}, {session[:8]: str(path)})
+
+
+def test_the_folder_of_another_project_is_not_searched(transcripts: Transcripts) -> None:
+    transcripts.write(_said("boom"))
+    transcripts.write(_said("boom"), folder="NN-notes")
+    transcripts.write(_said("boom"), folder="NN-notes", mac=True)
+    assert transcripts.search("boom")["count"] == 1
 
 
 def test_parallel_calls_in_a_copied_record_each_count_once(transcripts: Transcripts) -> None:
@@ -290,9 +312,11 @@ def test_what_else_names_the_search_is_found(transcripts: Transcripts) -> None:
         _hook_context("boom", call_id="s1"),
         _call("Bash", {"command": "echo boom"}, "s2"),
         _result("transcript_search finds boom", failed=True, call_id="s2"),
+        _call("Bash", {"command": "uv run pytest src/nn/operations/maintenance/transcript_search -k boom"}, "s3"),
+        _result("boom in transcript_search", call_id="s3"),
         _user("transcript_search finds boom"),
     )
-    assert transcripts.kinds() == {"call": 2, "result": 1, "hook": 1, "failed": 1, "user": 1}
+    assert transcripts.kinds() == {"call": 3, "result": 2, "hook": 1, "failed": 1, "user": 1}
 
 
 # The output
@@ -344,6 +368,8 @@ def test_the_newest_hits_are_shown_oldest_first(transcripts: Transcripts) -> Non
         transcripts.write(_said(f"boom {number:02}."), folder=folder, file=f"{number:02}.jsonl", at=RECENT + timedelta(minutes=number))
     for limit, shown in ((None, 30), (3, 3), (35, 35), (100, 35)):
         output = transcripts.search("boom", *([] if limit is None else ["--limit", str(limit)]))
+        named = ("35", str(shown), "--kinds", "--agent", "--limit")
+        assert all(all(part in warning for part in named) for warning in output["warnings"])
         assert output["count"] == 35 and [re.findall(r"boom (\d+)\.", hit) for hit in output["hits"]] == [[f"{n:02}"] for n in range(35 - shown, 35)]
 
 
@@ -369,6 +395,38 @@ def test_tokens_are_hidden_before_the_search(transcripts: Transcripts) -> None:
     assert transcripts.search("a1B2a1B2")["count"] == 0
 
 
+@pytest.mark.parametrize("name", ["DB_PASSWORD", "MYSQL_PASSWD", "APP_SECRET", "GH_TOKEN", "OPENAI_API_KEY"])
+@pytest.mark.parametrize("value", ["hunter2", "hunter2 and more"], ids=["one word", "with spaces"])
+def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name: str, value: str) -> None:
+    transcripts.write(_result(f"HOME=/home/boom\n{name}={value}\nLANG=C"))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert f"{name}=[REDACTED]" in hit and "hunter2" not in hit and "and more" not in hit and "LANG=C" in hit
+    assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ('export DB_PASSWORD="hunter2 and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
+        ("export DB_PASSWORD='hunter2 and more' && boom", "export DB_PASSWORD=[REDACTED] && boom"),
+        ('export DB_PASSWORD="hunter2 \\" and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
+        ("env DB_PASSWORD=hunter2 boom", "env DB_PASSWORD=[REDACTED] boom"),
+        ('env GH_TOKEN="$(cat token_file)" boom', 'env GH_TOKEN="$(cat token_file)" boom'),
+    ],
+    ids=["double quotes", "single quotes", "a quote inside", "no quotes", "worked out"],
+)
+def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, command: str, shown: str) -> None:
+    transcripts.write(_call("Bash", {"command": command}))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert shown in hit
+    assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
+
+
+def test_other_variables_are_searched(transcripts: Transcripts) -> None:
+    transcripts.write(_result("MAX_TOKENS=731\nTOKEN_COUNT=732"))
+    assert [transcripts.search(value)["count"] for value in ("731", "732")] == [1, 1]
+
+
 # What can't be searched
 
 
@@ -376,7 +434,9 @@ def test_a_missing_folder_of_transcripts(transcripts: Transcripts) -> None:
     transcripts.write(_said("boom"))
     transcripts.mac.rmdir()
     code = run_transcript_search_cli(["boom"], home=transcripts.home, now=NOW)
-    assert (code, json.loads(transcripts.capsys.readouterr().out)["count"]) == (0, 1)
+    output = json.loads(transcripts.capsys.readouterr().out)
+    (warning,) = output["warnings"]
+    assert (code, output["count"]) == (0, 1) and str(transcripts.mac) in warning
     transcripts.projects.rename(transcripts.home / "elsewhere")
     transcripts.error("boom")
 
@@ -404,6 +464,10 @@ def test_no_transcript_at_all_is_an_error_only_with_agent(transcripts: Transcrip
         ["(" * 5000 + "a" + ")" * 5000, "--regex"],
         ["boom", "--days", "0"],
         ["boom", "--days", "-1"],
+        ["boom", "--days", "nan"],
+        ["boom", "--days", "inf"],
+        ["boom", "--days", "36500.1"],
+        ["(?a)(?u)x", "--regex"],
         ["boom", "--limit", "0"],
         ["boom", "--limit", "-1"],
         ["boom", "--limit", "1.5"],
