@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import zip_longest
 from pathlib import Path
 from time import sleep
 from typing import Any, Literal, Self
@@ -533,6 +534,7 @@ def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
 
 
 _PLAIN_PLACE = ParagraphPlace()
+_ITEM_NUMBER_RE = re.compile(r"\d+\. ")
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -1225,6 +1227,18 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
     return plain == words.text and same_links and kind == place.kind
 
 
+def _without_shown_numbers(find: str, text: str, found: str) -> tuple[str, str]:
+    """``find`` and ``text`` without the item numbers that read shows and that aren't in the text ``found``, so that no item gets its number twice."""
+    find_lines = find.split("\n")
+    numbers = [_ITEM_NUMBER_RE.match(line) for line in find_lines]
+    shown = [mark[0] if mark and not there.startswith(mark[0]) else "" for mark, there in zip(numbers, found.split("\n"), strict=False)]
+    if not any(shown):
+        return find, text
+    bare = [line.removeprefix(mark) for line, mark in zip_longest(find_lines, shown, fillvalue="")]
+    new_lines = _normalize_docs_text(text).split("\n")
+    return "\n".join(bare), "\n".join(line[len(mark[0]) :] if (mark := _ITEM_NUMBER_RE.match(line)) and mark[0] in shown else line for line in new_lines)
+
+
 def plan_replacement(
     raw: dict[str, Any],
     target: TextRange,
@@ -1239,6 +1253,7 @@ def plan_replacement(
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link."""
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
+    find, text = _without_shown_numbers(find, text, target.text)
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
     written = text
     if names and not is_same:
