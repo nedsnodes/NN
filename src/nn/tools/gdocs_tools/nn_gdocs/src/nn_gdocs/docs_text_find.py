@@ -19,6 +19,7 @@ from nn_gdocs.doc_change_list_apply import _overlaps, _suggestion_spans
 from nn_gdocs.doc_text_index import (
     _build_char_index_map_with_links,
     _flatten_tabs,
+    _is_contiguous_span,
     bulleted_paragraph_starts,
     find_needle_positions,
     resolve_write_mode,
@@ -69,30 +70,37 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     pending = _suggestion_spans(doc_tab)
     bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
 
-    def hits_in(*, skip_insertions: bool) -> tuple[dict[tuple[int, int], dict[str, Any]], str, Sequence[dict[str, Any] | None]]:
+    def hits_in(*, skip_insertions: bool, skip_deletions: bool = True) -> tuple[dict[tuple[int, int], dict[str, Any]], str, Sequence[dict[str, Any] | None]]:
         """Each match by its doc indexes."""
-        text, starts, ends, *_, links = _build_char_index_map_with_links(body, skip_suggested_insertions=skip_insertions)
+        text, starts, ends, containers, *_, links = _build_char_index_map_with_links(
+            body, skip_suggested_insertions=skip_insertions, skip_suggested_deletions=skip_deletions
+        )
         found = {}
         for start, end in _matches(text, wanted):
             span = starts[start], ends[end - 1]
             paragraph_start = text.rfind("\n", 0, start) + 1
             paragraph_end = text.find("\n", start)
             same = [pos for pos, _ in find_needle_positions(text, starts, text[start:end], bullets)]
+            can_change = start in same and _is_contiguous_span(start, end - start, starts, ends, containers)  # no picture or the like in its middle
             found[span] = {
                 "text": text[start:end],
                 "tab_id": tab_id,
                 "paragraph": text[paragraph_start : paragraph_end if paragraph_end >= 0 else len(text)],
                 "start_in_paragraph": start - paragraph_start,
                 "link": (links[start] or {}).get("url"),
-                "occurrence": same.index(start) + 1 if start in same else None,
+                "occurrence": same.index(start) + 1 if can_change else None,
                 "overlaps_pending_suggestion": any(_overlaps(span, p) for p in pending),
             }
         return found, text, links
 
     hits, text, links = hits_in(skip_insertions=is_edit)
-    if is_edit:  # what is only suggested can't be changed directly, but the caller must hear of it
-        suggested = {span: {**hit, "occurrence": None} for span, hit in hits_in(skip_insertions=False)[0].items() if span not in hits}
-        hits = dict(sorted((hits | suggested).items()))
+    # What a change can't reach, but the caller must hear of: text that is pending deletion, as it stands if that is rejected, and in a direct edit
+    # also text that is only suggested.
+    for skip_insertions in (True, False):
+        for span, hit in hits_in(skip_insertions=skip_insertions, skip_deletions=False)[0].items():
+            if span not in hits and hit["overlaps_pending_suggestion"]:
+                hits[span] = {**hit, "occurrence": None}
+    hits = dict(sorted(hits.items()))
     link_hits = [{"tab_id": tab_id, "words": words, "address": address} for words, address in _links(text, links) if _matches(address, wanted)]
     return list(hits.values()), link_hits
 
@@ -118,8 +126,8 @@ def _about(file: dict[str, Any]) -> dict[str, Any]:
 
 def find_text_in_docs(client: GoogleDocsClient, wanted: Sequence[str], *, mode: ChangeMode = "auto") -> dict[str, Any]:
     """Every place where one of these texts stands in the NN docs. A doc that can be neither exported nor read makes the state error."""
-    if not wanted or not all(text.strip() for text in wanted):
-        raise ValueError("each TEXT must hold more than spaces.")
+    if not wanted or not all(text.strip() and "\n" not in text for text in wanted):
+        raise ValueError("each TEXT must hold more than spaces, and no line break.")
     folder = nn_folder()
     if not folder:
         raise ValueError("No NN folder is set, so there are no docs to search.")
