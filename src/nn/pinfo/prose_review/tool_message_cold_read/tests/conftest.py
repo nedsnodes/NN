@@ -2,7 +2,10 @@ import os
 
 import pytest
 
+from nn.pinfo.prose_review.tests.repo_copy__common import repo_copy
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World
+
+__all__ = ["repo_copy"]
 
 GIT_ENVIRONMENT = {
     "GIT_CONFIG_GLOBAL": os.devnull,

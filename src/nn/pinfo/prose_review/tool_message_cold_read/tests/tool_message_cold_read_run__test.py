@@ -4,7 +4,6 @@ failure leaves behind, trials and dry runs, and two commands at once."""
 import json
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +30,6 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
 )
 
 NOT_UTF_8 = b"\xff\xfe caf\xe9"
-REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 MODULE_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read "
 SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
 
@@ -351,14 +349,6 @@ def test_without_a_usable_context_file_on_main_no_model_is_called(world, name, c
     assert world.run()["pieces_read"] == 1 and world.batches() == [texts("a", 1)]
 
 
-@pytest.fixture(scope="module")
-def source_copy(tmp_path_factory):
-    """A copy of the repo's src folder, from which a test may take a file away."""
-    return shutil.copytree(
-        REPO / "src", tmp_path_factory.mktemp("copy") / "src", symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".venv", "marketing")
-    )
-
-
 @pytest.mark.parametrize(
     ("name", "content", "options"),
     [
@@ -372,16 +362,16 @@ def source_copy(tmp_path_factory):
         ("tool_message_list__prompt.md", NOT_UTF_8, ("--dry_run",)),
     ],
 )
-def test_without_a_usable_setup_or_prompt_file_no_model_is_called(source_copy, world, tmp_path, monkeypatch, name, content, options):
+def test_without_a_usable_setup_or_prompt_file_no_model_is_called(repo_copy, world, tmp_path, monkeypatch, name, content, options):
     world.add(a=1)
     child = (
         "import pathlib, sys; from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
         "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run', *sys.argv[2:]); print(); print(code, len(world.calls), len(world.notices))"
     )
-    monkeypatch.setenv("PYTHONPATH", str(source_copy))
+    monkeypatch.setenv("PYTHONPATH", str(repo_copy / "src"))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     before = read_tree(world.home)
-    [target] = source_copy.rglob(name)
+    [target] = (repo_copy / "src/nn/pinfo/prose_review").rglob(name)
     away = target.rename(target.with_name("away"))
     try:
         if content is not None:
