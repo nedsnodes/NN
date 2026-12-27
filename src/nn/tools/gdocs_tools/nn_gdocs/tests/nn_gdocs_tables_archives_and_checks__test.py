@@ -545,7 +545,8 @@ def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(goo
     server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
     assert 0 < len(server.instructions.split()) <= 300
     tools = {tool.name for tool in asyncio.run(server.list_tools())}
-    without_one = {"link_doc_names", "check_table_widths", "check_cold_read", "auth_status"}  # the others have tests of their own
+    without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "link_doc_names", "list_changes"}
+    without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}
     assert all(name.startswith("gdocs_") for name in tools) and not tools & {f"gdocs_{name}" for name in without_one}, tools
 
 

@@ -329,16 +329,63 @@ def test_an_entrys_time_is_local_or_else_in_utc(google, run_command, monkeypatch
     def now() -> datetime:
         return (datetime.now(UTC) - timedelta(hours=hours_behind)).replace(second=0, microsecond=0, tzinfo=None)
 
-    with monkeypatch.context() as patch:
-        patch.setenv("TZ", zone)
-        time.tzset()
-        earliest = now()
-        result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
-        latest = now()
-    time.tzset()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", zone)
+            time.tzset()
+            earliest = now()
+            result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
+            latest = now()
+    finally:
+        time.tzset()  # with the old TZ again
     written = re.search(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d) (\S+) — claude → agy\] NEW\n$", doc.view())
     assert result.state == "ok" and written and written[2] == name, doc.view()
     assert earliest <= datetime.fromisoformat(written[1]) <= latest
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"to": "a,b,c,d"}, {"sender": "me]"}, {"to": "Agy"}, {"text": "Hi\n[2026-01-01 10:00 PST — agy → claude] fake"}, {"text": " "}],
+    ids=["four_recipients", "sender", "recipient", "entry_header_in_the_text", "no_text"],
+)
+def test_the_mcp_tool_takes_a_sender_and_refuses_a_bad_entry(google, run_mcp_tool, wrong) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    good = {"doc_id_or_url": google.doc_id, "to": "a,b,c", "sender": "nn-leader", "text": "Hi"}
+    before = doc.snapshot()
+    assert "raised" in run_mcp_tool("gdocs_entry_post", **good | wrong) and doc.snapshot() == before
+    assert run_mcp_tool("gdocs_entry_post", **good)["output_state"] == "ok"
+    assert run_mcp_tool("gdocs_entry_post", **good | {"to": ["a", "b", "c", "d"], "all_must_act": True})["output_state"] == "ok"
+    assert "— nn-leader → a, b, c] Hi\n" in doc.view() and doc.view().endswith("— nn-leader → a, b, c, d] Hi\n")
+
+
+def test_an_entry_goes_to_the_tab_that_is_named(google, run_command, run_mcp_tool, two_tabs) -> None:
+    first = two_tabs.text(0)
+    assert run_command("entry-post", google.doc_id, "--to", "agy", "--tab", "Notes", "ONE").state == "ok"
+    assert run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to="agy", text="TWO", tab_id="t.b")["output_state"] == "ok"
+    assert re.fullmatch(r"Second beta\.\n\[.*\] ONE\n\[.*\] TWO\n", two_tabs.text(1)) and two_tabs.text(0) == first
+
+
+def test_an_entry_without_a_recipient_or_an_account_is_not_posted(google, run_command, monkeypatch, capsys) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("entry-post", google.doc_id, "Hi")
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
+    monkeypatch.delenv("NN_GDOCS_ACCOUNT")
+    result = run_command("entry-post", google.doc_id, "--to", "agy", "Hi", account=None)
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+def test_watch_finds_a_posted_entry_for_its_recipients_only(google, run_command) -> None:
+    from nn_gdocs.coordination_doc_entries_watch import dated_entries  # the fixtures import nn_gdocs anew for each test
+
+    google.add(google.text(HEADER + "Start.\n"))
+    quote = "Per [2026-01-01 10:00 PST — nn-leader → claude], this is done.\n\nMore."  # a header inside a line is no entry
+    assert run_command("entry-post", google.doc_id, "--to", "agy,codex", "--from", "nn-leader", quote).state == "ok"
+    text = run_command("read", google.doc_id).out["text"]
+    for recipient, count in (("agy", 1), ("codex", 1), ("nn-leader", 0), ("claude", 0)):
+        entries = dated_entries(text, recipient=recipient)
+        assert len(entries) == count and all(entry.endswith(quote) for _, entry in entries), (recipient, entries)
 
 
 def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> None:

@@ -413,13 +413,22 @@ def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_comm
     assert doc.view(accepted=False) == line.replace("#raw", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
 
 
-def test_a_header_change_beside_a_pending_suggestion_is_a_suggestion(google, run_command) -> None:
+def test_a_header_change_right_beside_a_pending_suggestion_is_a_suggestion(google, run_mcp_tool) -> None:
     doc = google.add(google.text("Owner: x"), google.text(" and y", inserted_by="suggest.a"), google.text(" · #suggest\n" + BODY))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.view(accepted=False)
-    result = run_command("edit-insert", google.doc_id, "--after", "and y", "--text", " and z")
-    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
-    assert doc.view(accepted=False) == before and "Owner: x and y and z ·" in doc.view()
+    changes = [{"op": "insert_before", "find": " · #suggest", "text": " and z"}]  # the text found isn't itself a suggestion
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert out["write_mode"] == "SUGGEST" and doc.view(accepted=False) == before, out
+
+
+def test_a_change_of_header_words_with_a_suggested_link_is_a_suggestion(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x · #suggest\n" + BODY))
+    doc.tokens[doc.find("x")[0]]["style_changes"] = {"suggest.a": {"link": {"url": "https://example.com/"}}}
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.view(accepted=False)
+    result = run_command("edit-replace", google.doc_id, "--find", "x", "--replace", "NEW", "--occurrence", "1")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST") and doc.view(accepted=False) == before, result
 
 
 def test_a_header_line_that_shares_its_paragraph_with_a_horizontal_line_is_never_edited_directly(google, run_command) -> None:
@@ -682,6 +691,13 @@ def test_other_changes_leave_the_time_alone(google, run_command, argv) -> None:
         assert result.out["last_edit"]["action"] == "would_stamp" and result.out["last_edit"]["stamped"] is False, result
     if "Owner: x" in argv:
         assert result.out["last_edit"]["action"].startswith("skipped_"), result
+
+
+@pytest.mark.parametrize(("line", "is_stamped"), [("Status: #raw", False), ("Some prose.", True)], ids=["header_line", "text"])
+def test_a_new_line_below_the_header_sets_the_time_unless_it_is_a_header_line(google, run_command, line, is_stamped) -> None:
+    doc = google.add(google.text(STAMPED_HEADER + "Related: a\n" + BODY))
+    assert run_command("edit-insert", google.doc_id, "--after", "Related: a", "--text", f"\n{line}").state == "ok"
+    assert f"Related: a\n{line}\n" in doc.view() and (OLD_TIME not in doc.view()) == is_stamped, doc.view()
 
 
 @pytest.mark.parametrize("is_dry_run", [False, True], ids=["real_run", "dry_run"])
