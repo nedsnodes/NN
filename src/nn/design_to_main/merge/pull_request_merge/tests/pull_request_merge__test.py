@@ -248,7 +248,7 @@ def is_delete_called(gh):
 
 
 def find_delete_command(warning):
-    [command] = re.findall(r"git push .*?(?= \. |$)", warning)
+    [command] = re.findall(r"git push .*?(?= \. |$)", warning, re.MULTILINE)
     return command
 
 
@@ -340,10 +340,13 @@ def test_a_failed_deletion_gives_a_warning_that_says_how_to_look_and_what_to_do(
     assert (result.output_state, result.changed, result.merged_sha, result.reasons) == ("merged", True, "c" * 40, [])
     assert result.branch_deleted is False and "claude/topic" in gh.newest_commits
     [warning] = result.warnings
-    # First how to look, and then what to do for each answer: nothing, the merged head or another commit.
-    _, answers = warning.split(find_look_command(warning))
-    assert find_delete_command(warning) in answers, warning
-    assert all(part in answers.replace(HEAD, "") for part in ("deleted", HEAD[:7], "pushed", "author")), warning
+    # First how to look, and then a line for each answer: nothing, the merged head or another commit.
+    look, nothing, merged_head, another_commit = warning.splitlines()
+    assert look.endswith(find_look_command(warning)), warning
+    assert re.search("gone|deleted", nothing) and "author" in another_commit, warning
+    # GitHub would close an open PR that is based on the branch, so its reader looks for those before deleting it.
+    before, list_command, after = merged_head.partition(f"gh pr list --repo {REPO} --base claude/topic")
+    assert HEAD in before and list_command and after.endswith(find_delete_command(warning)), warning
 
 
 @pytest.mark.parametrize("why", [{"fail_on": "graphql"}, {"open_prs": {8: "claude/topic"}}, {"pulls_error": GhError("HTTP 502")}])
@@ -431,7 +434,7 @@ def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(capsys, w
     code, output, err = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 0 and output["changed"] is True and output["branch_deleted"] is False and output["reasons"] == []
     [warning] = output["warnings"]
-    assert find_delete_command(warning) in err and len(err.splitlines()) == 1
+    assert " ".join(warning.split()) in err and len(err.splitlines()) == 1
     assert is_delete_called(gh) is ("fail_on" in why)
 
 
