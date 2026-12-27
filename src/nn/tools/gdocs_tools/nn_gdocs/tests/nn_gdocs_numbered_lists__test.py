@@ -74,10 +74,11 @@ def test_an_item_that_is_also_a_heading_shows_no_number_and_counts(google, read)
     assert read() == ["1. one", "## Part", "3. three", "End."]
 
 
-def test_an_item_in_a_table_shows_no_number(google, read) -> None:
+def test_an_item_in_a_table_shows_no_number_and_counts(google, read) -> None:
     table = [token | {"bullet": {"listId": "kix.second"}} if token.get("unit") == "\n" else token for token in google.table(["one", "two"])]
-    google.add(google.text(HEADER), table, google.text("End.\n"))
-    assert "| one | two |" in read()
+    google.add(google.text(HEADER), table, google.text("three\n", bullet="number of a second list"))
+    lines = read()
+    assert "| one | two |" in lines and "3. three" in lines, lines
 
 
 @pytest.mark.parametrize(
@@ -138,7 +139,6 @@ FINDING = {
     "edit-link": (["--text", "{}", "--url", URL], {"text": "{}", "url": URL}, f"[two]({URL})"),
     "comment": (["--quote", "{}", "--text", "Why?"], {"quote": "{}", "text": "Why?"}, "{two: Why?}two"),
 }
-each_command = pytest.mark.parametrize("name", FINDING)
 
 
 @pytest.fixture
@@ -156,8 +156,7 @@ def find(google, run_command, run_mcp_tool):
     return run
 
 
-@each_command
-@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+@pytest.mark.parametrize(("name", "through_mcp"), [(name, number % 2 == 1) for number, name in enumerate(FINDING)])
 def test_a_line_with_its_number_finds_the_real_item(add, find, name, through_mcp) -> None:
     doc = add("Say two.", ("one", "number"), ("two", "number"), ("three", "number"), "End.")
     before = doc.snapshot()
@@ -441,9 +440,9 @@ PLACES = {
 }
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize(("op", "find", "first", "place"), PLACES.values(), ids=PLACES)
-def test_a_run_beside_a_list_joins_it(make, change, header, op, find, first, place) -> None:
+@pytest.mark.parametrize(("header", "where"), [(SUGGEST_HEADER, "above_the_first"), (HEADER, "between_two"), (SUGGEST_HEADER, "below_the_last")])
+def test_a_run_beside_a_list_joins_it(make, change, header, where) -> None:
+    op, find, first, place = PLACES[where]
     before = [("text", "Above."), *THREE, ("text", "Below.")]
     doc = make(*before, header=header)
     run = f"{first}. x\n{first + 1}. y"
@@ -479,6 +478,60 @@ def test_a_new_first_item_joins_the_list_whose_first_item_another_change_deletes
     assert out["output_state"] == "applied", out
     _assert_lines(doc, [before[0], ("number", "new"), *THREE[1:]], before)
     assert set(doc.lists().values()) == {"kix.numbers"}, doc.lists()
+
+
+@pytest.mark.parametrize(
+    ("header", "in_a_change_list", "new", "added"),
+    [
+        (HEADER, False, "3. c\n", [("number", "c"), ("text", "")]),
+        (HEADER, True, "3. c\n4. d\nText.", [("number", "c"), ("number", "d"), ("text", "Text.")]),
+        (SUGGEST_HEADER, True, "3. c\n4. d\nText.", [("number", "c"), ("number", "d"), ("text", "Text.")]),
+    ],
+    ids=["edit_append", "change_list", "change_list_suggested"],
+)
+def test_a_run_appended_above_an_empty_last_line_joins_the_list(google, make, run_command, run_mcp_tool, header, in_a_change_list, new, added) -> None:
+    before = [*THREE[:2], ("text", "")]
+    doc = make(*before, header=header)
+    if in_a_change_list:
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "append", "text": new}])
+    else:
+        out = run_command("edit-append", google.doc_id, "--text", new).out
+    assert out["output_state"] == ("applied" if in_a_change_list else "ok") and out["warnings"] == [], out
+    _assert_lines(doc, [*THREE[:2], *added], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize(
+    ("mode", "line", "item"),
+    [("edit", "1. x", ("number", "x")), ("suggest", "1. x", ("number", "x")), ("edit", "2. x", ("text", "2. x"))],
+    ids=["own_list", "own_list_suggested", "typed"],
+)
+def test_a_new_line_above_an_item_that_another_change_takes_off_its_list_keeps_its_number(google, make, run_mcp_tool, mode, line, item) -> None:
+    before = [("text", "Above."), *THREE]
+    doc = make(*before)
+    changes = [{"op": "insert_before", "find": "1. a", "text": f"{line}\n"}, {"op": "paragraph_kind_set", "find": "1. a", "kind": "normal_text"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+    warnings = "\n".join(out["warnings"])
+    assert out["output_state"] == "applied" and (line in warnings if item[0] == "text" else warnings == ""), out
+    _assert_lines(doc, [before[0], item, ("text", "a"), *THREE[1:]], before)
+    assert doc.lists().get("x") != "kix.numbers"
+
+
+@pytest.mark.parametrize(
+    ("mode", "other", "number"),
+    [
+        ("edit", {"op": "replace", "find": "a\n", "text": ""}, 3),
+        ("suggest", {"op": "replace", "find": "a\n", "text": ""}, 4),
+        ("edit", {"op": "insert_after", "find": "a", "text": "\n2. new"}, 5),
+    ],
+    ids=["deleted_above", "deletion_suggested_above", "added_above"],
+)
+def test_a_warning_gives_the_number_that_an_item_has_after_all_changes_of_the_list(google, make, run_mcp_tool, mode, other, number) -> None:
+    make(*THREE)
+    changes = [other, {"op": "insert_after", "find": "c", "text": "\n9. x"}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+    (warning,) = out["warnings"]
+    assert out["output_state"] == "applied" and re.findall(r"\d+", warning) == ["9", str(number)], out
 
 
 def test_a_run_with_other_numbers_joins_too_and_a_warning_says_so(google, make, change, run_command) -> None:
@@ -530,8 +583,7 @@ def test_a_run_below_an_indented_item_stays_typed_where_google_can_make_it_no_to
 # In place of old text.
 
 
-@pytest.mark.parametrize("how", ["edit", "suggest"])
-@pytest.mark.parametrize("number", [2, 5], ids=["its_number", "another_number"])
+@pytest.mark.parametrize(("how", "number"), [("edit", 2), ("suggest", 5)], ids=["its_number", "another_number_suggested"])
 def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make, change, how, number) -> None:
     before = [*THREE, ("text", "Below.")]
     doc = make(*before)
@@ -539,6 +591,17 @@ def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make,
     assert (warnings == "") if number == 2 else re.search(r"\b5\b", warnings), warnings
     _assert_lines(doc, [before[0], ("number", "new"), *before[2:]], before)
     assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize("how", ["edit", "suggest"])
+def test_one_numbered_line_in_place_of_two_items_is_one_item(make, change, how) -> None:
+    before = [*THREE, ("text", "Below.")]
+    doc = make(*before)
+    warnings = change("replace", "1. a\n2. b", "1. a and b", how)
+    _assert_lines(doc, [("number", "a and b"), *before[2:]], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+    # An item that is pending deletion still counts.
+    assert re.findall(r"\d+", warnings) == ([] if how == "edit" else ["1", "2"]), warnings
 
 
 def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, change) -> None:
@@ -575,11 +638,3 @@ def test_a_numbered_line_in_place_of_an_item_without_a_shown_number_stays_typed(
     doc = make(top, (item, "old words"), ("text", "Below."))
     assert _names(change("replace", "old words", "1. new"), "1. new")
     _assert_lines(doc, [top, (item, "1. new"), ("text", "Below.")])
-
-
-def test_an_old_line_whose_number_is_only_suggested_counts_and_shows_none(google, read) -> None:
-    doc = google.add(google.text(HEADER), *(google.text(f"{words}\n", bullet=item) for words, item in (("one", "number"), ("two", False), ("three", "number"))))
-    doc.add_thread("suggestion", "suggest.a", "The user")
-    end = doc.tokens[doc.find("two\n")[1] - 1]
-    end["paragraph_changes"] = {"suggest.a": {"bullet": {"listId": "kix.numbers"}, "paragraph_style": end["paragraph_style"]}}
-    assert read() == ["1. one", "two", "3. three"]

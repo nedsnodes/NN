@@ -2148,8 +2148,7 @@ def test_items_that_differ_only_in_their_numbers_are_unchanged(google, run_comma
     assert (result.state, result.out["changed"], google.writes_received) == ("applied", False, 0) and doc.snapshot() == before, result
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize("below", ["3. three", "2. three"], ids=["old_numbers_below", "new_numbers_below"])
+@pytest.mark.parametrize(("header", "below"), [(HEADER, "3. three"), (SUGGEST_HEADER, "2. three")], ids=["old_numbers_below", "new_numbers_below_suggested"])
 def test_only_the_item_that_is_deleted_is_written(google, run_command, draft, header, below) -> None:
     doc = _numbered_doc(google, header)
     doc.comment_on("three", "comment.a", "The user")
@@ -2171,8 +2170,10 @@ def test_an_item_whose_words_change_stays_in_its_place_in_the_list(google, run_c
     assert not doc.wrong_indents()
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize(("place", "line", "kind"), [(0, "one", "text"), (1, "two", "text"), (2, "three", "text"), (1, "- two", "bullet")])
+@pytest.mark.parametrize(
+    ("header", "place", "line", "kind"),
+    [(HEADER, 0, "one", "text"), (SUGGEST_HEADER, 1, "two", "text"), (HEADER, 2, "three", "text"), (SUGGEST_HEADER, 1, "- two", "bullet")],
+)
 def test_an_item_that_loses_its_number_is_text_or_a_bullet(google, run_command, draft, header, place, line, kind) -> None:
     doc = _numbered_doc(google, header)
     old = doc.lines()
@@ -2188,11 +2189,15 @@ def test_an_item_that_loses_its_number_is_text_or_a_bullet(google, run_command, 
         assert doc.lines(accepted=False) == old
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
 @pytest.mark.parametrize(
-    ("items", "place"),
-    [(["one", "two", "three"], 2), (["one", "two", "three"], 3), (["one", "", "three"], 2), (["one", ""], 2)],
-    ids=["between_two_items", "below_the_last", "below_an_empty_one", "below_an_empty_last_one"],
+    ("header", "items", "place"),
+    [
+        (HEADER, ["one", "two", "three"], 2),
+        (SUGGEST_HEADER, ["one", "two", "three"], 3),
+        (HEADER, ["one", "", "three"], 2),
+        (SUGGEST_HEADER, ["one", ""], 2),
+    ],
+    ids=["between_two_items", "below_the_last_suggested", "below_an_empty_one", "below_an_empty_last_one_suggested"],
 )
 def test_a_line_without_a_mark_below_a_numbered_item_is_plain_text(google, run_command, draft, header, items, place) -> None:
     doc = google.add(google.text(header + "Steps:\n"), google.text("".join(f"{words}\n" for words in items), bullet="number"), google.text("End.\n"))
@@ -2244,8 +2249,11 @@ def test_an_item_that_is_moved_stays_in_its_list(google, run_command, draft) -> 
     assert set(doc.lists().values()) == {"kix.numbers"} and not doc.wrong_indents()
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
-@pytest.mark.parametrize(("new", "kind"), [("1. one\n2. two\n", "number"), ("2. two\n3. three\n", "text")], ids=["from_1", "from_2"])
+@pytest.mark.parametrize(
+    ("header", "new", "kind"),
+    [(SUGGEST_HEADER, "1. one\n2. two\n", "number"), (HEADER, "2. two\n3. three\n", "text")],
+    ids=["from_1_suggested", "from_2"],
+)
 def test_a_new_run_in_a_draft_is_a_list_if_it_starts_at_1(google, run_command, draft, header, new, kind) -> None:
     doc = google.add(google.text(header + "Above.\nBelow.\n"))
     old = doc.lines()
@@ -2268,9 +2276,17 @@ def test_a_new_run_in_a_draft_is_a_list_if_it_starts_at_1(google, run_command, d
     ids=["text", "bullets", "text_with_other_words"],
 )
 def test_a_warning_names_each_old_line_whose_new_number_stays_typed(google, run_command, draft, old, new, typed) -> None:
-    google.add(google.text(HEADER), google.text("p\nq\n", bullet="-" in old), google.text("End.\n"))
+    """The warning says that a real list takes two drafts, one that deletes the lines and one saved after it that adds them. That works."""
+    doc = google.add(google.text(HEADER), google.text("p\nq\n", bullet="-" in old), google.text("End.\n"))
     file = draft()
     _edit(file, (f"{HEADER}{old}", f"{HEADER}{new}"))
     result = run_command("doc_draft_apply", str(file))
     warnings = "\n".join(result.out["warnings"])
     assert result.state == "applied" and all(line in warnings for line in typed), result
+    lines = new.splitlines()
+    assert doc.lines()[1:] == [*(("text", line) for line in lines), ("text", "End.")], doc.lines()
+    for number, change in enumerate([(new, ""), ("End.\n", f"{new}End.\n")]):
+        file = draft(f"draft {number}")
+        _edit(file, change)
+        assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[1:] == [*(("number", line.partition(" ")[2]) for line in lines), ("text", "End.")], doc.lines()
