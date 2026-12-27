@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from nn.PIA.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, run_on_copy
+from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, run_on_copy
 
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 GUIDED, OTHER, UNGUIDED = "some page__madeup", "some page__otherkind", "some page__nonsuch"
@@ -62,7 +62,7 @@ class Tool:
 @pytest.fixture(scope="module")
 def copy_with_guides(repo_copy):
     """The guide of __contract, a subtype that the glossary defines, takes the place of a real one if there is one."""
-    guides = repo_copy / "src/nn/PIA/prose_info/docs"
+    guides = repo_copy / "src/nn/pinfo/docs_system/docs"
     made = {guides / f"{subtype}_writing__runbook.md": text for subtype, text in (("madeup", GUIDE), ("otherkind", OTHER_GUIDE), ("contract", GUIDE))}
     earlier = {path: path.read_bytes() for path in made if path.exists()}
     for path, text in made.items():
@@ -149,7 +149,7 @@ def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, 
 
 
 def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
-    prompts = list((tool.root / "src/nn/PIA/prose_review").rglob(PROMPT))
+    prompts = list((tool.root / "src/nn/pinfo/prose_review").rglob(PROMPT))
     assert len(prompts) == 1
     content = prompts[0].read_bytes()
     try:
@@ -164,7 +164,7 @@ def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
 
 
 def context_texts(root):
-    return [(root / path).read_text(encoding="utf-8") for path in ("AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md")]
+    return [(root / path).read_text(encoding="utf-8") for path in ("AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md")]
 
 
 def context_lines_in(root, given):
@@ -194,7 +194,7 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
         prompt, _ = run.calls[0]["input"].split(GUIDE.strip())
         prompts.append(prompt)
     assert prompts[0] == prompts[1]
-    (path,) = (tool.root / "src/nn/PIA/prose_review").rglob(PROMPT)
+    (path,) = (tool.root / "src/nn/pinfo/prose_review").rglob(PROMPT)
     # A line with a brace can be one that the tool fills in.
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and "{" not in line]
     assert lines and all(line in prompts[0] for line in lines)

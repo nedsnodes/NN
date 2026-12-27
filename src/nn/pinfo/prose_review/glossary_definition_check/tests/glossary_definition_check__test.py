@@ -594,7 +594,7 @@ def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):
 
 # On a copy of the repo, whose setup file or system prompt file is missing or broken
 
-FOLDER = "src/nn/PIA/prose_review/glossary_definition_check"
+FOLDER = "src/nn/pinfo/prose_review/glossary_definition_check"
 
 
 def write_program(path, script):
@@ -611,7 +611,7 @@ def run_copy(root, folder, *options):
     (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
     (folder / "cases.json").write_text(json.dumps([case("#live")]), encoding="utf-8")
     env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-    cmd = [sys.executable, "-m", "nn.PIA.prose_review.glossary_definition_check", "--cases", str(folder / "cases.json"), *options]
+    cmd = [sys.executable, "-m", "nn.pinfo.prose_review.glossary_definition_check", "--cases", str(folder / "cases.json"), *options]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
     return done.returncode, json.loads(done.stdout), (folder / "claude_ran").exists()

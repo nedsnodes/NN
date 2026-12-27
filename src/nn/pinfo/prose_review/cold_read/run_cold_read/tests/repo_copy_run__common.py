@@ -12,7 +12,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-MODULE = "nn.PIA.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
+MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
 GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
 
 
@@ -46,7 +46,7 @@ def run_on_copy(root, home, *argv, read=None, answers=None):
 
 def main():
     from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
-    from nn.PIA.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
+    from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 
     tool_file = Path(sys.modules[run_cold_read_cli.__module__].__file__).resolve()
     assert tool_file.is_relative_to(Path.cwd().resolve()), "the tool isn't the copy's"
