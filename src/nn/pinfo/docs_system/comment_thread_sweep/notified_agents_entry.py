@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.comment_thread_sweep.user_edits import ToldState, get_user, is_everything_told
 
 IDLE_BEFORE_REMOVAL = timedelta(days=7)
