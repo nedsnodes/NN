@@ -1,0 +1,45 @@
+"""What section 1 of maintenance__contract promises of every command. The commands that aren't here have these cases in their own test files."""
+
+import json
+
+import pytest
+
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import DigestPaths, run_failed_calls_digest_cli
+from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import DriftPaths, run_instructions_export_drift_check_cli
+from nn.operations.maintenance.ned_box_records_fetch.ned_box_records_fetch import run_ned_box_records_fetch_cli
+from nn.operations.maintenance.transcript_sweep.transcript_sweep import run_transcript_sweep_cli
+from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import TimerPaths, run_transcript_sweep_timer_cli
+
+
+def _refuse(*args, **kwargs):
+    raise AssertionError(f"help and usage errors run nothing: {args}")
+
+
+COMMANDS = {
+    "sweep": (lambda argv, home: run_transcript_sweep_cli(argv, home=home), "--minute=5"),
+    "timer": (lambda argv, home: run_transcript_sweep_timer_cli(argv, paths=TimerPaths(home=home), run=_refuse), "--dry"),
+    "digest": (lambda argv, home: run_failed_calls_digest_cli(argv, paths=DigestPaths(home=home), run=_refuse, job_runner=_refuse), "--dry"),
+    "drift": (lambda argv, home: run_instructions_export_drift_check_cli(argv, paths=DriftPaths(home=home), run=_refuse, masters_check=_refuse), "--appl"),
+    "fetch": (lambda argv, home: run_ned_box_records_fetch_cli(argv, home=home, run=_refuse, platform=lambda: "darwin"), "--appl"),
+}
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_help_is_plain_text(tmp_path, capsys, command):
+    run, _ = COMMANDS[command]
+    with pytest.raises(SystemExit) as stopped:
+        run(["--help"], tmp_path)
+    printed = capsys.readouterr().out
+    assert stopped.value.code == 0 and "usage" in printed
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(printed)
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("wrong", ["unknown", "shortened"])
+def test_a_usage_error_prints_only_on_stderr(tmp_path, capsys, command, wrong):
+    run, shortened = COMMANDS[command]
+    with pytest.raises(SystemExit) as stopped:
+        run(["--nope" if wrong == "unknown" else shortened], tmp_path)
+    printed = capsys.readouterr()
+    assert stopped.value.code == 2 and printed.out == "" and "usage" in printed.err

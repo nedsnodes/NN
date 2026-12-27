@@ -656,6 +656,18 @@ def test_claude_transcripts(mac: Mac) -> None:
         assert (mac.box / STATE / "mac-transcripts" / name).read_text() == CONTENT + name
 
 
+def test_copies_of_other_files_stay_when_the_files_are_gone(mac: Mac) -> None:
+    _fill(mac)
+    mac.write(".config/nn-agents/old__instructions.md", CONTENT)
+    mac.push()
+    before = mac.on_box("mac-transcripts"), mac.on_box("mac-state")
+    assert before[0] and "instructions/old__instructions.md" in before[1] and f"logs/{LOGS[0]}" in before[1]
+    for path in (*mac.home.glob(".claude/projects/*/a.jsonl"), mac.home / ".config/nn-agents/old__instructions.md", mac.home / STATE / LOGS[0]):
+        path.unlink()
+    mac.push()
+    assert (mac.on_box("mac-transcripts"), mac.on_box("mac-state")) == before
+
+
 def test_claude_folders_that_may_not_be_in_nn_are_counted(mac: Mac) -> None:
     prefix = str(mac.home).replace("/", "-")
     for end in ("-NN", "-NN-worktrees", "-NN-worktrees-tester", "-NN-src", "-NN-notes", "-NNother", "-NN-worktrees2", "-private", ""):
@@ -911,7 +923,7 @@ def test_without_apply_nothing_changes(mac: Mac) -> None:
     mac.write(f"{OUTBOX}/mac-transcripts/earlier.jsonl", "x")
     before = _tree(mac.home), _tree(mac.box)
     code, output = mac.run()
-    assert (code, output["output_state"], output["dry_run"]) == (0, "pushed", True)
+    assert (code, output["output_state"], output["dry_run"], output["changed"]) == (0, "pushed", True, True)
     assert (_tree(mac.home), _tree(mac.box)) == before
     assert not [command for command in mac.commands if Path(command[0]).name == "rsync" or "fetch" in command]
     assert "nn_update" not in output

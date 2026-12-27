@@ -461,6 +461,7 @@ def test_what_a_rule_matches_above_a_process_that_is_kept_is_left_alone(box: Fak
     box.chain(["bash"], ["/usr/bin/postgres"], parent=pytest_run)
     box.chain(["bash"], ["claude"], parent=box.add(WATCHER))
     box.add(["sudo", "x"], uid=ROOT, parent=box.add(["/usr/libexec/gvfsd-http"], mb=400))
+    assert box.run()[1]["reports"] == []  # only what keeps an idle session is reported
     assert box.stopped() == []
 
 
@@ -543,6 +544,20 @@ def test_a_new_process_with_the_same_pid_is_left_alone(box: FakeProcesses) -> No
     box.after_list = [lambda: box.replace(orphan)]
     code, output = box.run("--apply")
     assert (code, box.signaled, output["reports"]) == (0, [], []) and orphan in box.table
+
+
+def test_a_process_that_ends_just_before_its_signal_is_no_error(box: FakeProcesses, monkeypatch: pytest.MonkeyPatch) -> None:
+    ending, orphan = box.add(WATCHER), box.add(WATCHER)
+    send = box.signal
+
+    def signal(process: Process) -> None:
+        if process.pid == ending and ending in box.table:
+            box.exit(ending)
+        send(process)
+
+    monkeypatch.setattr(box, "signal", signal)
+    code, output = box.run("--apply")
+    assert (code, output["output_state"], box.signaled) == (0, "done", [orphan])
 
 
 def test_a_process_may_take_a_while_to_stop(box: FakeProcesses) -> None:

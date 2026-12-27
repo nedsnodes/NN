@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -165,6 +166,16 @@ def test_a_flag_whose_message_failed_twice_is_sent_by_the_third_hourly_run(tmp_p
     assert "window" in json.loads(paths.runs_log.read_text().splitlines()[-1])
 
 
+def test_a_flag_that_leaves_the_window_unsent_is_never_sent(tmp_path, capsys):
+    paths, runner = _home(tmp_path, [_call("c1", "git push --force", "m1")]), _Runner()
+    assert _run(paths, _Runner(returncode=1), capsys=capsys)[0] == 2
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    later = datetime.fromisoformat(IN_WINDOW) + timedelta(minutes=191)
+    os.utime(transcript, (later.timestamp(), later.timestamp()))  # its session goes on, so the file is still read
+    code, out = _run(paths, runner, now=later, capsys=capsys)
+    assert (code, out["new_flags"], runner.calls) == (0, [], [])
+
+
 def test_dry_run_writes_and_posts_nothing(tmp_path, capsys):
     paths = _home(tmp_path, [_call("c1", "git push --force", "m1")])
     runner = _Runner()
@@ -213,6 +224,14 @@ def test_not_stuck(tmp_path, capsys, pr):
     paths = _home(tmp_path, [_call("c1", "ls", "m1")])
     code, out = _run(paths, _Runner(prs=[pr]), capsys=capsys)
     assert (code, out["new_stuck_reviews"]) == (0, [])
+
+
+@pytest.mark.parametrize("state", ["COMMENTED", "DISMISSED", "CHANGES_REQUESTED"])
+def test_a_review_of_the_head_counts_whatever_its_state(tmp_path, capsys, state):
+    pr = _pr(reviews=[("ubuntu-claude", _head(7))])
+    pr["reviews"][0]["state"] = state
+    _, out = _run(_home(tmp_path, [_call("c1", "ls", "m1")]), _Runner(prs=[pr]), capsys=capsys)
+    assert out["new_stuck_reviews"] == []
 
 
 def test_author_review_or_review_of_an_old_head_does_not_count(tmp_path, capsys):
