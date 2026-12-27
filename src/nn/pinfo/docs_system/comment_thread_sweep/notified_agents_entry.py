@@ -100,6 +100,8 @@ def remove_finished_entries(
             command = ["read", doc_id, "--include-closed"]
             try:
                 fresh = run_gdocs(command)
+                if fresh.get("notified_agents") is None:
+                    raise SweepError(fresh.get("drive_values_error") or "nn-gdocs read gave no notified_agents")
                 user_edits, record = examine(fresh, doc_id, title)
                 if record is None or record["has_pending_item"]:
                     idle_since.pop(doc_id, None)
