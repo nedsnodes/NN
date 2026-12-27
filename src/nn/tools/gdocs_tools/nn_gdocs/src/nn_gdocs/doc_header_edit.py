@@ -107,8 +107,8 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
-        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n")) if may_have_breaks else []
-        if _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
+        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n"))
+        if (breaks and not may_have_breaks) or _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
             return False
     after = [
         {**el, "paragraph": {**el["paragraph"], "elements": [{"startIndex": el["startIndex"], "textRun": {"content": replaced[id(el)] + "\n"}}]}}
