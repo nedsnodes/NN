@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T01:46Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:40Z · #last\_fast\_review: 2026-12-27T01:46Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../pinfo/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -94,7 +94,7 @@ Use these. Don't write one again: a pull request that adds a second version of o
 
 - Check the files that agents have just made, and move them or tell the agent: add a rule set to RULE\_SETS, in src/nn/tools/changed\_files\_check/rule\_sets.py
 - Get a doc's text without its pending suggestions: remove\_suggestion\_markers, in src/nn/tools/gdocs\_tools/remove\_suggestion\_markers.py
-- Get a doc’s text with its pending suggestions accepted: accept\_suggestions, or split\_at\_suggestions to know also where they stand, in src/nn/pinfo/prose\_review/suggestions\_accept\_\_common.py (on main only once NN PR 815 is merged)
+- Get a doc’s text with its pending suggestions accepted: accept\_suggestions, or split\_at\_suggestions to know also where they stand, in src/nn/pinfo/prose\_review/suggestions\_accept\_\_common.py
 - Give a command its usage errors, JSON output, failure line and exit code (section 3): ToolArgumentParser and print\_tool\_output, in src/nn/common/command\_frame\_\_common.py
 - Give Claude one small job from a program, with a brief and a JSON answer: run\_mini\_agent\_job, in src/nn/agent\_systems/mini\_agents/mini\_agent\_start/mini\_agent\_start.py
 - Give a job on ned-box a PATH with uv and claude, and a wait for the network: start its service's name with nn-, and src/nn/operations/maintenance/NN\_job.conf applies by itself
@@ -104,6 +104,7 @@ Use these. Don't write one again: a pull request that adds a second version of o
 - Read a \_\_prompt.md file: read\_prompt\_file, in src/nn/common/prompt\_file\_\_common.py
 - Read Claude's transcripts, and tell who said what in them: list\_transcripts, read\_records and list\_record\_events, in src/nn/common/transcript\_read\_\_common.py. To search them yourself, run transcript\_search ([tools\_\_list](./tools__list.md)).
 - Recognize a secret token by its shape: TOKEN\_SHAPES, in src/nn/design\_to\_main/git\_and\_github/git\_hooks\_install/git\_hook\_check.py
+- Replace a small text file in one step, so that no reader or crash meets half of it: write\_file\_atomically, in src/nn/common/atomic\_file\_write\_\_common.py
 - Run nn-gdocs from a program and get its JSON: run\_nn\_gdocs, in src/nn/common/nn\_gdocs\_run\_\_common.py
 - Send a named agent a message from a program: run\_send\_named\_agent\_message, in src/nn/agent\_systems/named\_agents/send\_named\_agent\_message.py
 - Tell someone that a job on ned-box failed: the line OnFailure=nn-job-failure-alert@%N.service in the job's unit file, explained in src/nn/operations/maintenance/job\_failure\_alert/
