@@ -14,6 +14,7 @@ and marks nothing as read. The design is tool_message_cold_read__HLD.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -393,7 +394,11 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     if unknown := [path for path in chosen if path not in main.programs]:
         raise ColdReadError(f"not a program that can be read on origin/main: {', '.join(unknown)}. Give the path of a Python file from the top of the repo.")
     pieces = main.pieces
-    records = folder.change(lambda records: note_pieces_on_main(records, pieces, started)) if is_real else folder.read()
+    saved = folder.read()
+    if is_real:
+        records = folder.change(lambda records: note_pieces_on_main(records, pieces, started))
+    else:
+        records = saved if is_trial else note_pieces_on_main(copy.deepcopy(saved), pieces, started)
     unread = find_unread(pieces, records)
     selected = [program for path, program in main.programs.items() if path in chosen]
     output["warnings"] += find_missing_transcripts(outside.home)
@@ -403,9 +408,8 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     build_notice([])  # like build_ask, so that a missing or broken file stops the run before any model runs
     if dry_run:
         # Of those that wait since an earlier run. What the batches will bring isn't known yet.
-        findings_before = len(records.findings)
         output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings)]
-        output["changed"] = not is_trial and bool(batches or output["findings_to_send"] or len(records.findings) < findings_before)
+        output["changed"] = not is_trial and bool(batches or output["findings_to_send"] or records != saved)
         return batches
 
     readings = []
