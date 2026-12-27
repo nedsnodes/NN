@@ -939,7 +939,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
             "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
             "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
-            "Empty lines that you add outside a typed ``` code block are left out. "
+            "Empty lines that you add are left out, except in a typed ``` code block, in a doc that has at least one for every three lines with text, and in a doc whose title ends in __prompt or __instructions. "
             "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
             "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
         ),
