@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, AGENTS_DOC, Json, RenameTrial, git, put, snapshot
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, AGENTS_DOC, NAME, Json, RenameTrial, git, put, snapshot
 
 OLD, NEW = "red_car_manager", "blue_van_manager"
 CLAUDE = {"github_account": "nn-claude", "harness": "claude"}
@@ -181,7 +181,7 @@ def test_undo_takes_back_a_run(machine: RenameTrial, *, stopped: bool) -> None:
     assert snapshot(machine.home) == after
 
 
-@pytest.mark.parametrize("other", ["home", "names"])
+@pytest.mark.parametrize("other", ["home", "names", "another_new_name"])
 def test_undo_is_refused_when_it_does_not_fit_the_rename(machine: RenameTrial, other: str) -> None:
     machine.run("apply_machine")
     home = machine.home
@@ -190,12 +190,14 @@ def test_undo_is_refused_when_it_does_not_fit_the_rename(machine: RenameTrial, o
         machine.home = machine.folder / "other_home"
         machine.home.mkdir()
     else:
-        machine.write_names([{"old": "old_helper", "new": "new_helper", "kind": "agent"}])
+        more = [AGENT | {"new": "green_van_manager"}] if other == "another_new_name" else []
+        machine.write_names([{"old": "old_helper", "new": "new_helper", "kind": "agent"}, *more])
     result = machine.run("undo", exit_code=1)
+    assert isinstance(result["warnings"], list)
     assert (result["output_state"], result["changed"]) == ("refused", False)
     assert (str(home) if other == "home" else OLD) in " ".join(result["reasons"])
     assert snapshot(home) == before
-    assert other == "names" or snapshot(machine.home) == {}
+    assert other != "home" or snapshot(machine.home) == {}
 
 
 def test_the_journal_is_for_its_owner_only_and_takes_any_text(machine: RenameTrial) -> None:
@@ -319,11 +321,14 @@ def test_the_files_of_a_github_app_are_left_to_a_person(machine: RenameTrial, *,
 
 
 def test_a_parked_session_is_set_aside(machine: RenameTrial) -> None:
+    earlier = "session.json.before_rename_2026-01-01_0000"
+    put(machine.state_folder / f"{OLD}-{earlier}", "of an earlier rename\n")
     record = put(machine.state_folder / f"{OLD}-session.json", {"session": 1, "parked": True})
     text = record.read_text()
     result = machine.run("apply_machine")
     assert "--fresh" not in str(result["by_hand"])
-    assert (machine.state_folder / f"{NEW}-session.json.before_rename").read_text() == text
+    [aside] = set(machine.state_folder.glob(f"{NEW}-session.json.before_rename_*")) - {machine.state_folder / f"{NEW}-{earlier}"}
+    assert aside.read_text() == text
     assert not (machine.state_folder / f"{NEW}-session.json").exists()
     _check_renamed(machine)
     machine.run("undo")
@@ -382,6 +387,164 @@ def test_a_folder_that_gets_in_the_way_while_it_runs_stops_it(machine: RenameTri
     _check_renamed(machine)
 
 
+@pytest.mark.parametrize("action", ["apply_machine", "undo"])
+def test_an_agent_that_starts_while_it_runs_keeps_its_worktree(machine: RenameTrial, action: str) -> None:
+    before = snapshot(machine.home)
+    if action == "undo":
+        machine.run("apply_machine")
+    done, stopped = ("applied", "partly_applied") if action == "apply_machine" else ("undone", "partly_undone")
+    # The agent whose worktree isn't the first to move starts then. Which names count depends on how far its files are.
+    starts = f"""if [ ! -e "{machine.folder}/moved" ]; then
+  touch "{machine.folder}/moved"
+  case "$*" in *{OLD}*|*{NEW}*) second=helper;; *) second=manager;; esac
+  if [ $second = helper ]; then names="old_helper new_helper"; else names="{OLD} {NEW}"; fi
+  for name in $names; do echo $name >> "{machine.sessions}"; done
+  echo $names > "{machine.folder}/moved"
+fi"""
+    git_program = put(machine.programs / "git", f'#!/bin/sh\ncase "$*" in *"worktree move"*) {starts};; esac\nexec /usr/bin/git "$@"\n')
+    git_program.chmod(0o755)
+    result = machine.run(action, exit_code=1)
+    assert (result["output_state"], result["changed"]) == (stopped, True)
+    old, new = (machine.folder / "moved").read_text().split()
+    stays, comes = (old, new) if action == "apply_machine" else (new, old)
+    assert (machine.home / "NN-worktrees" / stays).is_dir()
+    assert not (machine.home / "NN-worktrees" / comes).exists()
+    git_program.unlink()
+    machine.sessions.write_text("")
+    assert machine.run(action)["output_state"] == done
+    if action == "apply_machine":
+        _check_renamed(machine)
+    else:
+        after = snapshot(machine.home)
+        assert {path for path in before if before[path] != after.get(path)} == set()
+
+
+@pytest.mark.parametrize("place", ["searched", "below"])
+def test_the_journal_may_not_be_where_the_tool_searches(machine: RenameTrial, place: str) -> None:
+    folder = machine.state_folder if place == "searched" else machine.state_folder / "green_manager/renames"
+    folder.mkdir(exist_ok=True)
+    machine.journal = folder / "x.jsonl"
+    before = snapshot(machine.home)
+    result = machine.run("apply_machine", exit_code=1 if place == "searched" else 0)
+    if place == "searched":
+        assert (result["output_state"], result["changed"]) == ("refused", False)
+        assert snapshot(machine.home) == before
+    else:
+        assert machine.run("undo")["output_state"] == "undone"
+
+
+@pytest.mark.parametrize("action", ["apply_export_config", "apply_machine"])
+def test_a_missing_journal_option_is_wrong_usage(machine: RenameTrial, action: str) -> None:
+    before = snapshot(machine.home)
+    done = machine.raw_command(action, str(machine.names_file), "--home", str(machine.home), home=machine.real_home)
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "--journal" in done.stderr
+    assert snapshot(machine.home) == before
+
+
+def test_undo_without_its_journal_is_an_error(machine: RenameTrial) -> None:
+    before = snapshot(machine.home)
+    result = machine.run("undo", exit_code=2)
+    assert result["output_state"] == "error"
+    assert machine.journal.name in " ".join(result["reasons"])
+    assert snapshot(machine.home) == before
+
+
+@pytest.mark.parametrize("by", ["keep", "decision"])
+def test_what_is_kept_restarts_nothing(machine: RenameTrial, by: str) -> None:
+    config = json.loads(machine.agents_file.read_text())
+    config["agents"]["green_manager"]["note"] = "Once in Old_Shed."
+    put(machine.agents_file, config)
+    unit = put(machine.home / ".config/systemd/user/car.service", "[Service]\nExecStart=/bin/echo Old_Shed\n")
+    names = [{"old": "old_shed", "new": "new_shed", "kind": "name"}]
+    if by == "keep":
+        machine.write_names(names, keep={"~/.config/nn-agents/nn-agents.json": "stays", "~/.config/systemd/user/car.service": "stays"})
+    else:
+        machine.write_names(names, decisions=[{"find": "Old_Shed", "new": None, "why": "a title", "path": "*"}])
+    before = snapshot(machine.home)
+    for _ in range(2):
+        assert machine.run("apply_machine", home_option=False)["changed"] is False
+    assert "systemctl" not in machine.calls.read_text()
+    assert snapshot(machine.home) == before
+    assert "Old_Shed" in unit.read_text()
+
+
+def test_undo_takes_back_the_settings_and_the_machine_in_one_journal(machine: RenameTrial) -> None:
+    machine.write_names([AGENT, {"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    machine.write_export_config({AGENTS_DOC: "AGENTS.md", "design": "src/old_shed/a.md"})
+    before = snapshot(machine.home / ".config")
+    machine.run("apply_export_config", home_option=False)
+    machine.run("apply_machine", home_option=False)
+    assert "new_shed" in machine.export_config.read_text()
+    assert machine.run("undo", home_option=False)["output_state"] == "undone"
+    assert {path for path, content in before.items() if snapshot(machine.home / ".config").get(path) != content} <= {str(machine.export_config)}
+    assert json.loads(machine.export_config.read_text())["doc_export_map"]["design"] == "src/old_shed/a.md"
+    machine.calls.write_text("")
+    after = snapshot(machine.home)
+    assert machine.run("undo", home_option=False)["changed"] is False
+    assert "systemctl" not in machine.calls.read_text()
+    assert snapshot(machine.home) == after
+
+
+def test_a_searched_folder_and_a_file_in_it_both_get_new_names(machine: RenameTrial) -> None:
+    machine.write_names([{"old": "tools", "new": "helpers", "kind": "name"}])
+    logs = machine.home / ".local/state/NN_logs"
+    put(logs / "tools/tools.txt", "nothing\n")
+    machine.run("apply_machine")
+    assert (logs / "helpers/helpers.txt").read_text() == "nothing\n"
+    assert not (logs / "tools").exists()
+    machine.run("undo")
+    assert (logs / "tools/tools.txt").read_text() == "nothing\n"
+
+
+def test_a_restart_that_failed_is_made_by_the_next_run(machine: RenameTrial) -> None:
+    machine.on_systemctl.write_text("exit 1\n")
+    assert machine.run("apply_machine", exit_code=2, home_option=False)["output_state"] == "error"
+    machine.on_systemctl.unlink()
+    machine.calls.write_text("")
+    result = machine.run("apply_machine", home_option=False)
+    assert (result["output_state"], result["changed"]) == ("applied", True)
+    assert machine.calls.read_text().count(RESTART) == 1
+    _check_renamed(machine)
+
+
+def test_undo_keeps_the_new_name_while_the_old_worktree_path_is_taken(machine: RenameTrial) -> None:
+    machine.run("apply_machine")
+    taken = put(machine.home / "NN-worktrees" / OLD / "notes.txt", "another\n")
+    result = machine.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert OLD in str(result["left"]) + str(result["reasons"])
+    assert NEW in json.loads(machine.agents_file.read_text())["agents"]
+    assert (machine.home / "NN-worktrees" / NEW).is_dir()
+    assert taken.read_text() == "another\n"
+    taken.unlink()
+    taken.parent.rmdir()
+    assert machine.run("undo")["output_state"] == "undone"
+    assert OLD in json.loads(machine.agents_file.read_text())["agents"]
+    assert (machine.home / "NN-worktrees" / OLD / ".git").exists()
+
+
+def test_a_list_of_renames_without_a_last_line_break_stays_readable(machine: RenameTrial) -> None:
+    earlier = "2026-01-01 green_shed green_manager"
+    put(machine.agent_renames, earlier)
+    machine.run("apply_machine")
+    lines = machine.agent_renames.read_text().splitlines()
+    assert lines[0] == earlier
+    assert sorted(line.split()[1:] for line in lines[1:]) == [["old_helper", "new_helper"], [OLD, NEW]]
+
+
+def test_export_settings_and_unit_names_are_left_to_a_person(machine: RenameTrial) -> None:
+    machine.write_names([AGENT, {"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    config = machine.write_export_config({AGENTS_DOC: "AGENTS.md", "design": "src/old_shed/a.md"})
+    before = config.read_text()
+    unit = put(machine.home / ".config/systemd/user/old_shed.service", "[Service]\nExecStart=/bin/true\n")
+    result = machine.run("apply_machine")
+    assert "docs-export.json" in str(result["by_hand"])
+    assert unit.name in str(result["by_hand"])
+    assert config.read_text() == before
+    assert unit.exists()
+
+
 @pytest.mark.parametrize("action", ["apply_export_config", "apply_machine"])
 def test_a_name_that_is_both_old_and_new_is_an_error(machine: RenameTrial, action: str) -> None:
     machine.write_names([AGENT, {"old": NEW, "new": OLD, "kind": "agent"}])
@@ -438,6 +601,30 @@ def _keep(pattern: str) -> Callable[[RenameTrial], str]:
     return keep
 
 
+def _keep_by_a_decision(trial: RenameTrial) -> str:
+    log = f"{OLD}_sessions.jsonl"
+    trial.write_names([AGENT], decisions=[{"find": OLD, "new": None, "why": "stays", "path": f"~/.local/state/nn-agents/{log}"}])
+    return log
+
+
+def _session_of_the_new_name(trial: RenameTrial) -> str:
+    return put(trial.state_folder / f"{NEW}-session.json", {"session": 2}).name
+
+
+def _two_files_with_one_new_name(trial: RenameTrial) -> str:
+    trial.write_names([AGENT, {"old": "green_shed", "new": "new_shed", "kind": "name"}, {"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    for name in ("green_shed", "old_shed"):
+        put(trial.home / f".local/bin/{name}", "nothing\n")
+    return "new_shed"
+
+
+def _agents_file_has_both_names(trial: RenameTrial) -> str:
+    config = json.loads(trial.agents_file.read_text())
+    config["agents"][NEW] = CLAUDE
+    put(trial.agents_file, config)
+    return NEW
+
+
 HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
     "undecided_name": _undecided_name,
     "undecided_file_name": _undecided_file_name,
@@ -450,6 +637,12 @@ HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
     "agents_file_kept": _keep("~/.config/nn-agents/nn-agents.json"),
     "agents_own_file_kept": _keep(f"~/.config/nn-agents/{OLD}__instructions.md"),
     "agents_worktree_kept": _keep(f"~/NN-worktrees/{OLD}"),
+    "agents_log_kept": _keep(f"~/.local/state/nn-agents/{OLD}_sessions.jsonl"),
+    "agents_settings_kept": _keep(f"~/NN-worktrees/{OLD}/.claude/settings.local.json"),
+    "agents_log_kept_by_a_decision": _keep_by_a_decision,
+    "session_of_the_new_name": _session_of_the_new_name,
+    "two_files_with_one_new_name": _two_files_with_one_new_name,
+    "agents_file_has_both_names": _agents_file_has_both_names,
 }
 
 
@@ -528,3 +721,25 @@ def test_an_export_config_that_cannot_be_right_is_refused(trial: RenameTrial, wh
     result = trial.run("apply_export_config", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
     assert path.read_text() == before
+
+
+def test_kept_export_settings_do_not_change(trial: RenameTrial) -> None:
+    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "design": "src/red_car/a.md"})
+    trial.write_names([NAME], keep={"~/.config/nedsnodes/docs-export.json": "stays"})
+    before = path.read_text()
+    result = trial.run("apply_export_config")
+    assert result["changed"] is False
+    assert "docs-export.json" in str(result["by_hand"])
+    assert path.read_text() == before
+
+
+def test_export_settings_outside_the_trial_home_do_not_change(trial: RenameTrial) -> None:
+    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "design": "src/red_car/a.md"})
+    outside = trial.folder / "outside.json"
+    path.rename(outside)
+    path.symlink_to(outside)
+    before = outside.read_text()
+    result = trial.run("apply_export_config", exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert outside.read_text() == before
+    assert path.is_symlink()
