@@ -811,6 +811,7 @@ def build_replace_requests(
     at_paragraph_end: bool = False,
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
+    leaves_list: bool = False,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -819,7 +820,8 @@ def build_replace_requests(
     With ``lists``, line-start ``- `` lines become real bullets (see
     ``build_list_paragraph_requests``); ``at_paragraph_start`` says ``target`` starts a
     paragraph and ``at_paragraph_end`` that it ends at that paragraph's closing newline. ``place`` is the end of
-    ``target`` in the doc; without it, ``# `` lines stay as typed.
+    ``target`` in the doc; without it, ``# `` lines stay as typed. With ``leaves_list``, the list item that ``target`` is in
+    stops being one in the same write, so new lines without a mark are normal text, not more items.
     """
     _validate_not_protected_boundary(target, operation="replace")
     plain_replacement, inline_links, list_lines, headings = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
@@ -858,6 +860,7 @@ def build_replace_requests(
                 plain_text=plain_replacement,
                 list_lines=list_lines,
                 last_line_ends_paragraph=at_paragraph_end,
+                clear_inherited_bullets=leaves_list,
                 headings=headings,
                 place=place,
                 tab_id=target.tab_id,
