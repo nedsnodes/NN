@@ -169,7 +169,7 @@ def test_a_row_is_deleted_by_its_first_cell(google, apply_changes, row) -> None:
 def test_a_key_in_two_tables_and_a_tables_only_row_are_refused(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER))
     for rows in ([["Name"], ["one"]], [["Key"], ["one"]], [["alone"]]):
-        doc.tokens += [*google.table(*rows), *google.text("Text.\n")]
+        doc.tokens.extend([*google.table(*rows), *google.text("Text.\n")])
     before = doc.snapshot()
     for key, status in (("one", "ambiguous"), ("alone", "refused")):
         out = _apply(run_mcp_tool, google, _delete(key))
@@ -182,7 +182,7 @@ def test_a_key_in_two_tables_and_a_tables_only_row_are_refused(google, run_mcp_t
 def test_a_first_row_with_the_same_key_stays(google, run_mcp_tool, tables) -> None:
     doc = google.add(google.text(HEADER))
     for rows in tables:
-        doc.tokens += [*google.table(*rows), *google.text("Text.\n")]
+        doc.tokens.extend([*google.table(*rows), *google.text("Text.\n")])
     out = _apply(run_mcp_tool, google, _delete("one"))
     assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["one", "y"], out
     assert _rows(doc) == [row for rows in tables for row in rows if row != ["one", "y"]]
