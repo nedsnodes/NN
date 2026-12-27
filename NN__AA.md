@@ -1,4 +1,4 @@
-**Owner: prose\_info\_manager · Status: #live · #suggest · #last\_user\_approval: 2026-12-22T23:55Z · #last\_fast\_review: 2026-12-25T06:48Z**
+**Owner: docs\_manager · Status: #live · #suggest · #last\_user\_approval: 2026-12-22T23:55Z · #last\_fast\_review: 2026-12-25T06:48Z**
 
 `Exports to: NN__AA.md` in nedsnodes/NN.
 
@@ -17,8 +17,8 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 
 **First and Second Level Subsystems and Their Agents**
 
-- [PIA\_prose\_information\_architecture\_\_AA](src/nn/pinfo/PIA_prose_information_architecture__AA.md) · pia\_manager
-  - [documentation\_\_AA](src/nn/pinfo/docs_system/documentation__AA.md) · prose\_info\_manager
+- [pinfo\_\_AA](src/nn/pinfo/pinfo__AA.md) · pinfo\_manager
+  - [docs\_system\_\_AA](src/nn/pinfo/docs_system/docs_system__AA.md) · docs\_manager
   - [prose\_review\_\_AA](src/nn/pinfo/prose_review/prose_review__AA.md) · prose\_review\_system\_manager
   - [glossaries\_\_AA](src/nn/pinfo/glossaries/glossaries__AA.md) · glossaries\_manager
   - [directory\_structure\_\_AA](src/nn/pinfo/directory_structure/directory_structure__AA.md) · directory\_structure\_manager

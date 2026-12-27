@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
+from nn.common.atomic_file_write__common import write_file_atomically
 
 TOOL_NAME = "doc_change_watcher"
 MESSAGES_RECIPIENT = "tools_manager"

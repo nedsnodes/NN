@@ -1,6 +1,6 @@
-Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/HLD\_writing\_\_runbook.md · Owner: pia\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T08:38Z
+Parent: [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/HLD\_writing\_\_runbook.md · Owner: pinfo\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T08:38Z
 
-Related: [PIA\_\_runbook](../../docs/PIA__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
+Related: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
 
 ---
 

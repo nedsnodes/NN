@@ -1,6 +1,6 @@
 # naming\_\_AA
 
-Parent: [PIA\_prose\_information\_architecture\_\_AA](./PIA_prose_information_architecture__AA.md) *· Exports To: src/nn/PIA/naming\_\_AA.md* · Owner: pia\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
+Parent: [pinfo\_\_AA](./pinfo__AA.md) *· Exports To: src/nn/pinfo/naming\_\_AA.md* · Owner: pinfo\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-24T19:15Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
 
 **Related:** [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 
@@ -40,7 +40,7 @@ In code, write a name in one piece. If a program builds it from parts, as in `"c
 
 Use snake\_case, with no spaces or hyphens and with abbreviations in capitals: `parse_JSON_report`, `tools__AA`, `edit_replace --dry_run`. One reason is Python, which can't import a file whose name has spaces or hyphens. A double underscore comes only before a subtype.
 
-There are four exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py, README.md or nn-disk-space-check.service (systemd gives our shared job settings only to services whose names start with nn-); Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; and agent names, which are all lower case, such as pia\_manager.
+There are four exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py, README.md or nn-disk-space-check.service (systemd gives our shared job settings only to services whose names start with nn-); Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; and agent names, which are all lower case, such as pinfo\_manager.
 
 ## 7. Existing names change too
 

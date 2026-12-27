@@ -1,6 +1,6 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T08:44Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
-`PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
+Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
 Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md).
 
@@ -91,4 +91,4 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 
 If you still can't tell, ask documentation\_expert.
 
-To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md). Once you have handled a doc's comments and suggestions, delete the dead threads: in your worktree, run uv run python -m nn.PIA.prose\_info.dead\_thread\_sweep --account ACCOUNT --doc DOC\_ID to see which would go, and again with --apply to delete them. A daily job catches those that agents started with the claude account and nobody deleted.
+To edit, suggest or comment in a Google Doc, follow [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md). Once you have handled a doc's comments and suggestions, delete the dead threads: in your worktree, run uv run python -m nn.pinfo.docs\_system.dead\_thread\_sweep --account ACCOUNT --doc DOC\_ID to see which would go, and again with --apply to delete them. A daily job catches those that agents started with the claude account and nobody deleted.
