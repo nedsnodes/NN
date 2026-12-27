@@ -201,11 +201,7 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
         reasons.append(f"tmux session {name} isn't running, so there is nothing to park")
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], run).returncode == 0:
-        reasons.append(
-            f"a park or hand-off of {name} already runs (tmux session {name}{PARK_SESSION_SUFFIX}, log {paths.log(name)}). It goes on by itself once this turn "
-            f"has ended, so don't start another one: bring your note up to date and end your turn. If you have more work, cancel it first "
-            f"(tmux kill-session -t ={name}{PARK_SESSION_SUFFIX}), and run the command again when the work is done"
-        )
+        reasons.append(build_already_runs_reason(name, paths))
     worktree = paths.worktree(name)
     if not worktree.is_dir():
         raise NamedAgentParkError(f"no worktree {worktree}")
@@ -600,7 +596,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths)
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
         if reasons:
-            output.update(output_state="not_ready_to_park", reasons=reasons, next=build_next_step_after_failure(args.name))
+            already_runs = build_already_runs_reason(args.name, paths) in reasons
+            output.update(output_state="not_ready_to_park", reasons=reasons, next=build_next_step_after_failure(args.name, already_runs=already_runs))
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         command = build_named_agent_park_helper_command(
             args.name,
@@ -655,12 +652,25 @@ def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | N
         return None
 
 
-def build_next_step_after_failure(name: str) -> str:
-    """What the agent must do when its park or hand-off hasn't started."""
+def build_already_runs_reason(name: str, paths: NamedAgentParkPaths) -> str:
+    helper = f"{name}{PARK_SESSION_SUFFIX}"
+    return (
+        f"a park or hand-off of {name} already runs (tmux session {helper}, log {paths.log(name)}) and goes on by itself once this turn has ended, "
+        "so don't start another one: bring your note up to date and end your turn. "
+        f"If you have more work, cancel it first (tmux kill-session -t '={helper}'), and run the command again when the work is done"
+    )
+
+
+def build_next_step_after_failure(name: str, *, already_runs: bool = False) -> str:
+    """What the agent must do when no park or hand-off has started now; already_runs: an earlier one is about to end the session."""
+    if already_runs:
+        return (
+            "Before your turn ends, fix anything else that reasons names. "
+            "Then do what it says about the park or hand-off that already runs, and don't run the command again."
+        )
     who = "the user" if name == NN_LEADER else NN_LEADER
     return (
-        "If a reason says that a park or hand-off already runs, first fix anything else that reasons names, and then do what that reason says instead of "
-        "running the command again. Otherwise, fix what reasons names, and run the command again. "
+        "Fix what reasons names, and run the command again. "
         f"If you can't fix it, or it fails the same way again, tell {who}, and don't end your turn as if you had parked or handed off."
     )
 
