@@ -41,7 +41,6 @@ from zoneinfo import ZoneInfo
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
-    HEADER_LINE_RE,
     OWNER_RE,
     PARALLEL_READS,
     Doc,
@@ -51,6 +50,7 @@ from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
     DocTree,
     GdocsRunner,
     compare_owner,
+    is_header_line,
     read_doc_tree,
     split_doc_header,
 )
@@ -216,7 +216,7 @@ def find_refusal(run: GdocsRunner, command: list[str]) -> str:
         return " ".join(str(error).split())
     if planned["write_mode"] != "EDIT":
         return "nn-gdocs would only suggest it: a pending suggestion touches that part of the header, or nn-gdocs doesn't recognise the header"
-    if not all(HEADER_LINE_RE.match(change["paragraph"]) for change in planned["changes"]):
+    if not all(is_header_line(change["paragraph"]) for change in planned["changes"]):
         return "the words to replace were first found outside a header line"
     if planned["last_edit"] and planned["last_edit"]["action"] == "would_stamp":
         return "nn-gdocs doesn't recognise the header, so it would count this as a text edit and set the time to now"

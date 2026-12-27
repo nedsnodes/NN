@@ -12,7 +12,7 @@ Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merg
 ## When a PR may merge
 
 All of these hold. "Tool" marks what the merge tool checks itself; check the rest yourself, because the tool won't stop you.
-- Tool: nn-review1, the review tool's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
+- Tool: nn-review1, the Claude reviewer's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
 - Tool: nn-agy or nn-codex has approved the head too, whichever files the PR changes. There is no exception: if neither can review, or neither approves in the end, the PR waits, and you tell nn-leader.
 - Every request for changes that has arrived is settled. One by nn-review1 or codex: the same reviewer has approved a later commit, or the tie-break or nn-leader has decided for the author (step 4 below). One by agy: each of its findings is fixed, or declined in the PR description, and codex has approved a commit after that, so that codex could read the findings and your reasons. If codex wrote the PR or can't review, only agy can settle its own request, by approving a later commit, or nn-leader decides.
 - You don't wait for agy's review. If agy requests changes after the merge, fix a real bug in a new PR.
@@ -20,6 +20,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
 - Tool: CI is green on the head.
 - If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
+- If the PR would make the tests on GitHub, the AI reviews or the merge program check less, nn-leader has agreed. Send nn-leader the PR's name and what it stops checking. Any other change to them needs only the usual approvals.
 - If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
 
 ## Get the approvals
@@ -57,11 +58,11 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, and with up to 7 other PRs that are waiting to merge then. It runs the tests that they can affect. If they fail, each PR is tested alone, so a failure that you see is your own PR's. GitHub runs all tests on main after the merge. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
+Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, and with up to 7 other PRs that are waiting to merge then. It runs the tests that they can affect. If they fail, each PR is tested alone, so a failure that you see is your own PR's. All tests run on main every few hours. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
-- The reason says that pull_request_combined_test__commands.json has no command that runs the tests: fix that list in the PR and get the new head reviewed.
+- The reason says that pull_request_combined_test_commands.json has no command that runs the tests: fix that list in the PR and get the new head reviewed.
 - uv sync failed, and not because of a failed download: merge origin/main into the branch, fix the dependencies there, and get the new head reviewed.
 - The combined test didn't run for any other reason: run the merge again. If it fails that way a second time, tell design_to_main_manager.
 - `changed` in the JSON is null: the PR may have merged. Find out with `gh pr view NUMBER --json state` before you run the merge again. If it says MERGED, go on to "After merging". If it still says OPEN after a minute, the PR didn't merge, so run the merge again.
@@ -74,5 +75,3 @@ Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error.
 - Then delete the branches that this PR has finished with; the merge tool deletes only the PR's own branch on GitHub. Run `git fetch origin && git fetch origin refs/pull/NUMBER/head`, which makes FETCH_HEAD the PR's last commit. Delete a branch only if `git merge-base --is-ancestor BRANCH FETCH_HEAD` exits 0, which means that all its commits are in the PR. Leave any other branch to the agent it is named for: it may hold work that isn't on main.
 - If your own local branch for the PR passes that check, delete it: `git branch -D BRANCH`.
 - On GitHub, delete each test_coder's or tester's branch that was merged into the PR. Check it with the same command, as origin/BRANCH. If it passes, and `gh pr list --head BRANCH` and `gh pr list --base BRANCH` both list no open PR, run `git push origin --delete BRANCH`.
-
-Details: merge__HLD (src/nn/design_to_main/merge/docs/merge__HLD.md).

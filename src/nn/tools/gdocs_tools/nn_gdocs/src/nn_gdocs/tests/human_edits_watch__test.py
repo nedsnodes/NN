@@ -996,6 +996,14 @@ def test_the_entry_of_notified_agents_and_the_last_edit_time_raise_no_alert(befo
     assert owner == "nn-leader" or "misc_manager" in json.dumps(events[0]["changed_lines"])
 
 
+def test_the_last_edit_time_in_a_header_of_only_tags_raises_no_alert() -> None:
+    before, after, by_a_person = (f"{tag} · #edit · #last_edit: 2026-12-08T{time}Z" for tag, time in (("#raw", "10:00"), ("#raw", "23:00"), ("#live", "23:00")))
+    for header, kinds in ((after, []), (by_a_person, ["text"])):
+        steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(header=header)}, {"at": 80.0}, {"at": 300.0}]
+        rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=before))
+        assert rc == 0 and [event["kind"] for event in events] == kinds, events
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [

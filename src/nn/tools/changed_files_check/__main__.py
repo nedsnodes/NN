@@ -96,6 +96,13 @@ def mark_false_alarm(finding_id: str, home: Path) -> dict:
     }
 
 
+def write_github_warnings(warnings: list[str]) -> None:
+    """GitHub shows each such line on the run's page. The merge gate goes on if the check is broken, and nobody reads the log of a step that passed."""
+    for warning in warnings:
+        text = warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        sys.stderr.write(f"::warning::{TOOL_NAME}: {text}\n")
+
+
 def read_reason(text: str) -> str:
     if not text.strip():
         raise argparse.ArgumentTypeError("give the reason in one sentence")
@@ -126,7 +133,7 @@ def build_parser() -> ToolArgumentParser:
     )
     what = command.add_mutually_exclusive_group(required=True)
     what.add_argument("--staged", action="store_true", help="judge what is staged, before the commit. Its findings are logged")
-    what.add_argument("--base", metavar="COMMIT", help="judge what HEAD changes against COMMIT")
+    what.add_argument("--base", metavar="COMMIT", help="judge what HEAD changes against COMMIT, which stands for main")
     command = add(
         "keep_file",
         "Keep a file at a path that breaks a rule, and bring it back there if the check moved it. "
@@ -160,7 +167,10 @@ def main(arguments: list[str] | None = None, folder: Path | None = None, home: P
             output = {"output_state": "counted", "rules": count_rules(home, find_top(folder)), "unreadable_lines": read_log(home)[1]}
     except Exception as error:  # noqa: BLE001 - tool_and_meta_tool_writing__AA, section 3
         output = {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
-    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    exit_code = print_tool_output(TOOL_NAME, output, EXIT_CODES)
+    if given.command == "check_changes" and os.environ.get("GITHUB_ACTIONS") == "true":
+        write_github_warnings(output.get("warnings") or (output["reasons"] if output["output_state"] == "error" else []))
+    return exit_code
 
 
 if __name__ == "__main__":

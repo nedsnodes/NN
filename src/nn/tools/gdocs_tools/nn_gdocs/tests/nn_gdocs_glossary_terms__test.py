@@ -334,13 +334,14 @@ def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
     assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
 
 
-def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becomes_a_link(google, terms, insert, replace) -> None:
-    doc = google.add(google.text("Parent: x · #raw\nRead to use: one\nRead to change: two\nText\n"))
+@pytest.mark.parametrize("header", ["Parent: x · #raw", "Parent: x", "#live · #edit"], ids=["long", "untagged", "only_tags"])
+def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becomes_a_link(google, terms, insert, replace, header) -> None:
+    doc = google.add(google.text(f"{header}\nRead to use: one\nRead to change: two\nText\n"))
     insert("one", " tester, tools__contract")
     replace("two", "tester or tools__contract")
     insert("Text", " tester")
     link = LINKS["tools__contract"]
-    assert shown(doc) == f"Parent: x · #raw\nRead to use: one tester, {link}\nRead to change: tester or {link}\nText {{tester}}\n"
+    assert shown(doc) == f"{header}\nRead to use: one tester, {link}\nRead to change: tester or {link}\nText {{tester}}\n"
 
 
 @pytest.mark.parametrize(("way", "first"), [("create", "Parent: x · #raw\n"), ("gdocs_create", ""), ("edit-replace-all", "")])

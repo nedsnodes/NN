@@ -42,7 +42,7 @@ def _split_header(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
     directly on a #suggest doc, such as "Builds:". Without such a rule near the top, or with a heading or a table above it,
     the header ends at the last line header_lines finds.
     """
-    lines = header_lines(body)
+    lines = header_lines(body, may_be_untagged=True)
     if not lines:
         return [], body
     end = next(i for i, el in enumerate(body) if el is lines[-1]) + 1
@@ -143,7 +143,7 @@ def cold_read_line(raw: dict[str, Any]) -> str | None:
     To add no Drive calls to every read, a doc counts as NN's here if it has an NN header.
     """
     try:
-        line: str | None = check_cold_read(raw, in_nn_folder=lambda: bool(header_lines(_tab_bodies(raw)[0])))["line"]
+        line: str | None = check_cold_read(raw, in_nn_folder=lambda: bool(header_lines(_tab_bodies(raw)[0], may_be_untagged=True)))["line"]
     except Exception as exc:  # noqa: BLE001 - this is only a reminder
         sys.stderr.write(f"nn-gdocs: warning: couldn't check the doc's cold read: {type(exc).__name__}: {' '.join(str(exc).split())}\n")
         return None

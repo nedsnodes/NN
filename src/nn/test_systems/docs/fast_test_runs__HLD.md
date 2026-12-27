@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T16:13Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T16:32Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md)
 
@@ -46,7 +46,7 @@ Replayed on 150 merges, the affected tests held 27% of the test time in the medi
 
 ## 5. What to Do When You Change This
 
-- For the number of processes, or how tests are shared out: run all tests 20 times on ned-box while no merge is testing. Then watch GitHub's runs on the first 5 pull requests after it. Both are needed: all 20 runs on ned-box had passed when GitHub's first run showed the fault with git. If a test fails even once, fix the cause and start again.
+- For the number of processes, or how tests are shared out: run all tests 20 times on ned-box while no merge is testing. Then watch GitHub's runs on the first 5 pull requests after it that run more than 6 test files. Both are needed: all 20 runs on ned-box had passed when GitHub's first run showed the fault with git. If a test fails even once, fix the cause and start again.
 - For where temporary files go: time full runs before and after, alone and with two others beside them. Keep the change only if they aren't slower.
 - For how affected\_tests\_run chooses tests: replay it on failed GitHub runs and recent merges. It must still choose every test that failed because of the change. The scripts and notes of the last replay are in \~/.local/state/nn-agents/test\_systems\_manager\_work/unchanged\_tests/ on ned-box.
 - For the merge gate's command: run a merge with --dry-run, as the merge skill says, on the pull request that makes the change, and, once that is merged, on another approved one.

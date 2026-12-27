@@ -70,7 +70,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.is5uy2d2qp0o"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": []
@@ -80,10 +82,16 @@
         "suggest.gk3vossc9gc"
       ]
     },
+    "src/nn/design_to_main/code_review/docs/code_review__HLD.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/design_to_main/code_review/docs/code_review__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/design_to_main__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/docs/design_to_main__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
@@ -126,9 +134,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.rn0nqa4qgtp2"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/docs/path_rules__HLD.md": {
       "applied_suggestion_ids": []
@@ -167,11 +173,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/naming__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.g8xjs1fbx5cq",
-        "suggest.h8hqs7rnqqga",
-        "suggest.mpjax3e9oz05"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": []
@@ -243,23 +245,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md": {
-      "applied_suggestion_ids": [
-        "suggest.2acans9md1lh",
-        "suggest.5nw69qavh3i7",
-        "suggest.avsfop4qwami",
-        "suggest.c33vy9wbn56q",
-        "suggest.cdiagrjhhdju",
-        "suggest.eqw4eun6nnzx",
-        "suggest.fx9lsbj15xrv",
-        "suggest.ibaxd42499l",
-        "suggest.myk5q6x727on",
-        "suggest.q6h9jrxie2j0",
-        "suggest.qz9j4bcvf5om",
-        "suggest.tny7n5o4u6o2",
-        "suggest.toq024y488z3",
-        "suggest.ucppiiqqv8jl",
-        "suggest.vqabli40kdt0"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/tools/skills__list.md": {
       "applied_suggestion_ids": []

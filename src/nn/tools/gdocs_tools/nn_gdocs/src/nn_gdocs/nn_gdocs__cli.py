@@ -901,7 +901,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
             "Replace body below the first horizontal rule in one live edit. Without such a rule it replaces the whole tab. It is refused if that "
-            "tab has header lines (Parent:, Index: or Owner: with a #tag, and those below), unless the new text starts with such lines too. "
+            "tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless the new text starts with such lines too, with a #tag if the old ones have one. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "

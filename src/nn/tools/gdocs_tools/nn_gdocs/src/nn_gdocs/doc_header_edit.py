@@ -16,12 +16,11 @@ from bisect import bisect_left
 from typing import Any
 
 from nn_gdocs.doc_text_index import (
-    _FIELD_LINE_RE,
     _HEADER_LAST_EDIT_RE,
-    _HEADER_LINE_START_RE,
-    _HEADER_TAG_RE,
     _build_char_index_map_with_links,
     find_header_lines,
+    is_field_line,
+    is_tagged_start_line,
     resolve_write_mode,
     select_tab,
 )
@@ -47,16 +46,21 @@ def _accepted_chars(element: dict[str, Any]) -> tuple[str, list[int], list[int]]
     return text, starts, ends
 
 
-def header_lines(body: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def header_lines(body: list[dict[str, Any]], *, may_be_untagged: bool = False) -> list[dict[str, Any]]:
     """Return the paragraphs that are the doc's header lines, or [] when it has none.
 
+    may_be_untagged also takes the lines of a header without any #tag, such as only "Parent: ...". Leave it out to decide what
+    may be edited directly: on a #suggest doc, a sentence of the user's may begin with "Owner:".
+
     They are lines of the header that the #suggest tag is read from (``find_header_lines``), so no other text can pass for one.
-    The first is a "Parent:", "Index:" or "Owner:" line that itself carries a #tag; only paragraphs, such as a title, may come before it.
+    Otherwise the first is a line of only tags, or a "Parent:", "Index:" or "Owner:" line that itself carries a #tag. Only
+    paragraphs, such as a title, may come before it.
     """
-    tagged = False
+    found = find_header_lines(body)
+    tagged = may_be_untagged and not any(is_tagged_start_line(text) for text, _ in found)
     lines: list[dict[str, Any]] = []
-    for text, elements in find_header_lines(body):
-        tagged = tagged or bool(_HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text))
+    for text, elements in found:
+        tagged = tagged or is_tagged_start_line(text)
         if tagged and (len(elements) > 1 or not _is_plain_paragraph(elements[0])):
             break  # a pending suggestion splits this line, or it shares its paragraph with a rule, so its place isn't certain
         if tagged:
@@ -86,7 +90,7 @@ def is_header_only(body: list[dict[str, Any]], start: int, end: int, new_text: s
         return True
     # Unless the change starts a header line, its first line continues one.
     added = new_text.split("\n")[0 if start == lines[i]["startIndex"] else 1 :]
-    return all(_FIELD_LINE_RE.match(line.strip()) for line in added if line.strip())
+    return all(is_field_line(line.strip()) for line in added if line.strip())
 
 
 def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:

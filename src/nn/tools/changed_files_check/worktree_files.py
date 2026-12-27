@@ -48,6 +48,8 @@ def read_text(data: bytes) -> str | None:
 class WorktreeFiles:
     """The FileLookup of a worktree."""
 
+    main = "origin/main"
+
     def __init__(self, worktree: Path):
         self.worktree = worktree
 
@@ -64,7 +66,7 @@ class WorktreeFiles:
 
     def read_on_main(self, path: str) -> str | None:
         try:
-            return read_text(run_git(self.worktree, "show", f"origin/main:{path}"))
+            return read_text(run_git(self.worktree, "show", f"{self.main}:{path}"))
         except GitError as error:
             if "does not exist in" in str(error) or "exists on disk, but not in" in str(error):
                 return None
@@ -90,9 +92,10 @@ def get_branch(worktree: Path) -> str:
 class GitFiles(WorktreeFiles):
     """The FileLookup of a commit, or of Git's index (commit "")."""
 
-    def __init__(self, worktree: Path, commit: str):
+    def __init__(self, worktree: Path, commit: str, main: str = WorktreeFiles.main):
         super().__init__(worktree)
         self.commit = commit
+        self.main = main
 
     @cached_property
     def paths(self) -> frozenset[str]:

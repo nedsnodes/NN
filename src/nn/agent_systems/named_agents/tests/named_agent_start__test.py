@@ -187,24 +187,6 @@ GITHUB_TOKEN_VARIABLES = {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GI
 INSTRUCTIONS_ID, TASKS_ID = "INSTRUCTIONS", "TASKS"
 OLD_ID = "6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d8"
 NEW_ID = "11111111-2222-4333-8444-555555555555"
-FIELDS = {"output_state", "name", "account", "worktree", "dry_run", "changed", "reasons", "warnings"}
-
-
-@pytest.fixture
-def start(box, capsys):
-    """Runs the command and returns its exit code, its JSON object and its stderr."""
-
-    def run_main(*options):
-        code = main([box.name, ACCOUNT, *options], box.start_paths, run=box.run)
-        printed = capsys.readouterr()
-        output = json.loads(printed.out)
-        assert FIELDS <= output.keys()
-        assert (output["name"], output["account"], output["worktree"]) == (box.name, ACCOUNT, str(box.worktree))
-        assert output["dry_run"] is ("--dry-run" in options)
-        assert TOKEN not in printed.out + printed.err
-        return code, output, printed.err
-
-    return run_main
 
 
 def answer(match, returncode=1, stdout="", stderr="it failed", error=None):
@@ -262,6 +244,8 @@ def test_a_start_reports_the_session_it_started(box, start):
 
 
 def test_a_running_agent_is_left_alone(box, start):
+    push_docs(box, DOCS)
+    write_older_copy(box)
     box.tmux.add(NAME)
     before = box.files_and_contents()
     code, output, err = start()
@@ -802,6 +786,8 @@ def test_a_record_that_cannot_be_written_is_only_a_warning(box, start):
 
 @pytest.mark.parametrize("crashed", [False, True])
 def test_a_dry_run_changes_nothing_and_says_what_a_real_run_would_do(box, start, crashed):
+    push_docs(box, DOCS)
+    write_older_copy(box)
     box.move_main()
     if crashed:
         crash(box)
@@ -1188,44 +1174,6 @@ def test_the_session_after_a_repeated_crash_is_told_where_the_last_transcript_is
 
 
 # --- --previous_transcript
-
-
-@pytest.fixture
-def read_command(box, monkeypatch):
-    """Runs the command that a start gave tmux, up to claude. Returns claude's arguments."""
-
-    def run_inside(tmux_command):
-        monkeypatch.chdir(box.worktree)  # where the tmux session starts
-        calls, launched = [], []
-        with monkeypatch.context() as patch:
-            patch.setattr(named_agent_start, "exec_named_agent_claude", lambda *arguments, **keywords: calls.append((arguments, keywords)))
-            main(tmux_command[tmux_command.index("-m") + 2 :], box.start_paths, run=box.run)
-        [(arguments, keywords)] = calls
-        assert arguments[:2] == (box.name, ACCOUNT)
-        fakes = {"environment": {"PATH": "/bin"}, "execvpe": lambda *call: launched.append(call), "run": box.run}
-        exec_named_agent_claude(box.name, ACCOUNT, box.start_paths, **{**keywords, **fakes})
-        [(_, command, _)] = launched
-        return list(command)
-
-    return run_inside
-
-
-@pytest.fixture
-def read_prompt(read_command):
-    """Claude's first prompt, which is its last argument."""
-    return lambda tmux_command: read_command(tmux_command)[-1]
-
-
-@pytest.fixture
-def start_and_read_prompt(start, read_prompt):
-    """Runs the command, and then the command that it gives tmux, up to claude. Returns the first's JSON object and claude's first prompt."""
-
-    def run_both(*options):
-        code, output, _ = start(*options)
-        assert (code, output["output_state"]) == (0, "started")
-        return output, read_prompt(output["tmux_command"])
-
-    return run_both
 
 
 @pytest.mark.parametrize("is_relative", [False, True], ids=["absolute", "relative"])
@@ -2564,12 +2512,15 @@ def test_first_prompt_only_says_when_the_process_is_signed_in_as_another_account
 
 def test_first_prompt_only_writes_what_a_real_start_tells_claude(opened, start, start_and_read_prompt):
     opened.instruct(WITH_BOTH_PARTS)
+    push_docs(opened, DOCS)
     options = ["--previous_transcript", str(opened.transcript)]
     start(*options)  # after this, a start has nothing left to change
     opened.tmux.clear()
     _, text = start_and_read_prompt(*options)
     opened.tmux.clear()
+    shutil.rmtree(opened.start_docs)
     assert start(FIRST_PROMPT_ONLY, *options)[0] == 0
+    assert opened.read_start_docs(opened.first_prompt.read_text()) == list(DOCS.values())
     assert all(part in text for part in (AT_THE_START, f"THE NOTE OF {OLD_ID}", "untracked_file", PULL, "OWN FREE TITLE"))
     assert without_times(opened.first_prompt.read_text()).rstrip("\n") == without_times(text).rstrip("\n")
 
@@ -2622,14 +2573,17 @@ def test_first_prompt_only_ignores_tmux_sessions_whose_names_only_begin_with_the
 
 @pytest.mark.parametrize(("has_old_texts", "is_running"), [(False, False), (True, True)], ids=["no older texts, not running", "older texts, running"])
 def test_a_dry_run_of_first_prompt_only_reports_what_a_real_run_would_do_and_writes_nothing(opened, start, has_old_texts, is_running):
+    push_docs(opened, DOCS)
     if has_old_texts:
         write_old_texts(opened)
+        write_older_copy(opened)
     if is_running:
         opened.tmux.add(NAME)
     before = everything_else(opened), opened.files_and_contents()
     code, output, _ = start(FIRST_PROMPT_ONLY, "--dry-run")
     assert (everything_else(opened), opened.files_and_contents()) == before and output["changed"] is not is_running
-    assert is_running or all(file.name in json.dumps(output["planned_actions"]) for file in (opened.first_prompt, opened.dialog))
+    planned = ("/first_prompt.md", "/previous_dialog.md", "/start_docs/")
+    assert is_running or all(NAME + path in json.dumps(output["planned_actions"]) for path in planned)
     real_code, real_output, _ = start(FIRST_PROMPT_ONLY)
     same = lambda fields: {key: value for key, value in fields.items() if key not in ("dry_run", "planned_actions")}
     assert code == real_code and same(output) == same(real_output)
@@ -2725,3 +2679,212 @@ def test_first_prompt_only_writes_the_shorter_prompt_after_an_unexpected_failure
     assert (code, output["output_state"]) == (0, "first_prompt_written")
     assert text.startswith("Start up as trial.") and "launch command" in text.splitlines()[-1] and re.search(r"\bpreloaded\b", text)
     assert str(opened.transcript) in text and str(opened.note_file(OLD_ID)) in text
+
+
+# --- the start docs
+
+
+KINDS = ("nn-leader", "test_manager", "test_coder", "coder", "manager", "other")
+FIRST, SECOND = "docs/FIRST.md", "src/nn/SECOND.md"
+DOCS = {FIRST: "# First\n\nTHE FIRST DOC.\n", SECOND: "# Second\n\nTHE SECOND DOC.\n"}
+
+
+def push_docs(box, docs, sections=None):
+    """Every kind of agent gets these docs, whole or only these sections of a doc."""
+    entries = [{"file": path, **({"sections": sections[path]} if sections and path in sections else {})} for path in docs]
+    box.push_start_docs(docs, dict.fromkeys(KINDS, entries))
+
+
+def write_older_copy(box):
+    box.start_docs.mkdir(parents=True)
+    (box.start_docs / "older.md").write_text("AN OLDER COPY")
+
+
+NO_KEY = object()
+
+
+@pytest.mark.parametrize(
+    ("agents", "gets_them", "is_usable"),
+    [
+        ("all", True, True),
+        (["other", NAME], True, True),
+        (["other"], False, True),
+        ([], False, True),
+        (NO_KEY, False, True),
+        (None, False, False),
+        (5, False, False),
+        (NAME, False, False),
+        ([NAME, 5], False, False),
+    ],
+)
+def test_only_the_agents_that_the_config_names_get_the_start_docs(box, start_and_read_prompt, agents, gets_them, is_usable):
+    push_docs(box, DOCS)
+    if agents is NO_KEY:
+        box.write_config()
+    else:
+        box.give_start_docs_to(agents)
+    output, text = start_and_read_prompt()
+    assert any("start_docs_agents" in warning for warning in output["warnings"]) is not is_usable
+    assert box.read_start_docs(text) == (list(DOCS.values()) if gets_them else [])
+    if not gets_them:
+        assert not re.search(r"\bstart.docs?\b", text, re.IGNORECASE) and not box.start_docs.exists()
+
+
+@pytest.mark.parametrize("case", ["resumed", "--dry-run", FIRST_PROMPT_ONLY])
+def test_an_unusable_start_docs_agents_is_a_warning_at_every_start(opened, start, case):
+    if case == "resumed":
+        crash(opened)
+    opened.give_start_docs_to(5)
+    code, output, _ = start(*([] if case == "resumed" else [case]))
+    assert code == 0 and output.get("resumed", False) is (case == "resumed")
+    assert any("start_docs_agents" in warning for warning in output["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "kind"),
+    [
+        ("nn-leader", "nn-leader"),
+        ("trial_test_manager", "test_manager"),
+        ("trial_test_coder", "test_coder"),
+        ("trial_test_coder_2", "test_coder"),
+        ("trial_coder", "coder"),
+        ("trial_coder_3", "coder"),
+        ("trial_manager", "manager"),
+        ("trial", "other"),
+        ("trial_coder_x", "other"),
+        ("trial_tester", "other"),
+    ],
+)
+def test_each_kind_of_agent_gets_its_own_docs(box, start_and_read_prompt, kind):
+    box.push_start_docs({f"{each}.md": f"FOR {each}\n" for each in KINDS}, {each: [{"file": f"{each}.md"}] for each in KINDS})
+    assert box.read_start_docs(start_and_read_prompt()[1]) == [f"FOR {kind}\n"]
+
+
+SECTIONS = [  # the parts of a doc, and whether a copy with the listed sections holds each
+    ("# A Doc\n\nABOVE ALL SECTIONS.\n\n", True),
+    ("## 1. Speak up\n\nSPEAK UP TEXT.\n\n### A smaller heading\n\nSMALLER TEXT.\n\n```\n## in code\n```\n\nSTILL SPEAKING.\n\n", True),
+    ("## 2. Out one\n\nOUT ONE TEXT.\n\n", False),
+    ("## 3. Fix the [root cause](causes.md) first\n\nCAUSE TEXT.\n\n", True),
+    ("# A new part\n\nNEW PART TEXT.\n\n", False),
+    ("## 10. The key a\\_b\n\nKEY TEXT.\n\n", True),
+    ("## Out two\n\nOUT TWO TEXT.\n", False),
+]
+LISTED = ["Speak up", "Fix the root cause first", "The key a_b"]
+
+
+def filled_lines(text):
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def test_a_doc_with_listed_sections_is_copied_without_the_others_which_one_line_names(box, start_and_read_prompt):
+    push_docs(box, {FIRST: "".join(part for part, _ in SECTIONS)}, {FIRST: LISTED})
+    [copy] = box.read_start_docs(start_and_read_prompt()[1])
+    kept = "".join(part for part, is_kept in SECTIONS if is_kept).replace("[root cause](causes.md)", "root cause").replace("\\_", "_")
+    *body, last = filled_lines(copy)
+    assert body == filled_lines(kept)
+    assert all(name in last for name in ("Out one", "Out two", FIRST)) and not any(name in last for name in LISTED)
+
+
+@pytest.mark.parametrize("is_reachable", [True, False], ids=["origin answers", "origin can't be reached"])
+def test_the_copies_hold_the_text_of_origins_main_whatever_the_worktree_holds(box, start_and_read_prompt, is_reachable):
+    box.push_to_main({FIRST: "AN OLDER TEXT\n"})
+    box.git("switch", "-q", "-c", f"{NAME}/task", "origin/main")
+    box.commit("own")
+    push_docs(box, DOCS)
+    if not is_reachable:
+        box.git("remote", "set-url", "origin", str(box.folder / "gone"), folder=box.repository)
+    text = start_and_read_prompt()[1]
+    assert box.read_start_docs(text) == list(DOCS.values())
+    assert (box.worktree / FIRST).read_text() == "AN OLDER TEXT\n" and not (box.worktree / SECOND).exists()
+
+
+def test_a_copy_has_no_relative_links_to_md_files_and_no_escaped_underscores_outside_code(box, start_and_read_prompt):
+    stays = "[a page](https://example.com/page.md), [a site](https://example.com), [a program](tool.py), [below](#below), `[code](code.md) a\\_b`.\n"
+    code = "\n```\n[more code](code.md) c\\_d\n```\n"
+    push_docs(box, {FIRST: f"See [the rules](../docs/rules.md), [one rule](rules.md#3-speak-up) and d\\_e.\n{stays}{code}"})
+    assert box.read_start_docs(start_and_read_prompt()[1]) == [f"See the rules, one rule and d_e.\n{stays}{code}"]
+
+
+def long_doc(size):
+    """A text of this many bytes, in lines of 99 bytes and a shorter last one."""
+    return ("é" * 49 + "\n") * ((size - 1) // 99) + "z" * ((size - 1) % 99) + "\n"
+
+
+@pytest.mark.parametrize(("size", "parts"), [(50_000, 1), (50_001, 2), (120_000, 3)])
+def test_a_copy_of_more_than_50000_bytes_is_split_at_line_ends(box, start_and_read_prompt, size, parts):
+    push_docs(box, {FIRST: long_doc(size)})
+    copies = box.read_start_docs(start_and_read_prompt()[1])
+    assert "".join(copies) == long_doc(size) and len(long_doc(size).encode()) == size
+    assert len(copies) == parts and all(len(copy.encode()) <= 50_000 and copy.endswith("\n") for copy in copies)
+
+
+def test_long_start_docs_and_long_other_parts_leave_every_copy_named(parked, start_and_read_prompt):
+    for _, make_long in LONG.values():
+        make_long(parked)
+    push_docs(parked, {FIRST: long_doc(120_000), SECOND: DOCS[SECOND]})
+    text = start_and_read_prompt()[1]
+    assert len(text.encode()) < 48_000 and "".join(parked.read_start_docs(text)) == long_doc(120_000) + DOCS[SECOND]
+    sentences = re.split(r"(?<=[.:])\s+", text)
+    assert any(
+        re.search(r"\bread\b", part, re.IGNORECASE) and re.search(r"\bfiles?\b", part) and re.search(r"n't\b|\bnot\b|\bmissing\b", part) for part in sentences
+    )
+
+
+def test_a_second_new_session_has_only_its_own_copies(box, start_and_read_prompt):
+    push_docs(box, {FIRST: long_doc(120_000), SECOND: DOCS[SECOND]})
+    start_and_read_prompt()
+    box.tmux.clear()
+    push_docs(box, {FIRST: DOCS[FIRST]})
+    text = start_and_read_prompt("--fresh")[1]
+    assert box.read_start_docs(text) == [DOCS[FIRST]]
+    assert [file for file in box.start_docs.rglob("*") if file.is_file()] == box.start_doc_copies(text)
+
+
+START_DOCS_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
+OWNER = "agent_systems_manager"
+
+
+def list_another_section(box):
+    push_docs(box, {FIRST: "ABOVE\n\n## Here\n\nHERE\n", SECOND: DOCS[SECOND]}, {FIRST: ["Here", "Renamed"]})
+
+
+def put_a_file_in_place_of_the_copies(box):
+    shutil.rmtree(box.start_docs)
+    box.start_docs.write_text("a file")
+
+
+INCOMPLETE = {  # what breaks, what the prompt then names, and what stands in the copies
+    "no list": (lambda box: box.push_to_main({START_DOCS_LIST: None}), [START_DOCS_LIST, OWNER], []),
+    "a list that isn't JSON": (lambda box: box.push_to_main({START_DOCS_LIST: "{"}), [START_DOCS_LIST, OWNER], []),
+    "a list without the kind": (lambda box: box.push_start_docs({}, {"coder": [{"file": FIRST}]}), [START_DOCS_LIST, OWNER], []),
+    "a doc that isn't there": (lambda box: box.push_to_main({SECOND: None}), [SECOND], ["THE FIRST DOC."]),
+    "a section that isn't there": (list_another_section, [FIRST, "Renamed", OWNER], ["HERE", "THE SECOND DOC."]),
+    "no folder for the copies": (put_a_file_in_place_of_the_copies, [FIRST, SECOND], []),
+}
+
+
+@pytest.mark.parametrize(("breaking", "named", "copied"), INCOMPLETE.values(), ids=INCOMPLETE)
+def test_what_is_missing_from_the_start_docs_is_said_and_the_rest_is_there(box, start_and_read_prompt, breaking, named, copied):
+    push_docs(box, DOCS)
+    healthy = start_and_read_prompt()[1]
+    box.tmux.clear()
+    breaking(box)
+    text = start_and_read_prompt("--fresh")[1]
+    told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines() and not line.startswith("@/"))
+    assert all(name in told for name in named) and re.search(r"\b(read|report|tell)\b", told, re.IGNORECASE), told
+    copies = box.read_start_docs(text)
+    assert len(copies) == len(copied) and all(words in copy for words, copy in zip(copied, copies))
+    assert sorted(file for file in box.start_docs.rglob("*") if file.is_file()) == sorted(box.start_doc_copies(text))
+
+
+@pytest.mark.parametrize(("agent_name", "leave"), [(NAME, crash), (CODER, park_with_room)], ids=["after a crash", "reopened"])
+def test_a_session_that_goes_on_gets_no_start_docs_and_its_copies_stay_as_they_are(box, start_and_read_prompt, leave):
+    push_docs(box, DOCS)
+    start_and_read_prompt()
+    before = {file: file.read_text() for file in box.start_docs.iterdir()}
+    box.tmux.clear()
+    leave(box)
+    push_docs(box, {FIRST: "A NEWER TEXT\n"})
+    output, text = start_and_read_prompt()
+    assert output["resumed"] is True and box.start_doc_copies(text) == [] and not re.search(r"\bstart.docs?\b", text, re.IGNORECASE)
+    assert before and {file: file.read_text() for file in box.start_docs.iterdir()} == before

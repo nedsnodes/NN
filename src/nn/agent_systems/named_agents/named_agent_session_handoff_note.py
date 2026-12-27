@@ -87,8 +87,11 @@ def build_session_handoff_note_first_prompt(
     run: Runner,
     open_session_environment: Mapping[str, str] | None = None,
     token_file: Path | None = None,
+    start_docs: str = "",
 ) -> str:
-    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's."""
+    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's.
+    start_docs: the part that names a new session's start docs (named_agent_start_docs.py).
+    """
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
         when_no_work = build_when_no_work_is_left(name, session, config)
@@ -106,6 +109,7 @@ def build_session_handoff_note_first_prompt(
     crashed = session.crashed_transcript
     parts = [
         opening,
+        start_docs,
         read_prompt_file(CRASHED_AGAIN_PROMPT_FILE, transcript=crashed) if crashed else "",
         read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
