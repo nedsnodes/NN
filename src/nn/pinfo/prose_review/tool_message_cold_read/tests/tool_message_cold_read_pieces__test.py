@@ -2,11 +2,15 @@
 (prose_review__contract, section 3)."""
 
 import json
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
+    CALL_COST,
     READ,
     TOOLS_PAGE,
     in_batches,
@@ -114,6 +118,31 @@ def test_the_second_call_gets_the_message_and_when_it_is_sent_but_no_code_and_no
     [brief] = [call.brief for call in world.calls if call.kind == READ]
     assert f"SHOWN-WHEN {text}" in brief and f'm1: "{text}"' in brief.splitlines()
     assert "RIGHT-STEP" not in brief and "UNUSED_NAME" not in brief and "def report" not in brief
+
+
+def test_each_call_gets_the_context_files_of_main_as_it_is_on_origin(world, monkeypatch):
+    """The calls go through the real mini-agent job, with a fake claude program."""
+    names = ["AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md"]
+    world.commit({name: f"NEW-ON-MAIN {name}\n" for name in names})
+    for name in names:
+        (world.repo / name).write_text("ONLY-IN-THE-CLONE\n")
+    world.add(a=1)
+    fake, contexts = world.job_runner, []
+
+    def job_runner(setup, pack, brief, *, cwd, pack_dir):
+        record = fake(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
+
+        def claude(cmd, **kwargs):
+            contexts.append(Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": record["result"], "total_cost_usd": CALL_COST}), "")
+
+        return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir, runner=claude)
+
+    monkeypatch.setattr(world, "job_runner", job_runner)
+    ran = world.run()
+    assert ran.code == 0 and ran["pieces_read"] == 1 and len(contexts) == 3
+    for context in contexts:
+        assert all(f"NEW-ON-MAIN {name}" in context for name in names) and "ONLY-IN-THE-CLONE" not in context
 
 
 # In what order, and in which batches
