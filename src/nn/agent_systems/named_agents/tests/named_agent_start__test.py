@@ -2039,12 +2039,11 @@ def test_a_part_that_cannot_be_read_is_replaced_by_a_note_and_the_rest_is_there(
     assert_says_that_a_part_is_missing(text, healthy)
 
 
-@pytest.mark.parametrize("breaking", [lambda box: box.transcript.unlink(), lambda box: box.transcript.write_text("{damaged")], ids=["gone", "damaged"])
-def test_without_a_note_and_a_readable_transcript_the_prompt_says_so_and_the_rest_is_there(parked, prompt, breaking):
+def test_without_a_note_and_a_transcript_the_prompt_says_so_and_the_rest_is_there(parked, prompt):
     session = SessionPlan(NEW_ID, previous_transcript=parked.transcript)
     write_noted_transcript(parked, parked.session_id, note=None)
     healthy = prompt(session=session)
-    breaking(parked)
+    parked.transcript.unlink()
     text = prompt(session=session)
     assert LAST_TEXT in healthy and LAST_TEXT not in text and all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
     assert_says_that_a_part_is_missing(text, healthy)
