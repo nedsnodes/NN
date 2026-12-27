@@ -370,6 +370,10 @@ def test_the_commit_that_ends_a_merge_with_a_conflict_is_checked_too(machine):
     assert machine.git(machine.worktree, "merge", f"{ME}/b", agent=ME, check=False).returncode != 0
     fake_changed_files_check(machine.nn, FINDINGS, 1)
     assert refused(machine.commit(machine.worktree, "both", check=False), "pre-commit")
+    shutil.rmtree(machine.nn / ".venv")
+    fake_changed_files_check(machine.nn, PASSED)
+    machine.commit(machine.worktree, "both")
+    assert len(machine.git(machine.worktree, "rev-parse", "HEAD^@").stdout.split()) == 2
 
 
 def test_a_commit_that_passes_the_check_goes_through_and_shows_its_warnings(machine):
