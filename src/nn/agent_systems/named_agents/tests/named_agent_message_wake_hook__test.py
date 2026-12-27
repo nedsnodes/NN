@@ -530,47 +530,91 @@ def test_waking_nn_leader_never_opens_it(mac):
 # --- on a Mac, where the hook asks ned-box over ssh
 
 
+BYPASS_TOO = pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+
+
+class NedBox:
+    """Stands in for run on the Mac: answers for ssh, and fails the test on any other command."""
+
+    def __init__(self, sender) -> None:
+        self.sender = sender
+        self.error: Exception | None = None
+        self.commands: list[list[str]] = []
+        self.answers_with("can_receive", bridge_session_id="session_1")
+        sender.box.write_config(ned_box_ssh_destination="user@box", mac_agents=[NAME])  # mac_agents is ignored
+
+    def answers_with(self, state, *reasons, **fields) -> None:
+        self.stdout = json.dumps({"output_state": state, "reasons": list(reasons), **fields})
+        self.exit_code = {"refused": 1, "error": 2}.get(state, 0)
+
+    def run(self, command, **options):
+        assert command[0] == "ssh", command
+        self.commands.append(list(command))
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(command, self.exit_code, self.stdout, "")
+
+    def decide(self, to=NAME, message="hi", mode="default"):
+        event = {"tool_input": {"to": to, "message": message}, "permission_mode": mode, "cwd": "/w/sender_b"}
+        return decide(event, self.sender.paths, self.run, platform="darwin")
+
+
 @pytest.fixture
-def mac_decide(sender):
-    sender.box.write_config(ned_box_ssh_destination="user@box", mac_agents=[NAME])  # mac_agents is ignored, so the hook asks ned-box about NAME all the same
-    return lambda to, ssh: decide({"tool_input": {"to": to, "message": "hi"}, "cwd": "/w/sender_b"}, sender.paths, ssh, platform="darwin")
+def ned_box(sender):
+    return NedBox(sender)
 
 
-def no_ssh(command, **options):
-    pytest.fail(f"ran {command}")
+@BYPASS_TOO
+@pytest.mark.parametrize("to", [NAME, f"{NAME} [3fa9c1]"])
+def test_the_mac_gives_the_sender_the_agents_own_address_beside_its_name(ned_box, mode, to):
+    decision = ned_box.decide(to, mode=mode)
+    assert decision.keys() == {"additionalContext"}
+    note = decision["additionalContext"]
+    assert "bridge:session_1" in note and re.search(r"\bif\b[^.]*\brefuse", note, re.IGNORECASE) and re.search(r"\b(several|more than one|two or more)\b", note)
+    [command] = ned_box.commands
+    assert "user@box" in command
+    words = shlex.split(" ".join(command))
+    assert words[words.index("--wake") + 1] == NAME and "--over-remote-control" in words and "3fa9c1" not in " ".join(command)
 
 
-@pytest.mark.parametrize(
-    ("exit_code", "stdout", "reason"),
-    [
-        (0, '{"output_state": "can_receive", "reasons": []}', None),
-        (0, '{"output_state": "not_a_named_agent", "reasons": []}', None),
-        (1, '{"output_state": "refused", "reasons": ["the cap."]}', "the cap."),
-        (2, '{"output_state": "error", "reasons": ["no tmux."]}', "no tmux."),
-        (255, "", None),
-    ],
-)
-def test_the_mac_asks_ned_box(mac_decide, exit_code, stdout, reason):
-    commands = []
-
-    def ssh(command, **options):
-        commands.append(command)
-        return subprocess.CompletedProcess(command, exit_code, stdout, "")
-
-    decision = mac_decide(NAME, ssh)
-    assert decision is None if reason is None else decision["permissionDecision"] == "deny" and reason in decision["permissionDecisionReason"]
-    assert commands[0][0] == "ssh" and commands[0][-2] == "user@box"
-    assert commands[0][-1].endswith(f"--wake {NAME} --sender sender_b --over-remote-control")
+@BYPASS_TOO
+@pytest.mark.parametrize("state", ["refused", "error"])
+def test_the_mac_denies_a_send_that_ned_box_refuses(ned_box, mode, state):
+    ned_box.answers_with(state, "The cap.", "No tmux.")
+    decision = ned_box.decide(mode=mode)
+    assert_denied(decision)
+    assert "The cap." in decision["permissionDecisionReason"] and "No tmux." in decision["permissionDecisionReason"]
 
 
-def test_the_mac_does_not_ask_ned_box_about_a_recipient_of_its_own(mac_decide):
-    assert mac_decide("main", no_ssh) is None
+def fails_with(error):
+    return lambda ned_box: setattr(ned_box, "error", error)
 
 
-def test_the_mac_lets_the_send_go_when_ssh_fails_or_is_not_set_up(sender, mac_decide):
-    def ssh(command, **options):
-        raise subprocess.TimeoutExpired("ssh", 190)
+GOES_AHEAD = {
+    "no ID": lambda ned_box: ned_box.answers_with("can_receive"),
+    "an empty ID": lambda ned_box: ned_box.answers_with("can_receive", bridge_session_id=""),
+    "not a named agent": lambda ned_box: ned_box.answers_with("not_a_named_agent"),
+    "not JSON": lambda ned_box: setattr(ned_box, "stdout", "Traceback"),
+    "ssh fails": lambda ned_box: (setattr(ned_box, "exit_code", 255), setattr(ned_box, "stdout", "")),
+    "no ssh": fails_with(FileNotFoundError("ssh")),
+    "ssh hangs": fails_with(subprocess.TimeoutExpired("ssh", 190)),
+}
 
-    assert mac_decide(NAME, ssh) is None
-    sender.box.config.write_text("{}")
-    assert mac_decide(NAME, no_ssh) is None
+
+@BYPASS_TOO
+@pytest.mark.parametrize("answer", GOES_AHEAD.values(), ids=GOES_AHEAD)
+def test_the_mac_lets_the_send_go_ahead_unchanged_without_a_usable_answer(ned_box, mode, answer):
+    answer(ned_box)
+    assert ned_box.decide(mode=mode) is None and len(ned_box.commands) == 1
+
+
+@BYPASS_TOO
+@pytest.mark.parametrize(("to", "message"), [("main", "hi"), ("uds:/tmp/x.sock", "hi"), ("bridge:session_2", "hi"), (NAME, ""), (NAME, None)])
+def test_the_mac_does_not_ask_ned_box_about_any_other_send(ned_box, mode, to, message):
+    assert ned_box.decide(to, message, mode) is None and ned_box.commands == []
+
+
+@BYPASS_TOO
+def test_a_mac_that_does_not_know_ned_box_lets_the_send_go_ahead_unchanged(ned_box, mode):
+    ned_box.sender.box.write_config()
+    assert ned_box.decide(mode=mode) is None and ned_box.commands == []
