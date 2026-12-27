@@ -1,6 +1,7 @@
 """Tests of what the command run of tool_message_cold_read reads, in what order and in which batches, and of the fields and the owner of a finding
 (prose_review__contract, section 3)."""
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -89,6 +90,18 @@ def test_a_file_that_python_cannot_parse_is_left_out_with_a_warning(world):
     world.commit({tool_path("broken"): source(texts("broken", 1)) + "def (:\n"})
     ran = world.run()
     assert ran.code == 0 and world.batches() == [texts("a", 1)] and any("broken.py" in warning for warning in ran["warnings"])
+
+
+def test_a_symbolic_link_is_no_program_of_its_own(world):
+    link = world.author / "src/nn/area/link.py"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("../tools/a.py")  # Git stores this path as the link's text, and Python can't parse it
+    world.add(a=1)
+    [piece] = texts("a", 1)
+    world.verdicts[piece] = "misled"
+    ran = world.run()
+    assert ran.code == 1 and ran["pieces_read"] == 1 and world.batches() == [[piece]]
+    assert "link.py" not in json.dumps([ran["warnings"], ran["findings"]])
 
 
 def test_the_second_call_gets_the_message_and_when_it_is_sent_but_no_code_and_no_right_step(world):
