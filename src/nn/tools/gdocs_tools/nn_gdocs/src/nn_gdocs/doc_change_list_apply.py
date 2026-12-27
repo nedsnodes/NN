@@ -269,8 +269,14 @@ class _NewSuggestions:
         written, styled, first_char = _follow_requests(loc)
         shift = char_starts[found] - first_char  # from the changes in front of this one
         written, styled = ([(start + shift, end + shift) for start, end in spans] for spans in (written, styled))
-        restyled = [(start, end) for start, end, _ in self.paragraphs if any(_overlaps((start, end), span) for span in styled)]
-        return _ids_in(self.runs, written) | _ids_in(self.paragraphs, restyled) | _ids_in(self.text_styles, [*written, *restyled])
+        # In a paragraph of a new kind, a reset text style belongs to the change that gives it that kind.
+        in_old_kinds = [run for run in self.text_styles if not any(_overlaps(run[:2], paragraph[:2]) for paragraph in self.paragraphs)]
+        return _ids_in([*self.runs, *in_old_kinds], written) | self.ids_of_restyled(styled)
+
+    def ids_of_restyled(self, spans: list[tuple[int, int]]) -> set[str]:
+        """The IDs of the suggestions that give the paragraphs at these spans a new style or list, with the text styles that this resets."""
+        paragraphs = [(start, end) for start, end, _ in self.paragraphs if any(_overlaps((start, end), span) for span in spans)]
+        return _ids_in([*self.paragraphs, *self.text_styles], paragraphs)
 
 
 def _ids_in(suggestions: list[tuple[int, int, set[str]]], spans: list[tuple[int, int]]) -> set[str]:
@@ -640,8 +646,6 @@ def plan_doc_changes(
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
-            if new_lines.build_at:  # also if the next loop builds them again
-                new_lines.build_at = partial(new_lines.build_at, leaves_list=True)
     for new_lines in (o for o in plan.located if o.build_at):
         # They are written after the new kinds of the paragraph above and of the one they go in front of.
         above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.end), None)
@@ -1180,7 +1184,7 @@ def _apply_in_one_mode(
             found = None
         if found is not None and loc.kind and loc.requests and written:
             at = char_starts[found] if found < len(char_starts) else -1
-            ids = _ids_in(suggestions.paragraphs, [(at, at + 1)]) if suggestions else set()
+            ids = suggestions.ids_of_restyled([(at, at + 1)]) if suggestions else set()
             if not ids and paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).kind != loc.kind:
                 found = None
             elif suggestions:  # a paragraph that a suggested line break ends has the new style already, as part of that suggestion

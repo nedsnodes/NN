@@ -1012,7 +1012,7 @@ class Replacement:
 
         # A link of old words that are only part of target isn't kept.
         between, below = new_lines[1:-1], new_lines[-1]
-        continues_list = bool(between) and self.first.bulleted and self.last.bulleted and not (self.is_marked or leaves_list)
+        continues_list = bool(between) and self.first.bulleted and self.last.bulleted and not self.is_marked
         if continues_list:
             above, last = "\n".join([new_lines[0], *between]), replace(self.last, fence=fences[-2])
         else:
