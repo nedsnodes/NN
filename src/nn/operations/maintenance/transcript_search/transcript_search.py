@@ -30,11 +30,11 @@ OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
 # A variable or a field that holds a credential, by its name: a password has no shape of its own, so redact can't know it. What a command works
 # out, such as "$(cat FILE)", is no secret.
 _CREDENTIAL_WORD = "[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)"
-_NOT_TO_HIDE = r'(?!"?\$|\[REDACTED\])'  # what a command works out, and what is hidden already
+_HIDDEN = r"\[REDACTED\]"
 _SHELL_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+"""  # quoted and unquoted parts can stand side by side
-CREDENTIAL_IN_JSON = re.compile(rf'("{_CREDENTIAL_WORD}"\s*:\s*)"(?:[^"\\]|\\.)*"')
-CREDENTIAL_LINE = re.compile(rf"^((?:[\w-]+\.)*{_CREDENTIAL_WORD}(?:=|: )){_NOT_TO_HIDE}.+$", re.MULTILINE)  # from env, or a field of a call
-CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?)){_NOT_TO_HIDE}{_SHELL_VALUE}""", re.DOTALL)
+CREDENTIAL_IN_JSON = re.compile(rf'("(?i:{_CREDENTIAL_WORD})"\s*:\s*)"(?:[^"\\]|\\.)*"')
+CREDENTIAL_LINE = re.compile(rf'^({_CREDENTIAL_WORD}=)(?!"?\$[({{]|{_HIDDEN}).+$', re.MULTILINE)  # as env prints it
+CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?))(?!"?\$[({{\w]|{_HIDDEN}){_SHELL_VALUE}""", re.DOTALL)
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 
@@ -144,7 +144,7 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
             "Kinds: user (what the user typed), peer (a message from another agent), program (the launch text, reminders, skills and task "
             "notifications), agent (what the agent wrote), call (a tool call, also a message that it sent), result (a call's result), failed (the "
             "result of a call that failed or was refused) and hook (what a hook told the agent). To prove that the user said something, use "
-            "citation_check. Not searched: a slash command's name, and the reminders that the app puts before the user's words."
+            "citation_check. Not searched: a slash command's name, the reminders that the app puts before the user's words, messages that the session never read, the agent's thinking, and the description of a Bash call."
         ),
     )
     parser.add_argument("text", metavar="TEXT", help="the words to find, in this order; case and line breaks don't count")
