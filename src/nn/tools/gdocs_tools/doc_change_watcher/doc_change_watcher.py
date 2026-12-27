@@ -73,7 +73,8 @@ class WatcherState:
 class CheckResult:
     check: str
     exit_code: int | None  # None if it was stopped at the time limit
-    written: list[str] = field(default_factory=list)
+    written: list[str] = field(default_factory=list)  # doc IDs
+    told: list[str] = field(default_factory=list)  # the agents that got a message or, in a dry run, would get one
     failed: set[str] = field(default_factory=set)
     changed_meanwhile: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
@@ -262,10 +263,11 @@ class DocChangeWatcher:
         self._report(
             {
                 "at": format_time(self._now()),
-                **({"output_state": "ok", "dry_run": True, "changed": any(r.written for r in results)} if self._dry_run else {}),
+                **({"output_state": "ok", "dry_run": True, "changed": any(r.written or r.told for r in results)} if self._dry_run else {}),
                 "docs": docs,
                 "results": [
-                    {"check": r.check, "exit_code": r.exit_code, "written": r.written, "failed": sorted(r.failed), "reasons": r.reasons} for r in results
+                    {"check": r.check, "exit_code": r.exit_code, "written": r.written, "told": r.told, "failed": sorted(r.failed), "reasons": r.reasons}
+                    for r in results
                 ],
             }
         )
@@ -289,7 +291,7 @@ class DocChangeWatcher:
         if result.returncode not in (0, 1):
             named = {doc_id for doc_id in docs if any(doc_id in reason for reason in reasons)}
             failed = named or set(docs)
-        return CheckResult(HEADER_CHECK, result.returncode, written, failed, reasons=reasons)
+        return CheckResult(HEADER_CHECK, result.returncode, written, failed=failed, reasons=reasons)
 
     def _link_names(self, doc_id: str) -> CheckResult:
         command = [*self._nn_gdocs, "link_doc_names", doc_id, "--unattended", *(["--dry-run"] if self._dry_run else [])]
@@ -317,13 +319,14 @@ class DocChangeWatcher:
             result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
             output = _read_json(result)
             reasons = [*(output.get("reasons") or []), *(error["error"] for error in output.get("errors") or [])]
+            told = [doc["to"] for doc in output.get("decisions_told") or []]
         except subprocess.TimeoutExpired:
             return CheckResult(COMMENT_CHECK, None, failed={doc_id}, reasons=[f"stopped after {CHECK_TIMEOUT_S:.0f} seconds"])
         except (OSError, ValueError, KeyError, TypeError) as error:
             return CheckResult(COMMENT_CHECK, 2, failed={doc_id}, reasons=[f"no usable output ({type(error).__name__}: {error})"])
         would_write = output.get("candidates") if self._dry_run else output.get("closed")
         failed = set() if result.returncode in (0, 1) else {doc_id}
-        return CheckResult(COMMENT_CHECK, result.returncode, [doc_id] if would_write else [], failed, reasons=reasons)
+        return CheckResult(COMMENT_CHECK, result.returncode, [doc_id] if would_write else [], told, failed, reasons=reasons)
 
     def _note_unreachable(self, why: str) -> None:
         now = self._now()
