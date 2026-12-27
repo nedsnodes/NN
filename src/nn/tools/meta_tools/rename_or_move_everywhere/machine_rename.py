@@ -96,6 +96,8 @@ class Machine:
         self.journal.done(number)
 
     def move_worktree(self, old: Path, new: Path) -> None:
+        if os.path.lexists(new):  # git worktree move would put the worktree inside a folder that is there
+            raise RenameRefusedError(f"{old} can't become {new}, which exists")
         number = self.journal.start(WORKTREE, old=str(old), new=str(new))
         self.command("git", "-C", self.home / "NN", "worktree", "move", old, new)
         self.journal.done(number)
