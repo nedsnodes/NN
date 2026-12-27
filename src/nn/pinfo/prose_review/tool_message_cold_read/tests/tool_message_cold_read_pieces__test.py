@@ -184,6 +184,7 @@ def test_new_programs_go_by_how_long_they_waited_and_then_by_path(world):
         pytest.param({"a": (20, 1000), "b": (20, 3000)}, [("ab", 40)], id="40 pieces and 4,000 lines together"),
         pytest.param({"a": (20, 0), "b": (21, 0)}, [("a", 20), ("b", 21)], id="41 pieces together"),
         pytest.param({"a": (1, 1000), "b": (1, 3001)}, [("a", 1), ("b", 1)], id="4,001 lines together"),
+        pytest.param({"a": (2, 0), "b": (2, 4001), "c": (2, 0)}, [("a", 2), ("b", 2), ("c", 2)], id="4,001 lines alone"),
         pytest.param({"a": (30, 0), "b": (20, 0), "c": (5, 0)}, [("a", 30), ("bc", 25)], id="the next program doesn't fit, but a later one would"),
         pytest.param({"a": (41, 0), "b": (3, 0)}, [("a", 1), ("a", 40), ("b", 3)], id="the rest of a large program"),
     ],
@@ -204,13 +205,14 @@ def test_which_pieces_share_a_batch(world, programs, batches):
         ({"src/nn/area/area__AA.md": "Parent: NN\\_\\_AA · Owner: area\\_manager, with part\\_manager for its part · Status: #live\n"}, "area_manager"),
         ({"src/nn/area/part/part__AA.md": "# Part\n\nOwner: part\\_manager\n", "src/nn/area/area__AA.md": "Owner: area\\_manager\n"}, "part_manager"),
         ({"src/nn/area/part/a_first__AA.md": "Owner: x\\_manager\n", "src/nn/area/part/part__AA.md": "Owner: part\\_manager\n"}, "part_manager"),
+        ({"src/nn/area/part/part__AA.md": "Status: #live\n", "src/nn/area/area__AA.md": "Owner: area\\_manager\n"}, "prose_review_system_manager"),
         ({"NN__AA.md": "Owner: top\\_manager\n", "src/src__AA.md": "Owner: top\\_manager\n"}, "prose_review_system_manager"),
         (
             {"src/nn/area/other/other__AA.md": "Owner: other\\_manager\n", "src/nn/area/part/part__HLD.md": "Owner: x\\_manager\n"},
             "prose_review_system_manager",
         ),
     ],
-    ids=["in its folder", "in a folder above", "in both", "two in its folder", "above the package", "none"],
+    ids=["in its folder", "in a folder above", "in both", "two in its folder", "the nearest names none", "above the package", "none"],
 )
 def test_the_owner_is_on_the_nearest_page(world, pages, owner):
     world.commit({"src/nn/area/part/a.py": source(texts("a", 1))} | {name: f"{text}\n---\n\nText.\n" for name, text in pages.items()})
@@ -251,6 +253,15 @@ def test_the_fields_of_a_finding_whose_piece_is_in_two_programs_of_the_batch(wor
         "times_seen": 0,
     }
     assert [name for name, _ in world.notices] == ["area_manager"]
+
+
+def test_the_line_is_that_of_the_messages_first_piece_in_the_findings_program(world):
+    other, first, last = texts("a", 3)
+    world.commit({"src/nn/area/z.py": source([other, last]), tool_path("a"): source([first, last])})
+    world.messages = [(first, last)]
+    world.verdicts[f"{first} {last}"] = "misled"
+    [finding] = world.run()["findings"]
+    assert (finding["program"], finding["other_programs"], finding["line"]) == ("src/nn/area/z.py", [tool_path("a")], 3)
 
 
 def test_a_program_outside_the_batch_is_only_among_the_other_programs(world):

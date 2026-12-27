@@ -407,6 +407,15 @@ def test_a_trial_sends_and_saves_nothing_but_a_line_in_the_log_of_runs(world):
     assert answer.code == 1 and answer["unknown_ids"] == [ran["findings"][0]["id"]]
 
 
+def test_a_trial_with_a_failed_batch_lists_what_the_other_one_found(world):
+    world.add(a=2, b=40)
+    [misleading] = texts("b", 1)
+    world.verdicts[misleading] = "misled"
+    world.spoil(READ, "a", NO_ANSWER)
+    ran = world.run("--program", tool_path("a"), "--program", tool_path("b"))
+    assert ran.code == 2 and messages(ran) == [misleading] and world.notices == []
+
+
 def test_a_trial_reads_all_pieces_of_its_program_and_marks_none_as_read(world):
     everything = texts("a", 13 * 40 + 1)
     world.add(a=len(everything))
