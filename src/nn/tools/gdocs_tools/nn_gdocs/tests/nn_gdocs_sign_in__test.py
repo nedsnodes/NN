@@ -1,4 +1,4 @@
-"""tools__contract, sections 8 and 9: auth status, and how a refreshed sign-in is saved."""
+"""tools__contract, sections 1, 8 and 9: auth status, how a refreshed sign-in is saved, and what a command with a valid sign-in doesn't load."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import json
 import os
 import re
 import resource
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,9 +23,11 @@ def _tokens_folder() -> Path:
     return Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
 
 
-def _change_token_file(**fields: str) -> Path:
+def _change_token_file(**fields: str | None) -> Path:
+    """Set these fields of the token file, and take out those that are None."""
     (token_file,) = _tokens_folder().iterdir()
-    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | fields))
+    changed = json.loads(token_file.read_text()) | fields
+    token_file.write_text(json.dumps({name: value for name, value in changed.items() if value is not None}))
     return token_file
 
 
@@ -52,7 +57,7 @@ def sign_in_server(monkeypatch) -> SimpleNamespace:
         )
         return SimpleNamespace(status=400 if is_refused else 200, headers={}, data=json.dumps(answer).encode())
 
-    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.make_request_sender", lambda: send)
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", server.seconds_left.get)
     return server
 
@@ -163,6 +168,59 @@ def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run
         assert (result.state, result.exit_code) == ("ok", 0) and "warnings" not in result.out, result
 
 
+# A sign-in that is still valid (section 1).
+
+# Runs nn-gdocs with the answers of Google that the file ANSWERS holds, by address, and then says which of the libraries it has loaded.
+FRESH_RUN = """
+import json, runpy, sys
+import httpx
+answers = json.load(open(sys.argv.pop(1)))
+httpx.HTTPTransport.handle_request = lambda _transport, request: httpx.Response(200, json=answers[str(request.url)])
+del sys.argv[0]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    print("loaded:", [name for name in sys.modules if name.split(".")[0] in ("google_auth_oauthlib", "cryptography")], file=sys.stderr)
+"""
+
+
+def test_a_command_with_a_valid_sign_in_does_not_load_the_libraries_for_signing_in(google, run_command, sign_in_server, monkeypatch, tmp_path) -> None:
+    google.add(google.text("Some text.\n"))
+    _change_token_file(expiry="2020-01-01T00:00:00Z")  # so the first read refreshes it, and the fresh run gets a file as nn-gdocs saves it
+    answers, answer = {}, google.answer
+
+    def record(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        answers[str(request.url)] = response.json()
+        return response
+
+    monkeypatch.setattr(google, "answer", record)
+    assert run_command("read", google.doc_id).state == "ok" and len(sign_in_server.asked) == 1
+    script, saved = tmp_path / "fresh_run.py", tmp_path / "answers.json"
+    script.write_text(FRESH_RUN)
+    saved.write_text(json.dumps(answers))
+    program = Path(sys.executable).with_name("nn-gdocs")
+    done = subprocess.run([sys.executable, script, saved, program, "read", google.doc_id], capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and json.loads(done.stdout)["text"] == "Some text.", done
+    assert done.stderr == "loaded: []\n"
+
+
+@pytest.mark.parametrize(("seconds_left", "is_refreshed"), [(240, False), (210, True), (None, True)], ids=["4_minutes", "3_minutes_30", "no_expiry"])
+def test_a_sign_in_is_refreshed_from_3_minutes_45_before_its_expiry(google, run_command, sign_in_server, monkeypatch, seconds_left, is_refreshed) -> None:
+    google.add(google.text("Text.\n"))
+    expiry = None if seconds_left is None else (datetime.now(UTC) + timedelta(seconds=seconds_left)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _change_token_file(expiry=expiry)
+    answer, tokens = google.answer, set()
+
+    def record(request: httpx.Request) -> httpx.Response:
+        tokens.add(request.headers["Authorization"])
+        return answer(request)
+
+    monkeypatch.setattr(google, "answer", record)
+    assert run_command("read", google.doc_id).state == "ok"
+    assert (len(sign_in_server.asked), tokens) == ((1, {"Bearer made-up-new"}) if is_refreshed else (0, {"Bearer made-up-token"}))
+
+
 # Saving a sign-in (section 9).
 
 
@@ -182,6 +240,7 @@ def test_a_refreshed_sign_in_is_saved_where_only_its_owner_can_read_it(google, r
     assert json.loads(expired_token_file.read_text())["token"] == "made-up-new"
     places = (expired_token_file, expired_token_file.parent, expired_token_file.parent.parent)
     assert [oct(place.stat().st_mode & 0o777) for place in places] == ["0o600", "0o700", "0o700"]
+    assert run_command("read", google.doc_id).state == "ok" and len(sign_in_server.asked) == 1  # the saved sign-in counts as valid
 
 
 @pytest.mark.parametrize("times", [1, 2])

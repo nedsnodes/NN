@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.PIA.prose_info.docs_export.docs_export import resolve_nn_gdocs_bin
+from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.doc_change_watcher.doc_change_watcher import TOOL_NAME, CommandResult, CommandRunner, DocChangeWatcher, WatcherStateError
 
 DEFAULT_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "doc_change_watcher" / "state.json"

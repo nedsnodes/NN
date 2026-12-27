@@ -35,9 +35,9 @@ from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgu
 from nn.common.external_tool_wrapper__common import read_external_tool_input
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.PIA.prose_info.citation_check.quote_match import find_quote
-from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import parse_doc_header
-from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import append_json_line, hold_lock
+from nn.pinfo.docs_system.citation_check.quote_match import find_quote
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import parse_doc_header
+from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line, hold_lock
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 TOOL_NAME = "user_decision_check"

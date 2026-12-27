@@ -5,7 +5,7 @@ Usage:
         [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach] [--dry-run]
 
 A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
-    {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/PIA/naming__AA.md"],
+    {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/pinfo/naming__AA.md"],
      "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
 into the context pack, whose sha256 names it. Byte-identical packs let the provider's cache serve the pack cheaply
