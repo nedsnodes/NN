@@ -99,13 +99,19 @@ def split_by_project(tests: Iterable[str]) -> dict[str, list[str]]:
 
 
 def find_failing_tests(checkout: Path, sha: str, run: Runner, only: Iterable[str] | None = None) -> set[str]:
-    """The tests that fail at this commit: of all, or of the files of only. Files that don't exist there have no failing test."""
+    """The tests that fail at this commit: of all, or of the files of only. Files that don't exist there have no failing test.
+
+    A folder whose conftest.py can't be loaded counts as one failing test. Only a run of all tests names it: given the folder, pytest doesn't start.
+    """
     git(checkout, run, "checkout", "--quiet", "--force", "--detach", sha)
-    chosen = {"": ["src"], NN_GDOCS_PROJECT: []} if only is None else split_by_project(only)
+    everything: dict[str, list[str]] = {"": ["src"], NN_GDOCS_PROJECT: []}
+    chosen = everything if only is None else split_by_project(only)
     failing = set()
     for project, files in chosen.items():
         folder = checkout / project
-        if only is not None:
+        if any(not file.endswith(".py") for file in files):
+            files = everything[project]
+        elif only is not None:
             files = [file for file in files if (folder / file).is_file()]
             if not files:
                 continue
@@ -121,7 +127,9 @@ def find_failing_tests(checkout: Path, sha: str, run: Runner, only: Iterable[str
             record = cache / "v/cache/lastfailed"
             failed = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
         if not failed:
-            raise AllTestsTimerError(f"pytest in {folder} at {sha} exited {code} and names no failed test, so there is no verdict")
+            raise AllTestsTimerError(
+                f"pytest in {folder} at {sha} exited {code} and names no failed test, so there is no verdict. Its output says why: journalctl --user -u nn-all-tests"
+            )
         failing |= {f"{project}/{test}" if project else test for test in failed}
     return failing
 
@@ -189,7 +197,9 @@ def report_break(checkout: Path, sha: str | None, tests: set[str], reason: str, 
     if send(ALL_TESTS_OWNER, text, run, output):
         sent.append(ALL_TESTS_OWNER)
     if not sent:
-        raise AllTestsTimerError(f"nobody has the report on these failing tests: {', '.join(sorted(tests)[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}")
+        raise AllTestsTimerError(
+            f"nobody is known to have the report on these failing tests: {', '.join(sorted(tests)[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}"
+        )
     return {"sha": sha, "branch": branch, "tests": sorted(tests), "sent_to": sent}
 
 
@@ -238,7 +248,7 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
         results.write(json.dumps({"started_at": datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"), **output}) + "\n")
     if not chance_told:
         raise AllTestsTimerError(
-            f"nobody has the report that these tests fail by chance: {', '.join(chance[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}"
+            f"nobody is known to have the report that these tests fail by chance: {', '.join(chance[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}"
         )
 
 
