@@ -334,6 +334,17 @@ def test_a_long_place_is_split_and_nothing_of_it_is_lost(tool, places):
     check_sharing(ran, paragraphs, changed)
 
 
+def test_a_part_of_a_split_place_goes_from_its_first_changed_paragraph_to_its_last(tool):
+    """An unchanged paragraph at the cut is the one below in the first part, and the one above in the second."""
+    sizes = [8, 8, 86, 6, 373, 8, 8]
+    paragraphs = [paragraph(number, size) for number, size in enumerate(sizes)]
+    ran = tool.run_changes(paragraphs, [2, 4])
+    assert ran.counts == (2, 1, 2)
+    assert [find_paragraphs(text, paragraphs) for text in ran.place_texts] == [[1, 2, 3], [3, 4, 5]]
+    assert sorted(find_paragraphs(brief, paragraphs) for brief in ran.briefs) == [[1, 2, 3], [3, 4, 5]]
+    assert ran.marked(paragraphs) == [paragraphs[2], paragraphs[4]]
+
+
 def test_each_part_of_a_split_place_comes_with_its_own_heading(tool):
     paragraphs = [paragraph(number, 100) for number in range(10)]
     text = ["# Zebra one", *paragraphs[:5], "## Zebra two", *paragraphs[5:]]
