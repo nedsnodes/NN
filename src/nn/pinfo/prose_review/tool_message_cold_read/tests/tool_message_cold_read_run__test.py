@@ -299,6 +299,21 @@ def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_f
     assert world.run().code == 0 and world.notices == []
 
 
+def test_a_finding_with_a_decision_counts_as_sent_although_its_notice_failed(world):
+    """The notice did arrive, so the owner could decide."""
+    world.add(a=2)
+    world.verdicts = dict.fromkeys(texts("a", 2), "misled")
+    world.send_failures["tools_manager"] = "no answer in time"
+    assert world.run().code == 2
+    decided, waiting = world.run("--dry_run")["findings_to_send"]
+    assert world.command("record_decision", decided, "--decision", "accepted").code == 0
+    report = world.command("decisions_report")
+    assert (report["accepted"], report["undecided"]) == (1, 0)
+    world.send_failures.clear()
+    ran = world.run()
+    assert [found["id"] for found in ran["findings"]] == [waiting] and [decided in notice for _, notice in world.notices] == [False]
+
+
 def test_a_notice_that_fails_for_one_owner_holds_up_no_other(world):
     world.add(a=1)
     world.commit({"src/nn/elsewhere/c.py": source(texts("c", 1))})

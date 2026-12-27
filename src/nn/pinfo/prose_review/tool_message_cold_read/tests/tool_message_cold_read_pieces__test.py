@@ -107,6 +107,16 @@ def test_it_reads_main_as_it_is_on_origin(world):
     assert world.run().code == 0 and world.batches() == [texts("a", 2)[:1]]
 
 
+def test_the_first_call_gets_the_whole_code_of_each_program_as_it_is_on_origin(world):
+    codes = {name: f"{source(texts(name, 1))}IN_{name.upper()} = 'on main'\n" for name in "ab"}
+    world.commit({tool_path(name): code for name, code in codes.items()})
+    (world.repo / tool_path("a")).write_text("ONLY_IN_THE_CLONE = 1\n")
+    assert world.run().code == 0
+    [brief] = [call.brief for call in world.calls if call.kind == LIST]
+    assert [line for code in codes.values() for line in code.splitlines() if line not in brief] == []
+    assert "ONLY_IN_THE_CLONE" not in brief
+
+
 def test_a_file_that_python_cannot_parse_is_left_out_with_a_warning(world):
     world.add(a=1)
     world.commit({tool_path("broken"): source(texts("broken", 1)) + "def (:\n"})
