@@ -61,7 +61,7 @@ def test_the_forced_command_starts_the_job_once_and_passes_its_answer_on(mac: Ma
     assert mac.launchctl_calls() == [["kickstart", f"gui/{os.getuid()}/com.nedsnodes.nn-leader-open"]]
     assert mac.outcomes() == ["accepted", outcome]
     assert [log_line.split(" ", 2)[2] for log_line in mac.log_lines()] == [repr(REQUEST)] * 2
-    assert (mac.open_calls(), mac.wake_files()) == ([], {})
+    assert mac.open_calls() == []
 
 
 def test_only_an_answer_added_after_the_request_counts(mac: Mac) -> None:
@@ -204,11 +204,12 @@ def test_the_leaders_part_runs_under_python_3_9(mac: Mac) -> None:
 # The command on ned-box
 
 
-def run_raw(ned_box: NedBox, *arguments: str, time_limit: float | None = None, **environment: str) -> subprocess.CompletedProcess[bytes]:
+def run_raw(ned_box: NedBox, *arguments: str, change: str = "", **environment: str) -> subprocess.CompletedProcess[bytes]:
     module = f"nn.identity_and_security.mac_requests.{NAME}"
     start = ["-m", module]
-    if time_limit is not None:
-        start = ["-c", f"import sys\nimport {module} as command\ncommand.TIMEOUT_SECONDS = {time_limit}\nsys.exit(command.main())"]
+    if change:
+        imports = f"import sys\nfrom nn.identity_and_security.mac_requests import mac_request_send__common, {NAME}"
+        start = ["-c", f"{imports}\n{change}\nsys.exit({NAME}.main())"]
     return subprocess.run(
         [sys.executable, *start, *arguments], check=False, capture_output=True, timeout=60, env=ned_box.environment(**environment), input=b"not for ssh\n"
     )
@@ -248,16 +249,25 @@ def test_an_open_leader_is_reported_with_its_session(ned_box: NedBox, state: str
     assert ned_box.requests_sent() == [REQUEST]
 
 
+def test_the_first_line_that_starts_with_a_brace_is_the_answer_and_the_acknowledgement_may_stand_anywhere(ned_box: NedBox) -> None:
+    ned_box.answer_with(prints("a line of text", ACKNOWLEDGEMENT, answer("already_open"), answer("opened", "session_LATER"), "last"))
+    result = run(ned_box)
+    assert (result["output_state"], result["bridge_session_id"]) == ("already_open", SESSION)
+
+
 @pytest.mark.parametrize(
     "script",
     [
         pytest.param("exit 0", id="nothing printed"),
+        pytest.param(r"printf '\377\376\n'", id="not text"),
         pytest.param(prints(answer()), id="no acknowledgement"),
         pytest.param(prints(answer("not_opened", "", "why"), ACKNOWLEDGEMENT), id="not_opened with an acknowledgement"),
-        pytest.param(prints(answer(), "nn-wake-ack nn-leader"), id="an old Mac's acknowledgement"),
+        pytest.param(prints(answer(), f"got {ACKNOWLEDGEMENT}"), id="after other text on its line"),
+        pytest.param(f"echo {ACKNOWLEDGEMENT} >&2; {prints(answer())}", id="an acknowledgement on stderr"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT + "x"), id="a longer acknowledgement"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=8), id="exit 8"),
         pytest.param(prints(answer(), ACKNOWLEDGEMENT, exit_code=255), id="the connection failed"),
+        pytest.param(f"{prints(answer(), ACKNOWLEDGEMENT).removesuffix('exit 0')}kill -9 $$", id="ssh is killed"),
         pytest.param("echo 'login@mac.example: Permission denied (publickey).' >&2; exit 255", id="the key is refused"),
         pytest.param("echo 'sh: not found' >&2; exit 2", id="another program's exit 2"),
     ],
@@ -267,6 +277,13 @@ def test_anything_less_is_not_confirmed_and_not_tried_again(ned_box: NedBox, scr
     result = run(ned_box)
     assert (result["output_state"], result["request"]) == ("not_opened", REQUEST)
     assert ned_box.requests_sent() == [REQUEST]
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_byte_that_is_not_text_beside_the_answer_does_not_change_the_result(ned_box: NedBox, stream: str) -> None:
+    ned_box.answer_with(rf"printf '\377\n' >&{1 if stream == 'stdout' else 2}" + "\n" + prints(answer(), ACKNOWLEDGEMENT))
+    result = run(ned_box)
+    assert (result["output_state"], result["bridge_session_id"]) == ("opened", SESSION)
 
 
 def test_the_macs_refusal_is_refused(ned_box: NedBox) -> None:
@@ -291,6 +308,16 @@ def test_the_jobs_reason_comes_back(ned_box: NedBox, mac: Mac) -> None:
     result = run(ned_box)
     assert result["output_state"] == "not_opened"
     assert "a reason from the job" in " ".join(result["reasons"])
+
+
+def test_the_reasons_are_the_jobs_and_then_what_the_forced_command_says_of_its_log(ned_box: NedBox, mac: Mac) -> None:
+    mac.leader_answers.parent.mkdir(parents=True)
+    line = answer("opened", SESSION, "first reason", "second reason")
+    mac.launchctl_with(f"rm '{mac.log}'; mkdir '{mac.log}'; printf '%s\\n' {shlex.quote(line)} >> {shlex.quote(str(mac.leader_answers))}")
+    ned_box.answer_from(mac)
+    result = run(ned_box)
+    assert (result["output_state"], result["reasons"][:2]) == ("opened", ["first reason", "second reason"])
+    assert "log" in " ".join(result["reasons"][2:]).replace(str(mac.folder), "")
 
 
 @pytest.mark.parametrize("bad", ["no config", "bad config", "no key", "impossible destination"])
@@ -342,8 +369,13 @@ def test_ssh_gets_the_promised_arguments_and_no_input(ned_box: NedBox) -> None:
 def test_no_answer_within_the_time_limit_is_not_confirmed(ned_box: NedBox) -> None:
     ned_box.answer_with("exec sleep 30")
     started = time.monotonic()
-    assert run(ned_box, time_limit=0.5)["output_state"] == "not_opened"
+    assert run(ned_box, change=f"{NAME}.TIMEOUT_SECONDS = 0.5")["output_state"] == "not_opened"
     assert time.monotonic() - started < 20
+
+
+def test_the_time_limit_of_open_doc_on_mac_does_not_apply(ned_box: NedBox) -> None:
+    ned_box.answer_with("sleep 2\n" + prints(answer(), ACKNOWLEDGEMENT))
+    assert run(ned_box, change="mac_request_send__common.SSH_TIMEOUT_SECONDS = 0.5")["output_state"] == "opened"
 
 
 def test_each_end_waits_longer_than_the_one_behind_it() -> None:

@@ -67,12 +67,18 @@ def _char(unit: str, *, text_style: dict[str, Any] | None = None, inserted_by: s
         "deleted_by": [deleted_by] if deleted_by else [],
         "style_changes": {},
         "paragraph_style": {"namedStyleType": "NORMAL_TEXT"},
-        "bullet": False,
+        "bullet": None,
         "paragraph_changes": {},  # on a line break: a suggestion's ID -> the paragraph_style and bullet that it would give the paragraph
     }
 
 
 # A list item's own indent. It stays when the bullet is taken off, unless a write clears it.
+# A paragraph's bullet is None or one of these: a top-level item, a nested one, and one with a number.
+LIST_ITEMS = {
+    "bullet": {"listId": "kix.list"},
+    "nested bullet": {"listId": "kix.list", "nestingLevel": 1},
+    "number": {"listId": "kix.numbers"},
+}
 LIST_INDENT = {"indentStart": {"magnitude": 36, "unit": "PT"}, "indentFirstLine": {"magnitude": 18, "unit": "PT"}}
 
 
@@ -83,16 +89,18 @@ def text(
     font: str | None = None,
     inserted_by: str | None = None,
     deleted_by: str | None = None,
-    bullet: bool = False,
+    bullet: bool | str = False,
     style: str | None = None,
 ) -> list[Token]:
-    """Tokens for a piece of a doc. A paragraph ends with a line break, whose token holds the paragraph's bullet and style."""
+    """Tokens for a piece of a doc. A paragraph ends with a line break, whose token holds the paragraph's bullet and style.
+
+    bullet is a name in LIST_ITEMS, or True for a plain one."""
     text_style: dict[str, Any] = {"link": {"url": link}} if link else {}
     text_style |= {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
     tokens = [_char(u, text_style=text_style, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
     for token in tokens:
         if token["unit"] == "\n":
-            token["bullet"] = bullet
+            token["bullet"] = LIST_ITEMS["bullet" if bullet is True else bullet] if bullet else None
             token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | (LIST_INDENT if bullet else {})
     return tokens
 
@@ -323,7 +331,7 @@ class FakeTab:
                 element["textRun"]["content"] = _join(element["textRun"].pop("units"))
         paragraph: dict[str, Any] = {"elements": elements, "paragraphStyle": copy.deepcopy(token["paragraph_style"])}
         if token["bullet"]:
-            paragraph["bullet"] = {"listId": "kix.list"}
+            paragraph["bullet"] = dict(token["bullet"])
         for suggestion, change in token["paragraph_changes"].items():
             if change["paragraph_style"] != token["paragraph_style"]:
                 old, new = token["paragraph_style"], change["paragraph_style"]
@@ -331,7 +339,7 @@ class FakeTab:
                 pending = {"paragraphStyle": copy.deepcopy(change["paragraph_style"]), "paragraphStyleSuggestionState": state}
                 paragraph.setdefault("suggestedParagraphStyleChanges", {})[suggestion] = pending
             if change["bullet"] != token["bullet"]:
-                pending = {"bullet": {"listId": "kix.list"} if change["bullet"] else {}, "bulletSuggestionState": {"listIdSuggested": True}}
+                pending = {"bullet": dict(change["bullet"] or {}), "bulletSuggestionState": {"listIdSuggested": True}}
                 paragraph.setdefault("suggestedBulletChanges", {})[suggestion] = pending
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
@@ -403,7 +411,7 @@ class FakeDoc:
         return _join(units)
 
     def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
-        """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, bullet, h1 to h6) and its words."""
+        """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, h1 to h6, or a name in LIST_ITEMS) and its words."""
         shown = copy.deepcopy(self)
         shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
         found, units = [], []
@@ -415,7 +423,7 @@ class FakeDoc:
                 continue
             style = token["paragraph_style"]["namedStyleType"]
             kinds = [style.replace("HEADING_", "h")] if style != "NORMAL_TEXT" else []
-            kinds += ["bullet"] if token["bullet"] else []
+            kinds += [name for name, item in LIST_ITEMS.items() if token["bullet"] == item]
             found.append((" ".join(kinds) or "text", _join(units)))
             units = []
         return found
@@ -623,7 +631,9 @@ class FakeDoc:
 
     def _set_bullets(self, arguments: dict[str, Any], suggestion: str | None, bullet: bool) -> None:
         def change(old: dict[str, Any]) -> dict[str, Any]:
-            return {"bullet": bullet, "paragraph_style": old["paragraph_style"] | (LIST_INDENT if bullet else {})}
+            # An item of a list, numbered or nested, stays as it is when it gets bullets.
+            item = (old["bullet"] or LIST_ITEMS["bullet"]) if bullet else None
+            return {"bullet": item, "paragraph_style": old["paragraph_style"] | (LIST_INDENT if bullet else {})}
 
         self._change_paragraphs(arguments["range"], suggestion, change)
 
@@ -753,8 +763,13 @@ class FakeDoc:
         out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title, "revisionId": self.revision_id}
         tabs = []
         for index, tab in enumerate(self.tabs):
-            level = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}]}}
-            body = {"body": {"content": tab.content()}, "documentStyle": copy.deepcopy(tab.document_style), "lists": {"kix.list": level}}
+            bullets = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}, {"glyphSymbol": "○", "glyphFormat": "%1"}]}}
+            numbers = {"listProperties": {"nestingLevels": [{"glyphType": "DECIMAL", "glyphFormat": "%0."}]}}
+            body = {
+                "body": {"content": tab.content()},
+                "documentStyle": copy.deepcopy(tab.document_style),
+                "lists": {"kix.list": bullets, "kix.numbers": numbers},
+            }
             body |= tab.segments_as_json()
             if any(token["kind"] == "picture" for token in tab.tokens):
                 body["inlineObjects"] = {PICTURE_ID: {"objectId": PICTURE_ID, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}}}

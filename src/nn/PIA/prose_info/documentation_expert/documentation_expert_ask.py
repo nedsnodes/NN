@@ -1,7 +1,7 @@
 """Ask documentation-expert one question about NN's docs, instead of searching the docs yourself.
 
-Usage (on ned-box; from the Mac, through ssh ned-box):
-    uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask "QUESTION"
+Usage, on ned-box or the Mac (ask_docs.sh is the short command; it runs this module on ned-box):
+    ask_docs "QUESTION"
         [--timeout SECONDS] [--no-refresh] [--no-pass-on] [--keep-transcript] [--home FOLDER]
     QUESTION '-' reads it from stdin. Ask one question per call.
 

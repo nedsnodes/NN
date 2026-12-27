@@ -468,15 +468,24 @@ class ParagraphPlace:
     numbered: bool = False  # a list item with a number or letter
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
+    paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
     replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
+    in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
     fence: str | None = None  # the typed code fence that is open here
 
     @property
     def in_heading(self) -> bool:
         return self.named_style in _HEADING_STYLES
+
+    @property
+    def kind(self) -> str:
+        """The paragraph's kind as paragraph_kind_set names it, or "" for any other, such as a title or a numbered item."""
+        if self.bulleted:
+            return "" if self.numbered or self.in_heading else "bullet"
+        return {"NORMAL_TEXT": "normal_text", **{f"HEADING_{n}": f"h{n}" for n in range(1, 7)}}.get(self.named_style, "")
 
 
 def paragraph_at(
@@ -509,9 +518,11 @@ def paragraph_at(
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
+                paragraph_end=end,
                 named_style=named_style,
                 in_table=in_table,
-                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not any(first < index <= last for first, last in blocks),
+                in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
+                takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not in_code_block,
                 fence=_open_fence_at(body, index),
             )
     return ParagraphPlace()
@@ -1009,6 +1020,13 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
 ChangeMode = Literal["auto", "edit", "suggest"]
 _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
+# Ends the mode_reason when the doc's tag chose suggestions, also when none was made, as in a dry run. Google can join a new
+# suggestion, or a part of it, to the one beside it, which may be another agent's.
+CHECK_FOR_PAC = (
+    "If a change in this call is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, make it with --mode edit instead. If this "
+    "call has suggested it, first withdraw all the suggestions it made for it with delete-suggestion, but if any of them also holds other changes, "
+    "leave them all as they are."
+)
 
 
 def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None, tab_id_only: bool) -> tuple[str, str]:
@@ -1022,7 +1040,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     if tab_id is not None and not _SUGGEST_TAG_RE.search(text):
         text = _tab_header_text(select_tab(raw)[0])  # the first tab's tag covers the whole doc
     if _SUGGEST_TAG_RE.search(text):
-        return "SUGGEST", "the doc's header carries #suggest"
+        return "SUGGEST", f"the doc's header carries #suggest. {CHECK_FOR_PAC}"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
 
 

@@ -3,7 +3,7 @@
 No agent token may change .github/workflows/: GitHub refuses such a push without the
 Workflows permission, which only the GitHub App nn-tools has (the user, 2026-12-10,
 for reviewed CI changes). So a PR proposes each workflow at a staging path,
-.github/workflows-staged/NAME.yml, and goes through review like any gate-file PR.
+.github/workflows-staged/NAME.yml, and goes through review like any PR.
 Once the PR is ready to merge (pull_request_merge's own readiness checks, without its combined test:
 nn-review1's marker approval and another model family's approval of the head commit,
 passing checks), this tool:

@@ -510,7 +510,7 @@ def test_when_neither_codex_nor_agy_can_review_the_pr_stays_open_and_nn_leader_d
 def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsys):
     """Each tool runs by itself first, with a fake reviewer. The launcher then gives back what it printed and posted."""
     world = World(tmp_path, capsys)
-    does = {"claude": (*world.run(entry=False), *world.github.reviews)}
+    does = {"claude": (*world.run(), *world.github.reviews)}
     nn_dir, environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
     token_file = tmp_path / "github-token"
     token_file.write_text("github_pat_made_up\n")

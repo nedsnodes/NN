@@ -7,7 +7,7 @@ description: Start a task's branch and open its pull request in NN. Use before y
 
 Work in your own worktree, ~/NN-worktrees/AGENT, on one branch for each task. ~/NN is shared: it stays on main and nobody edits it.
 
-Put related changes on one branch and in one pull request, even if they were assigned as separate tasks: changes to the same subsystem or files that are ready at about the same time. Open a separate one for an urgent fix, a risky change that may have to be reverted alone, a change to a protected file (the merge skill lists them), or changes that together are too much to review well. Don't hold a finished change for hours to wait for another.
+Put related changes on one branch and in one pull request, even if they were assigned as separate tasks: changes to the same subsystem or files that are ready at about the same time. Open a separate one for an urgent fix, a risky change that may have to be reverted alone, or changes that together are too much to review well. Don't hold a finished change for hours to wait for another.
 
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`

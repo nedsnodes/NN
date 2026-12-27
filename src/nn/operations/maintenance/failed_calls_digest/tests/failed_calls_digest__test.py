@@ -14,6 +14,7 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     LINT,
     RECIPIENTS,
     SENDER,
+    SHUTDOWN,
     STALE_EDIT,
     TEST,
     TOOL_INPUT,
@@ -62,6 +63,7 @@ def test_name_command_keeps_non_bash_tool_names():
         ("The user doesn't want to proceed with this tool use. The tool use was rejected.", DENIAL, ""),
         ("<tool_use_error>File has been modified since read, either by the user", STALE_EDIT, "File has been modified since read"),
         ("<tool_use_error>InputValidationError: gdocs_read failed", TOOL_INPUT, None),
+        ("Exit code 137 ⏎ This command was cut off: it was killed while Claude Code was shutting down, so any", SHUTDOWN, ""),
         ("Exit code 1 ⏎ F401 [*] `os` imported but unused ⏎ Found 1 error.", LINT, ""),
         ("Exit code 1 ⏎ FAILED src/a__test.py::test_x - assert 1 ⏎ 1 failed, 3 passed", TEST, ""),
         (

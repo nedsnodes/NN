@@ -938,7 +938,10 @@ def build_parser() -> argparse.ArgumentParser:
             'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused or the doc kept changing under the write, 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
-            '{"op": "insert_after", "find": T, "text": NEW}, {"op": "insert_before", "find": T, "text": NEW}, {"op": "append", "text": NEW}, '
+            '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text), '
+            '{"op": "insert_before", "find": T, "text": NEW} (end whole lines with a line break), {"op": "append", "text": NEW}, '
+            '{"op": "paragraph_kind_set", "find": T, "kind": "h1" to "h6", "bullet" or "normal_text"} (makes the paragraph that holds T a heading, a bullet or '
+            "normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again and detaches their comments), "
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '

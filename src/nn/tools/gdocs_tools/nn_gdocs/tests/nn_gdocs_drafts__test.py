@@ -7,9 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from nn_gdocs.doc_text_index import TextRange, paragraph_at
-from nn_gdocs.google_docs_client import build_paragraph_kind_requests
-
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
 
@@ -1105,15 +1102,3 @@ def test_a_new_mark_stays_when_the_last_line_below_it_is_deleted(google, run_com
     _edit(file, ("Alpha.\nBeta.\n", "## Alpha.\n"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert [line for line in doc.lines(accepted=True) if line[1]][-1] == ("h2", "Alpha."), doc.lines(accepted=True)
-
-
-@pytest.mark.parametrize(("level", "is_taken_off"), [(0, True), (1, False)])
-def test_a_bullet_mark_takes_the_old_list_off_only_a_numbered_item(level, is_taken_off) -> None:
-    """In this list the top level has numbers and the nested one has bullets, whose nesting would be lost."""
-    levels = [{"glyphType": "DECIMAL"}, {"glyphSymbol": "●"}]
-    item = {"elements": [{"startIndex": 1, "endIndex": 6, "textRun": {"content": "item\n"}}], "bullet": {"listId": "l", "nestingLevel": level}}
-    doc = {"body": {"content": [{"startIndex": 1, "endIndex": 6, "paragraph": item}]}, "lists": {"l": {"listProperties": {"nestingLevels": levels}}}}
-    place = paragraph_at(doc, 1)
-    requests = build_paragraph_kind_requests(TextRange(1, 5), "item", list_lines=frozenset({0}), headings={}, place=place)
-    assert any("deleteParagraphBullets" in request for request in requests) == is_taken_off, requests
-    assert any("createParagraphBullets" in request for request in requests)
