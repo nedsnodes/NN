@@ -755,6 +755,7 @@ def test_overwriting_keeps_what_is_above_the_line(google, overwrite) -> None:
     assert "HEADING_1" in headings
 
 
+LOW_TAG_HEADER = "Parent: x\nStatus: #raw\n"  # only its second line has a #tag
 LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
 
 
@@ -766,8 +767,18 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         (TIME_HEADER, "Owner: y\nNEW", {"mode": "edit"}),
         (TIME_HEADER, LATE_HEADER, {"tab_id": "t.second"}),
         (SUGGEST_HEADER, "NEW", {"mode": "edit"}),
+        (LOW_TAG_HEADER, "NEW", {}),
+        (TIME_HEADER, "Owner: y\nSome text with a #tag.", {}),
     ],
-    ids=["ordinary_text", "a_field_that_starts_no_header", "a_header_line_without_a_tag", "a_header_line_below_five_others", "suggest_doc"],
+    ids=[
+        "ordinary_text",
+        "a_field_that_starts_no_header",
+        "a_header_line_without_a_tag",
+        "a_header_line_below_five_others",
+        "suggest_doc",
+        "the_old_tag_is_on_the_second_line",
+        "a_tag_in_the_text_below_a_header_line",
+    ],
 )
 def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwrite, header, text, options) -> None:
     old = google.text(f"{header}Old text.\n")
@@ -786,8 +797,8 @@ def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwri
 
 @pytest.mark.parametrize(
     ("header", "text"),
-    [(HEADER, "Owner: y · #raw\nNEW"), (HEADER, LATE_HEADER.removeprefix("One\n")), ("Owner: x\n", "NEW")],
-    ids=["a_new_header", "a_new_header_below_four_lines", "the_old_line_has_no_tag"],
+    [(HEADER, "Owner: y · #raw\nNEW"), (HEADER, LATE_HEADER.removeprefix("One\n")), (HEADER, f"{LOW_TAG_HEADER}NEW"), ("Owner: x\n", "NEW")],
+    ids=["a_new_header", "a_new_header_below_four_lines", "the_new_tag_is_on_the_second_line", "the_old_line_has_no_tag"],
 )
 def test_overwriting_a_whole_tab_needs_a_new_header_only_for_an_old_one(google, overwrite, header, text) -> None:
     doc = google.add(google.text(f"{header}Old text.\n"))

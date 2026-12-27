@@ -66,8 +66,12 @@ def test_the_draft_shows_marks_and_tables_and_leaves_suggestions_out(google, dra
         google.text("item\n", bullet=True),
         google.table(["a|b", "c"], ["1", "2"]),
         google.text("Last.\n"),
+        title="Plan: A/B (v2)-x.y",
     )
-    assert draft().read_text() == HEADER + "## Part\nOld gone end.\n- item\n| a\\|b | c |\n| --- | --- |\n| 1 | 2 |\nLast.\n"
+    file = draft()
+    assert sorted(path.name for path in file.parent.iterdir()) == [f"Plan_A_B_v2_-x.y.{ending}" for ending in ("base.json", "md", "threads.json")]
+    assert file.name == "Plan_A_B_v2_-x.y.md"
+    assert file.read_text() == HEADER + "## Part\nOld gone end.\n- item\n| a\\|b | c |\n| --- | --- |\n| 1 | 2 |\nLast.\n"
 
 
 def test_ordinary_edits_of_every_kind_are_made(google, run_command, draft) -> None:
