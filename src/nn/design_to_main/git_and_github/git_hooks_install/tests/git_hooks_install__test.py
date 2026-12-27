@@ -6,12 +6,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
 ME, OTHER = "tools_manager", "pinfo_manager"
 SESSION_NAME = "NN_AGENT_NAME"
@@ -321,6 +323,138 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
     machine.git(place, "commit", "-qam", "both", agent=ME)
     machine.git(place, "rebase", "--continue", agent=ME)
     assert machine.git(place, "show", f"{ME}/mine:f").stdout == "both\n"
+
+
+# The check of the staged files, which a stand-in for changed_files_check plays
+
+
+PASSED = {"output_state": "passed", "warnings": [], "reasons": []}
+FINDINGS = {"output_state": "findings", "warnings": [], "reasons": ["a.md is in the wrong place", "b.md is too"]}
+
+
+def fake_changed_files_check(checkout: Path, answer: dict | str, code: int = 0, first: str = ":") -> Path:
+    """Put a stand-in into checkout that runs first, prints answer and exits with code. Returns the file that notes each run."""
+    runs, python = checkout.parent / "runs", checkout / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    (python.parent / "answer").write_text(answer if isinstance(answer, str) else json.dumps(answer))
+    python.write_text(
+        f'#!/bin/sh\n{{ echo "$@"; pwd -P; echo "PYTHONPATH=$PYTHONPATH"; git diff --cached --name-only; }} >> "{runs}"\n'
+        f'{first}\ncat "{python.parent}/answer"\nexit {code}\n'
+    )
+    python.chmod(0o755)
+    return runs
+
+
+@pytest.mark.parametrize(("path", "agent"), [(f"NN-worktrees/{ME}-x", ME), ("scratch", None)])
+def test_a_commit_with_findings_is_refused_with_each_reason_on_its_own_line(machine, path, agent):
+    worktree = machine.add_worktree(path, f"{ME}/a")
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    before = machine.head(worktree)
+    done = machine.commit(worktree, agent=agent, check=False)
+    assert refused(done, "pre-commit") and machine.head(worktree) == before
+    first, second = FINDINGS["reasons"]
+    lines = done.stderr.splitlines()
+    assert [first in line for line in lines].count(True) == [second in line for line in lines].count(True) == 1
+    assert not any(first in line and second in line for line in lines)
+
+
+def test_the_commit_that_ends_a_merge_with_a_conflict_is_checked_too(machine):
+    machine.commit(machine.worktree, "mine")
+    other = machine.add_worktree("scratch", f"{ME}/b")
+    machine.commit(other, "theirs")
+    assert machine.git(machine.worktree, "merge", f"{ME}/b", agent=ME, check=False).returncode != 0
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    assert refused(machine.commit(machine.worktree, "both", check=False), "pre-commit")
+
+
+def test_a_commit_that_passes_the_check_goes_through_and_shows_its_warnings(machine):
+    runs = fake_changed_files_check(machine.nn, PASSED | {"warnings": ["one rule was skipped", "so was another"]})
+    done = machine.commit(machine.worktree)
+    assert runs.exists() and "one rule was skipped" in done.stderr and "so was another" in done.stderr
+
+
+def test_the_check_judges_what_the_commit_takes_in_the_worktree_that_commits(machine, monkeypatch):
+    """git commit FILE makes a temporary index, which only GIT_INDEX_FILE names."""
+    runs = fake_changed_files_check(machine.nn, PASSED)
+    monkeypatch.setenv("PYTHONPATH", "elsewhere")
+    (machine.worktree / "folder").mkdir()
+    for name in ("left", "folder/taken"):
+        (machine.worktree / name).write_text("x\n")
+    machine.git(machine.worktree, "add", ".")
+    machine.git(machine.worktree / "folder", "commit", "-qm", "x", "taken", agent=ME)
+    arguments, folder, python_path, *staged = runs.read_text().splitlines()
+    assert arguments == "-P -m nn.tools.changed_files_check check_changes --staged"
+    assert Path(folder) == machine.worktree.resolve() and python_path == "PYTHONPATH=" and staged == ["folder/taken"]
+
+
+def test_the_shared_checkouts_check_judges_not_the_worktrees_own(machine):
+    fake_changed_files_check(machine.worktree, PASSED)
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    assert refused(machine.commit(machine.worktree, check=False), "pre-commit")
+
+
+def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merge_commit(machine):
+    machine.commit(machine.worktree)
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "main")
+    runs = fake_changed_files_check(machine.nn, FINDINGS, 1)
+    machine.git(machine.worktree, "merge", "-q", "--no-ff", "--no-edit", f"{ME}/task", agent=ME)
+    done = machine.commit(machine.nn, check=False)
+    assert refused(done, "pre-commit") and FINDINGS["reasons"][0] not in done.stderr
+    assert not runs.exists()
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "fault"),
+    [
+        ("Traceback: no JSON", 1, None),
+        ("", 0, None),
+        ("[]", 1, None),
+        (PASSED, 1, None),
+        (FINDINGS, 0, None),
+        ({"output_state": "error", "warnings": ["a rule failed (no\npage). Tell its owner.", "so did another"], "reasons": ["No rule could judge."]}, 2, None),
+        ({"output_state": "findings", "reasons": FINDINGS["reasons"]}, 1, None),
+        ({"output_state": "passed", "warnings": []}, 0, None),
+        (FINDINGS, 1, "missing"),
+        (FINDINGS, 1, "not executable"),
+        (FINDINGS, 1, "too slow"),
+    ],
+)
+def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit_goes_through(machine, answer, code, fault):
+    # Too slow: sleep is a child of the stand-in and keeps its stdout open, as a git that the real check runs would.
+    fake_changed_files_check(machine.nn, answer, code, first="sleep 20" if fault == "too slow" else ":")
+    python = machine.nn / ".venv/bin/python"
+    if fault == "missing":
+        python.unlink()
+    elif fault == "not executable":
+        python.chmod(0o644)
+    before, start = machine.head(machine.worktree), time.monotonic()
+    done = machine.commit(machine.worktree)
+    [line] = done.stderr.splitlines()
+    warnings = [warning.replace("\n", " ") for warning in answer.get("warnings", [])] if isinstance(answer, dict) else []
+    assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager", *warnings))
+    assert machine.head(machine.worktree) != before
+    assert time.monotonic() - start < 15
+
+
+def test_the_hook_understands_the_real_changed_files_check(machine):
+    """If the two disagreed about the exit code or the JSON, every commit would go through with one line on stderr."""
+    right, wrong = "src/nn/tools/sort_lines.py", "src/nn/tools/sort-lines.py"
+
+    def commit(*paths: str) -> subprocess.CompletedProcess:
+        for path in paths:
+            (machine.worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (machine.worktree / path).write_text(f"| `{ME}` | {path} |\n")
+        machine.git(machine.worktree, "add", ".")
+        return machine.git(machine.worktree, "commit", "-qm", "x", agent=ME, check=False)
+
+    commit(GLOSSARY, ROSTER)
+    machine.git(machine.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")  # where the check reads these two pages
+    (machine.nn / ".venv").symlink_to(sys.prefix)  # its python imports the package nn that is being tested
+    done = commit(right)
+    assert (done.returncode, done.stderr) == (0, "")
+    before = machine.head(machine.worktree)
+    done = commit(wrong)
+    assert refused(done, "pre-commit") and wrong in done.stderr and machine.head(machine.worktree) == before
 
 
 # What a refused commit says to do
