@@ -410,7 +410,7 @@ def test_the_answer_holds_the_findings_of_an_agy_that_posts_in_time(run, not_awa
 
 
 def test_a_request_that_agy_posts_just_as_the_answer_is_made_is_not_lost(run, not_awaited_log):
-    """It is in the answer, or the commit is in the log, from which late_agy_review_alert tells the author."""
+    """It is in the answer, or the commit is in the log, from which late_agy_finding_alert tells the author."""
     _, result, _ = run(agy_works=WHEN_POLLED, agy=NO)
     assert result["output_state"] == NO or (result["not_awaited"] == ["agy"] and not_awaited_log.exists())
 

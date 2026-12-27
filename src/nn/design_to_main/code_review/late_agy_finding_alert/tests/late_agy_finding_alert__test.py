@@ -1,4 +1,4 @@
-"""late_agy_review_alert: section 10 of the contract. The real tools write the two logs that it reads, with fakes for agy, GitHub and the launcher."""
+"""late_agy_finding_alert: section 10 of the contract. The real tools write the two logs that it reads, with fakes for agy, GitHub and the launcher."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nn.design_to_main.code_review.late_agy_review_alert.late_agy_review_alert import AlertPaths, main
+from nn.design_to_main.code_review.late_agy_finding_alert.late_agy_finding_alert import AlertPaths, main
 from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import run_pull_request_needed_reviews_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import REVIEWERS, review_pull_request
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (

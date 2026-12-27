@@ -1,6 +1,6 @@
 """Tell the author of a pull request when agy requests changes after pull_request_needed_reviews has answered.
 
-Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.late_agy_review_alert [--dry-run]
+Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.late_agy_finding_alert [--dry-run]
 
 needed-reviews doesn't wait for agy, and logs each commit that agy was still reviewing (AGY_NOT_AWAITED_LOG_PATH). This tool looks for agy's
 answer on those commits in the review log, and messages the agent that the pull request's branch is named for. It reads only files on ned-box,
@@ -20,11 +20,11 @@ from pathlib import Path
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
-LATE_AGY_REVIEW_ALERT_TOOL_NAME = "late_agy_review_alert"
+LATE_AGY_FINDING_ALERT_TOOL_NAME = "late_agy_finding_alert"
 OWNER = "code_review_system_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 GATE_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")  # where the merge gate's account keeps the logs of the review tools
-STATE_FILE = Path.home() / ".local/state/late_agy_review_alert/done.json"
+STATE_FILE = Path.home() / ".local/state/late_agy_finding_alert/done.json"
 GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
 SERIOUS = ("blocking", "important")
 
@@ -64,7 +64,7 @@ def build_message(commit: dict, findings: list[dict]) -> str:
     return MESSAGE.format(number=commit["number"], repo=commit["repo"], branch=commit["branch"], head=commit["head_sha"][:7], findings="\n".join(lines))
 
 
-def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry_run: bool) -> dict:
+def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dry_run: bool) -> dict:
     output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "sent": [], "reasons": []}
     # Commits that are done with, each with the time of its line in the log.
     done: dict[str, str] = json.loads(paths.state_file.read_text(encoding="utf-8")) if paths.state_file.exists() else {}
@@ -85,7 +85,7 @@ def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry
             if dry_run:
                 output |= {"output_state": "planned", "changed": True, "sent": [*output["sent"], {"to": recipient, "number": commit["number"]}]}
                 continue
-            outcome = run_send_named_agent_message(LATE_AGY_REVIEW_ALERT_TOOL_NAME, recipient, build_message(commit, findings), run)
+            outcome = run_send_named_agent_message(LATE_AGY_FINDING_ALERT_TOOL_NAME, recipient, build_message(commit, findings), run)
             if not outcome.reached:
                 output["reasons"].append(f"agy's late findings on PR {commit['number']} didn't reach {recipient}: {outcome.problem}")
                 continue  # the next run tries again
@@ -115,22 +115,22 @@ def main(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     parser = ToolArgumentParser(
-        tool_name=LATE_AGY_REVIEW_ALERT_TOOL_NAME,
-        prog=f"uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_REVIEW_ALERT_TOOL_NAME}",
+        tool_name=LATE_AGY_FINDING_ALERT_TOOL_NAME,
+        prog=f"uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_FINDING_ALERT_TOOL_NAME}",
         description="Exit 0 if every late request for changes by agy has reached its author, or there is none. Exit 2 if one couldn't be sent.",
     )
     parser.add_argument("--dry-run", action="store_true", help="say who would get a message; send and save nothing")
     options = parser.parse_args(arguments)
     try:
-        output = alert_late_agy_reviews(paths, run, clock(), dry_run=options.dry_run)
+        output = alert_late_agy_findings(paths, run, clock(), dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output = {"output_state": "error", "dry_run": options.dry_run, "changed": None, "reasons": [f"unexpected {type(error).__name__}: {error}"]}
-    return print_tool_output(LATE_AGY_REVIEW_ALERT_TOOL_NAME, output, {"nothing_new": 0, "planned": 0, "sent": 0})
+    return print_tool_output(LATE_AGY_FINDING_ALERT_TOOL_NAME, output, {"nothing_new": 0, "planned": 0, "sent": 0})
 
 
 if __name__ == "__main__":
     print(
-        f"{LATE_AGY_REVIEW_ALERT_TOOL_NAME}: run uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_REVIEW_ALERT_TOOL_NAME}",
+        f"{LATE_AGY_FINDING_ALERT_TOOL_NAME}: run uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_FINDING_ALERT_TOOL_NAME}",
         file=sys.stderr,
     )
     sys.exit(2)

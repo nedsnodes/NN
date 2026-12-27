@@ -9,7 +9,7 @@ It reads the PR's reviews from GitHub, and decides by code_review__runbook who m
   - Tie-break: when all of those have reviewed the head, and codex has requested changes on an earlier commit and again on
     the head, agy decides on the head. The author starts it by running this command again.
 It waits for agy only if codex wrote the PR or can't review, and in a tie-break. Otherwise agy runs on after the answer,
-and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_review_alert tells the author if agy requests changes.
+and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tells the author if agy requests changes.
 Whoever has already reviewed the head isn't run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
@@ -35,7 +35,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from nn.common.command_frame__common import ToolArgumentParser
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
     PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE,
@@ -61,7 +61,7 @@ MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
 REVIEW_COMMANDS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
 SECOND_FAMILY_TOOLS = {"codex": PULL_REQUEST_CODEX_REVIEW_TOOL, "agy": PULL_REQUEST_AGY_REVIEW_TOOL}
 STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same review of this PR was started elsewhere
-# One line for each commit whose author got the answer before agy's review. late_agy_review_alert reads it.
+# One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy is still reviewing this commit. Don't wait for it: if it requests changes, you get a message that says what to do."
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
@@ -70,7 +70,7 @@ EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1,
 
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, or agy breaks a tie. So agy's review may still run, and post, after this command"
-    " has ended. If agy then requests changes, late_agy_review_alert messages the author."
+    " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
 )
 EXIT_CODE_HELP = (
     " Exit 0 if the head has the approvals it needs and no request for changes is open (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
@@ -91,6 +91,7 @@ class PostedReview:
     verdict: str
     url: str | None
     order: int  # its place among all the PR's reviews, oldest first
+    standing: bool  # whether the review tools count it: they review a commit again once its review is dismissed
 
 
 @dataclass
@@ -129,17 +130,13 @@ def read_posted_reviews(reviews: list[dict]) -> dict[str, list[PostedReview]]:
     posted: dict[str, list[PostedReview]] = {name: [] for name in REVIEW_COMMANDS}
     for order, review in enumerate(sorted(reviews, key=lambda r: r.get("submitted_at") or "")):
         login, body, url = (review.get("user") or {}).get("login"), review.get("body"), review.get("html_url")
+        standing = review.get("state") in SECOND_FAMILY_REVIEW_STANDING_STATES
         if login == f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]" and (marker := parse_pull_request_mini_agent_review_marker(body)):
-            posted["claude"].append(PostedReview(*marker, url, order))
+            posted["claude"].append(PostedReview(*marker, url, order, standing))
         for name, tool in SECOND_FAMILY_TOOLS.items():
             if login == tool.github_login and (found := parse_second_family_review_marker(tool.name, body)):
-                posted[name].append(PostedReview(found.head_sha, found.base_ref, found.verdict, url, order))
+                posted[name].append(PostedReview(found.head_sha, found.base_ref, found.verdict, url, order, standing))
     return posted
-
-
-def is_standing(review: dict) -> bool:
-    """Whether the review tools count this review: they review a commit again once its review is dismissed."""
-    return review.get("state") in SECOND_FAMILY_REVIEW_STANDING_STATES
 
 
 def find_author(pr: dict) -> str | None:
@@ -208,10 +205,10 @@ class ReviewState:
 
 def build_review_state(pr: dict, reviews: list[dict]) -> ReviewState:
     head = (pr["head"]["sha"], pr["base"]["ref"])
-    every, standing = read_posted_reviews(reviews), read_posted_reviews([r for r in reviews if is_standing(r)])
-    on_head = {name: found[-1] for name, all_ in standing.items() if (found := [r for r in all_ if (r.head_sha, r.base_ref) == head])}
+    posted = read_posted_reviews(reviews)
+    on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
     # A new commit makes GitHub dismiss approvals of the old one, so a dismissed review still tells what the reviewer said then.
-    before = {name: found[-1] for name, all_ in every.items() if (found := [r for r in all_ if r.head_sha != head[0]])}
+    before = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.head_sha != head[0]])}
     author = find_author(pr)
     return ReviewState(tuple(n for n in SECOND_FAMILY_TOOLS if n != author), on_head, before)
 
@@ -274,7 +271,7 @@ def is_agy_awaited(state: ReviewState) -> bool:
 
 def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
     """Whether name has a standing review of this head against this base."""
-    return any((review.head_sha, review.base_ref) == (head, base) for review in read_posted_reviews([r for r in reviews if is_standing(r)])[name])
+    return any(review.standing and (review.head_sha, review.base_ref) == (head, base) for review in read_posted_reviews(reviews)[name])
 
 
 def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
@@ -332,13 +329,14 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
             elif state.repeats(name):
                 steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
         return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
-    if "claude" in failed:
-        return CLAUDE_FAILED_STEP
     if unread:
-        return (
+        step = (
             f"Fix or decline the findings of agy's review of {unread.head_sha[:7]} ({unread.url}), each decline in the PR description with your reason. "
             "Push (an empty commit if you fixed nothing), then run this command again, so that codex reads your answer."
         )
+        return f"{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else step
+    if "claude" in failed:
+        return CLAUDE_FAILED_STEP
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
         return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
@@ -452,11 +450,7 @@ def run_pull_request_needed_reviews_cli(
         result.reasons.append(str(exc))
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result.reasons.append(f"unexpected {type(exc).__name__}: {exc}")
-    if result.output_state not in ("approve", "planned"):
-        print(f"{PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME}: {result.output_state}: {result.next_step or '; '.join(result.reasons)}", file=sys.stderr)
-    json.dump(asdict(result), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return EXIT_CODES[result.output_state]
+    return print_tool_output(PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME, asdict(result), EXIT_CODES)
 
 
 if __name__ == "__main__":
