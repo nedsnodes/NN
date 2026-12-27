@@ -923,8 +923,16 @@ def _render_structural_content(
 
 
 def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_short_link) -> str:
-    """The cell's text with the marks that read shows, such as links, so that it can be typed into a new cell."""
-    return "\n".join(_render_structural_content(cell.get("content") or [], [], [], inline=True, is_short_link=is_short_link)).strip()
+    """The cell's text with the marks that read shows, such as links, but none for pending suggestions, so that it can be typed into a new cell."""
+
+    def without_suggestions(node: Any) -> Any:
+        if isinstance(node, list):
+            return [without_suggestions(item) for item in node]
+        return {k: without_suggestions(v) for k, v in node.items() if not k.startswith("suggested")} if isinstance(node, dict) else node
+
+    content = without_suggestions(cell.get("content") or [])
+    # One by one, because rendered together the empty lines are left out.
+    return "\n".join("\n".join(_render_structural_content([part], [], [], inline=True, is_short_link=is_short_link)) for part in content)
 
 
 def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | None:

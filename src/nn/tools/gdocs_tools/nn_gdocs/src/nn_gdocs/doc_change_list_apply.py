@@ -199,6 +199,12 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
     return runs
 
 
+def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
+    """Return the start index, end index and suggestion IDs of each table row that a pending suggestion deletes."""
+    rows = [row for el in doc_tab.get("body", {}).get("content", []) for row in (el.get("table") or {}).get("tableRows") or []]
+    return [(row["startIndex"], row["endIndex"], set(ids)) for row in rows if (ids := row.get("suggestedDeletionIds"))]
+
+
 def _style_suggestions(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
     """Return the start index, end index and suggestion IDs of each paragraph whose style or list a pending suggestion changes."""
     found: list[tuple[int, int, set[str]]] = []
@@ -731,7 +737,9 @@ def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str,
     threads: dict[str, dict[str, Any] | None] = {}
     for comment in raw.get("comments") or []:
         ranges = (anchors.get(comment.get("anchorId")) or {}).get("ranges") or []
-        if comment.get("status") == "OPEN" and any(_overlaps(row_span, (r.get("startIndex", 0), r.get("endIndex", 0))) for r in ranges):
+        # A range with a segment ID is in a header, footer or footnote; an empty one is left when the comment's words are gone.
+        spans = [(r.get("startIndex", 0), r.get("endIndex", 0)) for r in ranges if not r.get("segmentId")]
+        if comment.get("status") == "OPEN" and any(start < end and _overlaps(row_span, (start, end)) for start, end in spans):
             threads[comment["commentId"]] = comment
     suggestions = {s.get("suggestionId"): s for s in raw.get("suggestions") or []}
     return threads | {sid: suggestions.get(sid) for sid in sorted(_all_suggestion_ids(row))}
@@ -754,6 +762,10 @@ def _plan_table_row_delete(
         return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
     [(el, r)] = hits
     row = el["table"]["tableRows"][r]
+    if (row["tableCells"][0].get("tableCellStyle") or {}).get("rowSpan", 1) > 1:
+        return _refuse(i, op, "refused", f"the first cell {key!r} is merged over several rows, and Google would delete all of them")
+    if not raw.get("revisionId"):
+        return _refuse(i, op, "refused", "Google gave no revision ID, as for an account that may not edit the doc, so the deletion can't be tied to this read")
     if of_people := threads_of_people_refusals(_threads_in_row(raw, doc_tab, row)):
         why = "; ".join(f"{thread}: {reason}" for thread, reason in of_people.items())
         return _refuse(i, op, "refused", f"the row holds an open comment or suggestion that may be a person's ({why}); leave the row until that is settled")
@@ -804,22 +816,22 @@ def _plan_table_cell_set(
     if expect is not None and (not isinstance(expect, str) or not _reads_as(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
-    nothing_to_write = {"index": i, "op": op, "status": "would_apply"}
     has_link = any(old_links)
+    start = starts[0] if old_body else int(cell["content"][0]["startIndex"])
+    end = ends[len(old_body) - 1] if old_body else start
+    unchanged = _Located([i], start, end, [])  # nothing to write, but still placed, so that a deletion of its row overlaps it
     if new_plain == old_body and not links and not has_link:
-        return nothing_to_write
+        return unchanged
     if old_body:
-        target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
-        find_names = _find_names_in_cell(find_names_at(target.start_index, target.end_index), cell)
+        target = TextRange(start_index=start, end_index=end, tab_id=tab, ends_in_link=has_link)
+        find_names = _find_names_in_cell(find_names_at(start, end), cell)
         if new_plain == old_body:
             new_links = [*links, *find_names(new_plain, links, ()).links]
-            new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
+            new_urls = [next((n.url for n in new_links if n.utf16_start <= at - start < n.utf16_end), None) for at in starts[: len(old_body)]]
             if new_urls == [(link or {}).get("url") for link in old_links[: len(old_body)]]:
-                return nothing_to_write
+                return unchanged
         reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False, find_names=find_names)["requests"]
-        start, end = target.start_index, target.end_index
     else:
-        start = end = int(cell["content"][0]["startIndex"])
         reqs = []
         if new_plain:
             reqs.append({"insertText": {"location": {"index": start, **({"tabId": tab} if tab else {})}, "text": new_plain}})
@@ -1040,7 +1052,8 @@ def _apply_in_one_mode(
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
                 last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
-                new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
+                runs = suggested_runs if loc.cells is None else _deleted_rows(new_tab)  # a run beside the row can be another change's
+                new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
                     behind = loc.end + utf16_len(loc.new_text)
