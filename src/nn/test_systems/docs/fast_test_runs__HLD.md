@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T11:15Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T15:24Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md)
 
@@ -13,7 +13,7 @@ For whoever changes how the unit tests run. If you only run them, [test\_systems
 ## 1. What Runs Where
 
 - An agent in its own worktree: affected\_tests\_run, only the tests that its change can affect, with those of nn\_gdocs if a file there changed. The agent has to remember this one. The others start by themselves.
-- GitHub, on a pull request: affected\_tests\_run --base HEAD^ --then-others. The affected tests run first, and the others only if those pass, so an author hears of most failures sooner. GitHub tests the pull request merged into its base as it was when the run began. The base is main, except for a stacked pull request or a test\_coder's draft. The merge waits for the run to pass. Replayed on 400 runs, 45 of the 68 failed ones would have stopped early (2026-12-26).
+- GitHub, on a pull request: affected\_tests\_run --base HEAD^. GitHub tests the pull request merged into its base as it was when the run began. The base is main, except for a stacked pull request or a test\_coder's draft. A merge into main waits for the run to pass. A coder merges a test\_coder's draft into its own branch without waiting.
 - The merge gate, on the change combined with the newest main: affected\_tests\_run --base HEAD^.
 - GitHub, on main after each merge: all tests, NN's and those of nn\_gdocs. When they begin to fail, main\_test\_failure\_alert tells the merge's author.
 
@@ -32,15 +32,15 @@ The commands stand in .github/workflows/ci.yml, and in pull\_request\_combined\_
 
 ## 3. How Far to Trust affected\_tests\_run
 
-test\_systems\_\_contract (Drive only), section 7, lists the links by which it finds tests. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs, it left out no failure that the change had caused (2026-12-25 and 26). It is right for the merge gate because GitHub runs all tests as well: before the merge, though perhaps on an older main, and again on main after it.
+test\_systems\_\_contract (Drive only), section 7, lists the links by which it finds tests. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs, it left out no failure that the change had caused (2026-12-25 and 26). What it misses shows only in the run of all tests on main, after the merge. The user decided on 2026-12-27 that this is enough, because the time for all tests keeps growing.
 
-Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). When it can't connect a changed file to any test, it runs all of them, except for files that need no test, such as a new page: then it may run none. That happened in 21 of 1,349 replayed commits (2026-12-27).
+Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). When it can't connect a changed file to any test, it runs all of them. It did so in 21 of 1,349 replayed commits (2026-12-27). The exception is a file that needs no test, such as a new page: if only such files changed, it may run none.
 
 ## 4. Decisions
 
 - The merge gate tests up to 8 waiting pull requests together. If the run fails, takes over 240 seconds, or two of them conflict, each pull request in it is tested alone. One that takes over 480 seconds alone isn't merged. In a simulated day with 10 times as many merges, only this kept 9 of 10 merges under 5 minutes. [merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md), section 2.5, has the design.
 - No waiting for free CPU or memory. The old project did that, and its tests mostly waited, because the agents' own work kept the machine above the limit. In NN, one test command ran alone for 69% of the testing time, and a full run took 48 seconds alone, 47 beside one other and 70 beside two (2026-12-24 to 26). Memory never ran short.
-- No low priority for tests. On a machine with every CPU busy, it saved a short program at most a few seconds.
+- No low priority for tests that somebody waits for. (The scheduled run of all tests has Nice=10, as other jobs do.) On a machine with every CPU busy, it saved a short program at most a few seconds.
 - No limit on the number of runs at once. It was tried, and would only have hidden the trouble with the disk.
 - No memory of which tests have passed. The old project had one, in about 2,000 lines of code. tools\_manager is measuring how much time NN spends on repeated tests, and nn-leader then decides (affected-tests-measured-again on agent\_tasks\_\_list (Drive only)).
 

@@ -201,6 +201,9 @@
     "src/nn/test_systems/docs/test_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/tests_worth_writing_rules.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/test_systems__AA.md": {
       "applied_suggestion_ids": []
     },
