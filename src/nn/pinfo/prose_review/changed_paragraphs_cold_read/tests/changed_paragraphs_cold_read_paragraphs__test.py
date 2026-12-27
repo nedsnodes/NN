@@ -199,6 +199,12 @@ def test_a_start_that_is_no_header_is_read(tool, start):
     check_one_place(ran, start + join(BODY), start.splitlines()[0], *BODY)
 
 
+@pytest.mark.parametrize(("old", "new"), [("#live", "#live · #suggest"), ("Parent: walrus__AA", "Parent: seal__AA · #live")])
+def test_a_short_header_is_never_read(tool, old, new):
+    ran = tool.run(f"{new}\n\n{join(BODY)}", f"{old}\n\n{join(BODY)}")
+    assert (ran.code, ran.counts, ran.calls) == (0, (0, 0, 0), [])
+
+
 def test_words_that_stood_only_in_the_old_header_are_new(tool):
     line = "Read to use: walrus_glossary"
     ran = tool.run(join([*BODY, line]), ABOVE_A_RULE + join(BODY))

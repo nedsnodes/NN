@@ -740,6 +740,28 @@ def test_the_header_of_a_file(tool, text, inside, outside):
     assert all(part in header for part in inside) and not any(part in header for part in outside)
 
 
+@pytest.mark.parametrize("source", ["file", "doc"])
+@pytest.mark.parametrize("rule", ["", "---\n"], ids=["without a rule", "above a rule"])
+@pytest.mark.parametrize("title", ["", "The Title\n\n"], ids=["no title", "a title above"])
+@pytest.mark.parametrize(
+    "short",
+    [
+        "#live · #suggest",
+        "#live",
+        r"\#live · \#suggest",
+        "Parent: up__AA",
+        "Parent: up__AA · #live · #suggest",
+        "Parent: up__AA\nRead to use: the tool.\nRead to change: its parts.",
+    ],
+)
+def test_a_short_header_is_a_header(tool, source, rule, title, short):
+    above, body = f"{title}{short}\n\n", "Body text about #raw pages.\n"
+    text = f"{above}{rule}{body}"
+    if source == "doc":
+        tool.read |= {"text": text, "header_before_first_hr": above if rule else None}
+    assert (tool.doc() if source == "doc" else tool.file(text=text))[1]["header"] == short
+
+
 PROSE = "This page says what to do.\n"
 HEAD = "Owner: x · Status: #raw\n"
 
@@ -785,7 +807,15 @@ def test_only_the_first_run_of_header_like_lines_is_the_header(tool):
 
 
 @pytest.mark.parametrize(
-    "first", ["This page says what to do.\nIt is short.", "Owner: x", "Related: another__AA", "Read to use: the tool.\nRead to change: its parts."]
+    "first",
+    [
+        "This page says what to do.\nIt is short.",
+        "#live pages need #suggest.",
+        "#nonsuch",
+        "Owner: x",
+        "Related: another__AA",
+        "Read to use: the tool.\nRead to change: its parts.",
+    ],
 )
 def test_first_lines_without_a_tag_an_owner_or_a_status_are_not_a_header(tool, first):
     assert tool.file(text=f"{first}\n\nMore text.\n")[1]["header"] is None
