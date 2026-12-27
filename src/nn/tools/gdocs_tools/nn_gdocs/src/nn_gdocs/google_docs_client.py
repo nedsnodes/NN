@@ -3107,13 +3107,6 @@ class GoogleDocsClient:
         how = how_to_change(raw, effective_tab, tab_id_only)
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         body = _tab_body(raw, effective_tab, tab_id_only)
-        if _first_horizontal_rule_index(body) is None and find_header_lines(body) and not starts_with_header_lines(text):
-            raise HeaderLossRefusedError(
-                f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Owner: and Status:, but no horizontal line below them, so "
-                "the header and its #edit or #suggest tag would be replaced too. Nothing was written. To change parts of the text, use "
-                "doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the page's header lines, "
-                "as a read shows them."
-            )
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
@@ -3127,6 +3120,13 @@ class GoogleDocsClient:
             required_revision_id=expected_rev,
             find_names=names.at(TextAround(is_whole_text=True)),
         )
+        if _first_horizontal_rule_index(body) is None and find_header_lines(body) and not starts_with_header_lines(text):
+            raise HeaderLossRefusedError(
+                f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Owner: and Status:, but no horizontal line below them, so "
+                "the header and its #edit or #suggest tag would be replaced too. Nothing was written. To change parts of the text, use "
+                "doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the page's header lines, "
+                "as a read shows them."
+            )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
             raw,
