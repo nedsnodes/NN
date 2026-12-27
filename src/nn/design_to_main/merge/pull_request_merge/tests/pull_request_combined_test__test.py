@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+import nn
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
-from nn.test_systems import affected_tests_run
 
 REPO = "nedsnodes/NN"
 PYTEST = "uv run pytest"
@@ -323,6 +323,20 @@ def test_the_commands_can_ask_git_what_the_pr_changes(origin, tmp_path):
     }
 
 
+# Starts affected_tests_run with --help, and then prints the file of each NN module that it loaded.
+LIST_NN_FILES_OF_AFFECTED_TESTS_RUN = """
+import importlib.util, json, runpy, sys
+name = "nn.test_systems.affected_tests_run"
+sys.argv = [name, "--help"]
+try:
+    runpy.run_module(name, run_name="__main__", alter_sys=True)
+except SystemExit:
+    pass
+files = [module.__file__ for key, module in sys.modules.items() if key.split(".")[0] == "nn" and getattr(module, "__file__", None)]
+print(json.dumps([*files, importlib.util.find_spec(name + ".__main__").origin]))
+"""
+
+
 # Fails if one of the tests that it is given, by file or folder, holds "assert False".
 FAKE_PYTEST = """
 import pathlib, sys
@@ -340,13 +354,14 @@ sys.exit(bool(failed))
 def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_main_has(origin, tmp_path, prs_test, expected):
     """Runs the real affected_tests_run. Only uv and pytest are fakes."""
     [command] = [command for command in COMMANDS[REPO]["commands"] if AFFECTED in command[1]]
-    package = Path(affected_tests_run.__file__).parent
-    copy = origin.folder / "src" / "nn" / "test_systems" / package.name
-    shutil.copytree(package, copy, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    nn_folder = Path(nn.__file__).parent
+    listed = subprocess.run([sys.executable, "-c", LIST_NN_FILES_OF_AFFECTED_TESTS_RUN], capture_output=True, text=True, check=True)
+    for file in json.loads(listed.stdout.splitlines()[-1]):
+        copy = origin.folder / "src" / "nn" / Path(file).relative_to(nn_folder)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(file, copy)
     files = {
         ".gitignore": "__pycache__/\n",  # as in NN: affected_tests_run counts new files that Git doesn't ignore as changes
-        "src/nn/__init__.py": "",
-        "src/nn/test_systems/__init__.py": "",
         "src/nn/pr__test.py": f'def test_it():\n    {prs_test}, "from_pr.txt"\n',
         "src/nn/main__test.py": 'def test_it():\n    assert False, "from_main.txt"\n',
         COMMANDS_IN_REPO: entry([command]),
