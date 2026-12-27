@@ -23,10 +23,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.4bqi7c3f7ny",
-        "suggest.dmfs2uqkpnqq"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -110,16 +107,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.9a279x5qe8se",
-        "suggest.pxkxe83sua32",
-        "suggest.xbnu2upnbkkg"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/common/docs/root_cause.md": {
-      "applied_suggestion_ids": [
-        "suggest.hzy4p3pzottr"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/code_review/code_review__AA.md": {
       "applied_suggestion_ids": [

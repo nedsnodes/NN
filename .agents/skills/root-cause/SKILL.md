@@ -1,11 +1,11 @@
 ---
 name: root-cause
-description: Find why a problem could happen, in code or prose, and fix that instead of the case in front of you. Use before you fix anything that really went wrong, or that you can predict will (a bug, a review finding, a misled reader, an agent doing what it shouldn't) if your fix would correct only this case; when you can't say what caused it; when the same kind of problem comes back; or when a fix didn't work.
+description: Find why a problem could happen, in code or prose, and fix that instead of the case in front of you. Use before you fix anything that really went wrong, or that you can show will (a bug, a review finding, a misled reader, an agent doing what it shouldn't) if your fix would correct only this case; when you can't say what caused it; when the same kind of problem comes back; or when a fix didn't work.
 ---
 
 # Root-Cause a Problem
 
-A problem is anything that really went wrong, or that you can predict will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. Leave a problem that you can only imagine alone.
+A problem is anything that really went wrong, or that you can show will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. NN_principles (src/nn/common/docs/NN_principles.md), section 2, says what counts as showing it. Leave every other problem alone.
 
 **Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, check it (step 5), add a sign if there is one (step 6), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
 
