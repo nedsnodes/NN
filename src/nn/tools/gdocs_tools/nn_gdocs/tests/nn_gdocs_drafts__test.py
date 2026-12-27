@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -1295,9 +1296,8 @@ def test_text_near_an_empty_list_item_is_no_item(google, run_command, draft) -> 
     doc = google.add(google.text(HEADER), google.table(["a", "b"]), google.text("\n", bullet=True), google.text("End.\n"))
     file = draft()
     _edit(file, ("| --- | --- |\n\n", "| --- | --- |\nNew.\n"))
-    _apply_refused(run_command, doc, file, "this line is a list item")
-    _edit(file, ("| --- | --- |\nNew.\n", "| --- | --- |\n\nNew.\n"))
-    assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.lines()[3:] == [("bullet", ""), ("text", "New."), ("text", "End.")]
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and ("text", "New.") in doc.lines(), doc.lines()
+    assert ("bullet", "New.") not in doc.lines()
 
 
 @pytest.mark.parametrize(
@@ -1369,3 +1369,173 @@ def test_a_dry_run_says_when_the_titles_can_not_be_listed(google, run_command, d
     _edit(file, ("End", "The end"))
     result = run_command("doc_draft_apply", str(file), "--dry-run")
     assert result.state == "applied" and any("couldn't be loaded" in warning for warning in result.out["warnings"]), result
+
+
+LONG = "Waiting for the review of the second draft by the user, who is away until Friday"
+
+
+@pytest.mark.parametrize("old, new", [("| beta |  |", f"| beta | {LONG} |"), ("| alpha | on |", f"| alpha | {LONG} |")], ids=["empty", "short"])
+def test_a_short_table_cell_can_be_filled_with_a_sentence(google, run_command, draft, old, new) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, (old, new))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and ("text", LONG) in doc.lines(), result
+
+
+@pytest.mark.parametrize("how", ["number", "nested bullet"])
+def test_a_list_item_that_is_worded_quite_differently_stays_in_its_list(google, run_command, draft, how) -> None:
+    doc = google.add(google.text(HEADER + "Steps:\n"), google.text("Build\nTest\n", bullet=how), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("Build\n", "Compile every module with the release flags on ned-box\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.lines()[2:4] == [(how, "Compile every module with the release flags on ned-box"), (how, "Test")], doc.lines()
+
+
+def test_the_first_line_of_a_code_block_of_google_can_be_worded_quite_differently(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Intro.\n\ue907foo\nbar\n\ue907\nEnd.\n"))
+    file = draft()
+    _edit(file, ("foo", "- xyz"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.lines()[2:4] == [("text", "\ue907- xyz"), ("text", "bar")], doc.lines()
+
+
+def test_a_new_item_between_a_nested_item_and_other_text_is_no_nested_item(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.text("a\n", bullet=True), google.text("b\n", bullet="nested bullet"), google.text("d\n", bullet=True))
+    file = draft()
+    _edit(file, ("b\n- d", "b\n- c\n- d"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.lines()[1:] == [("bullet", "a"), ("nested bullet", "b"), ("bullet", "c"), ("bullet", "d")], doc.lines()
+
+
+@pytest.mark.parametrize("old, new", [("b\n", "- b\n"), ("b\n", "b\n- c\n")], ids=["its mark", "below the last one"])
+def test_a_mark_that_would_leave_the_item_nested_is_refused(google, run_command, draft, old, new) -> None:
+    doc = google.add(google.text(HEADER), google.text("a\n", bullet=True), google.text("b\n", bullet="nested bullet"))
+    file = draft()
+    _edit(file, ("\n" + old, "\n" + new))
+    _apply_refused(run_command, doc, file, "A list item under another one")
+
+
+def test_plain_text_in_place_of_an_item_and_above_another_is_no_item(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.text("Gone\n", bullet=True, **GONE), google.text("next\n", bullet=True), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("- Gone\n", "- Gone\nPlain.\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.lines(accepted=True)[1:3] == [("text", "Plain."), ("bullet", "next")], doc.lines(accepted=True)
+
+
+@pytest.mark.parametrize("ours", ["One\ntwo three four.\n", "two three four.\nOne\n"], ids=["split", "moved out"])
+def test_a_word_that_one_deleted_and_the_other_put_on_its_own_line_is_a_conflict(google, run_command, draft, ours) -> None:
+    doc = google.add(google.text(HEADER + "Top.\nOne two three four.\nEnd.\n"))
+    file = draft()
+    _edit(file, ("One two three four.\n", ours))
+    doc.someone_deletes("One ")
+    _apply_refused(run_command, doc, file, "someone changed")
+
+
+def test_a_deleted_line_that_the_other_moved_and_made_a_link_is_a_conflict(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Alpha\nBravo one.\nCharlie two.\nDelta three.\n"))
+    file = draft()
+    _edit(file, ("Alpha\n", ""), ("Charlie two.\n", "Charlie two.\n[Alpha](https://example.com/a/long/address/of/a/page)\n"))
+    doc.someone_deletes("Alpha\n")
+    _apply_refused(run_command, doc, file, "someone changed")
+
+
+def test_a_heading_whose_words_start_with_another_mark_is_refused(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER), google.text("Plan\n", style="HEADING_2"), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("## Plan", "## - New Plan"))
+    _apply_refused(run_command, doc, file, "start with another mark")
+
+
+def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, monkeypatch) -> None:
+    doc = google.add(google.text(HEADER + "Ask "), google.text("Anna", link="https://example.com/anna"), google.text(" today.\nEnd.\n"))
+    as_json = doc.as_json
+
+    def with_suggestion(parameters):
+        out = as_json(parameters)
+        for tab in out.get("tabs") or []:
+            for element in tab["documentTab"]["body"]["content"]:
+                for part in (element.get("paragraph") or {}).get("elements", []):
+                    if part.get("textRun", {}).get("content") == "Anna":
+                        part["textRun"]["suggestedTextStyleChanges"] = {"suggest.old": {"textStyle": {"bold": True}}}
+        return out
+
+    monkeypatch.setattr(doc, "as_json", with_suggestion)
+    file = draft()
+    _edit(file, ("Anna", "Anne"))
+    _apply_refused(run_command, doc, file, "changes the format or link")
+
+
+def test_a_word_of_the_header_is_not_taken_for_a_list_item_that_reads_the_same(google, run_command, draft) -> None:
+    doc = google.add(google.text("Owner: x - high · #suggest\nThe risk is high.\n"), google.text("high\n", bullet=True), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("Owner: x - high", "Owner: x - low"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and doc.lines()[0][1].startswith("Owner: x - low") and ("bullet", "high") in doc.lines(accepted=True), doc.lines()
+
+
+def test_a_line_changes_together_with_the_code_fence_around_it(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Run:\nmake test\nEnd.\n"))
+    file = draft()
+    _edit(file, ("make test\n", "```\nmake check\n```\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "Run:\n```\nmake check\n```\nEnd.\n" in doc.text()
+
+
+def test_a_picture_alone_in_a_list_item_shows(google, draft) -> None:
+    google.add(google.text(HEADER), google.picture(), google.text("\n", bullet=True), google.text("End.\n"))
+    assert "<!-- something" in draft().read_text()
+
+
+def test_square_brackets_in_code_are_no_link(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Run it.\nEnd.\n"))
+    file = draft()
+    _edit(file, ("Run it.", "Run handlers[keys[0]](arg) now."))
+    assert run_command("doc_draft_apply", str(file)).state == "applied" and "handlers[keys[0]](arg)" in doc.text()
+
+
+@pytest.mark.parametrize(
+    "comment, reason",
+    [
+        ({"op": "comment", "find": "One two three", "text": "Why?"}, "The draft changes these words too"),
+        ({"op": "reply", "comment_id": "no-such-thread", "text": "Done"}, "no comment or suggestion no-such-thread"),
+    ],
+    ids=["on words that the draft changes", "to a thread that isn't there"],
+)
+def test_a_comment_that_can_not_be_posted_is_refused_with_the_draft(google, run_command, draft, comment, reason) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("two", "2"))
+    file.with_suffix(".comments.json").write_text(json.dumps([comment]))
+    _apply_refused(run_command, doc, file, reason)
+
+
+def test_a_comment_on_a_numbered_match_is_refused_after_someone_changed_the_doc(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Top.\nready\nready\nEnd.\n"))
+    file = draft()
+    file.with_suffix(".comments.json").write_text(json.dumps([{"op": "comment", "find": "ready", "occurrence": 2, "text": "Really?"}]))
+    doc.someone_inserts("Top.", "ready ")
+    _apply_refused(run_command, doc, file, "its occurrence may be another one")
+
+
+def test_a_hundred_reworded_paragraphs_do_not_take_long(google, run_command, draft) -> None:
+    paragraphs = [" ".join(f"word{(n * 7 + w * 13) % 397}" for w in range(60)) for n in range(100)]
+    doc = google.add(google.text(HEADER + "\n".join(paragraphs) + "\nEnd.\n"))
+    file = draft()
+    file.write_text(file.read_text().replace("word1", "term1"), encoding="utf-8")
+    began = time.monotonic()
+    assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied" and "word1" in doc.text()
+    assert time.monotonic() - began < 30
+
+
+def test_the_header_is_not_written_when_the_only_other_change_can_not_be_made(google, run_command, draft, monkeypatch) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    renamed = google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="old__AA")
+    renamed.drive = {"parents": [google.nn_folder_id]}
+    doc = google.add(google.text("Owner: x · By: y · #suggest\nFirst.\nEnd.\n"))
+    file = draft()
+    _edit(file, ("First", "First [[old__AA]]"))
+    assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied"  # it keeps the list of titles
+    renamed.title = "new__AA"
+    _edit(file, ("[[old__AA]]", "[[old__AA]] [[new__AA]]"), ("By: y", "By: z"))
+    _apply_refused(run_command, doc, file, "old__AA")
+    assert google.writes_received == 0

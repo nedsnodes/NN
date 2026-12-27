@@ -64,6 +64,7 @@ _NESTED = (
 )
 _SECOND_MARK = "The words after the mark start with another mark, which would become a heading or list item of its own. Word them differently."
 _ANCHOR_LENGTH = 60
+_LONG_LINE = 120
 _LEAST_LIKENESS = 0.3  # below this, two lines are a removed one and a new one
 _MOVED_LIKENESS = 0.6  # from this on, a line that is gone and a new one elsewhere may be one that was moved
 _ATTEMPTS = 3
@@ -223,7 +224,8 @@ def _likeness(old: str, new: str) -> float:
         return 0.0
     if _words(old) == _words(new):
         return 1.0
-    match = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    is_long = min(len(old), len(new)) > _LONG_LINE  # letter by letter, a hundred reworded paragraphs would take a minute
+    match = difflib.SequenceMatcher(None, *((re.findall(r"\w+", line) for line in (old, new)) if is_long else (old, new)), autojunk=False)
     ratio = match.ratio() if match.real_quick_ratio() >= _LEAST_LIKENESS and match.quick_ratio() >= _LEAST_LIKENESS else 0.0
     if ratio < _LEAST_LIKENESS and _is_row(old):
         (key, *cells), (new_key, *new_cells) = _row_cells(old), _row_cells(new)
@@ -832,6 +834,20 @@ def _load_comments(path: Path) -> list[dict[str, Any]]:
     return changes
 
 
+def _comments_that_cannot_be_posted(comments: list[dict[str, Any]], raw: dict[str, Any], *, is_changed: bool) -> list[tuple[str, str]]:
+    """Each such comment or reply, with the reason: what a dry run of the changes can't tell."""
+    threads = {thread.get(key) for kind, key in (("comments", "commentId"), ("suggestions", "suggestionId")) for thread in raw.get(kind) or []}
+    found = []
+    for comment in comments:
+        thread = comment.get("comment_id") or comment.get("suggestion_id")
+        if comment["op"] == "reply" and thread and thread not in threads:
+            found.append((str(comment.get("text")), f"The doc has no comment or suggestion {thread}. TITLE.threads.json has the IDs."))
+        elif is_changed and "occurrence" in comment:
+            why = "Someone has changed the doc since the draft was saved, so its occurrence may be another one now. Give words that stand there only once."
+            found.append((str(comment.get("find")), why))
+    return found
+
+
 def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "auto", dry_run: bool = False) -> dict[str, Any]:
     """Make the changes that were made in a draft, all of them or none, and keep what others have changed in the doc since it was saved.
 
@@ -872,12 +888,16 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
         found = find_draft_changes(raw, lines, merged, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only)
+        for line, reason in _comments_that_cannot_be_posted(comments, raw, is_changed=before != [line.text for line in lines]):
+            found.refuse(line, reason)
         changes = [*found.changes, *comments]
         if changes:
             planned = apply_doc_change_list(client, changes, default_doc=doc_id, mode=mode, tab_id=tab, dry_run=True, read=raw)
             for change in planned["changes"]:
                 if "reason" in change:
                     sent = changes[change["index"]]
+                    if sent["op"] == "comment" and "overlaps change" in change["reason"]:
+                        change["reason"] = "The draft changes these words too. Comment on words that it leaves as they are."
                     found.refuse(str(" | ".join(sent["cells"]) if "cells" in sent else sent.get("text") or sent.get("find")).strip("\n"), change["reason"])
         if found.not_made:
             reasons = [f"can't be made: {item['line']!r}: {item['reason']}" for item in found.not_made]

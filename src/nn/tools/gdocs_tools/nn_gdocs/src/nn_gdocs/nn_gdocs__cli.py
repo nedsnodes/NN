@@ -936,7 +936,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
             "If they changed the same words as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
-            "A line without a mark below a numbered or nested list item goes on with that list, unless a heading or - line is added with it. "
+            "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
             "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
             "Tables and horizontal lines can't be added, and table rows can't be deleted. "
             "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
