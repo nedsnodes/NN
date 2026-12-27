@@ -32,16 +32,28 @@ IMPORTANT = finding("important", "docs/a.md", 41, "The wrong day.")
 BLOCKING = finding("blocking", "src/b.py", 52, "It deletes the log.")
 MINOR = finding("minor", "src/c.py", 63, "A long name.")
 
-WHAT_TO_DO = ["still open", "fix or decline", "newer commit", "skip", "push an empty commit", "needed-reviews", "is merged", "new pull request"]
+WHAT_TO_DO = [
+    "still open",
+    "fix or decline",
+    "newer commit",
+    "skip",
+    "push an empty commit",
+    "needed-reviews",
+    "is merged",
+    "new pull request",
+    "let it finish before you push",
+]
+AGENTS = ["some_agent", "first_agent", "second_agent", "nn-leader", "agent_systems_manager", "code_review_system_manager"]
 
 
 class Setting:
-    """The two logs, the state file and the agents that get messages."""
+    """The two logs, the state file, the list of agents and the messages that they get."""
 
     def __init__(self, tmp_path: Path, capsys) -> None:
         self.capsys, self.nn_dir, self.environ = capsys, write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
         self.not_awaited_log, self.review_log = tmp_path / "logs" / "not_awaited.jsonl", tmp_path / "logs" / "review.jsonl"
-        self.state_file = tmp_path / "state" / "alert.json"
+        self.state_file, self.agents_file = tmp_path / "state" / "alert.json", tmp_path / "nn-agents.json"
+        self.agents_file.write_text(json.dumps({"agents": {agent: {} for agent in AGENTS}}))
         self.sent: list[tuple[str, str]] = []  # who got a message, and its text
         self.unreachable: set[str] = set()
 
@@ -75,7 +87,7 @@ class Setting:
     def run(self, *argv: str, later: timedelta = timedelta()) -> tuple[int, dict, list[tuple[str, str]]]:
         """Runs the command, and returns its exit code, its result and the messages of this run."""
         before = len(self.sent)
-        paths = AlertPaths(not_awaited_log=self.not_awaited_log, review_log=self.review_log, state_file=self.state_file)
+        paths = AlertPaths(not_awaited_log=self.not_awaited_log, review_log=self.review_log, state_file=self.state_file, agents_file=self.agents_file)
         code, result = run_command(main, list(argv), self.capsys, paths=paths, run=self.send, clock=lambda: datetime.now(UTC) + later)
         assert result["dry_run"] is ("--dry-run" in argv)
         return code, result, self.sent[before:]
@@ -111,7 +123,14 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     setting.assert_nothing_new()
 
 
-@pytest.mark.parametrize(("branch", "recipient"), [("fix-the-date", "code_review_system_manager"), ("nn-leader/fix-the-date", "agent_systems_manager")])
+@pytest.mark.parametrize(
+    ("branch", "recipient"),
+    [
+        ("fix-the-date", "code_review_system_manager"),
+        ("not_an_agent/fix-the-date", "code_review_system_manager"),
+        ("nn-leader/fix-the-date", "agent_systems_manager"),
+    ],
+)
 def test_a_branch_whose_author_cannot_be_messaged_goes_to_a_manager(setting, branch, recipient):
     setting.answer_without_agy(branch=branch)
     setting.review(answer("request_changes", IMPORTANT))

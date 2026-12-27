@@ -23,6 +23,7 @@ LAUNCHER_COMMANDS = {  # run by the merge gate's launcher
     "pull_request_needed_reviews": "needed-reviews",
 }
 NAMED_IN_ERRORS = [
+    "pull_request_mini_agent_review",
     "pull_request_needed_reviews",
     "late_agy_finding_alert",
     "pull_request_review_replay",
