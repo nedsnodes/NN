@@ -24,6 +24,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     parse_agent_tasks_table,
     read_agent_tasks_doc_id,
 )
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
@@ -38,6 +39,8 @@ from nn.common.prompt_file__common import read_prompt_file
 RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__resumed__prompt.md")
 CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__crashed_again__prompt.md")
 SESSION_HANDOFF_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__prompt.md")
+# In place of the one above, for nn-leader, which still keeps a handoff doc.
+SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__nn_leader__prompt.md")
 SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__previous_dialog__prompt.md")
 SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__reopened__prompt.md")
 # Four such sections fit in the 48,000 bytes that a first prompt may have.
@@ -95,7 +98,7 @@ def build_session_handoff_note_first_prompt(
     parts = [
         opening,
         read_prompt_file(CRASHED_AGAIN_PROMPT_FILE, transcript=crashed) if crashed else "",
-        read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
+        read_prompt_file(SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE if name == NN_LEADER else SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
         "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, environment)),
         "## Your session handoff note: the last message of your previous session\n" + cut_section(note),
@@ -127,6 +130,8 @@ def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, 
                 "Read that, look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
             ),
         ]
+        if name == NN_LEADER:
+            parts.append(f"Read your handoff doc, {name}__handoff, too. Never empty it, and never park.")
     return "\n\n".join([*parts, keep_files, provenance])
 
 
