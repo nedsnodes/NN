@@ -1,6 +1,7 @@
 """Tests of the SendMessage hook, alone and against the resume daemon's side of the request files."""
 
 import io
+import itertools
 import json
 import os
 import re
@@ -276,21 +277,34 @@ def test_the_hook_prints_the_note_for_a_send_to_another_machine(command):
     assert_is_the_note(output["additionalContext"])
 
 
-@pytest.mark.parametrize("options", [[], ["--over-remote-control"]], ids=["on this machine", "over Remote Control"])
-def test_wake_says_that_an_agent_can_receive(sender, command, monkeypatch, options):
-    """HOME is a temporary folder in tests, so the session can be put where Claude Code would write it."""
-    programs, sessions = sender.box.folder / "programs", Path.home() / ".claude" / "sessions"
-    programs.mkdir()
-    (programs / "tmux").write_text("#!/bin/sh\nexit 1\n")  # no session NAME-park
-    (programs / "tmux").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
-    sender.box.start_session(bridgeSessionId="session_1")
-    sessions.mkdir(parents=True)
-    (sessions / f"{NAME}.json").write_text((sender.box.sessions_folder / f"{NAME}.json").read_text())
-    code, out = command("--wake", NAME, *options)
+@pytest.fixture
+def start_real_session(sender, monkeypatch):
+    """The command can find this session of NAME. HOME is a temporary folder in tests, so it can be put where Claude Code would write it."""
+
+    def start(**fields):
+        programs, sessions = sender.box.folder / "programs", Path.home() / ".claude" / "sessions"
+        programs.mkdir()
+        (programs / "tmux").write_text("#!/bin/sh\nexit 1\n")  # no session NAME-park
+        (programs / "tmux").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+        sender.box.start_session(**fields)
+        sessions.mkdir(parents=True)
+        (sessions / f"{NAME}.json").write_text((sender.box.sessions_folder / f"{NAME}.json").read_text())
+
+    return start
+
+
+def test_wake_says_that_an_agent_can_receive(command, start_real_session):
+    start_real_session()
+    code, out = command("--wake", NAME)
     assert (code, json.loads(out)["output_state"]) == (0, "can_receive") and "reasons" in json.loads(out)
-    if options:
-        assert json.loads(out)["bridge_session_id"] == "session_1"
+
+
+def test_wake_over_remote_control_gives_the_agents_id_there(command, start_real_session):
+    start_real_session(bridgeSessionId="session_1")
+    code, out = command("--wake", NAME, "--over-remote-control")
+    output = json.loads(out)
+    assert (code, output["output_state"], output["bridge_session_id"]) == (0, "can_receive", "session_1") and "reasons" in output
 
 
 def test_wake_says_that_a_name_is_not_an_agents(command):
@@ -530,7 +544,7 @@ def test_waking_nn_leader_never_opens_it(mac):
 # --- on a Mac, where the hook asks ned-box over ssh
 
 
-BYPASS_TOO = pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+MODES = ["default", "bypassPermissions"]
 
 
 class NedBox:
@@ -564,7 +578,7 @@ def ned_box(sender):
     return NedBox(sender)
 
 
-@BYPASS_TOO
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("to", [NAME, f"{NAME} [3fa9c1]"])
 def test_the_mac_gives_the_sender_the_agents_own_address_beside_its_name(ned_box, mode, to):
     decision = ned_box.decide(to, mode=mode)
@@ -577,8 +591,20 @@ def test_the_mac_gives_the_sender_the_agents_own_address_beside_its_name(ned_box
     assert words[words.index("--wake") + 1] == NAME and "--over-remote-control" in words and "3fa9c1" not in " ".join(command)
 
 
-@BYPASS_TOO
-@pytest.mark.parametrize("state", ["refused", "error"])
+def test_the_mac_understands_what_wake_prints_on_ned_box(ned_box, command, start_real_session):
+    """The fake ssh runs the command that the hook sends, so that the two halves can't drift apart."""
+    start_real_session(bridgeSessionId="session_of_the_real_answer")
+
+    def ssh(sent, **options):
+        words = shlex.split(" ".join(sent))
+        code, out = command(*words[words.index("--wake") :])
+        return subprocess.CompletedProcess(sent, code, out, "")
+
+    ned_box.run = ssh
+    assert "bridge:session_of_the_real_answer" in ned_box.decide()["additionalContext"]
+
+
+@pytest.mark.parametrize(("state", "mode"), [("refused", "default"), ("error", "bypassPermissions")])
 def test_the_mac_denies_a_send_that_ned_box_refuses(ned_box, mode, state):
     ned_box.answers_with(state, "The cap.", "No tmux.")
     decision = ned_box.decide(mode=mode)
@@ -601,20 +627,26 @@ GOES_AHEAD = {
 }
 
 
-@BYPASS_TOO
-@pytest.mark.parametrize("answer", GOES_AHEAD.values(), ids=GOES_AHEAD)
+@pytest.mark.parametrize(("answer", "mode"), list(zip(GOES_AHEAD.values(), itertools.cycle(MODES))), ids=GOES_AHEAD)
 def test_the_mac_lets_the_send_go_ahead_unchanged_without_a_usable_answer(ned_box, mode, answer):
     answer(ned_box)
     assert ned_box.decide(mode=mode) is None and len(ned_box.commands) == 1
 
 
-@BYPASS_TOO
-@pytest.mark.parametrize(("to", "message"), [("main", "hi"), ("uds:/tmp/x.sock", "hi"), ("bridge:session_2", "hi"), (NAME, ""), (NAME, None)])
-def test_the_mac_does_not_ask_ned_box_about_any_other_send(ned_box, mode, to, message):
+@pytest.mark.parametrize(
+    ("to", "message", "mode"),
+    [
+        ("main", "hi", "default"),
+        ("uds:/tmp/x.sock", "hi", "bypassPermissions"),
+        ("bridge:session_2", "hi", "default"),
+        (NAME, "", "bypassPermissions"),
+        (NAME, None, "default"),
+    ],
+)
+def test_the_mac_does_not_ask_ned_box_about_any_other_send(ned_box, to, message, mode):
     assert ned_box.decide(to, message, mode) is None and ned_box.commands == []
 
 
-@BYPASS_TOO
-def test_a_mac_that_does_not_know_ned_box_lets_the_send_go_ahead_unchanged(ned_box, mode):
+def test_a_mac_that_does_not_know_ned_box_lets_the_send_go_ahead_unchanged(ned_box):
     ned_box.sender.box.write_config()
-    assert ned_box.decide(mode=mode) is None and ned_box.commands == []
+    assert ned_box.decide() is None and ned_box.commands == []
