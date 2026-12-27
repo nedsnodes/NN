@@ -21,6 +21,7 @@ LAUNCHER_COMMANDS = {  # run by the merge gate's launcher
     "pull_request_agy_review": "agy-review",
     "pull_request_needed_reviews": "needed-reviews",
 }
+NAMED_IN_ERRORS = ["pull_request_needed_reviews", "late_agy_review_alert"]  # the error line of a bad argument starts with their name
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -40,3 +41,5 @@ def test_a_bad_argument_exits_2_with_usage_on_stderr_and_nothing_on_stdout(comma
     argv = [sys.executable, "-m", f"nn.design_to_main.code_review.{command}", "--no-such-option"]
     done = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60)
     assert (done.returncode, done.stdout) == (2, "") and "usage" in done.stderr.lower()
+    if command in NAMED_IN_ERRORS:
+        assert done.stderr.splitlines()[-1].startswith(f"{command}: ")

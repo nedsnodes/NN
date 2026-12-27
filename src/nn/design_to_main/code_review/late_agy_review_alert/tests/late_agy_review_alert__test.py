@@ -80,9 +80,9 @@ class Setting:
         assert result["dry_run"] is ("--dry-run" in argv)
         return code, result, self.sent[before:]
 
-    def assert_nothing_new(self, **options) -> None:
-        code, result, messages = self.run(**options)
-        assert (code, result["output_state"], messages) == (0, "nothing_new", [])
+    def assert_nothing_new(self, *argv: str, **options) -> None:
+        code, result, messages = self.run(*argv, **options)
+        assert (code, result["output_state"], result["changed"], messages) == (0, "nothing_new", False, [])
 
     def assert_sends(self, *recipients: str, **options) -> None:
         code, result, messages = self.run(**options)
@@ -123,6 +123,7 @@ def test_a_branch_whose_author_cannot_be_messaged_goes_to_a_manager(setting, bra
 def test_an_answer_without_a_serious_finding_is_done_without_a_message(setting, given):
     setting.answer_without_agy()
     setting.review(given)
+    setting.assert_nothing_new("--dry-run")
     setting.assert_nothing_new()
     setting.review(answer("request_changes", IMPORTANT))
     setting.assert_nothing_new()
@@ -167,8 +168,10 @@ def test_when_a_message_cannot_be_sent_the_others_are_and_the_next_run_tries_it_
         setting.review(answer("request_changes", IMPORTANT), head)
     setting.unreachable = {"first_agent"}
     code, result, messages = setting.run()
-    assert (code, result["output_state"], [to for to, _ in messages]) == (2, "error", ["second_agent"])
+    assert (code, result["output_state"], result["changed"], [to for to, _ in messages]) == (2, "error", True, ["second_agent"])
     assert [(sent["to"], sent["number"]) for sent in result["sent"]] == [("second_agent", NUMBER)]
+    code, result, messages = setting.run()
+    assert (code, result["output_state"], result["changed"], result["sent"], messages) == (2, "error", False, [], [])
     setting.unreachable = set()
     setting.assert_sends("first_agent")
     setting.assert_nothing_new()
@@ -176,8 +179,7 @@ def test_when_a_message_cannot_be_sent_the_others_are_and_the_next_run_tries_it_
 
 def test_a_dry_run_sends_and_saves_nothing(setting):
     setting.answer_without_agy()
-    code, result, messages = setting.run("--dry-run")
-    assert (code, result["output_state"], result["changed"], messages) == (0, "nothing_new", False, [])
+    setting.assert_nothing_new("--dry-run")
     setting.review(answer("request_changes", IMPORTANT))
     code, result, messages = setting.run("--dry-run")
     assert (code, result["output_state"], result["changed"], messages) == (0, "planned", True, [])
