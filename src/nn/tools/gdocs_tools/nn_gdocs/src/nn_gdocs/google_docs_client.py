@@ -2853,11 +2853,7 @@ class GoogleDocsClient:
                 return accepted, inline
         raise RevisionConflictError(
             f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted and its list of suggestions don't fit together. "
-<<<<<<< HEAD
             "Run the same command again once. If it fails the same way, someone may be editing the doc: try once more after some minutes."
-=======
-            "Run the same command again once. If it fails the same way, someone is editing the doc: wait until they have stopped."
->>>>>>> origin/main
         )
 
     def read_doc(
