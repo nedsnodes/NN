@@ -493,7 +493,7 @@ def split_at_line_breaks(
 
 LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
-_SHOWN_MARK_RE = re.compile(r"^(?:- |\d+\. )(?=\S)")
+_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab
 
 
 _HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
