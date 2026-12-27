@@ -48,11 +48,7 @@ FIRST_PROMPT_MAX_BYTES = 47_999
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
 NEXT_STEP_CUT_MARK = " (Cut here: read the rest in agent_tasks__list.)"
 SESSION_HANDOFF_NOTE_REPOSITORY = "nedsnodes/NN"
-READ_DIALOG_STEP = (
-    "Before you start work, read {dialog} ({characters} characters) in full, in parts if it is long. Its first lines say what it holds. "
-    "Where the session handoff note differs from what was said there, go by the dialog. "
-    "Handle the messages at its end marked NEVER READ, if there are any: they came too late for the old session."
-)
+READ_DIALOG_STEP = "Before you start work, read the old session's dialog, {dialog} ({characters} characters), in full, in parts if it is long; its first lines say what it holds."
 NO_DIALOG_STEP = "The user typed nothing in that session, and it left no unread message, so there is no dialog to read."
 
 
