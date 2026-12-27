@@ -48,6 +48,7 @@ BUSY: dict[str, Callable[[RenameTrial], object]] = {
     "session": _session,
     "park_session": lambda trial: _session(trial, "-park"),
     "quiet_park_session": lambda trial: _session(trial, "-quiet-park"),
+    "automatic_park_session": lambda trial: _session(trial, "-automatic-park"),
     "session_file": _session_file,
     "changed_file": lambda trial: put(trial.home / "NN-worktrees" / OLD / "src/nn/__init__.py", "x = 1\n"),
     "new_file": lambda trial: put(trial.home / "NN-worktrees" / OLD / "new.txt", "new\n"),
