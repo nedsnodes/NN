@@ -22,6 +22,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
 LONG_AGENT_TEXT_CHARACTERS = 400
 LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)+", re.DOTALL)
 IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
+SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
+PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
 NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
@@ -42,15 +44,20 @@ class UserMessage:
 
 
 def read_typed_text(text: str) -> str:
-    """What the user typed of a USER turn's text: "" for only images, and for a subagent's report or an interruption, which Claude Code also records as the user's."""
+    """What the user typed of a USER turn's text: "" for only images or a slash command without arguments, and for a subagent's report or an interruption, which Claude Code also records as the user's."""
     if text.startswith(NOT_TYPED_OPENINGS):
         return ""
     typed = LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
-    return typed if IMAGE_MARKER_PATTERN.sub("", typed).strip() else ""
+    return "" if not IMAGE_MARKER_PATTERN.sub("", typed).strip() or SLASH_COMMAND_PATTERN.fullmatch(typed) else typed
+
+
+def blank_secrets(text: str) -> str:
+    """The text without tokens and private keys, because it goes to a mini-agent, a log and maybe another agent."""
+    return redact(PRIVATE_KEY_PATTERN.sub("[REDACTED]", text))
 
 
 def read_user_messages(transcript: Path) -> list[UserMessage]:
-    """The user's messages in the transcript, oldest first, also those that the session never read. Secrets in them are blanked, because the texts go to a mini-agent, a log and maybe another agent."""
+    """The user's messages in the transcript, oldest first, also those that the session never read."""
     dialog = read_session_dialog(transcript)
     messages = []
     last_text: str | None = None
@@ -66,7 +73,7 @@ def read_user_messages(transcript: Path) -> list[UserMessage]:
                 last_long_text = turn.text
         elif turn.speaker == "USER" and turn.timestamp and (typed := read_typed_text(turn.text)):
             before = dict.fromkeys(text for text in (last_long_text, last_text) if text)
-            messages.append(UserMessage(redact(typed), turn.timestamp, transcript.stem, tuple(map(redact, before))))
+            messages.append(UserMessage(blank_secrets(typed), turn.timestamp, transcript.stem, tuple(map(blank_secrets, before))))
     return messages
 
 
