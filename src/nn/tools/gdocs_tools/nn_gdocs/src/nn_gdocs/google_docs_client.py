@@ -637,7 +637,7 @@ def build_list_paragraph_requests(
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
         # Deleting a bullet leaves its indent behind, so that is cleared with it. New bullets on a numbered item would keep its numbers.
-        if not bulleted or place.numbered:
+        if not bulleted or (place.numbered and n in list_lines):
             reqs.append({"deleteParagraphBullets": {"range": rng}})
         fields = ["spaceBelow"] if bulleted else ["spaceBelow", "indentStart", "indentFirstLine"]
         paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}

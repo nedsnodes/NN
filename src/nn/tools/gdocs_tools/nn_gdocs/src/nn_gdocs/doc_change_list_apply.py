@@ -110,7 +110,7 @@ class _Located:
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
-    found_end: int = -1  # just behind the text that a paragraph_kind_set finds
+    found_end: int = -1  # just behind the words that a paragraph_kind_set finds, without the line break
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, for another kind of paragraph
     )
@@ -392,6 +392,7 @@ def plan_doc_changes(
                 if not 1 <= nth <= len(hits):
                     plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} occurs {len(hits)} times, so occurrence {nth} does not exist"))
                     continue
+                headings = {}  # the lines that the change makes headings
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
                 if op in ("insert_after", "insert_before"):
@@ -454,11 +455,12 @@ def plan_doc_changes(
                     span = (target.start_index, target.end_index)
                     place = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     loc = _plan_paragraph_kind_set(i, change["kind"], target, place, full_text, char_starts, tab=resolved_tab)
-                    if change["kind"][0] == "h" and heading_hides_suggest_tag(raw, place.paragraph_start, tab_id=tab_id, tab_id_only=tab_id_only):
-                        raise ValueError("a heading there would end the doc's header, and its #suggest tag would stop working")
+                    headings = {0: 1} if change["kind"][0] == "h" else {}
                 else:  # comment
                     span = (target.start_index, target.end_index)
                     loc = _Located([i], *span, build_insert_comment_requests(target, text)["requests"])
+                if headings and heading_hides_suggest_tag(raw, place.paragraph_start, tab_id=tab_id, tab_id_only=tab_id_only):
+                    raise ValueError("a heading there would end the doc's header, and its #suggest tag would stop working")
         except ValueError as exc:  # includes TargetNotFoundError and the request builders' refusals
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))
             continue
@@ -516,12 +518,15 @@ def plan_doc_changes(
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
-        for below in (o for o in plan.located if o.build_at and o.start == kind_set.paragraph_end):  # the next item now starts the list
-            place = paragraph_at(raw, below.start, tab_id=tab_id, tab_id_only=tab_id_only)
-            below.requests = below.build_at(replace(place, starts_list=place.bulleted))
-    for kind_set in (o for o in plan.located if o.becomes and o.requests):
-        for above in (o for o in plan.located if o.build_at and o.start in (kind_set.start, kind_set.sets_kind_at)):  # written after it, so into the new kind
-            above.requests = above.build_at(place_of_kind(paragraph_at(raw, above.start, tab_id=tab_id, tab_id_only=tab_id_only), kind_set.becomes))
+    for new_lines in (o for o in plan.located if o.build_at):
+        # They are written after the new kinds of the paragraph above and of the one they go in front of.
+        above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.start), None)
+        below = next((o for o in plan.located if o.becomes and o.requests and new_lines.start in (o.start, o.sets_kind_at)), None)
+        if above or below:
+            place = paragraph_at(raw, new_lines.start, tab_id=tab_id, tab_id_only=tab_id_only)
+            if above:  # the next item now starts the list
+                place = replace(place, starts_list=place.bulleted)
+            new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
@@ -595,7 +600,7 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         becomes=kind,
         leaves_list=place.bulleted and (place.numbered or kind != "bullet"),
         paragraph_end=place.paragraph_end,
-        found_end=target.end_index,
+        found_end=min(target.end_index, place.paragraph_end - 1),
     )
 
 
