@@ -18,6 +18,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_start_cli,
 )
+from nn.common.tests.claude_output__common import claude_output
 
 
 def _setup(tmp_path: Path, **over) -> Path:
@@ -44,18 +45,6 @@ class FakeRunner:
         if self.raises and cmd[0] in ("claude", "tmux"):
             raise self.raises
         return subprocess.CompletedProcess(cmd, self.returncode, self.stdout, self.stderr)
-
-
-def _claude_out(result: str, **over) -> str:
-    out = {
-        "result": result,
-        "is_error": False,
-        "session_id": "s1",
-        "total_cost_usd": 0.02,
-        "num_turns": 1,
-        "usage": {"input_tokens": 5, "cache_read_input_tokens": 900, "output_tokens": 40},
-    }
-    return json.dumps(out | over)
 
 
 def _run(
@@ -178,7 +167,7 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
 
 
 def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, capsys) -> None:
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve", "findings": []}'))
+    runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
     code, out = _run(tmp_path, runner, capsys)
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
@@ -192,14 +181,14 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, ca
 
 def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
     reply = '## Question 1\n[s1]\n- says hello\n\n```json\n{"output_state": "answered", "findings": []}\n```'
-    code, out = _run(tmp_path, FakeRunner(stdout=_claude_out(reply)), capsys)
+    code, out = _run(tmp_path, FakeRunner(stdout=claude_output(reply)), capsys)
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert code == 0 and out["answer"] == {"output_state": "answered", "findings": []}
     assert out["result"] == reply and saved["result"] == reply
 
 
 def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> None:
-    code, out = _run(tmp_path, FakeRunner(stdout=_claude_out("Looks fine to me.")), capsys)
+    code, out = _run(tmp_path, FakeRunner(stdout=claude_output("Looks fine to me.")), capsys)
     assert (code, out["state"], out["output_state"]) == (2, "no_answer", "unparsed_answer") and out["result"] == "Looks fine to me."
     assert "tighten the brief" in out["reasons"][0]
     assert out["_stderr"].startswith("mini_agent_start: unparsed_answer: ")
@@ -211,7 +200,7 @@ def test_unparsed_answer_exits_2_and_keeps_raw_text(tmp_path: Path, capsys) -> N
         (FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)), "timed_out", "timed out after 60s"),
         (FakeRunner(raises=FileNotFoundError("claude")), "no_answer", "could not start claude"),
         (FakeRunner(stdout="not json", returncode=1, stderr="boom\nlast line"), "no_answer", "without JSON output: last line"),
-        (FakeRunner(stdout=_claude_out("API down", is_error=True, subtype="error_during_execution"), returncode=1), "no_answer", "claude reported an error"),
+        (FakeRunner(stdout=claude_output("API down", is_error=True, subtype="error_during_execution"), returncode=1), "no_answer", "claude reported an error"),
         (FakeRunner(stdout="[1, 2]", stderr="odd"), "no_answer", "JSON that is not an object (list): odd"),
         (FakeRunner(stdout='"just a string"'), "no_answer", "JSON that is not an object (str)"),
     ],
@@ -270,7 +259,7 @@ def test_bad_model_override_is_a_usage_error(tmp_path: Path, capsys, model: str)
 
 
 def test_post_to_is_a_bad_argument_that_runs_nothing(tmp_path: Path, capsys) -> None:
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
+    runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     with pytest.raises(SystemExit) as exc:
         _run(tmp_path, runner, capsys, "--post-to", "DOC", "--post-account", "agy")
     assert exc.value.code == 2 and runner.calls == [] and capsys.readouterr().out == ""
@@ -351,7 +340,7 @@ def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys, monk
 
     real = mas._write_mini_agent_file_atomically
     monkeypatch.setattr(mas, "_write_mini_agent_file_atomically", fail)
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
+    runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys)
     assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and out["job_output_state"] == "answered"
     assert out["answer"] == {"output_state": "approve"} and out["cost_usd"] == 0.02 and "answer_file" not in out
@@ -381,7 +370,7 @@ def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> 
 def test_model_override_and_github_tokens_scrubbed(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GH_TOKEN", "secret")
     monkeypatch.setenv("KEEP_ME", "1")
-    runner = FakeRunner(stdout=_claude_out('{"output_state": "approve"}'))
+    runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys, "--model", "claude-haiku-5-5")
     cmd, kwargs = runner.calls[0]
     assert code == 0 and cmd[cmd.index("--model") + 1] == "claude-haiku-5-5" and out["model"] == "claude-haiku-5-5"

@@ -30,7 +30,7 @@ from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any
+from typing import Any, Self
 
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
@@ -132,15 +132,15 @@ class _Located:
     next_char: str = ""  # what follows the text that a replace replaces
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
+    sets_last_kind_at: int | None = None  # for a replacement over line breaks: the same for the last paragraph that it reaches
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
     found_end: int = -1  # just behind the words that a paragraph_kind_set finds, without the line break
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
-        None  # the requests of an insertion at a paragraph's start, for another kind of paragraph
+        None  # the requests of an insertion at a paragraph's start, or of a replacement up to there, for another kind of paragraph
     )
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
-    restyles_last_paragraph: bool = False  # a replace that makes its last line, in the last paragraph that it reaches, normal text
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
@@ -191,12 +191,10 @@ def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
     return spans
 
 
-def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
-    """Return the start index, end index and suggestion IDs of each run of text that a pending suggestion inserts, deletes or restyles.
-
-    A suggested heading or normal text can also reset the text style of the paragraph's words, as a suggestion of its own.
-    """
-    keys = ("suggestedInsertionIds", "suggestedDeletionIds", "suggestedTextStyleChanges")
+def _suggestion_ids_by_span(
+    doc_tab: dict[str, Any], keys: tuple[str, ...] = ("suggestedInsertionIds", "suggestedDeletionIds")
+) -> list[tuple[int, int, set[str]]]:
+    """Return the start index, end index and suggestion IDs of each run of text that a pending suggestion inserts or deletes, or what keys says."""
     runs: list[tuple[int, int, set[str]]] = []
 
     def walk(node: Any) -> None:
@@ -209,24 +207,6 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
 
     walk(doc_tab.get("body", {}).get("content", []))
     return runs
-
-
-def _ends_of_change(loc: _Located, visible_text: str) -> tuple[int, int, bool, bool]:
-    """What an insertion or a replacement does at the start and at the end of its new text.
-
-    First how many characters of the old text it leaves at each end, such as a line break or an equal line, and then whether it deletes some
-    right beside what it writes there. Its requests go from the end of the old text to its start.
-    """
-    writes = [
-        (at["location"]["index"],) * 2 if kind == "insertText" else (at["range"]["startIndex"], at["range"]["endIndex"])
-        for request in loc.requests
-        for kind, at in request.items()
-        if kind in ("insertText", "deleteContentRange")
-    ]
-    start, (last_start, end) = min(writes)[0], writes[0]
-    units = visible_text[loc.text_pos : (loc.text_pos or 0) + loc.old_len].encode("utf-16-le")
-    before, after = (len(kept.decode("utf-16-le")) for kept in (units[: 2 * (start - loc.start)], units[2 * (end - loc.start) :]))
-    return before, after, any(a == start < b for a, b in writes), last_start < end
 
 
 def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
@@ -249,6 +229,94 @@ def _style_suggestions(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]
 
     walk(doc_tab.get("body", {}).get("content", []))
     return found
+
+
+@dataclass(frozen=True)
+class _NewSuggestions:
+    """Where the suggestions of a write stand in the doc read after it, each as start index, end index and suggestion IDs."""
+
+    runs: list[tuple[int, int, set[str]]]  # text that is inserted or deleted, but not with a row
+    rows: list[tuple[int, int, set[str]]]  # table rows that are deleted
+    paragraphs: list[tuple[int, int, set[str]]]  # with a new style or list
+    text_styles: list[tuple[int, int, set[str]]]  # words whose text style is reset, as a suggestion of its own: a new kind of paragraph can do that
+
+    @classmethod
+    def read(cls, old_tab: dict[str, Any], new_tab: dict[str, Any]) -> Self:
+        # A change right beside an older suggestion can become part of it, so an ID of text counts when its suggestion is new or has grown.
+        runs, rows = _suggestion_ids_by_span(new_tab), _deleted_rows(new_tab)
+        old_size, new_size = (_size_by_suggestion_id(found) for found in (_suggestion_ids_by_span(old_tab), runs))
+        old_ids = {sid for sid, size in old_size.items() if size >= new_size[sid]}
+
+        def text_styles(tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
+            return _suggestion_ids_by_span(tab, ("suggestedTextStyleChanges",))
+
+        def without(found: list[tuple[int, int, set[str]]], old: set[str]) -> list[tuple[int, int, set[str]]]:
+            return [(start, end, ids - old) for start, end, ids in found if ids - old]
+
+        return cls(
+            runs=without([run for run in runs if not any(_overlaps(run[:2], row[:2]) for row in rows)], old_ids),
+            rows=without(rows, old_ids),
+            paragraphs=without(_style_suggestions(new_tab), {sid for *_, ids in _style_suggestions(old_tab) for sid in ids}),
+            # New words can also have a text style under the ID that inserts them, such as another link.
+            text_styles=without(text_styles(new_tab), {sid for *_, ids in [*text_styles(old_tab), *runs] for sid in ids}),
+        )
+
+    def ids_of(self, loc: _Located, found: int, char_starts: list[int], char_ends: list[int]) -> set[str]:
+        """The IDs of the suggestions that a change to text or a table row made. Its new text is at the character ``found`` of the doc's text."""
+        if loc.cells is not None or not loc.new_text:  # it only deletes, so all of it is between two characters
+            gap = (char_ends[found - 1] if found else 0, char_starts[found])
+            return _ids_in(self.runs if loc.cells is None else self.rows, [gap])
+        if loc.row_insert:
+            return _ids_in(self.runs, [(char_starts[found], char_ends[found + len(loc.new_text) - 1])])
+        written, styled, first_char = _follow_requests(loc)
+        shift = char_starts[found] - first_char  # from the changes in front of this one
+        written, styled = ([(start + shift, end + shift) for start, end in spans] for spans in (written, styled))
+        # In a paragraph of a new kind, a reset text style belongs to the change that gives it that kind.
+        in_old_kinds = [run for run in self.text_styles if not any(_overlaps(run[:2], paragraph[:2]) for paragraph in self.paragraphs)]
+        return _ids_in([*self.runs, *in_old_kinds], written) | self.ids_of_restyled(styled)
+
+    def ids_of_restyled(self, spans: list[tuple[int, int]]) -> set[str]:
+        """The IDs of the suggestions that give the paragraphs at these spans a new style or list, with the text styles that this resets."""
+        paragraphs = [(start, end) for start, end, _ in self.paragraphs if any(_overlaps((start, end), span) for span in spans)]
+        return _ids_in([*self.paragraphs, *self.text_styles], paragraphs)
+
+
+def _ids_in(suggestions: list[tuple[int, int, set[str]]], spans: list[tuple[int, int]]) -> set[str]:
+    return {sid for start, end, ids in suggestions if any(_overlaps((start, end), span) for span in spans) for sid in ids}
+
+
+def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
+    """Where the text that a suggested change inserts or deletes, the paragraphs that it restyles and the first character of its new text are.
+
+    The indexes are those after its requests alone. Text of the doc that it deletes stays until the suggestion is accepted.
+    """
+    inserted: list[tuple[int, int]] = []
+    deleted: list[tuple[int, int]] = []
+    styled: list[tuple[int, int]] = []
+
+    def move(index: Callable[[int, bool], int]) -> None:
+        for spans in (inserted, deleted, styled):
+            spans[:] = [(a, b) for start, end in spans if (a := index(start, True)) < (b := index(end, False))]
+
+    for request in loc.requests:
+        for kind, value in request.items():
+            if kind == "insertText":
+                at, size = value.get("location", {}).get("index", loc.start), utf16_len(value["text"])  # without a location it is the doc's end
+                move(lambda i, is_start, at=at, size=size: i + size if i > at or (is_start and i == at) else i)
+                inserted.append((at, at + size))
+            elif kind == "deleteContentRange":
+                start, end = value["range"]["startIndex"], value["range"]["endIndex"]
+                if any(a <= start and end <= b for a, b in inserted):  # its own new text goes at once
+                    move(lambda i, _, start=start, end=end: i - max(0, min(i, end) - start))
+                else:
+                    deleted.append((start, end))
+            elif kind in PARAGRAPH_REQUESTS:
+                styled.append((value["range"]["startIndex"], value["range"]["endIndex"]))
+    first_char = loc.start
+    for start, end in sorted(deleted):
+        if start <= first_char < end:
+            first_char = end
+    return [*inserted, *deleted], styled, first_char
 
 
 def _size_by_suggestion_id(runs: list[tuple[int, int, set[str]]]) -> Counter[str]:
@@ -499,15 +567,19 @@ def plan_doc_changes(
                     )
                     reqs = new.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check below sees it
                     list_lines, headings, at_start = new.list_lines, new.headings, new.first.at_start
-                    new_text = full_text[pos : pos + match_len] if new.is_same else new.plain_text
+                    new_text = new.text_in_doc(write_mode)
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
-                    loc.restyles_last_paragraph = new.restyles_last_paragraph
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
                         loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
+                    if reqs and "\n" in target.text and new.last.at_start:
+                        loc.build_at = partial(new.build_requests, write_mode)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
                         loc.sets_kind_at = new.first.paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
+                    last_line = new.plain_text.count("\n")
+                    if reqs and "\n" in target.text and (last_line in list_lines or last_line in headings):
+                        loc.sets_last_kind_at = new.last.paragraph_start
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
@@ -581,10 +653,10 @@ def plan_doc_changes(
             new_lines.requests = new_lines.build_off_list()
     for new_lines in (o for o in plan.located if o.build_at):
         # They are written after the new kinds of the paragraph above and of the one they go in front of.
-        above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.start), None)
-        below = next((o for o in plan.located if o.becomes and o.requests and new_lines.start in (o.start, o.sets_kind_at)), None)
+        above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.end), None)
+        below = next((o for o in plan.located if o is not new_lines and o.becomes and o.requests and new_lines.end in (o.start, o.sets_kind_at)), None)
         if above or below:
-            place = paragraph_at(raw, new_lines.start, tab_id=tab_id, tab_id_only=tab_id_only)
+            place = paragraph_at(raw, new_lines.end, tab_id=tab_id, tab_id_only=tab_id_only)
             if above:  # the next item now starts the list
                 place = replace(place, starts_list=place.bulleted)
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
@@ -667,7 +739,7 @@ def _clash(a: _Located, b: _Located) -> bool:
     A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it,
     or may leave a tab at the start of a new bullet.
     """
-    if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
+    if {a.sets_kind_at, a.sets_last_kind_at} & {b.sets_kind_at, b.sets_last_kind_at} - {None}:
         return True
     if a.row_start is not None and a.row_start == b.row_start:
         return True
@@ -1088,18 +1160,9 @@ def _apply_in_one_mode(
             new_revision = after.get("revisionId") or new_revision if expected_revision_id is None else write_result.revision_id
             latest = after
     whole_doc_matches = after_text == expected
-    suggested_runs: list[tuple[int, int, set[str]]] = []
-    restyled: list[tuple[int, int, set[str]]] = []
-    deleted_rows: list[tuple[int, int, set[str]]] = []
+    suggestions: _NewSuggestions | None = None
     if written and not reread_failed and plan.write_mode == "SUGGEST":
-        old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
-        suggested_runs = _suggestion_ids_by_span(new_tab)
-        deleted_rows = _deleted_rows(new_tab)
-        # A change right beside an older suggestion can become part of it, so an ID counts when its suggestion is new or has grown.
-        old_size, new_size = (_size_by_suggestion_id(runs) for runs in (_suggestion_ids_by_span(old_tab), suggested_runs))
-        grown = {sid for sid, size in new_size.items() if size > old_size[sid]}
-        old_style_ids = {sid for *_, ids in _style_suggestions(old_tab) for sid in ids}
-        restyled = [(start, end, ids - old_style_ids) for start, end, ids in _style_suggestions(new_tab)]
+        suggestions = _NewSuggestions.read(*(select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest)))
     if written and not reread_failed:
         new_body = select_tab(latest, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_body, skip_suggested_insertions=plan.write_mode == "EDIT")
@@ -1126,40 +1189,18 @@ def _apply_in_one_mode(
             found = None
         if found is not None and loc.kind and loc.requests and written:
             at = char_starts[found] if found < len(char_starts) else -1
-            ids = {sid for start, end, new in restyled if start <= at < end for sid in new}
+            ids = suggestions.ids_of_restyled([(at, at + 1)]) if suggestions else set()
             if not ids and paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).kind != loc.kind:
                 found = None
-            elif plan.write_mode == "SUGGEST":  # a paragraph that a suggested line break ends has the new style already, as part of that suggestion
+            elif suggestions:  # a paragraph that a suggested line break ends has the new style already, as part of that suggestion
                 paragraph_end = paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_end
-                ids = ids or {sid for start, end, new in suggested_runs if start < paragraph_end <= end for sid in new & grown}
+                ids = ids or {sid for start, end, new in suggestions.runs if start < paragraph_end <= end for sid in new}
                 res["suggestion_ids"] = sorted(ids)
         if found is not None:
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
-            if (suggested_runs or restyled) and loc.requests and found < len(char_starts) and not loc.kind:
-                # Words that the change removes stand right beside the place of its new text, or where that would be.
-                # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
-                # What is suggested beside old text that stays, or where this change deletes nothing, is another change's.
-                before, after, deletes_first, deletes_last = (
-                    _ends_of_change(loc, plan.visible_text) if res["op"] in ("replace", "insert_after", "insert_before") else (0, 0, True, True)
-                )
-                start_char, end_char = found + before, found + len(loc.new_text) - after
-                last = char_ends[end_char - 1] if end_char > start_char else char_starts[start_char]
-                first = char_starts[start_char] if end_char > start_char or not start_char else char_ends[start_char - 1]
-                # What is deleted with a row beside this change is that deletion's, and what is changed beside a deleted row isn't.
-                runs = (
-                    deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
-                )
-                new_ids = {sid for start, end, ids in runs if start < last + deletes_last and end > first - deletes_first for sid in ids & grown}
-                if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
-                    # The change may also style the paragraph behind the last line break of its new text.
-                    behind = loc.end + utf16_len(loc.new_text)
-                    ranges = [r["range"] for request in loc.requests for kind, r in request.items() if kind in PARAGRAPH_REQUESTS]
-                    styles_behind = loc.restyles_last_paragraph or any(r["startIndex"] >= behind for r in ranges)
-                    behind_char = found + len(loc.new_text)  # what is deleted between the two paragraphs isn't in char_ends
-                    reach = char_ends[behind_char] if loc.new_text.endswith("\n") and styles_behind and behind_char < len(char_ends) else last
-                    new_ids |= {sid for start, end, ids in restyled if start < reach and end > first for sid in ids}
-                res["suggestion_ids"] = sorted(new_ids)
+            if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
+                res["suggestion_ids"] = sorted(suggestions.ids_of(loc, found, char_starts, char_ends))
         else:
             res["status"] = "unverified"
             warnings.append(

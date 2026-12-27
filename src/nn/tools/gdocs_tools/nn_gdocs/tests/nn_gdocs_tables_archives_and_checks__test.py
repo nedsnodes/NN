@@ -459,6 +459,17 @@ def test_a_suggested_deletion_and_a_change_in_the_next_row_have_their_own_sugges
         assert set(change_ids) == set(doc.tokens[doc.find(words)[0]]["deleted_by"]), (words, ids)
 
 
+def test_rejecting_the_ids_of_an_inserted_row_takes_all_of_it_and_leaves_another_change_pending(google, run_mcp_tool, run_command) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "one", "cells": ["new", "fresh"]}, {"op": "replace", "find": "End", "text": "Last"})
+    row, other = (set(change["suggestion_ids"]) for change in out["changes"])
+    assert row and other and not row & other and ["new", "fresh"] in _rows(doc), out
+    for suggestion in row:
+        assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", suggestion).state == "ok"
+    assert _rows(doc) == _rows(doc, accepted=False) == ALL_ROWS
+    assert {thread["suggestionId"] for thread in doc.suggestions} == other and "\nLast.\n" in doc.text(accepted=True), doc.suggestions
+
+
 IN_THE_ROW = {  # a change of the row, and the table's rows after it
     "table_cell_set": ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}, [["one", "new"]]),
     "replace": ({"op": "replace", "find": "old", "text": "new"}, [["one", "new"]]),

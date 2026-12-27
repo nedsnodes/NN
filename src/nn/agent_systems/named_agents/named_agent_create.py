@@ -58,13 +58,8 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import (
     find_instructions_doc_ids,
 )
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX
-from nn.agent_systems.named_agents.named_agent_park import (
-    NamedAgentParkError,
-    NamedAgentParkPaths,
-    absolute_path,
-    read_named_agent_park_config,
-    with_config,
-)
+from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths, absolute_path, with_config
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_named_agent_park_config
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -214,7 +209,7 @@ def create_named_agent(
     except NamedAgentWorktreeGitAuthorError as error:
         raise NamedAgentCreateError(str(error)) from error
     try:
-        config = read_named_agent_park_config(paths)
+        config = read_named_agent_park_config(paths.config)
     except NamedAgentParkError as error:
         raise NamedAgentCreateError(str(error)) from error
     folder_id = read_folder_id(config, "folder_id", "that holds NN's docs", paths)

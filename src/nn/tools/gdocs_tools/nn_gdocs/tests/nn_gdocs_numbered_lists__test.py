@@ -499,16 +499,25 @@ def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, 
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
+@pytest.mark.parametrize("old", ["text", "bullet"])
+def test_a_numbered_line_in_place_of_a_whole_paragraph_is_an_item_of_a_new_list(make, change, old) -> None:
+    doc = make((old, "top"), (old, "old words"), ("text", "Below."))
+    assert change("replace", "old words", "1. new") == ""
+    _assert_lines(doc, [(old, "top"), ("number", "new"), ("text", "Below.")])
+    assert doc.lists()["new"] != doc.lists().get("top")
+
+
 @pytest.mark.parametrize(
-    ("above", "old", "joins"),
-    [(("text", "Above."), "text", False), (("bullet", "top"), "bullet", False), (("number", "a"), "text", True), (("number", "a"), "bullet", True)],
-    ids=["text", "bullet", "text_beside_a_list", "bullet_beside_a_list"],
+    ("old", "argv"), [("text", None), ("bullet", None), ("text", ["edit-append", "--text", "1. new"])], ids=["text", "bullet", "empty_end"]
 )
-def test_a_numbered_line_in_place_of_a_whole_paragraph_is_an_item(make, change, above, old, joins) -> None:
-    doc = make(above, (old, "old words"), ("text", "Below."))
-    assert change("replace", "old words", "2. new" if joins else "1. new") == ""
-    _assert_lines(doc, [above, ("number", "new"), ("text", "Below.")])
-    assert (doc.lists()["new"] == doc.lists().get(above[1])) == joins, doc.lists()
+def test_a_run_in_place_of_a_paragraph_beside_a_list_stays_typed(google, make, change, run_command, old, argv) -> None:
+    doc = make(("number", "a"), (old, "" if argv else "old words"))
+    if argv:
+        warnings = "\n".join(run_command(argv[0], google.doc_id, *argv[1:]).out["warnings"])
+    else:
+        warnings = change("replace", "old words", "1. new")
+    assert _names(warnings, "1. new"), warnings
+    _assert_lines(doc, [("number", "a"), (old, "1. new")])
 
 
 @pytest.mark.parametrize("item", ["letter", "nested number"])

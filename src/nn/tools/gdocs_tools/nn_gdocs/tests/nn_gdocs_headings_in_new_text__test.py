@@ -847,6 +847,16 @@ def test_a_line_that_becomes_empty_keeps_its_item(google, write, old, new) -> No
     _assert_lines(doc, [*new, before[-1]], before)
 
 
+@pytest.mark.parametrize("write", ["edit", "suggest"], indirect=True)
+def test_the_links_of_two_items_do_not_go_over_to_three_new_lines(google, write) -> None:
+    items = [part for words, name in (("Alpha", "a"), ("Beta", "b")) for part in (google.text(words, link=URL + name), google.text("\n", bullet=True))]
+    doc = google.add(*items, google.text("End.\n"))
+    before = doc.view()
+    write("replace", "Alpha\nBeta", f"New\nsee [Own]({URL}own)\nLast")
+    assert doc.view() == f"New\nsee [Own]({URL}own)\nLast\nEnd.\n"
+    assert not doc.suggestions or doc.view(accepted=False) == before
+
+
 @pytest.mark.parametrize(
     ("write", "start", "preserve_link", "expected"),
     [
@@ -957,6 +967,7 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         ("#suggest", ["bullet", "bullet", "bullet"], [("bullet", "- x"), ("text", "")]),
         ("#suggest", ["bullet", "nested bullet"], [("bullet", "x"), ("bullet", "- y"), ("nested bullet", "w")]),
         ("#edit", ["bullet", "number"], [("bullet", "x"), ("bullet", "- y"), ("number", "w")]),
+        ("#suggest", ["bullet", "other bullet"], [("bullet", "x"), ("bullet", "- y"), ("bullet", "w")]),
     ],
     ids=[
         "item_for_text_below_nested",
@@ -968,15 +979,16 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         "empty_line_with_deleted_items_between",
         "last_item_of_another_level",
         "last_item_of_another_list",
+        "last_item_of_another_list_of_the_same_kind",
     ],
 )
 def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag, old, new) -> None:
-    before = [("text", f"Owner: x · {tag}"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")]
-    doc = _add(google, before)
+    doc = _add(google, [("text", f"Owner: x · {tag}"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")])
+    before = doc.lines()
     list_of_last = doc.lists().get(before[-2][1])
     out = apply({"op": "replace", "find": "\n".join(words for _, words in before[1:-1]), "text": "\n".join(words for _, words in new)})
     _assert_lines(doc, [before[0], *((kind, words.lstrip("-# ")) for kind, words in new), before[-1]], before)
-    assert new[-1] != (old[-1], "w") or doc.lists().get("w") == list_of_last
+    assert new[-1][1] != "w" or doc.lists().get("w") == list_of_last
     made = {suggestion["suggestionId"] for suggestion in doc.suggestions}
     assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
 
@@ -1003,16 +1015,17 @@ def _replacing(*changes: tuple[str, str]) -> list[dict]:
     ("kind", "old", "changes", "without_the_first"),
     [
         ("text", "First\nSecond\n", _replacing(("First\n", "One\n"), ("Second", "Two")), "First\nTwo\n"),
-        ("text", "First\nSecond rest\n", _replacing(("First\nSecond", "One\nSecond"), (" rest", " more")), "First\nSecond more\n"),
+        ("text", "First\n🎉 Second rest\n", _replacing(("First\n🎉 Second", "One\n🎉 Second"), (" rest", " more")), "First\n🎉 Second more\n"),
         ("text", "Old\nChange\n", _replacing(("Old", "New"), ("\nChange", "\nDone")), "Old\nDone\n"),
         ("text", "Alpha\nOld\n", _replacing(("Alpha", "Beta"), ("\nOld", "\nx\ny")), "Alpha\nx\ny\n"),
         ("number", "First\nSecond\n", _replacing(("First\n", "One\nMid\n"), ("Second", "Two")), "First\nTwo\n"),
         ("bullet", "a\nb\nc\n", _replacing(("a\n", "- x\ny\n"), ("b", "z")), "a\nz\nc\n"),
         ("text", "a\nb\n", [{"op": "insert_before", "find": "b", "text": "y\n"}, *_replacing(("b", "z"))], "a\nz\n"),
+        ("text", "word\nend\n", [{"op": "insert_before", "find": "word", "text": "inserted\n"}, *_replacing(("word\nend", "\nend"))], "\nend\n"),
     ],
     ids=[
-        *("line_break_stays", "last_line_stays", "first_line_break_stays", "more_lines_below", "more_lines_above"),
-        *("new_line_right_above_the_changed_word", "line_inserted_right_above_the_changed_word"),
+        *("line_break_stays", "last_line_with_an_emoji_stays", "first_line_break_stays", "more_lines_below", "more_lines_above"),
+        *("new_line_right_above_the_changed_word", "line_inserted_right_above_the_changed_word", "line_inserted_right_above_a_deleted_word"),
     ],
 )
 def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, apply, run_ok, kind, old, changes, without_the_first) -> None:
@@ -1040,6 +1053,22 @@ def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(goo
     out = apply(*changes)
     (shared,) = next(token["deleted_by"] for token in doc.tokens if token.get("unit") == shared_word)
     assert all(shared in change["suggestion_ids"] for change in out["changes"]), (out, doc.tokens)
+
+
+@pytest.mark.parametrize("tag", ["#edit", "#suggest"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        _replacing(("a\n", "x\n- y\n"), ("b", "# b")),
+        [*_replacing(("a", "x\n- y")), {"op": "paragraph_kind_set", "find": "b", "kind": "h1"}],
+    ],
+    ids=["replaced_by_a_heading", "made_a_heading"],
+)
+def test_new_lines_do_not_take_the_kind_that_another_change_gives_the_paragraph_below(google, apply, tag, changes) -> None:
+    before = [("text", f"Owner: x · {tag}"), *(("bullet", words) for words in "abc")]
+    doc = _add(google, before)
+    apply(*changes)
+    _assert_lines(doc, [before[0], ("bullet", "x"), ("bullet", "y"), ("h1", "b"), ("bullet", "c")], before)
 
 
 @pytest.mark.parametrize(

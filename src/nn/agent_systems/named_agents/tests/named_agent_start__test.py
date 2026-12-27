@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from nn.agent_systems.named_agents import named_agent_start
+from nn.agent_systems.named_agents import named_agent_park, named_agent_start
 from nn.agent_systems.named_agents.named_agent_park import run_named_agent_park_helper
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start import (
@@ -54,7 +54,7 @@ class RecordingRun:
     def __init__(self, has_session_returncode=1, new_session_returncode=0, error=None, gh_login="mac-claude"):
         self.commands = []
         self.environments = []
-        self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode}
+        self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode, "kill-session": 1}
         self.error = error
         self.gh_login = gh_login
 
@@ -1580,11 +1580,11 @@ def stocked(box):
 def close(stocked):
     """Ends the running session with the park helper, as a park or a hand-off."""
 
-    def run_helper(session_id, *, hand_off=False):
+    def run_helper(session_id, *, hand_off=False, **options):
         stocked.start_session(sessionId=session_id)
         before = len(stocked.gdocs_commands())
         code = run_named_agent_park_helper(
-            stocked.name, ACCOUNT, hand_off=hand_off, paths=stocked.park_paths, run=stocked.run, sleep=stocked.sleep, log=lambda line: None
+            stocked.name, ACCOUNT, hand_off=hand_off, paths=stocked.park_paths, run=stocked.run, sleep=stocked.sleep, log=lambda line: None, **options
         )
         assert (code, stocked.alerts) == (0, [])
         assert hand_off or len(stocked.gdocs_commands()) == before  # the start after a hand-off exports the instructions
@@ -1935,6 +1935,16 @@ def test_when_building_the_prompt_fails_unexpectedly_the_agent_is_sent_to_its_la
     assert "THE USER SPOKE" in parked.dialog.read_text()  # it is written before the prompt is built
 
 
+def assert_says_that_it_no_longer_parks_by_itself(text):
+    """An earlier prompt in the same conversation may have said that it does."""
+    sentences = re.split(r"(?<=\.)\s+", text)
+    by_itself = [part for part in sentences if re.search(r"\bpark(s|ed|ing)?\b[^.]*\b(by itself|on its own)\b", part)]
+    assert by_itself and all(re.search(r"\bno longer\b|\b(any ?more)\b|\bnot\b|n't\b", part) for part in by_itself), text
+    about_the_command = [part for part in sentences if "named_agent_park" in part]
+    assert any(re.search(r"\b(work|job)\b", part) for part in about_the_command), text
+    assert not any(re.search(r"(\bnot|n't|\bnever)\b[^.,;:]*\bnamed_agent_park\b", part) for part in about_the_command), text
+
+
 def test_a_resumed_session_is_told_of_the_crash_and_gets_no_reads(stocked, start, start_and_read_prompt):
     old = start()[1]["session_id"]
     write_noted_transcript(stocked, old)
@@ -1943,6 +1953,7 @@ def test_a_resumed_session_is_told_of_the_crash_and_gets_no_reads(stocked, start
     assert (output["resumed"], output["session_id"]) == (True, old)
     assert "crash" in text and "restarted" in text and "launch command" in text.splitlines()[-1] and not text.startswith("Start up as")
     assert not any(part in text for part in ("gh api user", "auth status", NOTE))
+    assert_says_that_it_no_longer_parks_by_itself(text)
 
 
 def is_pr_list(command):
@@ -2194,9 +2205,15 @@ def test_a_coders_parked_session_is_opened_again_on_the_newest_main_every_time(s
     """Three sessions in a row that end at once: after a crash, the third would be a new session."""
     (stocked.worktree / "untracked_file").unlink()
     first = start()[1]["session_id"]
-    for _ in range(2):
-        write_noted_transcript(stocked, first, after=[WITH_ROOM])
-        close(first)
+    write_noted_transcript(stocked, first, after=[WITH_ROOM])
+    for is_automatic in (False, True, True):
+        if is_automatic:
+            assert helpers(stocked) == [f"{stocked.name}-automatic-park"]  # a new one each time
+            close(first, automatic=True, quiet_wait_s=60)
+            stocked.tmux.discard(f"{stocked.name}-park")  # the helper has ended
+        else:
+            close(first)
+        stocked.commands.clear()
         assert json.loads(stocked.record.read_text()) == {"session_id": first, "resumed_at": None, "parked": True}
         output, text = start_and_read_prompt()
         assert (output["resumed"], output["session_id"]) == (True, first)
@@ -2204,6 +2221,133 @@ def test_a_coders_parked_session_is_opened_again_on_the_newest_main_every_time(s
         record = json.loads(stocked.record.read_text())
         assert record["session_id"] == first and record["resumed_at"] > 1_700_000_000 and "parked" not in record
         assert_start_line(stocked.session_list()[-1], first, resumed=True)
+
+
+def helpers(box):
+    """The helpers that a start started, or tried to."""
+    names = [command[command.index("-s") + 1] for command in box.started()]
+    return [name for name in names if name != box.name]
+
+
+@pytest.mark.parametrize("agent_name", [CODER, "trial_test_coder"])
+def test_a_reopened_session_gets_the_helper_of_an_automatic_park(box, start, monkeypatch):
+    """Runs the command that the start gives tmux for the helper, up to run_named_agent_park_helper, so that the two halves can't drift apart."""
+    box.write_config(park_quiet_wait_s=45)
+    park_with_room(box)
+    code, output, _ = start()
+    assert (code, output["output_state"], output["warnings"], box.alerts) == (0, "started", [], [])
+    session, helper = box.started()  # in this order
+    assert session == output["tmux_command"] and helpers(box) == [f"{box.name}-automatic-park"]
+    calls = []
+    monkeypatch.setattr(named_agent_park, "run_named_agent_park_helper", lambda *arguments, **given: calls.append((arguments, given)) or 0)
+    assert named_agent_park.main(helper[helper.index("-m") + 2 :], paths=box.park_paths, run=box.run) == 0
+    [(arguments, given)] = calls
+    assert arguments == (box.name, ACCOUNT) and given["paths"].config == box.config
+    assert (given["automatic"], given["quiet_wait_s"], given["hand_off"]) == (True, 45, False)
+
+
+NO_AUTOMATIC_PARK = {  # what differs from a coder's session that is reopened, the options, and the start's exit code
+    "a crash": (crash, [], 0),
+    "a first session": (lambda box: box.record.unlink(), [], 0),
+    "--fresh": (lambda box: None, ["--fresh"], 0),
+    "--dry-run": (lambda box: None, ["--dry-run"], 0),
+    "no quiet wait": (lambda box: box.write_config(park_quiet_wait_s=0), [], 0),
+    "tmux fails": (lambda box: box.answers.append(answer(is_new_session)), [], 2),
+    "it already runs": (lambda box: box.tmux.add(box.name), [], 1),
+}
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "case"), [*((CODER, case) for case in NO_AUTOMATIC_PARK), ("trial_coder_x", None)], ids=[*NO_AUTOMATIC_PARK, "no coder"]
+)
+def test_no_automatic_park_starts_with(box, start, case):
+    change, options, expected = NO_AUTOMATIC_PARK.get(case, (lambda box: None, [], 0))
+    park_with_room(box)
+    change(box)
+    code, _, _ = start(*options)
+    assert code == expected and helpers(box) == [] and box.alerts == []
+
+
+@A_CODER
+def test_an_automatic_park_that_cannot_start_is_a_warning_and_alerts_and_the_prompt_stays_the_same(box, start, read_prompt):
+    park_with_room(box)
+    box.answers.append(answer(lambda command: is_new_session(command) and command[command.index("-s") + 1] != CODER))
+    code, output, _ = start()
+    assert (code, output["output_state"], output["resumed"]) == (0, "started", True) and output["warnings"]
+    assert box.tmux == {CODER} and len(box.alerts) == 1
+    without_helper = read_prompt(output["tmux_command"])
+    box.tmux.add(f"{CODER}-automatic-park")
+    assert f"{CODER}-automatic-park" in without_helper and without_times(without_helper) == without_times(read_prompt(output["tmux_command"]))
+
+
+@A_CODER
+@pytest.mark.parametrize(("value", "is_due"), [(None, True), (45, True), (0, False), (600.0, False)], ids=["default", "45", "0", "600.0, which is unusable"])
+def test_a_reopened_session_is_told_whether_it_parks_by_itself(box, start_and_read_prompt, value, is_due):
+    box.write_config(park_quiet_wait_s=value)
+    park_with_room(box)
+    output, text = start_and_read_prompt()
+    assert_says_reopened(text)
+    assert bool(helpers(box)) is is_due and bool(output["warnings"]) is (value == 600.0 and not is_due)
+    about_the_command = [part for part in re.split(r"(?<=\.)\s+", text) if "named_agent_park" in part]
+    not_to_run_it = [part for part in about_the_command if re.search(r"(\bnot|n't|\bnever|\bwithout|\bno need)\b[^.;]*\bnamed_agent_park\b", part)]
+    parks_by_itself = re.search(r"\bparks?\b[^.]*\b(by itself|on its own)\b|\b(by itself|on its own)\b[^.]*\bparks?\b", text)
+    cancels = re.search(rf"tmux kill-session -t (['\"]?)={CODER}-automatic-park\1(?![\w-])", text)
+    if is_due:
+        assert parks_by_itself and cancels and not_to_run_it, text
+        before = r"\b(even (if|though)|whatever|before|instead of|over|overrides?|replaces?)\b"  # the standing text tells every agent to run the command
+        standing_text = r"\b(standing text|system prompt|instructions)\b"
+        goes_first = [part for part in re.split(r"(?<=\.)\s+", text) if re.search(rf"{before}[^.;]*{standing_text}", part)]
+        assert goes_first and all(part in not_to_run_it + goes_first or re.search(r"\bcancel", part) for part in about_the_command), text  # only after a cancel
+        assert re.search(r"\bcancel\b[^.]*\btimer\b|\btimer\b[^.]*\bcancel\b", text), text
+    else:
+        assert about_the_command and not not_to_run_it and re.search(r"\b(work|job)\b", " ".join(about_the_command)), text
+        assert not parks_by_itself and "automatic-park" not in text, text
+
+
+@A_CODER
+def test_after_a_crash_a_reopened_session_is_told_that_it_no_longer_parks_by_itself(box, start_and_read_prompt):
+    transcript = park_with_room(box)
+    assert "automatic-park" in start_and_read_prompt()[1]
+    box.tmux.clear()
+    box.commands.clear()
+    a_while_later = time.time() + 1_000
+    os.utime(transcript, (a_while_later, a_while_later))
+    output, text = start_and_read_prompt()
+    assert (output["resumed"], output["session_id"], helpers(box)) == (True, OLD_ID, []) and "crash" in text
+    assert_says_that_it_no_longer_parks_by_itself(text)
+
+
+STILL_WAITING = [("quiet-park", "new"), ("automatic-park", "after a crash"), ("quiet-park", "reopened"), ("automatic-park", "reopened")]
+
+
+@A_CODER
+@pytest.mark.parametrize(("kind", "session"), STILL_WAITING)
+def test_a_start_first_ends_a_helper_that_still_waits(box, start, kind, session):
+    """Otherwise the old helper could end the new session."""
+    if session == "after a crash":
+        crash(box)
+    if session == "reopened":
+        park_with_room(box)
+    box.tmux.add(f"{CODER}-{kind}")
+    at_the_start = []
+
+    def watch(command):
+        if is_new_session(command) and command[command.index("-s") + 1] == CODER:
+            at_the_start.append(set(box.tmux))
+
+    box.answers.append(watch)
+    assert start()[0] == 0 and at_the_start == [set()]
+    assert box.tmux == {CODER} | ({f"{CODER}-automatic-park"} if session == "reopened" else set())
+
+
+@A_CODER
+@pytest.mark.parametrize(("kind", "case"), [("quiet-park", "--dry-run"), ("automatic-park", "runs")])
+def test_a_start_that_starts_nothing_leaves_a_helper_that_waits(box, start, kind, case):
+    park_with_room(box)
+    box.tmux |= {f"{CODER}-{kind}"} | ({CODER} if case == "runs" else set())
+    before = set(box.tmux)
+    code, _, _ = start(*(["--dry-run"] if case == "--dry-run" else []))
+    assert code == (1 if case == "runs" else 0) and box.tmux == before
 
 
 @A_CODER
