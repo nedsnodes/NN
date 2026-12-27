@@ -138,6 +138,7 @@ class _Located:
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
+    deletes_behind: bool = False  # a replace that deletes the paragraphs behind the one that its new text is in
     restyles_last_paragraph: bool = False  # a replace that makes its last line, in the last paragraph that it reaches, normal text
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
@@ -474,7 +475,7 @@ def plan_doc_changes(
                     list_lines, headings, at_start = new.list_lines, new.headings, new.first.at_start
                     new_text = full_text[pos : pos + match_len] if new.is_same else new.plain_text
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
-                    loc.restyles_last_paragraph = new.restyles_last_paragraph
+                    loc.deletes_behind, loc.restyles_last_paragraph = new.goes_into_first, new.restyles_last_paragraph
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
                         loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
@@ -1113,7 +1114,7 @@ def _apply_in_one_mode(
                 runs = (
                     deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
                 )
-                new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
+                new_ids = {sid for start, end, ids in runs if start <= last + loc.deletes_behind and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
                     behind = loc.end + utf16_len(loc.new_text)
