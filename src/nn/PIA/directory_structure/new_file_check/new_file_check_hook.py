@@ -48,7 +48,10 @@ EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
     "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json",
     "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
 )
-STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=[\s)\"']|$)|\b(?:nohup|setsid|systemd-run)\b|\btmux\b.*\bnew", re.MULTILINE)
+STARTS_BACKGROUND = re.compile(r"(?<![&><|\\])&(?![&>\d])|\b(?:nohup|setsid|systemd-run)\b|\btmux\b.*\bnew")
+NOT_COMMANDS = re.compile(  # the text of a heredoc, and quoted text other than the argument of bash -c
+    r"<<-?\s*(['\"]?)(\w+)\1(?P<rest>[^\n]*)\n.*?^\s*\2[ \t]*$|(?<!-c )(?:\"(?:[^\"\\]|\\.)*\"|'[^']*')", re.MULTILINE | re.DOTALL
+)
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
 
@@ -97,7 +100,9 @@ def starts_background_command(call: dict) -> bool:
     response = call.get("tool_response")
     if isinstance(response, dict) and response.get("backgroundTaskId"):  # also set when Claude Code itself moved a long call to the background
         return True
-    return bool(arguments.get("run_in_background")) or (call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(arguments.get("command", ""))))
+    return bool(arguments.get("run_in_background")) or (
+        call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(NOT_COMMANDS.sub(lambda text: text["rest"] or "", arguments.get("command", ""))))
+    )
 
 
 def move_file(old: Path, new: Path) -> bool:

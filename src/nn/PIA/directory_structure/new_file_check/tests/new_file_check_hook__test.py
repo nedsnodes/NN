@@ -245,6 +245,8 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
         {"command": "server > log 2>&1 & echo $!"},
         {"command": "server & sleep 2; curl localhost", "event": "PostToolUseFailure"},
         {"command": "nohup server > log"},
+        {"command": "server &pid=$!"},
+        {"command": "server <<'E' > log &\na\nE\nsleep 1"},
         {"command": "tmux -L trial new-session -d server"},
         {"command": "systemd-run --user server"},
         {"command": "bash -c 'server > log &'"},
@@ -259,9 +261,19 @@ def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session:
     assert "Moved" in session.call(command=f"touch {TOOLS}/cut-lines.py") and not named.exists()
 
 
-def test_an_ordinary_and_or_redirect_is_no_background_command(session: Session) -> None:
+@pytest.mark.parametrize(
+    "command",
+    [
+        "make a && make b > log 2>&1 &> all\ncurl 'x?a=1&b=2'",
+        'git commit -m "Update the Git & GitHub rules"',
+        "rg 'nohup' src",
+        "python - <<'E'\nprint(new & untracked)\nE\nls",
+        'cat > notes.md <<E\nDon\'t use "nohup" & co.\nE',
+    ],
+)
+def test_an_ampersand_that_starts_nothing_doesnt_stop_a_move(session: Session, command: str) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
-    assert "Moved" in session.call(command="make a && make b > log 2>&1 &> all\ncurl 'x?a=1&b=2'") and not file.exists()
+    assert "Moved" in session.call(command=command) and not file.exists()
 
 
 def test_a_failure_is_said_once_and_the_work_goes_on(session: Session, tmp_path: Path) -> None:

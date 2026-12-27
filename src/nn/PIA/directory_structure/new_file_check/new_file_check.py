@@ -14,9 +14,10 @@ REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
 OUTSIDE_TESTS_FOLDER = "src/nn/test_systems/outside_dependency_tests"  # for those of no other subsystem: test_systems__AA, section 5
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
-NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions"}
+NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions", "list", "skills"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
 TOP_NAMES = {"__init__.py", "conftest.py"}
+RISKY_CASES_LIST = "_risky_cases__list"  # test_systems__runbook puts it in docs/, beside the contract
 OWN_EXTENSIONS = {"py", "md", "sh"}  # other names with a hyphen may be required by an outside tool that OUTSIDE_NAMES doesn't list
 UNIT_EXTENSIONS = {"service", "timer", "plist"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -83,7 +84,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     if extension == "md" and subtype in DOCS_SUBTYPES and "docs" not in folders:
         reasons.append(f"a __{subtype} goes in docs/")
         certain = False
-    if extension == "md" and subtype in NOT_DOCS_SUBTYPES and folders[-1] == "docs":
+    if extension == "md" and subtype in NOT_DOCS_SUBTYPES and folders[-1] == "docs" and not stem.endswith(RISKY_CASES_LIST):
         reasons.append(f"a __{subtype} goes in its subsystem's own directory, not in docs/")
         certain = False
     if not reasons:

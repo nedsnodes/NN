@@ -95,6 +95,7 @@ def test_the_right_path_is_named_where_only_one_can_be_right(path: str, right_pa
         ("src/nn/tools/sort_lines__words.json", "double underscore"),
         ("src/nn/tools/sort_lines__HLD.md", "goes in docs/"),
         ("src/nn/tools/docs/sort_lines__prompt.md", "not in docs/"),
+        ("src/nn/tools/docs/sort_lines__list.md", "not in docs/"),
     ],
 )
 def test_no_path_is_named_where_more_than_one_could_be_right(path: str, words: str) -> None:
