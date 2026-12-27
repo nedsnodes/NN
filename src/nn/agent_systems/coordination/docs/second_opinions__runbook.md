@@ -1,4 +1,4 @@
-Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-26T16:00Z · `#last_fast_review`: 2026-12-25T22:51Z · `#last_full_review`: 2026-12-25T22:51Z
+Parent: [coordination\_\_AA](../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/docs/second\_opinions\_\_runbook.md · Owner: coordination\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T10:02Z · `#last_fast_review`: 2026-12-25T22:51Z · `#last_full_review`: 2026-12-25T22:51Z
 
 Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
@@ -32,5 +32,5 @@ Run these commands in the background, and work on something else until each one 
 
 - Read each answer in full. Where the advisors agree on something worth doing, do it. Where they disagree, or you asked only one, decide on each finding yourself, and say why.
 - Weigh how likely each problem is, and how much harm it would do, against what the fix costs. Codex in particular raises unlikely or nearly impossible edge cases that would bloat the code; decline those in one line.
-- What the user or the `PIA` says beats any advisor.
+- What the user or Pinfo says beats any advisor.
 - Tell the user, in a few lines, what each advisor changed in your work, and which advice you declined and why.

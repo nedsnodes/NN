@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T08:38Z · #last\_fast\_review: 2026-12-27T01:46Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T01:46Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../pinfo/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -94,7 +94,7 @@ Use these. Don't write one again: a pull request that adds a second version of o
 
 - Check the files that agents have just made, and move them or tell the agent: add a rule set to RULE\_SETS, in src/nn/tools/changed\_files\_check/rule\_sets.py
 - Get a doc's text without its pending suggestions: remove\_suggestion\_markers, in src/nn/tools/gdocs\_tools/remove\_suggestion\_markers.py
-- Get a doc’s text with its pending suggestions accepted: accept\_suggestions, or split\_at\_suggestions to know also where they stand, in src/nn/PIA/prose\_review/suggestions\_accept\_\_common.py
+- Get a doc’s text with its pending suggestions accepted: accept\_suggestions, or split\_at\_suggestions to know also where they stand, in src/nn/pinfo/prose\_review/suggestions\_accept\_\_common.py (on main only once NN PR 815 is merged)
 - Give a command its usage errors, JSON output, failure line and exit code (section 3): ToolArgumentParser and print\_tool\_output, in src/nn/common/command\_frame\_\_common.py
 - Give Claude one small job from a program, with a brief and a JSON answer: run\_mini\_agent\_job, in src/nn/agent\_systems/mini\_agents/mini\_agent\_start/mini\_agent\_start.py
 - Give a job on ned-box a PATH with uv and claude, and a wait for the network: start its service's name with nn-, and src/nn/operations/maintenance/NN\_job.conf applies by itself

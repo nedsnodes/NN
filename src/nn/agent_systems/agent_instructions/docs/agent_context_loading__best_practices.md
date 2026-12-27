@@ -1,4 +1,4 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-27T07:10Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T07:37Z
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_context\_loading\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · #last\_fast\_review: 2026-12-27T07:10Z · `#last_full_review`: 2026-12-26T04:41Z · #last\_edit: 2026-12-27T10:02Z
 
 Related: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md) · [tools\_\_list](../../../tools/tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)
 
@@ -79,9 +79,9 @@ Each row says where a paragraph or row of AGENTS.md (as of 2026-12-10) should go
 
 | **AGENTS.md rule** | **Move it to** | **Owner** |
 | --- | --- | --- |
-| Live Docs: never edit exported docs in Git except in an export | Stays: it is about 20 words, and a CI check that fails a PR touching an exported doc outside an export run would cost more than those words do. The export check that CI runs today doesn't catch such an edit | prose\_info\_manager |
+| Live Docs: never edit exported docs in Git except in an export | Stays: it is about 20 words, and a CI check that fails a PR touching an exported doc outside an export run would cost more than those words do. The export check that CI runs today doesn't catch such an edit | docs\_manager |
 | Git & GitHub paragraph | Done: the paragraph is gone from AGENTS.md, and the git-and-github skill covers its subject | unclaimed |
-| Vocabulary & Naming | Stays, as a one-line pointer ([agent\_instructions\_\_AA](../agent_instructions__AA.md) §4) | prose\_info\_manager |
+| Vocabulary & Naming | Stays, as a one-line pointer ([agent\_instructions\_\_AA](../agent_instructions__AA.md) §4) | docs\_manager |
 | Writing Code and Prose | Stays: a habit with no single call to hook (§3) | none |
 
 ## 7. Worked Example: Server Instructions Across Harnesses
