@@ -18,21 +18,18 @@ again:
   3. checks NAME has a row in agents_roster (doc ID from the same file; skipped with --trial). The Roster
      takes only Suggested Edits, so the tool never adds the row itself;
   4. adds the worktree ~/NN-worktrees/NAME on detached origin/main and runs uv sync;
-  5. creates "NAME__handoff" in the Drive folder handoffs_folder_id (Status: parked, cursor at the newest
-     scratchpad entry, so the new agent doesn't replay old history); skipped for an agent with session notes, such as a coder;
-  6. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
-     instructions_folder_id from FILE, with HANDOFF-DOC-ID and SCRATCHPAD-ID replaced by the real IDs
-     (leave HANDOFF-DOC-ID out for an agent with session notes, which has no handoff doc);
-  7. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
+  5. creates "NAME__instructions" ("trial_NAME__instructions" with --trial) in the Drive folder
+     instructions_folder_id, with FILE's text as it is;
+  6. exports the instructions doc to ~/.config/nn-agents/NAME__instructions.md
      (accepted text only, never pending suggestions, with Google's Markdown
      backslash escapes such as \\~ and \\_ stripped), replacing the file atomically;
-  8. runs named_agent_start NAME GITHUB_ACCOUNT (skipped with --no-start), which
+  7. runs named_agent_start NAME GITHUB_ACCOUNT (skipped with --no-start), which
      also sets the worktree's git author.
-Both folder IDs come from nn-agents.json. If the one for a doc that must be
-created is missing, the run stops before it creates anything.
+The folder IDs come from nn-agents.json. If instructions_folder_id is needed and missing,
+the run stops before it creates anything.
 An existing doc with the same title, in any folder below the NN folder, is reused and never overwritten, so FILE
 is only read when the instructions doc doesn't exist yet. To change an existing
-agent's instructions, edit the Drive doc and run this again: step 7 refreshes
+agent's instructions, edit the Drive doc and run this again: step 6 refreshes
 the export.
 
 Output is one JSON object on stdout: output_state "created" (exit 0; every step
@@ -52,7 +49,6 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -63,18 +59,14 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import (
     export_instructions,
     find_instructions_doc_ids,
 )
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX
 from nn.agent_systems.named_agents.named_agent_park import (
-    NAMED_AGENT_PARK_HELPER_SUFFIX,
-    SCRATCHPAD_ENTRY_HEADER_PATTERN,
     NamedAgentParkError,
     NamedAgentParkPaths,
     absolute_path,
     read_named_agent_park_config,
-    run_nn_gdocs_json,
     with_config,
 )
-from nn.agent_systems.named_agents.named_agent_scratchpad_entries import HANDOFF_DOC_TITLE_TEMPLATE, find_handoff_doc_ids
-from nn.agent_systems.named_agents.named_agent_session_note import does_agent_use_session_notes
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
@@ -95,30 +87,12 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 )
 NAMED_AGENT_TRIAL_NAME_MARK = "trial"
 AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
-HANDOFFS_FOLDER_CONFIG_KEY = "handoffs_folder_id"
 INSTRUCTIONS_FOLDER_CONFIG_KEY = "instructions_folder_id"
-INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER = "HANDOFF-DOC-ID"
-INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER = "SCRATCHPAD-ID"
 GIT_COMMAND_TIMEOUT_S = 120
 UV_SYNC_TIMEOUT_S = 600
-HANDOFF_DOC_MARKDOWN_TEMPLATE = """Parent: agents_roster · Owner: {name} · Status: #placeholder · #edit (Drive only; never exported to Git) · #last_edit: {last_edit}
-
-Last updated: {timestamp} · Status: parked · Wake on: any scratchpad entry addressed to {name} · Last scratchpad entry handled: {cursor}
-
-## 0. First Actions on Waking
-
-Do any start-up steps that your instructions give, then the work in section 1.
-
-## 1. Work in Flight
-
-None yet.
-"""
+NN_GDOCS_TIMEOUT_S = 120
 
 Runner = Callable[..., subprocess.CompletedProcess]
-
-
-def local_now() -> datetime:
-    return datetime.now().astimezone()
 
 
 @dataclass(frozen=True)
@@ -143,15 +117,14 @@ class NamedAgentCreateProgress:
     done: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     planned: list[str] = field(default_factory=list)
-    handoff_doc_id: str | None = None
     instructions_doc_id: str | None = None
     warnings: list[str] = field(default_factory=list)
 
 
 def check_named_agent_name(name: str, *, trial: bool) -> None:
     check_named_agent_start_argument(name)
-    if name.endswith(NAMED_AGENT_PARK_HELPER_SUFFIX):
-        raise ValueError(f"{name!r} ends with {NAMED_AGENT_PARK_HELPER_SUFFIX!r}, which marks named_agent_park's helper sessions; choose another name.")
+    if name.endswith(PARK_SESSION_SUFFIX):
+        raise ValueError(f"{name!r} ends with {PARK_SESSION_SUFFIX!r}, which marks named_agent_park's helper sessions; choose another name.")
     if trial:
         if NAMED_AGENT_TRIAL_NAME_MARK not in name:
             raise ValueError(f"{name!r} is a trial agent, so its name must contain {NAMED_AGENT_TRIAL_NAME_MARK!r} (for example nn-create-trial).")
@@ -172,10 +145,17 @@ def run_named_agent_create_command(command: list[str], run: Runner, *, cwd: Path
 
 
 def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[str], run: Runner) -> dict:
+    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
     try:
-        return run_nn_gdocs_json(paths, docs_account, arguments, run)
-    except NamedAgentParkError as error:
-        raise NamedAgentCreateError(str(error)) from error
+        completed = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} failed to run: {error}") from error
+    if completed.returncode != 0:
+        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} printed no JSON") from error
 
 
 def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | None:
@@ -187,30 +167,14 @@ def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | N
     return ids[0] if ids else None
 
 
-def find_newest_scratchpad_header(text: str) -> str:
-    headers = [match.group("header") for line in text.splitlines() if (match := SCRATCHPAD_ENTRY_HEADER_PATTERN.match(line.strip()))]
-    if not headers:
-        raise NamedAgentCreateError("the scratchpad has no dated entry header, so the new agent's cursor can't be set; check the scratchpad ID in the config")
-    return headers[-1]
-
-
 def roster_has_row(roster_text: str, name: str) -> bool:
     return any(re.match(rf"\|\s*{re.escape(name)}\s*\|", line.strip()) for line in roster_text.splitlines())
 
 
-def build_named_agent_handoff_doc_markdown(name: str, cursor: str, created_at: datetime) -> str:
-    return HANDOFF_DOC_MARKDOWN_TEMPLATE.format(
-        name=name,
-        last_edit=created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%MZ"),
-        timestamp=created_at.strftime("%Y-%m-%d %H:%M %Z"),
-        cursor=cursor,
-    )
-
-
-def read_new_doc_folder_id(config: dict, key: str, title: str, paths: NamedAgentCreatePaths) -> str:
+def read_folder_id(config: dict, key: str, use: str, paths: NamedAgentCreatePaths) -> str:
     folder_id = config.get(key)
     if not isinstance(folder_id, str) or not folder_id.strip():
-        raise NamedAgentCreateError(f"{paths.config} lacks {key!r}, the ID of the Drive folder for {title!r}; add it, then run this again")
+        raise NamedAgentCreateError(f"{paths.config} lacks {key!r}, the ID of the Drive folder {use}; add it, then run this again")
     return folder_id.strip()
 
 
@@ -238,7 +202,6 @@ def create_named_agent(
     start: bool,
     dry_run: bool,
     run: Runner = subprocess.run,
-    now: Callable[[], datetime] = local_now,
 ) -> None:
     """Run every creation step not yet done, recording each in progress."""
 
@@ -262,20 +225,15 @@ def create_named_agent(
         config = read_named_agent_park_config(paths)
     except NamedAgentParkError as error:
         raise NamedAgentCreateError(str(error)) from error
-    folder_id, scratchpad_id = config["folder_id"], config["scratchpad_id"]
+    folder_id = read_folder_id(config, "folder_id", "that holds NN's docs", paths)
     files = nn_gdocs(paths, docs_account, ["list-folder", folder_id], run).get("files", [])
-    handoff_doc_title = HANDOFF_DOC_TITLE_TEMPLATE.format(name=name)
     instructions_title = (TRIAL_DOC_TITLE_PREFIX if trial else "") + INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
-    progress.handoff_doc_id = check_at_most_one_doc(find_handoff_doc_ids(files, name), handoff_doc_title, folder_id)
     progress.instructions_doc_id = check_at_most_one_doc(find_instructions_doc_ids(files, name, trial=trial), instructions_title, folder_id)
-    # Read what the new docs need before any write, so a missing folder ID or a bad file fails cleanly.
-    handoffs_folder_id = instructions_folder_id = ""
-    needs_handoff_doc = progress.handoff_doc_id is None and not does_agent_use_session_notes(name, paths.config)
-    if needs_handoff_doc:
-        handoffs_folder_id = read_new_doc_folder_id(config, HANDOFFS_FOLDER_CONFIG_KEY, handoff_doc_title, paths)
+    # Read what the new doc needs before any write, so a missing folder ID or a bad file fails cleanly.
+    instructions_folder_id = ""
     markdown = None
     if progress.instructions_doc_id is None:
-        instructions_folder_id = read_new_doc_folder_id(config, INSTRUCTIONS_FOLDER_CONFIG_KEY, instructions_title, paths)
+        instructions_folder_id = read_folder_id(config, INSTRUCTIONS_FOLDER_CONFIG_KEY, f"for {instructions_title!r}", paths)
         markdown = instructions_markdown()
         if markdown is None:
             raise NamedAgentCreateError(
@@ -298,7 +256,7 @@ def create_named_agent(
     def add_worktree() -> None:
         run_named_agent_create_command(["git", "-C", str(paths.repo), "fetch", "origin"], run)
         run_named_agent_create_command(["git", "-C", str(paths.repo), "worktree", "add", "--detach", str(worktree), "origin/main"], run)
-        # A new agent never resumes an earlier one of the same name, nor gets its session note.
+        # A new agent never resumes an earlier one of the same name, nor gets its session handoff note.
         paths.session_record(name).unlink(missing_ok=True)
         paths.session_list(name).unlink(missing_ok=True)
 
@@ -309,20 +267,8 @@ def create_named_agent(
         lambda: run_named_agent_create_command(["uv", "sync"], run, cwd=worktree, timeout=UV_SYNC_TIMEOUT_S),
     )
 
-    def create_handoff_doc() -> None:
-        cursor = find_newest_scratchpad_header(nn_gdocs(paths, docs_account, ["read", scratchpad_id], run).get("text", ""))
-        handoff_doc_markdown = build_named_agent_handoff_doc_markdown(name, cursor, now())
-        progress.handoff_doc_id = create_doc_from_markdown(handoff_doc_title, handoff_doc_markdown, handoffs_folder_id, paths, docs_account, run)
-
-    step(f"create {handoff_doc_title!r} (Status: parked)", needs_handoff_doc, create_handoff_doc)
-
     def create_instructions_doc() -> None:
-        filled = (
-            (markdown or "")
-            .replace(INSTRUCTIONS_HANDOFF_DOC_ID_PLACEHOLDER, progress.handoff_doc_id or "")
-            .replace(INSTRUCTIONS_SCRATCHPAD_ID_PLACEHOLDER, scratchpad_id)
-        )
-        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, filled, instructions_folder_id, paths, docs_account, run)
+        progress.instructions_doc_id = create_doc_from_markdown(instructions_title, markdown or "", instructions_folder_id, paths, docs_account, run)
 
     if progress.instructions_doc_id is not None and instructions_given:
         progress.warnings.append(f"{instructions_title!r} already exists, so --instructions-md was not used; edit that doc to change the instructions")
@@ -372,7 +318,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if the named agent exists and started (or would), 1 if NAME has no row in agents_roster, "
-            "2 if it could not finish. Creates a named NN agent end to end: worktree, handoff doc, instructions doc "
+            "2 if it could not finish. Creates a named NN agent end to end: worktree, instructions doc "
             "and export, then named_agent_start. Steps already done are skipped, so rerun it after a failure."
         ),
     )
@@ -381,7 +327,7 @@ def build_named_agent_create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--instructions-md",
         type=Path,
-        help="Markdown for a new instructions doc (at most a page); HANDOFF-DOC-ID (not for an agent with session notes, such as a coder, which has no handoff doc) and SCRATCHPAD-ID are filled in. Not needed once the doc exists",
+        help="Markdown for a new instructions doc (at most a page). Not needed once the doc exists",
     )
     parser.add_argument(
         "--config",
@@ -407,7 +353,6 @@ def main(
     arguments: Sequence[str],
     paths: NamedAgentCreatePaths | None = None,
     run: Runner = subprocess.run,
-    now: Callable[[], datetime] = local_now,
 ) -> int:
     paths = paths or NamedAgentCreatePaths()
     args = build_named_agent_create_parser().parse_args(arguments)
@@ -434,7 +379,6 @@ def main(
             done=progress.done,
             skipped=progress.skipped,
             planned=progress.planned,
-            handoff_doc_id=progress.handoff_doc_id,
             instructions_doc_id=progress.instructions_doc_id,
             reasons=reasons,
             warnings=progress.warnings,
@@ -460,7 +404,6 @@ def main(
                 start=not args.no_start,
                 dry_run=args.dry_run,
                 run=run,
-                now=now,
             )
         except NamedAgentNotInRosterError as error:
             return finish("not_in_roster", [str(error)], f"not_in_roster: {error}")
