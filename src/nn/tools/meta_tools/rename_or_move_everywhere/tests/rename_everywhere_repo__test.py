@@ -1,4 +1,4 @@
-"""rename_or_move_everywhere in the checkout and docs-export.json: what counts as an old name, moves, refusals, plan and check."""
+"""rename_or_move_everywhere in the checkout: what counts as an old name, moves, refusals, plan and check."""
 
 from __future__ import annotations
 
@@ -63,6 +63,31 @@ def test_new_text_that_holds_the_old_name_is_not_changed_again(trial: RenameTria
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
+def test_an_escaped_name_in_markdown_is_changed_once(trial: RenameTrial) -> None:
+    trial.write_names([NAME | {"new": "red_car__common"}])
+    trial.commit({"notes.md": "See red\\_car.\n", MANIFEST: '{"files": {}}'})
+    trial.run("apply_repo")
+    after = _files(trial)
+    assert after["notes.md"].replace("\\", "") == "See red_car__common.\n"
+    assert trial.run("apply_repo")["changed"] is False
+    assert _files(trial) == after
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+@pytest.mark.parametrize("action", ["plan", "check", "apply_repo"])
+@pytest.mark.parametrize("wrong", ["old_and_new", "keep_without_a_reason"])
+def test_a_names_file_that_cannot_be_used_changes_nothing(checkout: RenameTrial, action: str, wrong: str) -> None:
+    if wrong == "old_and_new":
+        checkout.write_names([NAME, {"old": "blue_van", "new": "red_car", "kind": "name"}])
+    else:
+        checkout.write_names([NAME], keep={"old/*": ""})
+    before = snapshot(checkout.folder)
+    result = checkout.run(action, exit_code=2)
+    assert (result["output_state"], result["changed"]) == ("error", False)
+    assert ("blue_van" if wrong == "old_and_new" else "old/*") in " ".join(result["reasons"])
+    assert snapshot(checkout.folder) == before
+
+
 def test_a_decision_for_a_folder_holds_after_the_folder_was_renamed(trial: RenameTrial) -> None:
     trial.write_names([NAME], decisions=[{"find": "RED_CAR", "new": None, "why": "a color code", "path": "src/red_car/*"}])
     trial.commit({"src/red_car/notes.txt": "RED_CAR\n", MANIFEST: '{"files": {}}'})
@@ -106,8 +131,12 @@ def checkout(trial: RenameTrial) -> RenameTrial:
     return trial
 
 
-def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTrial) -> None:
+@pytest.mark.parametrize("folder", [".", "old"], ids=["top", "folder_inside"])
+def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTrial, folder: str) -> None:
+    top = checkout.repo
+    checkout.repo = top / folder  # what --repo names
     result = checkout.run("apply_repo")
+    checkout.repo = top
     assert (result["output_state"], result["changed"], bool(result["links"])) == ("applied", True, False)
     files = _files(checkout)
     del files[MANIFEST]
@@ -124,6 +153,17 @@ def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTria
     before = snapshot(checkout.repo)
     assert checkout.run("apply_repo")["changed"] is False
     assert snapshot(checkout.repo) == before
+
+
+def test_agents_md_keeps_its_name(checkout: RenameTrial) -> None:
+    checkout.write_names([{"old": "AGENTS", "new": "RULES", "kind": "name"}])
+    _, plan = _plan(checkout, "plan", exit_code=None)
+    assert [move for move in plan["moves"] if "AGENTS.md" in move["old"]] == []
+    assert "AGENTS.md" in str(plan["for_the_user"])
+    result = checkout.run("apply_repo", exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert "AGENTS.md" in str(result["left"])
+    assert _files(checkout)["AGENTS.md"] == CHECKOUT["AGENTS.md"]
 
 
 @pytest.mark.parametrize("why", ["tracked", "untracked", "two_get_the_same_path"])
@@ -158,13 +198,26 @@ def test_a_changed_workflow_is_staged(checkout: RenameTrial, name: str, text: st
     assert snapshot(checkout.repo) == before
 
 
-def test_another_staged_workflow_is_not_overwritten(checkout: RenameTrial) -> None:
-    checkout.commit({".github/workflows/red_car.yml": "run: red_car\n", ".github/workflows-staged/blue_van.yml": "run: something else\n"})
+@pytest.mark.parametrize(
+    "other", ["workflows-staged/blue_van.yml", "workflows/blue_van.yml", "workflows/green_bus.yml"], ids=["staged", "live", "same_new_name"]
+)
+def test_a_workflow_does_not_take_the_name_of_another(checkout: RenameTrial, other: str) -> None:
+    checkout.write_names([NAME, {"old": "green_bus", "new": "blue_van", "kind": "name"}])
+    checkout.commit({".github/workflows/red_car.yml": "run: red_car\n", f".github/{other}": "run: something else\n"})
     before = snapshot(checkout.repo)
     result = checkout.run("apply_repo", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
     assert "blue_van.yml" in " ".join(result["reasons"])
     assert snapshot(checkout.repo) == before
+
+
+def test_a_staged_workflow_with_an_old_file_name_is_left(checkout: RenameTrial) -> None:
+    path = ".github/workflows-staged/red_car.yml"
+    checkout.commit({path: "run: tests\n"})
+    result = checkout.run("apply_repo", exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert path in str(result["left"])
+    assert {name for name in _files(checkout) if name.startswith(".github/")} == {path}
 
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
@@ -191,6 +244,30 @@ def test_exports_later_leaves_links_at_the_old_folders(checkout: RenameTrial, *,
     assert "src/red_car" not in git(checkout.repo, "ls-files").splitlines()
 
 
+def test_exports_later_changes_a_workflow_that_names_an_exported_file_once(checkout: RenameTrial) -> None:
+    checkout.commit({".github/workflows/test.yml": "run: cat src/red_car/docs/red_car__HLD.md\n"})
+    checkout.run("apply_repo", "--exports_later")
+    assert _files(checkout)[".github/workflows-staged/test.yml"] == "run: cat src/blue_van/docs/red_car__HLD.md\n"
+    before = snapshot(checkout.repo)
+    assert checkout.run("apply_repo", "--exports_later")["changed"] is False
+    assert snapshot(checkout.repo) == before
+
+
+@pytest.mark.parametrize("exports_later", [True, False], ids=["exports_later", "without"])
+def test_a_later_run_keeps_the_links_at_the_old_folders(checkout: RenameTrial, *, exports_later: bool) -> None:
+    checkout.run("apply_repo", "--exports_later")
+    checkout.commit({"src/more/red_car.txt": "red_car\n"})
+    result = checkout.run("apply_repo", *(["--exports_later"] if exports_later else []), exit_code=0 if exports_later else 1)
+    assert _files(checkout)["src/more/blue_van.txt"] == "blue_van\n"
+    assert (checkout.repo / "src/red_car").is_symlink()
+    assert (checkout.repo / "src/red_car/main.py").read_text() == 'NAME = "blue_van"\n'
+    assert ("src/red_car" in str(result["left"])) is not exports_later
+    git(checkout.repo, "add", "--all")
+    checked, plan = _plan(checkout, "check", exit_code=1)
+    assert checked["output_state"] == "names_left"
+    assert ("repo_name", "src/red_car") in {(place["group"], place["path"]) for place in plan["places"]}
+
+
 @pytest.mark.parametrize("rest", ["ignored", "kept"])
 def test_exports_later_is_refused_when_an_old_folder_would_stay(checkout: RenameTrial, rest: str) -> None:
     if rest == "ignored":
@@ -208,9 +285,6 @@ def test_exports_later_is_refused_when_an_old_folder_would_stay(checkout: Rename
 def test_exports_later_belongs_to_apply_repo(checkout: RenameTrial) -> None:
     done = checkout.command("apply_export_config", "--exports_later")
     assert (done.returncode, done.stdout) == (2, "")
-
-
-# docs-export.json
 
 
 # plan and check
@@ -333,9 +407,32 @@ def test_a_doc_that_could_not_be_read_is_named(checkout: RenameTrial) -> None:
     assert "lost__AA" in str(plan["not_searched"])
 
 
+def test_what_could_not_be_searched_does_not_count_as_nothing_left(trial: RenameTrial) -> None:
+    trial.write_names([NAME], keep={"doc:kept__AA": "a record"})
+    trial.commit({"notes.txt": "nothing\n", MANIFEST: '{"files": {}}'})
+    (trial.home / ".local/bin").mkdir(parents=True)
+    (trial.home / ".local/bin/program").write_bytes(b"\x7fELF\0" * 500_000)
+    put(trial.docs_file, [{"name": "kept__AA", "folder": "NN", "error": "no access"}])
+    assert _plan(trial, "check", "--docs_file", str(trial.docs_file), exit_code=0)[0]["output_state"] == "nothing_left"
+
+    put(trial.docs_file, [{"name": "lost__AA", "folder": "NN", "error": "no access"}])
+    result, _ = _plan(trial, "check", "--docs_file", str(trial.docs_file), exit_code=2)
+    assert result["output_state"] == "not_all_searched"
+    assert "lost__AA" in " ".join(result["reasons"])
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+    put(trial.home / ".config/nn-agents/long.txt", "a line\n" * 300_000)
+    result, _ = _plan(trial, "check", exit_code=2)
+    assert result["output_state"] == "not_all_searched"
+    assert "long.txt" in " ".join(result["reasons"])
+
+
 def test_open_pull_requests_that_the_rename_touches_are_listed(checkout: RenameTrial) -> None:
-    entry = {"number": 41, "title": "A change", "headRefName": "someone/work", "files": [{"path": "src/red_car/main.py"}]}
-    put(checkout.pull_requests, [entry, entry | {"number": 42, "files": [{"path": "README.md"}]}])
+    (checkout.repo / "link").symlink_to("src/red_car/main.py")
+    git(checkout.repo, "add", "link")
+    files = {41: "src/red_car/main.py", 42: "README.md", 43: "link", 44: "src/blue_van/main.py"}
+    entry = {"title": "A change", "headRefName": "someone/work"}
+    put(checkout.pull_requests, [entry | {"number": number, "files": [{"path": path}]} for number, path in files.items()])
     result, plan = _plan(checkout, "plan", exit_code=0)
-    assert result["pull_requests"] == [41]
-    assert [(p["number"], p["branch"]) for p in plan["pull_requests"]] == [(41, "someone/work")]
+    assert result["pull_requests"] == [41, 43, 44]
+    assert [(p["number"], p["branch"]) for p in plan["pull_requests"]] == [(number, "someone/work") for number in (41, 43, 44)]
