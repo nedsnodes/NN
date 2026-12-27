@@ -202,7 +202,7 @@ nn-gdocs -a agy edit-link <DOC_ID> --text "NN Naming Rules" --url "https://docs.
 nn-gdocs -a agy reject-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 nn-gdocs -a agy delete-suggestion <DOC_ID> --suggestion-id <SUGGESTION_ID>
 
-# Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode):
+# Create a new doc (Pageless + tables fitted to the fewest lines by default; pass --no-pageless for Pages mode). If the title ends in a subtype such as __HLD that has a guide, HLD_writing__runbook, writing_guide in the result links it:
 nn-gdocs -a agy create --title "My Doc" --from-md draft.md
 
 # Link the names of NN docs that are already in a doc's text (refused on a #suggest doc; no words change; "links" in the result lists them):
