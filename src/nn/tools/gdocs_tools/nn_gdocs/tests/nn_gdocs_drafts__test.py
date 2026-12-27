@@ -2158,49 +2158,63 @@ def test_the_draft_shows_the_numbers_that_read_shows_beside_a_suggested_item(goo
     assert draft().read_text() == HEADER + "1. one\n3. three\nEnd.\n"
 
 
-def _someone_adds_an_item(doc) -> None:
-    doc.someone_inserts("first", "run tests\n", bullet="number")
+def _insert_numbered_item(doc, before: str) -> None:
+    doc.someone_inserts(before, "run tests\n", bullet="number")
 
 
 @pytest.mark.parametrize(
-    ("above", "below", "changes", "theirs", "after"),
+    ("saved", "ours", "theirs", "after"),
     [
-        ("", "x\nrun tests\n", [("Mid.\n", "Mid.\n1. run tests\n2. merge\n")], None, "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n"),
         (
-            "first\n",
-            "x\nrun tests\n",
-            [("3. run tests\n", ""), ("Mid.\n", "Mid.\n1. run tests\n")],
-            _someone_adds_an_item,
+            "Mid.\nPlain.\n1. x\n2. run tests\n",
+            "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n",
+            lambda _: None,
+            "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n",
+        ),
+        (
+            "1. first\nMid.\nPlain.\n2. x\n3. run tests\n",
+            "1. first\nMid.\n1. run tests\nPlain.\n2. x\n",
+            lambda doc: _insert_numbered_item(doc, "first"),
             "1. run tests\n2. first\nMid.\n1. run tests\nPlain.\n3. x\n",
         ),
         (
-            "first\nrun tests\n",
-            "",
-            [("Mid.\n", "Mid.\n1. merge\n2. run tests\n")],
-            _someone_adds_an_item,
+            "1. first\n2. run tests\nMid.\nPlain.\n",
+            "1. first\n2. run tests\nMid.\n1. merge\n2. run tests\nPlain.\n",
+            lambda doc: _insert_numbered_item(doc, "first"),
             "1. run tests\n2. first\n3. run tests\nMid.\n1. merge\n2. run tests\nPlain.\n",
         ),
         (
-            "run tests\nfirst\n",
-            "",
-            [("Mid.\n", "Mid.\n1. merge\n2. run tests\n")],
+            "1. first\nMid.\n2. run tests\nPlain.\nLow.\n",
+            "1. first\nMid.\n1. run tests\nThen:\n2. run tests\nPlain.\nLow.\n",
+            lambda doc: _insert_numbered_item(doc, "End."),
+            "1. first\nMid.\n1. run tests\nThen:\n2. run tests\nPlain.\nLow.\n3. run tests\n",
+        ),
+        (
+            "1. first\n2. run tests\nMid.\nrun tests\n",
+            "1. first\n2. run tests\nMid.\n1. run tests\n",
+            lambda doc: _insert_numbered_item(doc, "first"),
+            "1. run tests\n2. first\n3. run tests\nMid.\n1. run tests\n",
+        ),
+        (
+            "1. run tests\n2. first\nMid.\nPlain.\n",
+            "1. run tests\n2. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
             lambda doc: doc.someone_deletes("run tests\n"),
             "1. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
         ),
     ],
-    ids=["nothing_by_others", "one_added_and_ours_moved", "one_added", "one_deleted"],
+    ids=["nothing_by_others", "one_added_and_ours_moved", "one_added", "one_added_below", "one_added_and_a_plain_line_numbered", "one_deleted"],
 )
-def test_a_new_line_keeps_its_number_when_an_item_has_the_same_words(google, run_command, draft, above, below, changes, theirs, after) -> None:
+def test_a_new_number_stays_when_an_item_has_the_same_words(google, run_command, draft, saved, ours, theirs, after) -> None:
     """Also when someone else added or deleted such an item after the draft was saved."""
-    number = {"bullet": "number"}
-    doc = google.add(google.text(HEADER), google.text(above, **number), google.text("Mid.\nPlain.\n"), google.text(below, **number), google.text("End.\n"))
+    lines = [re.fullmatch(r"(\d\. )?(.*)", line).groups() for line in saved.splitlines()]
+    items = [google.text(f"{words}\n", bullet="number" if number else False) for number, words in lines]
+    doc = google.add(google.text(HEADER), *items, google.text("End.\n"))
     file = draft()
-    _edit(file, *changes)
-    if theirs:
-        theirs(doc)
-    old = set(doc.lines())
+    _edit(file, (f"{HEADER}{saved}End.\n", f"{HEADER}{ours}End.\n"))
+    theirs(doc)
+    old = {line for line in doc.lines() if line[0] == "number"}
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert draft("draft again").read_text() == HEADER + after + "End.\n"
+    assert draft("draft again").read_text() == f"{HEADER}{after}End.\n"
     assert old <= set(doc.lines())
 
 
