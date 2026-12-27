@@ -218,14 +218,12 @@ def find_unsaved_work(name: str, worktree: Path, run: Runner) -> list[str]:
     if status.stdout.strip():
         reasons.append(f"{worktree} has uncommitted changes; commit and push them to a {name}/TASK branch:\n{status.stdout.strip()[:500]}")
     for branch, commits in find_unpushed_commits(name, worktree, run).items():
-        if branch:
-            where = f"commits not on origin, in a branch or a pull request; they are on your branch {branch}, so push it (git push -u origin {branch})"
+        if branch.startswith(f"{name}/"):
+            next_step = f"push it: git push -u origin {branch}"
         else:
-            where = (
-                "commits not on origin, in a branch or a pull request; they are on no branch, so make one for them and push it "
-                f"(git switch -c {name}/TASK, then git push -u origin HEAD)"
-            )
-        reasons.append(f"{where}:\n{'\n'.join(commits)[:500]}")
+            next_step = f"make a branch of yours for them and push it: git switch -c {name}/TASK, then git push -u origin HEAD"
+        where = f"commits not on origin, in a branch or a pull request; they are on {branch or 'no branch'}, so {next_step}"
+        reasons.append(f"{where}\n{'\n'.join(commits)[:500]}")
     return reasons
 
 
