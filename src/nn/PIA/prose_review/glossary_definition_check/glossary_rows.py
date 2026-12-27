@@ -40,8 +40,8 @@ def split_names(names: str) -> tuple[str, ...]:
 
 
 def find_needed_rows(tested: GlossaryRow, rows: Sequence[GlossaryRow]) -> list[GlossaryRow]:
-    """The tested row, the rows that its wording uses, and, for each group that it names or is, the group's row and its members' rows."""
-    groups = [tested, *(row for row in rows if _names_as_group(tested.meaning, row))]
+    """The tested row, the rows that its wording uses, and, for each group that it is or belongs to, the group's row and its members' rows."""
+    groups = [tested, *(row for row in rows if _is_member(tested, row))]
     used = _find_used_names(tested.meaning, [name for row in rows for name in row.names])
     return [row for row in rows if row in groups or not used.isdisjoint(row.names) or any(_is_member(row, group) for group in groups)]
 
