@@ -25,6 +25,8 @@ IN_SENTENCE = "in_sentence"
 
 _JOINT = r"(?:\\?_|-)?"  # exported Markdown writes red\_car
 _WORDS_JOINT = r"(?:\\?_|[ -])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
+_ID_MIN_CHARS = 16  # letters of both kinds and digits in one piece, such as the ID of a Google Doc
+_ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
 
 
@@ -59,30 +61,45 @@ class NameMatcher:
         # "__" before a subtype is two joints, so each joint may come twice.
         patterns = [self._pattern_of(key) for key in keys]
         self._keys = keys
+        self._single = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
         self._pattern = re.compile("|".join(f"({pattern})" for pattern in patterns), re.IGNORECASE)
 
     def _pattern_of(self, words: tuple[str, ...]) -> str:
         joint = _WORDS_JOINT if any(rename.kind == WORD for rename in self._by_words[words]) else _JOINT
         return (joint * 2).join(re.escape(word) for word in words)
 
+    def spellings(self, name: str) -> list[str]:
+        """The name with each joint that its pattern allows, in small letters."""
+        words = _words(name)
+        joints = ("_", "-", "", " ") if any(rename.kind == WORD for rename in self._by_words[words]) else ("_", "-", "")
+        return list(dict.fromkeys(joint.join(words) for joint in joints))
+
     def hits(self, text: str, *, is_code: bool = False) -> list[Hit]:
         """is_code: a whole quoted string such as "ABC" is a name there, and words in a sentence stand only in comments."""
-        found = []
-        for match in self._pattern.finditer(text):
+        found: list[Hit] = []
+        at = 0
+        while match := self._pattern.search(text, at):
             assert match.lastindex is not None
             hit = self._hit(text, match, self._by_words[self._keys[match.lastindex - 1]], is_code)
+            for n in range(match.lastindex, len(self._keys)):  # red in "red carpet", which isn't red car
+                if hit is None and (shorter := self._single[n].match(text, match.start())):
+                    hit = self._hit(text, shorter, self._by_words[self._keys[n]], is_code)
             if hit:
                 found.append(hit)
+            at = hit.end if hit else match.start() + 1
         return found
 
     def _hit(self, text: str, match: re.Match[str], renames: list[Rename], is_code: bool) -> Hit | None:
         start, end = match.span()
         plain = match[0].replace("\\", "")
-        before, after = _name_part_before(text, start), _name_part_after(text, end)
-        longer = f"{before}{match[0]}{after}".replace("\\", "")
+        before, after = (part.replace("\\", "") for part in (_name_part_before(text, start, is_code), _name_part_after(text, end)))
         names = [rename for rename in renames if rename.kind != WORD]
         words = [rename for rename in renames if rename.kind == WORD]
-        inside = (before and not before.endswith("__")) or (after and not after.replace("\\", "").startswith("__"))
+        if "-" in plain:  # nn-red is a part of nn-red-car
+            before = before or _hyphen_part(text[max(0, start - 2) : start])
+            after = after or _hyphen_part(text[end : end + 2])
+        longer = f"{before}{plain}{after}"
+        inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
         if inside and _is_part_of_a_word(plain, before, after, bool(exact)):
             return None
@@ -98,19 +115,29 @@ class NameMatcher:
 
 
 def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> bool:
-    """Whether the letters only happen to occur in another word or an ID, as car does in scarf; OLD_ABC_x is a longer name."""
-    if (before[-1:].isalnum() or after[:1].isalnum()) and not is_exact and len(_words(plain)) == 1 and not re.search(r"[a-z][A-Z]", plain):
+    """Whether the letters only happen to occur in another word or an ID, as car does in scarf; OLD_ABC_x, CarList and red_cars are longer names."""
+    piece = before.split("_")[-1] + plain + after.split("_")[0]
+    if len(piece) >= _ID_MIN_CHARS and "_" not in piece and all(re.search(chars, piece) for chars in ("[a-z]", "[A-Z]", "[0-9]")):
         return True
-    letter_before = before[-1:].isalnum() and not (plain[0].isupper() and before[-1].islower())
-    letter_after = after[:1].isalnum() and not (after[0].isupper() and plain[-1].islower())
-    return letter_before or letter_after
+    if len(_words(plain)) > 1 or re.search(r"[a-z][A-Z]", plain):
+        return False
+    letter_before = before[-1:].isalpha() and not (plain[0].isupper() and before[-1].islower())
+    letter_after = after[:1].isalpha() and not (after[0].isupper() and plain[-1].islower())
+    return letter_before or letter_after or (not is_exact and (before[-1:].isdigit() or after[:1].isdigit()))
 
 
-def _name_part_before(text: str, start: int) -> str:
+def _name_part_before(text: str, start: int, is_code: bool) -> str:
     at = start
     while at > 0 and (_NAME_CHARS.match(text[at - 1]) or (text[at - 1] == "\\" and text[at] == "_")):
+        if is_code and text[at - 1] in _ESCAPE_LETTERS and text[at - 2 : at - 1] == "\\":
+            break  # the n of a line break, as in "Folders:\nred_car"
         at -= 1
     return text[at:start]
+
+
+def _hyphen_part(two: str) -> str:
+    """These two characters, if they join a name to a longer one with a hyphen."""
+    return two if len(two) == 2 and "-" in two and two.strip("-").isalnum() else ""
 
 
 def _name_part_after(text: str, end: int) -> str:
@@ -149,16 +176,6 @@ def _in_style_of(old: str, renames: list[Rename], before: str, after: str) -> st
         return (" " if " " in plain else "").join(word.capitalize() for word in new_words)
     joint = next((char for char in plain if char in "- "), "_")
     return joint.join(new_words)
-
-
-def with_new_names(text: str, hits: Sequence[Hit]) -> str:
-    """The text with each of these hits replaced."""
-    parts = []
-    at = 0
-    for hit in hits:
-        parts += [text[at : hit.start], hit.new]
-        at = hit.end
-    return "".join([*parts, text[at:]])
 
 
 if __name__ == "__main__":

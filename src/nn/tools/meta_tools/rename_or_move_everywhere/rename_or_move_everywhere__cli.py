@@ -18,7 +18,9 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     AGENTS_MD,
     REPO,
     TOOL_NAME,
+    WORKFLOWS_STAGED,
     Job,
+    LaterExports,
     Plan,
     change_repo,
     folders_not_emptied,
@@ -56,8 +58,8 @@ def _parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         description="Rename names everywhere: in code, docs, agents and this machine. "
         "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left and 1 if some are. "
-        "The other actions each change one part. apply_titles renames docs, the words of links to them, and Drive folders; apply_text changes the text of docs; "
-        "apply_repo changes and moves the files of the checkout that no export writes (undo it with git); apply_export_config changes docs-export.json; "
+        "The other actions each change one part. apply_titles renames docs and Drive folders; apply_text changes the text of docs, with the words of links; "
+        "apply_repo changes and moves the files of the checkout that no export writes, and puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git); apply_export_config changes docs-export.json; "
         "apply_machine changes this machine's settings and links, and each parked agent's files and worktree. "
         "undo takes back what the journal holds, the last step first. "
         "They exit 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",
@@ -71,7 +73,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--plan_file", type=Path, help="plan and check: write the full plan here, as JSON; stdout has only the counts")
     parser.add_argument(
-        "--docs_file", type=Path, help="plan and check: JSON list of the Google Docs, each with name, folder, text and hrefs; without it, no doc is searched"
+        "--docs_file",
+        help='plan and check: JSON list of the Google Docs, each with name, folder, text and hrefs; without it, no doc is searched; "-" reads it from stdin',
     )
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the checkout to search or change (default: this folder)")
     parser.add_argument(
@@ -112,12 +115,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _read_file(name: str) -> str:
+    return sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8")
+
+
 def _home(args: argparse.Namespace) -> Path:
     return (args.home or Path.home()).resolve()
 
 
 def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
-    docs = json.loads(args.docs_file.read_text(encoding="utf-8")) if args.docs_file else None
+    docs = json.loads(_read_file(args.docs_file)) if args.docs_file else None
     plan = plan_everything(args.repo.resolve(), _home(args), job, docs, open_pull_requests)
     args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
     left = undecided(plan)
@@ -161,13 +168,10 @@ def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[st
         args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(_home(args)) if only is None else frozenset()
     )
     docs = docs_rename.Docs(args.account, journal)
-    before = len(journal.steps)
     apply = docs_rename.rename_titles if args.action == TITLES else docs_rename.rename_text
     report = apply(docs, job, scope, dry_run=args.dry_run)
-    would_change = bool(report.get("titles") or report.get("folders") or report.get("edits"))
     return {
         "output_state": "partly_applied" if report["left"] else "would_apply" if args.dry_run else "applied",
-        "changed": would_change if args.dry_run or args.action == TITLES else len(journal.steps) > before,
         "dry_run": args.dry_run,
         **report,
         "reasons": [f"{len(report['left'])} places were left or need a look; they are under left"] if report["left"] else [],
@@ -175,24 +179,29 @@ def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[st
 
 
 def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
-    matcher, plan = NameMatcher(job.renames), Plan()
-    plan_repo(args.repo.resolve(), job, matcher, plan)
-    if plan.collisions:
-        return {"output_state": "refused", "changed": False, "reasons": plan.collisions}
-    repo = args.repo.resolve()
-    if args.exports_later and (not_emptied := folders_not_emptied(repo, plan)):
-        return {"output_state": "refused", "changed": False, "reasons": not_emptied}
-    links = leave_exports_for_later(repo, plan) if args.exports_later else {}
-    files = change_repo(repo, job, plan, matcher, groups=(REPO,))
-    for path, target in links.items():
+    matcher, plan, repo = NameMatcher(job.renames), Plan(), args.repo.resolve()
+    plan_repo(repo, job, matcher, plan)
+    not_emptied = folders_not_emptied(repo, plan) if args.exports_later else []
+    later = leave_exports_for_later(repo, plan) if args.exports_later else LaterExports()
+    if refusals := [*plan.collisions, *not_emptied]:
+        return {"output_state": "refused", "changed": False, "reasons": refusals}
+    if later.manifest:
+        path, text = later.manifest
+        (repo / path).write_text(text, encoding="utf-8")
+    files = change_repo(repo, job, plan, matcher, groups=(REPO,), names_for_later=later.names)
+    for path, target in later.links.items():
         (repo / path).symlink_to(target)
+    left = [f"{place.path}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
+    staged = [path for path in files if path.startswith(WORKFLOWS_STAGED)]
     return {
-        "output_state": "applied",
+        "output_state": "partly_applied" if left else "applied",
         "changed": bool(files or plan.moves),
-        "files_changed": files,
+        "files_changed": len(files),
         "files_moved": len(plan.moves),
-        "links": links,
-        "reasons": [],
+        "links": later.links,
+        "left": left,
+        "reasons": [f"{len(left)} places need a decision; they are under left"] if left else [],
+        "warnings": [f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it" for path in staged],
     }
 
 
@@ -204,8 +213,8 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
     except machine_rename.RenameRefusedError as refusal:
         made = len(machine.journal.steps) - before
         state = "partly_applied" if made else "refused"
-        return {"output_state": state, "changed": bool(made), "steps": made, "reasons": [str(refusal)]}
-    return {"output_state": "applied", **report, "reasons": []}
+        return {"output_state": state, "changed": bool(made), "steps": made, "reasons": [str(refusal)], "warnings": machine.warnings}
+    return {"output_state": "applied", **report, "reasons": [], "warnings": machine.warnings}
 
 
 def undo(journal: Journal, docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
@@ -218,32 +227,35 @@ def undo(journal: Journal, docs: docs_rename.Docs, machine: machine_rename.Machi
             machine_rename.refuse_undo_unless_parked(machine, job)
         except machine_rename.RenameRefusedError as refusal:
             return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
-    for kind, group in groupby(steps, key=lambda step: step["kind"]):
-        if kind == docs_rename.DOC_TEXT:
+    entries = journal.entries
+    for is_text, group in groupby(steps, key=lambda step: step["kind"] == docs_rename.DOC_TEXT):
+        if is_text:
             left += docs_rename.undo_doc_steps(docs, list(group))
-        elif kind == docs_rename.TITLE:
-            left += docs_rename.undo_titles(docs, list(group))
-        else:
-            for step in group:
-                problem = machine_rename.undo_machine_step(machine, step, job)
-                journal.undone(step["step"])
-                left += [problem] if problem else []
+            continue
+        for step in group:
+            if step["kind"] == docs_rename.TITLE:
+                left += docs_rename.undo_title(docs, step)
+            elif problem := machine_rename.undo_machine_step(machine, step, job):
+                left.append(problem)
     if any(step["kind"] not in (docs_rename.DOC_TEXT, docs_rename.TITLE) for step in steps):
         machine_rename.after_undo(machine)
     if has_agents:
         left += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
-        "changed": bool(steps),
+        "changed": journal.entries > entries,
         "steps": len(steps),
         "left": left,
-        "reasons": [f"{len(left)} places were left as they are; they are under left"] if left else [],
+        "reasons": [f"{len(left)} places were left as they are; they are under left. undo tries them again"] if left else [],
+        "warnings": machine.warnings,
     }
 
 
 def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.action in (PLAN, CHECK) and not args.plan_file:
         parser.error(f"{args.action} needs --plan_file")
+    if args.names_file == args.docs_file == "-":
+        parser.error("only one of the names file and --docs_file can come from stdin")
     if args.action in (TITLES, TEXT, EXPORT_CONFIG, MACHINE, UNDO) and not args.journal:
         parser.error(f"{args.action} needs --journal")
     if args.action in (TITLES, TEXT) and not args.docs:
@@ -257,7 +269,7 @@ def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
-    job = read_job(sys.stdin.read() if args.names_file == "-" else Path(args.names_file).read_text(encoding="utf-8"))
+    job = read_job(_read_file(args.names_file))
     if args.action in (PLAN, CHECK):
         return _plan_or_check(args, job)
     if args.action == REPO_FILES:
@@ -269,6 +281,14 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     return _apply_docs(args, job, journal) if args.action in (TITLES, TEXT) else _apply_machine(args, job, machine)
 
 
+def _how_to_go_on(args: argparse.Namespace) -> list[str]:
+    if args.action in (PLAN, CHECK) or args.dry_run:
+        return []
+    if args.action == REPO_FILES:
+        return ["Some files may be changed already: git status shows them, and the same command goes on from there."]
+    return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
+
+
 def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -277,7 +297,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
         output = {"warnings": [], **_run(args)}
     except Exception as error:  # noqa: BLE001
         changed = False if args.action in (PLAN, CHECK) or args.dry_run else None
-        output = {"output_state": "error", "changed": changed, "reasons": [f"{type(error).__name__}: {error}"], "warnings": []}
+        output = {"output_state": "error", "changed": changed, "reasons": [f"{type(error).__name__}: {error}", *_how_to_go_on(args)], "warnings": []}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 

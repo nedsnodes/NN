@@ -1106,6 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help='Rename many docs, looking through the NN docs only once: a JSON list of {"doc": ID, "title": NEW, "expect_title": OLD}, expect_title optional; - reads stdin.',
     )
+    rn.add_argument("--titles_only", action="store_true", help="Leave the links in other docs as they are, and so write into no doc.")
     rn.add_argument("--dry-run", action="store_true", help="Run every check and report, without changing anything.")
 
     # trash
@@ -1443,9 +1444,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if args.changes is not None:
                 if args.doc or args.title is not None or args.expect_title is not None:
                     parser.error("--changes can't go with DOC, --title or --expect-title.")
-                report = rename_docs(client, _load_json_list(args.changes), dry_run=args.dry_run)
+                report = rename_docs(client, _load_json_list(args.changes), titles_only=args.titles_only, dry_run=args.dry_run)
             elif args.doc and args.title is not None:
-                report = rename_doc_and_links(client, args.doc, title=args.title, expect_title=args.expect_title, dry_run=args.dry_run)
+                report = rename_doc_and_links(
+                    client, args.doc, title=args.title, expect_title=args.expect_title, titles_only=args.titles_only, dry_run=args.dry_run
+                )
             else:
                 parser.error("rename needs DOC and --title NEW, or --changes FILE.")
             _print_json(report)

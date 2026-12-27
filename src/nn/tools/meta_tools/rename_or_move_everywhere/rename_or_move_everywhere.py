@@ -6,6 +6,7 @@ Planning changes nothing. The plan groups every place by how it is changed, and 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, with_new_names
+from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename
 
 TOOL_NAME = "rename_or_move_everywhere"
 MANIFEST = "docs_export_manifest.json"
@@ -34,7 +35,8 @@ DOC_LINK = "doc_link"  # a link's address in a Google Doc
 DOC_TITLE = "doc_title"
 DOC_FOLDER = "doc_folder"
 MACHINE = "machine"
-MACHINE_EXPORTED = "machine_exported"  # an agent's instructions, written from their Google Doc
+MACHINE_NAME = "machine_name"  # a file's or folder's name on this machine that needs or has a decision
+MACHINE_EXPORTED = "machine_exported"  # instructions, written from their Google Doc
 DECIDED_ELSEWHERE = (EXPORTED, AGENTS_MD, MACHINE_EXPORTED)  # the Google Doc's own places are decided, not their copies
 
 # Where a name can stand on ned-box outside Git and the docs. A folder is searched without the folders below it.
@@ -45,6 +47,7 @@ MACHINE_PLACES = (
     ".config/systemd/user",
     ".local/bin",
     ".claude/CLAUDE.md",
+    ".codex/AGENTS.md",
     ".claude/settings.json",
     ".local/state/nn-agents",
     ".local/state/NN_logs",
@@ -52,6 +55,9 @@ MACHINE_PLACES = (
     ".local/state/NN_logs/tools",
     "NN-worktrees",
 )
+MACHINE_INSTRUCTIONS = ("~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "*__instructions.md")  # each a copy of a Google Doc
+SECRETS_FOLDER = "~/.config/nedsnodes/"  # only docs-export.json is read there: the rest holds tokens and keys
+WORKFLOWS, WORKFLOWS_STAGED = ".github/workflows/", ".github/workflows-staged/"  # no agent can push the first; pull_request_workflow_push moves files there
 MACHINE_WORKTREE_FILES = ".claude/settings.local.json"
 # Copies, logs and records: they say what was, so they keep the old names.
 MACHINE_HISTORY = (
@@ -130,6 +136,9 @@ def read_job(text: str) -> Job:
         if rename.old in kinds and (rename.kind == WORD) == (kinds[rename.old] == WORD):
             raise ValueError(f"{rename.old} is listed twice; the same old name can stand once as {WORD} and once as another kind")
         kinds[rename.old] = rename.kind
+    agents = Counter(rename.new for rename in renames if rename.kind == AGENT)
+    if twice := [name for name, count in agents.items() if count > 1]:
+        raise ValueError(f"two agents can't both become {twice[0]}")
     return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []), tuple(data.get("drive_folders") or ()))
 
 
@@ -216,24 +225,48 @@ def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) ->
     return with_changes(name, changes_in(name, name, matcher, decisions, is_code=True)[0])
 
 
-def _new_machine_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
-    """The new name of a file or folder on this machine. An agent's files start with its name: car_manager_sessions.jsonl."""
-    for decision in decisions:
-        if decision.new is not None and fnmatch(name, decision.path):
-            name = name.replace(decision.find, decision.new)
-    hits = matcher.hits(name, is_code=True)
-    return with_new_names(name, [hit for hit in hits if not hit.unsure or (hit.start == 0 and hit.is_agent)])
+def why_kept(path: str, job: Job) -> str | None:
+    return next((why for pattern, why in job.keep.items() if fnmatch(path, pattern)), None)
+
+
+def belongs_to(file_name: str, agent: str, other_agents: Iterable[str]) -> bool:
+    """Whether a file or folder is this agent's by its name, such as car_manager_sessions.jsonl, and not that of car_manager_2."""
+    return _starts_with_name(file_name, agent) and not any(_starts_with_name(other, agent) and _starts_with_name(file_name, other) for other in other_agents)
+
+
+def _starts_with_name(text: str, name: str) -> bool:
+    return bool(re.match(rf"{re.escape(name)}(?![A-Za-z0-9])", text))
+
+
+def other_agents(home: Path, job: Job) -> list[str]:
+    """The named agents that this rename leaves alone."""
+    config = home / ".config/nn-agents/nn-agents.json"
+    renamed = {name for rename in job.renames if rename.kind == AGENT for name in (rename.old, rename.new)}
+    return [name for name in (json.loads(config.read_text(encoding="utf-8")).get("agents") or {} if config.exists() else {}) if name not in renamed]
+
+
+def _new_machine_name(shown: str, matcher: NameMatcher, decisions: Sequence[Decision], others: Sequence[str]) -> tuple[str, list[Hit]]:
+    """The new name of a file or folder on this machine, and the old names in it that need a decision."""
+    name = shown.rsplit("/", 1)[-1]
+    changes, open_hits = changes_in(shown, name, matcher, decisions, is_code=True)
+    of_agents = [hit for hit in open_hits if hit.start == 0 and hit.is_agent]
+    changes += [Change(hit.start, hit.end, hit.new, False) for hit in of_agents if belongs_to(name, hit.text, others)]
+    return with_changes(name, sorted(changes, key=lambda change: change.start)), [hit for hit in open_hits if hit not in of_agents]
 
 
 def _read_text(path: Path) -> str | None:
+    """The text, with its line breaks as they are."""
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")
     except (UnicodeDecodeError, OSError):
         return None
 
 
 def _git(repo: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True).stdout
+    done = subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(arguments)} exited {done.returncode}: {done.stderr.strip()[-400:]}")
+    return done.stdout
 
 
 def repo_group(path: str, exported: set[str]) -> str:
@@ -254,21 +287,18 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     files = tracked_files(repo)
     exported, manifest = exported_files(repo, files)
     exported |= {_new_name(path, matcher, job.decisions) for path in exported}  # after the moves, until the manifest is written anew
-    names = set(files)
     for path in files:
         new_path = _new_name(path, matcher, job.decisions)
-        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(path, pattern)), None)
-        if not why_kept:
+        why = why_kept(path, job)
+        if not why:
             plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure]
-        if new_path != path and not why_kept:
+        if new_path != path and not why:
             plan.moves.append({"old": path, "new": new_path})
-            if new_path in names:
-                plan.collisions.append(f"{path} would become {new_path}, which exists")
         full = repo / path
         if full.is_symlink():
             found = places_in(REPO_LINK, path, str(full.readlink()), matcher, job.decisions, is_code=True)
-            if why_kept:
-                plan.kept[why_kept] += len(found)
+            if why:
+                plan.kept[why] += len(found)
             else:
                 plan.places += found
             continue
@@ -276,14 +306,22 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
         if text is None:
             continue
         found = places_in(repo_group(path, exported), path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
-        if why_kept or path == manifest:
-            plan.kept[why_kept or "the export writes its manifest anew"] += len(found)
+        if why or path == manifest:
+            plan.kept[why or "the export writes its manifest anew"] += len(found)
         else:
             plan.places += found
+    plan.collisions += collisions_of(repo, plan.moves)
     for new in sorted({rename.new for rename in job.renames}):
         used = subprocess.run(["git", "-C", str(repo), "grep", "-lwiF", "-e", new], capture_output=True, text=True, check=False).stdout.split()
         if used:
             plan.already_there.append(f"{new} already stands in {', '.join(used[:5])}")
+
+
+def collisions_of(folder: Path, moves: Sequence[dict[str, str]]) -> list[str]:
+    """The moves to a path where something is already, tracked or not, or where another move leads too."""
+    times = Counter(move["new"] for move in moves)
+    exists = [f"{move['old']} would become {move['new']}, which exists" for move in moves if os.path.lexists(folder / move["new"])]
+    return [*exists, *(f"{count} files would become {new}" for new, count in times.items() if count > 1)]
 
 
 def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, plan: Plan) -> None:
@@ -292,10 +330,10 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
     for doc in docs:
         title, folder = doc["name"], doc["folder"]
         folders |= {"/".join(folder.split("/")[: n + 1]) for n in range(folder.count("/") + 1)}
-        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(f"doc:{title}", pattern)), None)
+        why = why_kept(f"doc:{title}", job)
         in_title = places_in(DOC_TITLE, title, title, matcher, job.decisions, is_code=True)
-        if why_kept:
-            plan.kept[why_kept] += len(in_title)
+        if why:
+            plan.kept[why] += len(in_title)
         else:
             plan.places += in_title
         if "error" in doc:
@@ -304,8 +342,8 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         found = places_in(DOC, title, doc["text"], matcher, job.decisions)
         for address in doc["hrefs"]:
             found += places_in(DOC_LINK, title, address, matcher, job.decisions, is_code=True)
-        if why_kept:
-            plan.kept[why_kept] += len(found)
+        if why:
+            plan.kept[why] += len(found)
         else:
             plan.places += found
     for folder in sorted(folders):
@@ -321,24 +359,29 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
         elif path.exists():
             files.append(path)
     files += sorted((home / "NN-worktrees").glob(f"*/{MACHINE_WORKTREE_FILES}"))
+    others = other_agents(home, job)
     for path in files:
         shown = f"~/{path.relative_to(home)}"
-        if any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY) and not matcher.hits(path.name):
+        is_history = any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY)
+        if why := why_kept(shown, job):
+            plan.kept[why] += 1
             continue
-        new_name = _new_machine_name(path.name, matcher, job.decisions)
+        new_name, open_hits = _new_machine_name(shown, matcher, job.decisions, others)
+        if not is_history:
+            plan.places += [Place(MACHINE_NAME, shown, 1, hit.text, hit.new, hit.unsure, hit.longer_name, shown) for hit in open_hits]
         if new_name != path.name:
             plan.machine_moves.append({"old": shown, "new": f"{shown.rsplit('/', 1)[0]}/{new_name}"})
         if path.is_symlink():
             plan.places += places_in(MACHINE, f"{shown} (link)", str(path.readlink()), matcher, job.decisions, is_code=True)
             continue
-        if any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY) or not path.is_file():
+        if is_history or not path.is_file() or (shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json"):
             continue
         if path.stat().st_size > MACHINE_FILE_MAX_BYTES:
             plan.not_searched.append(f"{shown}: larger than {MACHINE_FILE_MAX_BYTES} bytes")
             continue
         text = _read_text(path)
         if text is not None:
-            group = MACHINE_EXPORTED if path.name.endswith("__instructions.md") else MACHINE
+            group = MACHINE_EXPORTED if any(fnmatch(shown, pattern) for pattern in MACHINE_INSTRUCTIONS) else MACHINE
             plan.places += places_in(group, shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
 
 
@@ -355,6 +398,8 @@ def plan_pull_requests(pull_requests: Iterable[dict[str, Any]], plan: Plan) -> N
     """The open pull requests that change a file the rename also changes or moves."""
     touched = {move["old"] for move in plan.moves} | {place.path for place in plan.places if place.group in (REPO, EXPORTED, AGENTS_MD)}
     for pull_request in pull_requests:
+        if len(pull_request["files"]) >= 100:
+            plan.not_searched.append(f"the files of pull request {pull_request['number']} after the first 100, which is all that gh gives")
         shared = sorted(touched & {file["path"] for file in pull_request["files"]})
         if shared:
             plan.pull_requests.append(
@@ -374,20 +419,29 @@ def undecided(plan: Plan) -> list[Place]:
     return [place for place in plan.places if place.unsure and place.decided is None and place.group not in DECIDED_ELSEWHERE]
 
 
-def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, groups: Sequence[str]) -> int:
-    """Change the files of these groups and move the renamed ones with git mv; return how many files changed. Undo it with git."""
-    paths = {place.path for place in plan.places if place.group in groups}
-    for path in sorted(paths):
-        full = repo / path
-        text = full.read_text(encoding="utf-8")
+def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, groups: Sequence[str], names_for_later: frozenset[str] = frozenset()) -> list[str]:
+    """Change the files of these groups and move the renamed ones with git mv; return the files and links that changed. Undo it with git.
+
+    names_for_later: file names that stay for now, and so do the references to them.
+    """
+    changed = []
+    for path in sorted({place.path for place in plan.places if place.group in groups}):
+        text = _read_text(repo / path) or ""
         changes, _ = changes_in(path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
-        full.write_text(with_changes(text, changes), encoding="utf-8")
+        stay = [match.span() for name in names_for_later for match in re.finditer(re.escape(name), text)]
+        new_text = with_changes(text, [change for change in changes if not any(start <= change.start and change.end <= end for start, end in stay)])
+        target = path.replace(WORKFLOWS, WORKFLOWS_STAGED, 1) if path.startswith(WORKFLOWS) else path
+        if new_text != text and new_text != _read_text(repo / target):
+            (repo / target).parent.mkdir(parents=True, exist_ok=True)
+            (repo / target).write_bytes(new_text.encode())
+            changed.append(target)
     for path in sorted({place.path for place in plan.places if place.group == REPO_LINK}):
         link = repo / path
         target = str(link.readlink())
-        if (new_target := _new_name(target, matcher, job.decisions)) != target:
+        if (new_target := with_changes(target, changes_in(path, target, matcher, job.decisions, is_code=True)[0])) != target:
             link.unlink()
             link.symlink_to(new_target)
+            changed.append(path)
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
@@ -395,7 +449,7 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
             if folder == repo or any(folder.iterdir()):
                 break
             folder.rmdir()
-    return len(paths)
+    return changed
 
 
 def folders_not_emptied(repo: Path, plan: Plan) -> list[str]:
@@ -416,27 +470,37 @@ def folders_not_emptied(repo: Path, plan: Plan) -> list[str]:
     return left
 
 
-def leave_exports_for_later(repo: Path, plan: Plan) -> dict[str, str]:
-    """Let exported files keep their own names, though their folders are renamed; return the links that then keep the old folders' paths alive.
+@dataclass
+class LaterExports:
+    """What lets exported files keep their own names until a later pull request, though their folders are renamed."""
 
-    A later pull request exports them with their new text and names. Until then old and new relative links both work.
-    """
+    links: dict[str, str] = field(default_factory=dict)  # each old folder's path -> the new folder's name, so that old relative links still work
+    names: frozenset[str] = frozenset()  # the files' names, which references must keep too
+    manifest: tuple[str, str] | None = None  # its path and new text
+
+
+def leave_exports_for_later(repo: Path, plan: Plan) -> LaterExports:
+    """Take the exported files' new names out of the plan's moves; write nothing."""
     exported, manifest = exported_files(repo, tracked_files(repo))
     links = {}
+    names = set()
     for move in plan.moves:
         old, new = move["old"].split("/"), move["new"].split("/")
-        if move["old"] in exported:
+        if move["old"] in exported and new[-1] != old[-1]:
+            names |= {old[-1], old[-1].replace("_", r"\_")}
             move["new"] = "/".join([*new[:-1], old[-1]])
         for at, (old_name, new_name) in enumerate(zip(old[:-1], new[:-1], strict=True)):
             if old_name != new_name:
                 links["/".join([*new[:at], old_name])] = new_name
+    new_manifest = None
     if manifest:
         text = (repo / manifest).read_text(encoding="utf-8")
         for move in plan.moves:
             text = text.replace(f'"{move["old"]}"', f'"{move["new"]}"')
-        (repo / manifest).write_text(text, encoding="utf-8")
+        new_manifest = (manifest, text)
     plan.moves = [move for move in plan.moves if move["old"] != move["new"]]
-    return links
+    plan.collisions = collisions_of(repo, plan.moves)
+    return LaterExports(links, frozenset(names), new_manifest)
 
 
 def plan_everything(repo: Path, home: Path, job: Job, docs: list[dict[str, Any]] | None, pull_requests: Callable[[Path], list[dict[str, Any]]]) -> Plan:
@@ -474,7 +538,7 @@ def plan_fields(job: Job, plan: Plan) -> dict[str, Any]:
 def plan_counts(plan: Plan) -> dict[str, dict[str, int]]:
     return {
         group: {"places": len(places), "in": len({place.path for place in places}), "undecided": sum(1 for place in undecided(plan) if place.group == group)}
-        for group in (REPO, REPO_NAME, REPO_LINK, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
+        for group in (REPO, REPO_NAME, REPO_LINK, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_NAME, MACHINE_EXPORTED)
         if (places := [place for place in plan.places if place.group == group])
     }
 

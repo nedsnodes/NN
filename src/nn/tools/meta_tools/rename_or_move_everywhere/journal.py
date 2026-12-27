@@ -1,6 +1,7 @@
 """The record that makes a rename undoable: what each step replaces is written down before the step is made.
 
 One JSON object a line: a step with its number and kind, then {"done": NUMBER} once it is made, and {"undone": NUMBER} once it is taken back.
+A step can be done more than once: what a later line says about it replaces what an earlier one said.
 """
 
 from __future__ import annotations
@@ -18,10 +19,12 @@ class Journal:
         self._path = path
         self._lock = threading.Lock()
         self.steps: dict[int, dict[str, Any]] = {}
+        self.entries = 0  # it grows with whatever is written
         for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
             self._take_in(json.loads(line))
 
     def _take_in(self, entry: dict[str, Any]) -> None:
+        self.entries += 1
         if "step" in entry:
             self.steps[entry["step"]] = {**entry, "state": "started"}
         elif "done" in entry:
