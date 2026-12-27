@@ -75,6 +75,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
+    NAMED_AGENT_GITHUB_APP_VARIABLE,
     NamedAgentGitHubAppError,
     build_named_agent_github_app_environment,
     named_agent_github_app_role,
@@ -450,7 +451,7 @@ def build_named_agent_github_environment(
         return build_named_agent_github_app_environment(name, role, bot_user_id, sys.executable, environment, paths.github_app_state_folder)
     if role:
         print(f"{NAMED_AGENT_START_TOOL_NAME}: {name}'s App {role} has no recorded bot user, so this session uses {account}'s token", file=sys.stderr)
-    github_environment = {key: value for key, value in environment.items() if key not in GITHUB_CREDENTIAL_VARIABLES}
+    github_environment = {key: value for key, value in environment.items() if key not in (*GITHUB_CREDENTIAL_VARIABLES, NAMED_AGENT_GITHUB_APP_VARIABLE)}
     if not is_gh_signed_in_as(account, github_environment, run):
         github_environment["GH_TOKEN"] = paths.github_token(account).read_text(encoding="utf-8").strip()
     return github_environment
@@ -463,6 +464,7 @@ def build_named_agent_first_prompt(
     session: SessionPlan,
     environment: Mapping[str, str],
     run: Callable[..., subprocess.CompletedProcess],
+    open_session_environment: Mapping[str, str] | None = None,
 ) -> str:
     """The session's first prompt (named_agent_session_handoff_note). For a new session it also writes the previous session's dialog to its file."""
     opening, provenance = read_named_agent_first_prompt_lines(name)
@@ -484,6 +486,8 @@ def build_named_agent_first_prompt(
             instructions=paths.instructions(name),
             provenance=provenance,
             run=run,
+            open_session_environment=open_session_environment,
+            token_file=paths.github_token(account) if open_session_environment is not None else None,
         )
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
@@ -510,9 +514,11 @@ def write_named_agent_first_prompt(
         paths.claude_projects_folder, paths.worktree(name), except_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID")
     )
     if not dry_run:
+        # The look-ups use account's sign-in, but the open session keeps its own, which on the Mac can be the user's.
         environment = build_named_agent_github_environment(name, account, paths, os.environ, run)
         session = SessionPlan("", previous_transcript=previous_transcript)
-        replace_private_file(paths.first_prompt(name), build_named_agent_first_prompt(name, account, paths, session, environment, run))
+        prompt = build_named_agent_first_prompt(name, account, paths, session, environment, run, open_session_environment=os.environ)
+        replace_private_file(paths.first_prompt(name), prompt)
     return previous_transcript
 
 
@@ -659,10 +665,13 @@ def main(
                 )
                 output.update(
                     output_state="first_prompt_written",
-                    changed=not args.dry_run,
+                    changed=True,
                     first_prompt_file=str(paths.first_prompt(args.name)),
                     previous_transcript=str(previous) if previous else None,
                 )
+                if args.dry_run:
+                    files = [paths.first_prompt(args.name), *([paths.previous_dialog(args.name)] if previous else [])]
+                    output["planned_actions"] = [f"write {file}" for file in files]
                 return print_named_agent_start_output(output)
             result = start_named_agent(
                 args.name,

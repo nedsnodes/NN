@@ -190,8 +190,13 @@ def replace_private_file(path: Path, text: str) -> None:
     """Write text to path in one step, readable only by its owner, like the transcript that it comes from."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
-        file.write(text)
-    os.replace(file.name, path)
+        temporary = Path(file.name)
+        try:
+            file.write(text)
+            file.flush()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

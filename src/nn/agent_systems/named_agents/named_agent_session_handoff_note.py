@@ -83,7 +83,10 @@ def build_session_handoff_note_first_prompt(
     instructions: Path,
     provenance: str,
     run: Runner,
+    open_session_environment: Mapping[str, str] | None = None,
+    token_file: Path | None = None,
 ) -> str:
+    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's."""
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
         return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
@@ -103,7 +106,7 @@ def build_session_handoff_note_first_prompt(
         read_prompt_file(CRASHED_AGAIN_PROMPT_FILE, transcript=crashed) if crashed else "",
         read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
-        "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, environment)),
+        "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, open_session_environment or environment, token_file)),
         build_session_handoff_note_section(note_file, last_message),
         "## Your worktree (git status)\n"
         + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(worktree), "status", "--short", "--branch"], run, environment)),
