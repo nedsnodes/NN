@@ -897,6 +897,13 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
         run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply"),
     ):
         assert sorted(out["applied_suggestion_ids"]) == ids, out
+        markdown = out["markdown"] if "markdown" in out else (tmp_path / "page.md").read_text()
+        assert ("New [text](https://example.com/)." if pending else "Old text.") in markdown and ("More" in markdown) is not pending, markdown
+
+
+def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command) -> None:
+    google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
+    assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in run_command("read", google.doc_id).out["text"]
 
 
 def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> None:
@@ -921,7 +928,8 @@ def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> N
     ids=["no_line", "line_at_the_end", "blank_line_below", "text"],
 )
 def test_read_gives_the_text_up_to_the_first_horizontal_line(google, run_command, has_line, below) -> None:
-    google.add(google.text(HEADER + "Above.\n"), google.horizontal_line() if has_line else [], google.text(below))
+    blank = "\n" if below.startswith("\n") else ""
+    google.add(google.text(blank + HEADER + "Above.\n"), google.horizontal_line() if has_line else [], google.text(below))
     out = run_command("read", google.doc_id).out
     header = out["header_before_first_hr"]
     if has_line:

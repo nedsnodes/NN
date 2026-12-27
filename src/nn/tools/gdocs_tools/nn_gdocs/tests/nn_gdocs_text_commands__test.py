@@ -87,6 +87,14 @@ def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google
     assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
 
 
+def test_a_typed_hyphen_and_a_real_bullet_both_count(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "- foo\nBetween.\n"), google.text("foo\n", bullet=True), google.text("End.\n"))
+    result = _replace(run_command, google, "- foo", "- NEW")
+    assert result.state == "refused" and re.search(r"\b2\b", result.reasons), result
+    assert _replace(run_command, google, "- foo", "- NEW", "--occurrence", "2").state == "ok"
+    assert doc.text() == HEADER + "- foo\nBetween.\nNEW\nEnd.\n" and _bullets(doc) == ["NEW"]
+
+
 LIST_ITEM = {"listId": "kix.list"}
 HYPHENS_THAT_READ_DOES_NOT_SHOW = {
     "heading": (lambda google: google.text("one\n", bullet=True, style="HEADING_2"), "- one"),
@@ -111,6 +119,21 @@ def test_a_direct_edit_passes_over_a_row_that_is_only_suggested(google, run_comm
     doc.add_thread("suggestion", "suggest.a", "The user")
     assert _replace(run_command, google, "beta", "NEW").state == "ok"
     assert doc.text() == HEADER + "beta\nx\nNEW\ny\nEnd.\n"
+
+
+def test_text_suggested_in_a_row_that_is_pending_deletion_is_not_found(google, run_command) -> None:
+    table = google.table(["1", "2"], ["beta", "3"])
+    [token for token in table if token["kind"] == "row"][1]["deleted_by"] = ["suggest.a"]
+    for token in table:
+        if token.get("unit", " ") in "beta":
+            token["inserted_by"] = ["suggest.b"]
+    doc = google.add(google.text(HEADER), table, google.text("Live beta.\n"))
+    for name in ("a", "b"):
+        doc.add_thread("suggestion", f"suggest.{name}", "The user")
+    found = json.dumps(run_command("read", google.doc_id).out["suggestions"])
+    assert "suggest.a" in found and "suggest.b" in found, found
+    assert run_command("comment", google.doc_id, "--quote", "beta", "--text", "Why?").state == "ok"
+    assert doc.comments[0]["quoted_from"] == len(doc.tokens) - len("beta.\n"), doc.comments
 
 
 def test_a_match_across_a_pending_deletion_keeps_its_number(google, run_command) -> None:
