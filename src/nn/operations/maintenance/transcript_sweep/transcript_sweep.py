@@ -139,7 +139,7 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage.
-_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:|\busage: [^⏎]*\bnn\.[\w.]+.{0,2000}?⏎ \w+: error:")
+_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:|\busage: [^⏎]*\bnn\.[\w.]+[^⏎]*(?:⏎ {2,}[^⏎]*)*⏎ \w+: error:")
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
