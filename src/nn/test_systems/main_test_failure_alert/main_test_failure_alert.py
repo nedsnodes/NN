@@ -14,6 +14,7 @@ import subprocess
 import sys
 import urllib.request
 from collections.abc import Callable, Sequence
+from http.client import HTTPException
 from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
@@ -27,15 +28,18 @@ MAIN_RUNS_PATH = "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page
 FAILED_CONCLUSIONS = ("failure", "timed_out", "startup_failure")
 UNREACHABLE_LIMIT = 6  # half an hour of failed reads in a row, then exit 2, which alerts maintenance_manager
 
-MESSAGE = """GitHub's tests on main fail since the merge of {branch}, and the run before it passed: {title}
+MESSAGE = """GitHub's tests on main fail since the merge of {branch}, and the last run with a result before it passed: {title}
 Run: {url}
 {who}
-1. See which tests failed: gh run view {run_id} --repo {repo} --log-failed | grep -oE '(FAILED|ERROR) .*' (if it prints nothing, something other than a test failed: leave out the grep)
+1. See which tests failed: gh run view {run_id} --repo {repo} --log-failed | grep -oE '(FAILED|ERROR) [^ ]+[.]py[^ ]*' (if it prints nothing, an earlier step failed and not a test: leave out the grep)
 2. If the merge caused it, fix it at once in a new pull request, or take the merge back with one: git revert {sha}
 3. If the failed test has nothing to do with the merge, it probably fails only now and then: {owner} has the test's owner fix it.
 Others go on merging meanwhile."""
 AUTHOR_ACTS = "{author} merged this, so {author} does the steps below and tells {owner} in one line what was done or which test fails by chance. Only {author} and {owner} get this message."
-OWNER_ACTS = "Only {owner} has this message, because {why}. {owner}: find who can fix it, and see that the steps below are done."
+OWNER_ASKS_AUTHOR = (
+    "{author} merged this, but may not have this message. {owner}: ask {author}, or find someone else who can fix it, and see that the steps below are done."
+)
+OWNER_ACTS = "The merge's branch names no agent, so only {owner} has this message. {owner}: find who can fix it, and see that the steps below are done."
 
 Fetch = Callable[[str], object]
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -97,7 +101,7 @@ def alert_main_test_failure(state_file: Path, fetch: Fetch, run: Runner, *, dry_
         if is_first_start or state.get("unreachable"):
             state["unreachable"] = 0
             save()
-    except OSError as error:  # urllib's errors are OSErrors
+    except (OSError, HTTPException) as error:  # urllib raises OSErrors, but HTTPException when the connection drops in the middle of an answer
         unreachable = (state or {}).get("unreachable", 0) + 1
         output["output_state"] = "error" if unreachable >= UNREACHABLE_LIMIT else "unreachable"
         output["reasons"].append(f"GitHub didn't answer, {unreachable} times in a row: {error}")
@@ -126,13 +130,12 @@ def send_main_test_failure(entry: dict, branch: str, run: Runner, output: dict) 
         text = MESSAGE.format(who=who.format(**values), **values)
         outcome = run_send_named_agent_message(MAIN_TEST_FAILURE_ALERT_TOOL_NAME, recipient, text, run)
         sent.extend(outcome.sent)
-        problems.extend([f"{recipient}: {outcome.problem}"] if outcome.problem else [])
+        problems.extend([f"{recipient} may not know that {entry['html_url']} failed: {outcome.problem}"] if outcome.problem else [])
 
     if author:
         send(author, AUTHOR_ACTS)
-    values["why"] = f"it couldn't be sent to {author}, who merged this" if author else "the merge's branch names no agent"
     if author != MAIN_TEST_FAILURE_ALERT_OWNER:
-        send(MAIN_TEST_FAILURE_ALERT_OWNER, AUTHOR_ACTS if sent else OWNER_ACTS)
+        send(MAIN_TEST_FAILURE_ALERT_OWNER, AUTHOR_ACTS if sent else OWNER_ASKS_AUTHOR if author else OWNER_ACTS)
     if sent:
         output["sent_to"], output["changed"] = sent, True
     output["warnings" if sent else "reasons"].extend(problems)
@@ -148,7 +151,7 @@ def main(
     parser = argparse.ArgumentParser(
         prog=f"uv run --project ~/NN python -m nn.test_systems.{MAIN_TEST_FAILURE_ALERT_TOOL_NAME}",
         description="Exit 0 if main's newest test results on GitHub are handled: nothing new, or the merge that broke them was reported. "
-        "Exit 2 if a report couldn't be sent, or GitHub hasn't answered for half an hour.",
+        "Exit 2 if a report couldn't be sent, or GitHub hasn't answered for half an hour; until then, a failed read exits 0.",
         allow_abbrev=False,
     )
     parser.add_argument("--dry-run", action="store_true", help="say what would be reported; send and save nothing")
