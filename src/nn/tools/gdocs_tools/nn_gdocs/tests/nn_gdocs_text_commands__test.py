@@ -145,6 +145,18 @@ def test_a_title_that_two_tabs_share_is_an_error(google, run_command, two_tabs) 
     assert (result.state, result.exit_code) == ("error", 2) and two_tabs.snapshot() == before, result
 
 
+@pytest.mark.parametrize(("name", "field"), [("read", "text"), ("export", "markdown")])
+def test_a_reading_command_gives_the_tab_that_is_named(google, run_command, two_tabs, name, field) -> None:
+    link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
+    assert "First beta." in run_command(name, google.doc_id).out[field]
+    for argv in ([google.doc_id, "--tab", "t.b"], [google.doc_id, "--tab", "Notes"], [link + "t.b"]):
+        shown = run_command(name, *argv).out[field]
+        assert "Second beta." in shown and "First" not in shown, argv
+    google.add_tab(two_tabs, google.text("Third beta.\n"), tab_id="t.c", title="Notes")
+    for argv, state in (([link + "Notes"], "not_found"), ([google.doc_id, "--tab", "Missing"], "not_found"), ([google.doc_id, "--tab", "Notes"], "error")):
+        assert run_command(name, *argv).state == state, argv
+
+
 @pytest.mark.parametrize("id_first", [True, False])
 def test_a_tabs_id_wins_over_another_tabs_title(google, run_command, run_mcp_tool, id_first) -> None:
     doc = google.add(google.text(HEADER + "First.\n"))
@@ -546,8 +558,12 @@ def test_a_list_with_nothing_written_is_refused_and_an_empty_one_is_an_error(goo
     for options in ([], ["--dry-run"]):
         result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path), *options)
         assert (result.state, result.exit_code, result.out["changed"]) == ("refused", 1, False), result
-    path.write_text("[]")
-    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    for wrong in ("[]", "[not JSON", '{"op": "append", "text": "x"}'):
+        path.write_text(wrong)
+        result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+        assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    path.write_text('[{"op": "append", "text": "x"}]')
+    result = run_command("doc_change_list_apply", "--changes", str(path))  # no doc, neither for the list nor for the change
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
 
 
@@ -582,6 +598,20 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     assert out["output_state"] == "partly_applied", out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
+
+
+def test_an_error_of_one_doc_makes_the_whole_result_an_error(google, run_command, tmp_path) -> None:
+    first = google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    before = second.snapshot()
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([change, {**change, "doc": second.doc_id}]))
+    google.after_write = lambda: setattr(google, "write_failure", 403)  # after the first doc's write
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
+    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
+    assert [d["output_state"] for d in result.out["docs"]] == ["applied", "error"], result
+    assert "A NEW." in first.view() and second.snapshot() == before
 
 
 def test_a_link_can_be_put_directly_after_another(google, run_command) -> None:

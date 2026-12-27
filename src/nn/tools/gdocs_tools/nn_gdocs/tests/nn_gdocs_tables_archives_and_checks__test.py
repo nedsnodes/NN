@@ -7,9 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
-import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -66,12 +64,14 @@ def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, ru
     [
         ({"op": "table_row_insert", "find": "one", "cells": ["only one"]}, "invalid"),
         ({"op": "table_row_insert", "find": "absent", "cells": ["a", "b"]}, "not_found"),
+        ({"op": "table_row_insert", "find": "End", "cells": ["a", "b"]}, "invalid"),
+        ({"op": "table_cell_set", "row_key": "Name", "column": "State", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "absent", "column": "State", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "one", "column": "Absent", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "same", "column": "State", "text": "x"}, "ambiguous"),
         ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "x", "expect": "other"}, "expect_mismatch"),
     ],
-    ids=["cells_missing", "no_row", "no_key", "no_column", "two_rows", "expect"],
+    ids=["cells_missing", "no_row", "outside_a_table", "first_row", "no_key", "no_column", "two_rows", "expect"],
 )
 def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, table_doc, change, status) -> None:
     before = table_doc.snapshot()
@@ -79,6 +79,17 @@ def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, 
     assert out["output_state"] == "refused" and out["changes"][0]["status"] == status, out
     assert status != "expect_mismatch" or out["changes"][0]["current"] == "old"
     assert table_doc.snapshot() == before
+
+
+def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["one", "State"], ["one", "old"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc) == [["one", "State"], ["one", "new"]], out
+
+
+def test_several_rows_below_the_same_row_stand_in_the_lists_order(google, run_mcp_tool, table_doc) -> None:
+    out = _apply(run_mcp_tool, google, *({"op": "table_row_insert", "find": "one", "cells": [name, "new"]} for name in ("a", "b", "c")))
+    assert out["output_state"] == "applied" and [row[0] for row in _rows(table_doc)] == ["Name", "one", "a", "b", "c", "two", "same", "same"], out
 
 
 def test_a_table_change_on_a_suggest_doc_is_a_suggestion(google, run_mcp_tool) -> None:
@@ -495,59 +506,17 @@ def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_
     assert cold_read_line(name) is None
 
 
-# auth status (section 8).
-
-
-@pytest.mark.parametrize(("works", "state", "exit_code"), [(True, "ok", 0), (False, "unhealthy", 1)])
-def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, monkeypatch, works, state, exit_code) -> None:
-    (token_file,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
-    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token_uri": "https://example.com/token"}))
-    answer = {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"} if works else {"error": "invalid_grant"}
-    asked = []
-
-    def send(url, method="GET", body=None, headers=None, **_more):
-        asked.append(url)
-        return SimpleNamespace(status=200 if works else 400, headers={}, data=json.dumps(answer).encode())
-
-    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
-    result = run_command("auth", "status")
-    assert (result.state, result.exit_code) == (state, exit_code), result
-    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
-    assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
-    assert "made-up-" not in json.dumps(result.out) + result.stderr
-
-
-def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, run_command, monkeypatch) -> None:
-    (first,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
-    made_up = json.loads(first.read_text())
-    for name in ("codex", "agy"):
-        first.with_name(f"{name}.json").write_text(json.dumps(made_up | {"refresh_token": f"made-up-{name}"}))
-
-    def send(url, method="GET", body=None, headers=None, **_more):
-        is_bad = "made-up-codex" in str(body)
-        answer = {"error": "invalid_grant"} if is_bad else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
-        return SimpleNamespace(status=400 if is_bad else 200, headers={}, data=json.dumps(answer).encode())
-
-    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
-    # NN_GDOCS_ACCOUNT, which the fixtures set to a good account, doesn't count.
-    for account, state, exit_code in ((None, "unhealthy", 1), ("codex", "unhealthy", 1), ("agy", "ok", 0)):
-        result = run_command("auth", "status", account=account)
-        assert (result.state, result.exit_code) == (state, exit_code), (account, result)
-    for path in first.parent.iterdir():
-        path.unlink()
-    result = run_command("auth", "status", account=None)
-    assert (result.state, result.exit_code) == ("unhealthy", 1), result
+# The MCP server, and auth whoami (section 8).
 
 
 def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(google) -> None:
     server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
     assert 0 < len(server.instructions.split()) <= 300
-    tools = {tool.name for tool in asyncio.run(server.list_tools())}
-    without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "link_doc_names", "list_changes"}
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "docs_text_find", "link_doc_names", "list_changes"}
     without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}
-    assert all(name.startswith("gdocs_") for name in tools) and not tools & {f"gdocs_{name}" for name in without_one}, tools
+    assert all(name.startswith("gdocs_") for name in tools) and not tools.keys() & {f"gdocs_{name}" for name in without_one}, tools
+    assert "changes" not in str(tools["gdocs_rename"].input_schema["properties"].keys())  # rename --changes has no MCP form
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:

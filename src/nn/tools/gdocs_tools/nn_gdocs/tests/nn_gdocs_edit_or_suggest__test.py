@@ -419,7 +419,8 @@ def test_a_header_change_right_beside_a_pending_suggestion_is_a_suggestion(googl
     before = doc.view(accepted=False)
     changes = [{"op": "insert_before", "find": " · #suggest", "text": " and z"}]  # the text found isn't itself a suggestion
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
-    assert out["write_mode"] == "SUGGEST" and doc.view(accepted=False) == before, out
+    assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST"), out
+    assert doc.view(accepted=False) == before and doc.view().startswith("Owner: x and y and z · #suggest\n"), doc.view()
 
 
 def test_a_change_of_header_words_with_a_suggested_link_is_a_suggestion(google, run_command) -> None:
@@ -428,7 +429,8 @@ def test_a_change_of_header_words_with_a_suggested_link_is_a_suggestion(google, 
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.view(accepted=False)
     result = run_command("edit-replace", google.doc_id, "--find", "x", "--replace", "NEW", "--occurrence", "1")
-    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST") and doc.view(accepted=False) == before, result
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    assert doc.view(accepted=False) == before and "NEW" in doc.view()
 
 
 def test_a_header_line_that_shares_its_paragraph_with_a_horizontal_line_is_never_edited_directly(google, run_command) -> None:
