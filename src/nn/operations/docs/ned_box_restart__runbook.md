@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:01Z · #last\_fast\_review: 2026-12-26T23:35Z · #last\_full\_review: 2026-12-26T06:41Z
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:54Z · #last\_fast\_review: 2026-12-26T23:35Z · #last\_full\_review: 2026-12-26T06:41Z
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [setup\_\_AA](../setup/setup__AA.md)
 
@@ -55,7 +55,7 @@ To call the restart off, undo only the steps you have done. First undo step 5: `
    - systemctl --failed and systemctl --user --failed show nothing new.
    - findmnt /mnt/backup prints the backup disk (ned-box starts without it if it is missing), and findmnt /tmp prints nothing, because /tmp is kept on the main disk (tmp.mount is masked).
 3. Message each agent that has work to go on with. The message starts it.
-4. Find agents that the restart cut off: each has a file `~/.local/state/nn-agents/`AGENT-NAME-session.json without "parked": true in it, but no tmux session. (Parking deletes the file, or marks it "parked": true for a coder or test\_coder; leave those closed.) After a planned restart there are none. Start each one with `uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start AGENT-NAME GITHUB-ACCOUNT`, which resumes its session. Its account is in `~/.config/nn-agents/nn-agents.json`.
+4. Find agents that the restart cut off: each has a file `~/.local/state/`nn-agents/AGENT-NAME/session\_record.json without "parked": true in it, but no tmux session. (Parking deletes the file, or marks it "parked": true for a coder or test\_coder; leave those closed.) After a planned restart there are none. Start each one with `uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_start AGENT-NAME GITHUB-ACCOUNT`, which resumes its session. Its account is in `~/.config/nn-agents/nn-agents.json`.
 5. Check that the agents can be reached: `uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control` exits 0.
 6. Tell nn-leader that ned-box is back, what didn't come back, and to check that the Mac's mount of ned-box works. Then delete restart\_under\_way.md, and disable and delete the copied service.
 

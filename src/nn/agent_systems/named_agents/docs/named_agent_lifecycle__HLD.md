@@ -1,4 +1,4 @@
-**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T11:42Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T23:52Z
+**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T14:19Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T23:52Z
 
 Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
 
@@ -14,7 +14,7 @@ For whoever changes, reviews or tests how named agents are created, started, han
 
 What it is for: a named agent's name marks an area of responsibility, not an all-day session. A session runs while the area has work. When it has none, the agent parks: its session ends, and what it needs next time stays in its `session_handoff_note`, in the task list, in its worktree and in the old session's dialog. When the agent still has work but its context is large, it hands off to a fresh session of itself. So the number of live sessions, and the memory they use, follow the work in flight, not the size of the roster.
 
-Why: a fresh start is cheap (18 seconds and $0.12 in the first test, 2026-12-08), while a running session rereads its whole context on every call. More running agents help only while reviews and tests keep up.
+Why: a fresh start costs little beside a long session (for a test\_coder $1.26 in the median, up to its first edit, measured on 2026-12-27), and a running session rereads its whole context on every call. More running agents help only while reviews and tests keep up.
 
 What makes it happen without anyone remembering it: named\_agent\_context\_handoff\_hook reminds an agent whose context passes its limit. Its instructions tell it to park when it has no work. The answer of named\_agent\_park says how to end the turn. The first prompt gives the next session everything that was left for it. And the wake daemon starts a parked agent when a message comes. Two things nobody is reminded of: a session that crashed or hangs (section 5), and an agent that had work in hand when the machine restarted (section 11).
 
@@ -72,12 +72,12 @@ The agent runs named\_agent\_park --hand-off, writes its `note` and ends its tur
 
 ### Park
 
-The agent runs named\_agent\_park, writes its note and ends its turn, when nothing is left that it can do now. Its session stays open until it has been quiet for 10 minutes, or for an hour if the user has just been writing to it, because the next message often comes within minutes and would cost a new start. Then the session ends. The worktree stays.
+The agent runs named\_agent\_park, writes its note and ends its turn, when nothing is left that it can do now. Its session stays open until it has been quiet for 10 minutes, or for an hour if the user has just been writing to it, because the next message often comes within minutes and would cost a new start. Then the session ends. The worktree stays. A coder or test\_coder whose parked session is opened again doesn't have to do this a second time: its start also starts the waiting park, without the command and without a note, because the same session comes back. In three test\_coders, parking again and again took 13% of what their turns cost.
 
 - The checks are those of a hand-off, and a manager gets an alert here too if the session can't be ended. The 10 minutes are park\_quiet\_wait\_s, in seconds, in nn-agents.json.
 - If all that is left is waiting for another agent, it pushes its branch, has a row for the wait in agent\_tasks\_\_list (Drive only), and parks. That agent's message wakes it.
 - A review, CI and the user's answer wake nobody. So the agent doesn't park while it waits for a review or CI: it waits with a command in the background, whose end continues its session, and parks afterwards. If it waits for the user's answer, it asks nn-leader to message it with the answer.
-- A message during the wait goes to the open session, and the park goes on by itself: the wait starts again when that turn has ended. The agent cancels the park only if the message brings work that goes on after the turn. A message sent in the last seconds, while the session is closing, waits until it has ended and then starts the agent.
+- A message during the wait goes to the open session, and the park goes on by itself: the wait starts again when that turn has ended. The agent cancels the park only if the message brings work that goes on after the turn. A waiting park that the start of a coder or test\_coder made waits for background commands and subagents, so the agent cancels it only for a timer. A message sent in the last seconds, while the session is closing, waits until it has ended and then starts the agent.
 - named\_agent\_park leaves a session open on purpose if it is still busy after 30 minutes, or if its work was no longer saved at the end of the wait.
 
 ### Wake
@@ -116,7 +116,7 @@ A rule or fact that stays true never goes in the note, because it would be copie
 
 ### The Old Session's Dialog
 
-An agent writes its note from memory, so it can leave out or change what the user said. So named\_agent\_start also writes the old session's dialog ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), `session_dialog`) to \~/.local/state/nn-agents/NAME\_previous\_dialog.md, on the machine where NAME starts, and the first prompt tells the new session to read it. Where the note misstates what was said, the dialog wins. The new session isn't asked to compare the two, because that would fill its context with the mechanics of the hand-off.
+An agent writes its note from memory, so it can leave out or change what the user said. So named\_agent\_start also writes the old session's dialog ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), `session_dialog`) to \~/.local/state/nn-agents/NAME/previous\_dialog.md, on the machine where NAME starts, and the first prompt tells the new session to read it. Where the note misstates what was said, the dialog wins. The new session isn't asked to compare the two, because that would fill its context with the mechanics of the hand-off.
 
 - It holds, word for word, what the user typed, what the agent wrote, and the messages between agents. Queued messages that the old session never read come last. It leaves out tool calls and results, thinking, subagents and text that programs wrote. So the user's answers to the question tool, and their reasons for refusing a tool call, are only in the transcript.
 - A program writes it, so the ending agent doesn't choose what its successor sees. It isn't summarized.
@@ -131,7 +131,7 @@ The new session loads AGENTS.md, its instructions and the first prompt, reads th
 
 ## 5. Crashes and Hangs
 
-named\_agent\_start gives each session its own ID and records it in \~/.local/state/nn-agents/NAME-session.json. named\_agent\_park deletes that record just before it ends the session, or, for a coder's or test\_coder's session that will be opened again, marks it "parked": true. So a record without that mark and without a running tmux session means a crash, an out-of-memory kill or a reboot. The next start then runs claude --resume with that ID, and the agent has its whole conversation back, with the same name and Remote Control link. Claude Code asks no question (checked on 2026-12-23 and 26, with 2.1.357 and 2.1.358, the second on a session of 380,000 tokens that was ten hours old).
+named\_agent\_start gives each session its own ID and records it in \~/.local/state/nn-agents/NAME/session\_record.json. named\_agent\_park deletes that record just before it ends the session, or, for a coder's or test\_coder's session that will be opened again, marks it "parked": true. So a record without that mark and without a running tmux session means a crash, an out-of-memory kill or a reboot. The next start then runs claude --resume with that ID, and the agent has its whole conversation back, with the same name and Remote Control link. Claude Code asks no question (checked on 2026-12-23 and 26, with 2.1.357 and 2.1.358, the second on a session of 380,000 tokens that was ten hours old).
 
 - Nothing watches for crashes: a crashed agent stays down until a message arrives for it, or someone starts it. A session that hangs while its tmux session lives on isn't noticed either.
 - The first prompt of a resumed session says that it probably crashed, and that a command it was running may have finished, stopped partway or still be running.

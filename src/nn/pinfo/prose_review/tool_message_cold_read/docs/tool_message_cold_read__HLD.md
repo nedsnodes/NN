@@ -1,4 +1,4 @@
-Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/pinfo/prose\_review/tool\_message\_cold\_read/docs/tool\_message\_cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:26Z · #last\_fast\_review: 2026-12-27T06:49Z · #last\_full\_review: 2026-12-27T06:49Z
+Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/pinfo/prose\_review/tool\_message\_cold\_read/docs/tool\_message\_cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:47Z · #last\_fast\_review: 2026-12-27T06:49Z · #last\_full\_review: 2026-12-27T06:49Z
 
 Related: prose\_review\_\_contract (Drive only) · [cold\_read\_\_HLD](../../cold_read/docs/cold_read__HLD.md) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../../tools/tool_and_meta_tool_writing__AA.md)
 
@@ -6,7 +6,7 @@ Related: prose\_review\_\_contract (Drive only) · [cold\_read\_\_HLD](../../col
 
 # A Daily Cold Read of the Messages That Programs Give Agents
 
-For whoever builds, tests or changes tool\_message\_cold\_read. What it promises is in prose\_review\_\_contract (Drive only), section 3. It isn't built yet.
+For whoever builds, tests or changes tool\_message\_cold\_read. What it promises is in prose\_review\_\_contract (Drive only), section 3.
 
 An error, a refusal or a warning of a few words is below the size that asks for a cold read (more than 30 changed words, [prose\_review\_\_AA](../../prose_review__AA.md)), so nobody ever read these messages as an agent does. Once a day this job gives new messages, and some old ones, to a reader who hasn't seen the code: it gets the message and the situation, and says what it would do next. If the message misleads the reader, or often leaves agents guessing, the program's owner gets the message, the reason and a better wording.
 
@@ -33,7 +33,7 @@ How often agents got a piece: code searches the transcripts of the last 7 days, 
 
 Each batch takes three calls of a Sonnet mini-agent, all with the context pack of the cold read ([cold\_read\_\_HLD](../../cold_read/docs/cold_read__HLD.md), section 1). The pack has AGENTS.md, although [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) leaves it out of new kinds: the reader stands in for an agent that gets the message, and such an agent has read AGENTS.md. The other two calls could do without it, but the trials ran with it, and leaving it out would need a new trial.
 
-1. List the messages: gets the whole code of the batch's programs, and their unread pieces with numbers. For each whole message that holds one of these pieces, it gives the numbers of its pieces, the text, when an agent gets it, and the right next step for the agent, judged from the code, or "nothing". It also names the pieces that no agent gets. If a piece is in neither list, the answer isn't usable.
+1. List the messages: gets the whole code of the batch's programs, and their unread pieces with numbers. For each whole message that holds one of these pieces, it gives the numbers of its pieces, the text, when an agent gets it, and the right next step for the agent, judged from the code, or "nothing". It also names the pieces that no agent gets. If a piece is in neither list, the answer isn't usable. Code then adds the message's pieces from other batches: those of the batch's programs that can be counted and whose longest part stands in the message, but not only inside a longer piece.
 2. Read them cold: gets each message and when it is sent, but no code. If all its pieces that can be counted came in the transcripts, it also gets the newest case of the rarest one, because the others can also be in other messages: the command that the agent had run, or that the message came from a hook, and what the agent saw, after transcript\_read\_\_common has removed what looks like a secret. It gives the next step that it would take, and what it had to guess or look up.
 3. Compare the steps: gets the message, the right step, the reader's step and the reader's guesses. Its verdict is ok, misled (the reader would do harm, waste work or leave out what is needed) or guessed (the step is right, but the reader had to guess or look up something that the program could have said). For misled and guessed, it gives the reason and a better wording. A harmless extra step is ok.
 
@@ -44,17 +44,17 @@ The job reports every misled, but guessed only for a message that came 5 times o
 ## 4. What the Owner Gets
 
 - The owner is the one in the header of the nearest `__AA` page at or above the program's folder, but not above src/nn/. If there is none, prose\_review\_system\_manager gets the findings. If a piece stands in several programs, the finding names them all, and goes to the owner of the one that call 1 read.
-- Each owner gets at most one notice a run, with all their findings. Each has an ID, the program and the line of its first piece, the message, when it is sent, the right step, the reader's step, the reason and the better wording.
-- The owner decides, and records each finding with one command, which the notice gives: accepted (the message is or will be changed), declined (the finding is right, but not worth a change) or mistaken (the finding is wrong). A finding is sent once. If two findings of a run share a piece, only one is sent, and misled goes before guessed. A message with a changed piece has a new piece, so a later run reads it.
+- Each owner gets at most one notice a run, with all their findings. Each has an ID, the program and the first line there with one of its pieces, the message, when it is sent, the right step, the reader's step, the reason and the better wording.
+- The owner decides, and records each finding with one command, which the notice gives: accepted (the message is or will be changed), declined (the finding is right, but not worth a change) or mistaken (the finding is wrong). A finding is sent once, also if a later batch gives the same message again. If two findings of a run share a piece, only one is sent, and misled goes before guessed. A message with a changed piece has a new piece, so a later run reads it.
 
 ## 5. Why Once a Day
 
 - Not in changed\_files\_check: that check runs after every call of an agent, asks no model and has 5 seconds.
-- Not in the code review: of the 553 merges in the five days before December 27, 2026, 231 changed a message. With three calls for each, at about $0.20 for a few messages, that would be about $9 a day, against at most about $3 for daily batches, and merges would wait for it. The drawback: a bad message is on main before anyone reads it.
+- Not in the code review: of the 553 merges in the five days before December 27, 2026, 231 changed a message. With three calls for each, at about $0.20 for a few messages, that would be about $9 a day, against at most about $6 for daily batches, and merges would wait for it. The drawback: a bad message is on main before anyone reads it.
 
 ## 6. Cost, and What Ends or Slows It
 
-A batch costs about $0.31 for the three calls (Sonnet 5.6, December 2026). All old pieces together cost about $13, spread over about two weeks. New ones cost at most about $3 a day. The limits in section 2 keep a run under about $4.
+A batch costs about $0.30 to $0.60 for the three calls (Sonnet 5.6, December 2026), the most for large programs, because the first call gets their whole code. All old pieces together cost about $15 to $35, spread over about three weeks. New ones cost at most about $6 a day. The limits in section 2 keep a run under about $8.
 
 - The old pieces end by themselves. After that, a day without new pieces costs nothing.
 - Every four weeks, prose\_review\_system\_manager looks at the decisions. If owners accepted fewer than one in three of the findings that they decided on, or left more than half without a decision, it fixes the prompts, or makes the job weekly, or ends it.
