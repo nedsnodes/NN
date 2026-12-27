@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/end\_to\_end\_test\_\_HLD.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:59Z · #last\_fast\_review: 2026-12-26T22:39Z · #last\_full\_review: 2026-12-26T06:49Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/end\_to\_end\_test\_\_HLD.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:22Z · #last\_fast\_review: 2026-12-26T22:39Z · #last\_full\_review: 2026-12-26T06:49Z
 
 Related: test\_systems\_\_contract (Drive only) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -14,7 +14,7 @@ There is one suite so far, for the life of a named agent: named\_agent\_lifecycl
 
 A plain Python program, called the driver below, runs every step, checks the result and writes the report. No model does any of that, so a run costs little, always follows the same steps, and doesn't depend on an agent remembering to do it.
 
-A model runs only as part of what is being tested. In this suite that is mainly a trial agent, nn-lifecycle-trial: it is set up like any named agent, but exists only for the test. NN's tool for sending messages also uses a small model, in the two steps that send the agent a message. Once a run that hasn't passed is over, maintenance\_manager reads the report and decides what to do, because that needs judgment.
+A model runs only as part of what is being tested. In this suite that is mainly a trial agent, nn-lifecycle-trial: it is set up like any named agent, but exists only for the test. NN's tool for sending messages also uses a small model, for one step. Once a run that hasn't passed is over, maintenance\_manager reads the report and decides what to do, because that needs judgment.
 
 ## 2. What the Lifecycle Suite Does
 
@@ -46,7 +46,7 @@ A suite that silently stopped running would look like one that always passes. No
 A test must never wake a real agent, change a real agent's state or alert the user. The one exception is the message to maintenance\_manager about a run that didn't pass, which may wake it.
 
 1. A config of its own. The suite gives its own config, \~/.config/nn-agents/nn-agents\_\_test.json, to the tools that park the trial agent, send it a message and wake it. named\_agent\_start has no option for a config, so it reads the real one, which doesn't list the trial agent. Real agents use nn-agents.json. The test config lists only the trial agent. So the alert of a failed park reaches no real agent: it only goes into the alert log. It also sets park\_quiet\_wait\_s to 0, so that a park begins at once.
-2. A name that ends in -trial. The driver refuses any other name, so it can't be pointed at a real agent: named\_agent\_create gives a real agent only a name such as SYSTEM\_manager, SYSTEM\_expert or SYSTEM\_test\_manager. Trial agents aren't in [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The trial agent's instructions doc, trial\_nn-lifecycle-trial\_\_instructions (Drive only), is in the NN folder in Google Drive, like those of real agents.
+2. A name that ends in -trial. The driver refuses any other name, so it can't be pointed at a real agent: named\_agent\_create gives a real agent only a name such as SYSTEM\_manager, SYSTEM\_expert or SYSTEM\_tester. Trial agents aren't in [agents\_roster](../../agent_systems/named_agents/agents_roster.md). The trial agent's instructions doc, trial\_nn-lifecycle-trial\_\_instructions (Drive only), is in the NN folder in Google Drive, like those of real agents.
 3. Its own instructions. They tell the trial agent to do no project work, and to run only the commands that it is given.
 4. ned-box only. A second session with the same name is refused only on the same machine, so a trial agent must live on one machine. This also avoids the notification that a failed park shows on a Mac.
 5. One run at a time. The driver holds a lock file, so a run by hand and a run by the timer can't overlap: the second one reports busy and does nothing.

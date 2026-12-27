@@ -1,4 +1,4 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:41Z · #last\_fast\_review: 2026-12-26T23:35Z · #last\_full\_review: 2026-12-26T06:41Z
+Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:26Z · #last\_fast\_review: 2026-12-26T23:35Z · #last\_full\_review: 2026-12-26T06:41Z
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [setup\_\_AA](../setup/setup__AA.md)
 
@@ -72,6 +72,6 @@ Nothing was written down beforehand, so whoever notices the restart messages ope
 
 An agent that is already parking stays open if a message reaches it: the message cancels the park. If `tmux ls` shows an agent that you asked to park with neither AGENT-NAME-quiet-park nor AGENT-NAME-park beside it, ask it to run its park command again.
 
-A timer with `Persistent=true` that missed a run starts its job as soon as ned-box starts, before the network is up. A job that needs the network can then fail with Could not resolve host, and it shows as a new failed unit in After the Restart, step 2. Check that its next run succeeds. A job whose name starts with nn- first waits up to a minute until api.github.com resolves (src/nn/operations/maintenance/NN\_job.conf), and then runs either way, so it can still fail this way if the network takes longer. Timers without Persistent=true wait for their next scheduled time.
+A timer with `Persistent=true` that missed a run starts its job as soon as ned-box starts, before the network is up. A job that needs the network can then fail with Could not resolve host, and it shows as a new failed unit in After the Restart, step 2. Check that its next run succeeds. A job whose service file has the ExecStartPre line of nn-disk-space-check.service first waits up to a minute until api.github.com resolves, and then runs either way, so it can still fail this way if the network takes longer. Timers without Persistent=true wait for their next scheduled time.
 
 Stopping nn-named-agent-resume-daemon in Before the Restart, step 5, leaves it marked failed (status 143). That is harmless.
