@@ -667,6 +667,14 @@ BESIDE_EACH_OTHER = {
         [{"bullet"}, {"one"}],
         [],
     ),
+    "below_the_only_item_that_becomes_text": (
+        "suggest",
+        [ABOVE, ("number", "one"), ("text", "Alpha")],
+        [{"op": "paragraph_kind_set", "find": "one", "kind": "normal_text"}, _change("replace", "Alpha", "1. New")],
+        [ABOVE, ("text", "one"), ("number", "New")],
+        [{"New"}],
+        [],
+    ),
     "above_an_item_with_the_number_that_it_gets": (
         "edit",
         [ABOVE, *ONE_TWO],
@@ -697,11 +705,29 @@ def test_a_run_beside_another_change_of_the_list_is_what_its_new_place_makes_it(
     assert _names("\n".join(out["warnings"]), *named) and bool(out["warnings"]) == bool(named), out["warnings"]
 
 
-def test_a_numbered_line_below_an_unmarked_one_joins_the_item_below(make, change) -> None:
-    doc = make(*ONE_TWO)
-    change("insert_after", "one", "\nplain\n3. x", "suggest")
-    _assert_lines(doc, [("number", "one"), ("text", "plain"), ("number", "x"), ("number", "two")], ONE_TWO)
-    assert set(doc.lists().values()) == {"kix.numbers"}
+@pytest.mark.parametrize(
+    ("how", "kind", "op", "find", "new"),
+    [
+        ("suggest", "number", "insert_after", "one", "\nplain\n3. x"),
+        ("change_list", "number", "insert_before", "two", "plain\n2. x\n"),
+        ("change_list", "bullet", "insert_before", "two", "plain\n- x\n"),
+    ],
+    ids=["below_an_item_suggested", "above_an_item", "bullet_above_a_bullet"],
+)
+def test_an_unmarked_line_above_a_marked_one_is_normal_text_between_two_items(make, change, how, kind, op, find, new) -> None:
+    before = [(kind, "one"), (kind, "two")]
+    doc = make(*before)
+    change(op, find, new, how)
+    _assert_lines(doc, [before[0], ("text", "plain"), (kind, "x"), before[1]], before)
+    assert kind == "bullet" or set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize("how", ["edit", "suggest"])
+def test_a_numbered_line_with_a_line_break_in_place_of_three_paragraphs_is_an_item(make, change, how) -> None:
+    before = [("text", "p"), ("text", "q"), ("text", "r"), BELOW]
+    doc = make(*before)
+    assert change("replace", "p\nq\nr", "1. one\n", how) == ""
+    _assert_lines(doc, [("number", "one"), ("text", ""), BELOW], before)
 
 
 def test_a_numbered_line_put_into_the_middle_of_an_item_is_the_next_item(make, change) -> None:
@@ -721,13 +747,17 @@ def test_a_lone_carriage_return_between_numbered_lines_is_a_line_break(make, cha
 # In place of old text.
 
 
-@pytest.mark.parametrize(("how", "number"), [("edit", 2), ("suggest", 5)], ids=["its_number", "another_number_suggested"])
-def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make, change, how, number) -> None:
-    before = [*THREE, ("text", "Below.")]
+@pytest.mark.parametrize(
+    ("how", "words", "new", "number"),
+    [("edit", "b", "new", 2), ("suggest", "b", "new", 5), ("edit", " b", " b more", 2), ("suggest", "\tb", "\tb more", 2)],
+    ids=["its_number", "another_number_suggested", "space_in_front", "tab_in_front_suggested"],
+)
+def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make, change, how, words, new, number) -> None:
+    before = [THREE[0], ("number", words), THREE[2], ("text", "Below.")]
     doc = make(*before)
-    warnings = change("replace", "2. b", f"{number}. new", how)
+    warnings = change("replace", f"2. {words}", f"{number}. {new}", how)
     assert (warnings == "") if number == 2 else re.search(r"\b5\b", warnings), warnings
-    _assert_lines(doc, [before[0], ("number", "new"), *before[2:]], before)
+    _assert_lines(doc, [before[0], ("number", new), *before[2:]], before)
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
