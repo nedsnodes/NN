@@ -662,6 +662,7 @@ if [ "$1" = -m ]; then
 fi
 answer="$here/answer $before $last"
 [ -f "$answer" ] || answer="$here/answer $last"
+[ "$reads" -ge 2 ] && [ -f "$here/answer second read" ] && answer="$here/answer second read"
 [ -f "$answer" ] || fail 1
 /bin/cat "$answer"
 [ "$command" ] && printf ', "revision_id": "revision_%s"' "$calls"  # each read has one of its own: the number of the call
@@ -689,6 +690,7 @@ class Command:
         self.now = datetime.now(UTC)
         self.change_exit = 0  # the exit code of notified_agents_change
         self.failing_reads: tuple[int, int] | None = None  # from which read of DOC in a run the reads fail, and with which exit code
+        self.second_read: dict[str, Any] | None = None  # what the reads of DOC give from the second in a run on, if not the same as the first
         self.resolve_fails = False
         self.not_json: set[str] = set()  # docs for which nn-gdocs prints something else than JSON
         self.during_message: Callable[[], None] | None = None  # changes the docs while the next message is sent
@@ -739,6 +741,8 @@ class Command:
         listing = {"files": [{"id": i, "name": doc["title"], "mimeType": GOOGLE_DOC, "folder": ""} for i, doc in self.drive.docs.items()]}
         answers = {folder: listing, **{doc_id: without_closed(doc) for doc_id, doc in self.drive.docs.items()}}
         answers |= {f"{doc_id} --include-closed": doc for doc_id, doc in self.drive.docs.items()}
+        if self.second_read is not None:
+            answers["second read"] = self.second_read
         for old in self.folder.glob("answer *"):
             old.unlink()
         for name, answer in answers.items():
@@ -1798,10 +1802,9 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
 NO_ANSWER_ON_WHO_IS_NOTIFIED: list[dict[str, Any]] = [{"notified_agents": None, "drive_values_error": "Drive did not answer"}, {}]
 
 
-def without_notified_agents(command: Command, instead: dict[str, Any]) -> None:
-    doc = command.drive.docs["DOC"]
-    del doc["notified_agents"]
-    doc |= instead
+def without_notified_agents(command: Command, instead: dict[str, Any]) -> dict[str, Any]:
+    """DOC as nn-gdocs then reads it."""
+    return {name: value for name, value in command.drive.docs["DOC"].items() if name != "notified_agents"} | instead
 
 
 @pytest.mark.parametrize("instead", NO_ANSWER_ON_WHO_IS_NOTIFIED, ids=["null", "missing"])
@@ -1813,7 +1816,7 @@ def test_a_doc_whose_notified_agents_are_unknown_counts_as_not_read(command: Com
         command.drive.docs["DOC_2"]["suggestion_threads"].append(accepted(command, "suggest.b"))
 
     docs()
-    without_notified_agents(command, instead)
+    command.drive.docs["DOC"] = without_notified_agents(command, instead)
     code, output = command.tell_decisions("--tell_owners")
     assert (code, output["output_state"], removals(command)) == (2, "error", 0)
     (error,) = output["errors"]
@@ -1829,7 +1832,7 @@ def test_a_doc_whose_notified_agents_are_unknown_counts_as_not_read(command: Com
 @pytest.mark.parametrize("instead", NO_ANSWER_ON_WHO_IS_NOTIFIED, ids=["null", "missing"])
 def test_without_telling_decisions_too_such_a_doc_counts_as_not_read(command: Command, instead: dict[str, Any], dry_run: bool) -> None:
     set_doc(command, suggested("suggest.a", (HUMAN, "ACCEPT", 1)), waits=(waiting("AAAA"),), comments=(thread(hours=60),))
-    without_notified_agents(command, instead)
+    command.drive.docs["DOC"] = without_notified_agents(command, instead)
     output = command.drive.sweep(dry_run=dry_run)
     assert (output["output_state"], [error["doc_id"] for error in output["errors"]]) == ("error", ["DOC"])
     assert (output["closed"], output["unanswered"], output["decided_suggestions"], command.drive.resolved) == ([], [], [], [])
@@ -2213,6 +2216,24 @@ def test_a_second_read_that_fails_is_an_error_and_the_removal_is_tried_again(com
     assert (code, told_to(output), output["entries_removed"], removals(command)) == (0, {}, REMOVED, 1)
 
 
+@pytest.mark.parametrize("after_7_days", [True, False])
+@pytest.mark.parametrize("instead", NO_ANSWER_ON_WHO_IS_NOTIFIED, ids=["null", "missing"])
+def test_a_second_read_without_notified_agents_is_an_error_and_the_removal_is_tried_again(
+    command: Command, instead: dict[str, Any], after_7_days: bool
+) -> None:
+    set_doc(command, *([] if after_7_days else [accepted(command)]))
+    if after_7_days:
+        command.tell_decisions()
+    command.second_read = without_notified_agents(command, instead)
+    code, output = command.tell_decisions(after=7 * A_DAY if after_7_days else timedelta(0))
+    assert (code, output["output_state"], output["entries_removed"], removals(command)) == (2, "error", [], 0)
+    (error,) = output["errors"]
+    assert "Page DOC" in json.dumps(error) and instead.get("drive_values_error", "") in error["error"]
+    command.second_read = None
+    code, output = command.tell_decisions(after=A_MINUTE)
+    assert (code, told_to(output), output["entries_removed"], removals(command)) == (0, {}, REMOVED, 1)
+
+
 def test_a_run_that_stops_after_a_removal_still_lists_it(command: Command) -> None:
     """The removal is all that the run changes: the decision was told before, and the comment is too old to be new."""
     known = accepted(command)
@@ -2343,7 +2364,7 @@ def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command, instead: 
     if instead is None:
         command.failing_reads = (1, 2)
     else:
-        without_notified_agents(command, instead)
+        command.drive.docs["DOC"] = without_notified_agents(command, instead)
     assert command.tell_decisions(after=3 * A_DAY)[0] == 2
     command.failing_reads = None
     set_doc(command)
