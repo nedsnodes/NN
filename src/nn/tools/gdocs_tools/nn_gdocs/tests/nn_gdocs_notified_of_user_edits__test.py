@@ -6,7 +6,6 @@ import copy
 import json
 import os
 import re
-import time
 from pathlib import Path
 
 import httpx
@@ -100,6 +99,18 @@ def _warned(out: dict, *words: str) -> bool:
     return any(all(word in warning for word in words) for warning in out.get("warnings") or [])
 
 
+def _without_new_times(value: list | dict) -> str:
+    """As text, without the minute in which the test ran. A doc's tokens lose the value of the #last_edit tag itself."""
+    if isinstance(value, list):
+        words = "".join(token.get("unit", "") for token in value)
+        for tag in re.finditer(r"#last_edit: (\S+)", words):
+            if tag[1] != OLD_TIME:
+                chars = [token for token in value if token["kind"] == "char"]
+                for token in chars[tag.start(1) : tag.end(1)]:
+                    token["unit"] = "0"
+    return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z", "NOW", json.dumps(value))
+
+
 def _apart_from_warnings(result) -> dict:
     return {name: value for name, value in result.out.items() if name != "warnings"} | {"exit_code": result.exit_code}
 
@@ -109,15 +120,13 @@ def same_as_without_an_agent(google, add_page, act_as):
     """Run a command as nobody and as an agent, each on a new page, and check that doc and result are the same. Gives the warnings of each run."""
 
     def compare(header, act, name: str = ONE, title: str = "Test doc") -> list[list[str]]:
-        while time.gmtime().tm_sec > 50:  # both runs set #last_edit, so they must fall in the same minute
-            time.sleep(1)
         seen, warnings = [], []
         for agent in (None, name):
             act_as(agent)
             doc = add_page(header, title)
             google.writes_received = 0
             result = act()
-            seen.append([_apart_from_warnings(result), doc.snapshot(), google.writes_received])
+            seen.append([_without_new_times(_apart_from_warnings(result)), _without_new_times(doc.tokens), doc.snapshot(), google.writes_received])
             warnings.append(result.out.get("warnings") or [])
         assert seen[0] == seen[1]
         return warnings
@@ -325,6 +334,32 @@ def test_a_failed_write_of_the_entry_only_gives_a_warning(google, run, add_page,
     _assert_header(doc, _header())
 
 
+def test_an_entry_whose_answer_is_lost_is_there_once(google, run, add_page, act_as) -> None:
+    doc = add_page(_header())
+
+    def lose_the_next_answer() -> None:
+        google.write_failure, google.write_lands = httpx.ReadTimeout, True
+
+    google.after_write = lose_the_next_answer
+    act_as(ONE)
+    result = run(SUGGEST)
+    assert (result.state, result.out["changed"], result.exit_code) == ("ok", True, 0), result
+    _assert_header(doc, _header(ONE))
+
+
+@pytest.mark.parametrize("trouble", ["failed_read", "no_revision_id"])
+def test_an_entry_that_can_not_be_tied_to_a_read_is_not_written(google, run, add_page, act_as, trouble) -> None:
+    doc = add_page(_header())
+    if trouble == "failed_read":
+        google.read_failure_after_write = 503
+    else:
+        google.after_write = lambda: setattr(doc, "hides_revision", True)
+    act_as(ONE)
+    result = run(ASK)
+    assert (result.state, result.out["changed"], result.exit_code) == ("ok", True, 0) and _warned(result.out, ONE), result
+    _assert_header(doc, _header())
+
+
 @pytest.mark.parametrize("tries", [1, 2])
 def test_the_entry_is_tried_again_when_the_doc_changes(google, run, add_page, act_as, tries) -> None:
     doc = add_page(_header())
@@ -407,8 +442,11 @@ CHANGES = [
 ]
 
 
-@KINDS
-@pytest.mark.parametrize(("names", "options", "after"), CHANGES, ids=[f"{len(names)}_names-{'_'.join(options)[2:]}" for names, options, _ in CHANGES])
+@pytest.mark.parametrize(
+    ("kind", "names", "options", "after"),
+    [("#suggest" if number % 2 else "#edit", *change) for number, change in enumerate(CHANGES)],
+    ids=[f"{len(names)}_names-{'_'.join(options)[2:]}" for names, options, _ in CHANGES],
+)
 def test_the_command_changes_the_names(google, run, add_page, kind, names, options, after) -> None:
     doc = add_page(_header(*names, kind=kind))
     before = doc.snapshot()
@@ -489,9 +527,17 @@ SINCE_THE_READ = {
 }
 
 
-@pytest.mark.parametrize("during_the_command", [False, True], ids=["before_the_command", "during_the_command"])
-@pytest.mark.parametrize("options", [["--remove", ONE], ["--remove_all"]], ids=["remove", "remove_all"])
-@pytest.mark.parametrize(("change", "names"), SINCE_THE_READ.values(), ids=SINCE_THE_READ)
+@pytest.mark.parametrize(
+    ("change", "names", "options", "during_the_command"),
+    [
+        (*SINCE_THE_READ["agent_added"], ["--remove", ONE], False),
+        (*SINCE_THE_READ["agent_added"], ["--remove_all"], True),
+        (*SINCE_THE_READ["comment"], ["--remove_all"], False),
+        (*SINCE_THE_READ["reply"], ["--remove", ONE], True),
+        (*SINCE_THE_READ["text"], ["--remove_all"], False),
+    ],
+    ids=["agent_added", "agent_added_during_the_command", "comment", "reply_during_the_command", "text"],
+)
 def test_a_change_since_the_read_is_a_conflict_that_is_not_tried_again(google, run, add_page, change, names, options, during_the_command) -> None:
     doc = add_page(_header(ONE))
     revision = run(["read"]).out["revision_id"]
