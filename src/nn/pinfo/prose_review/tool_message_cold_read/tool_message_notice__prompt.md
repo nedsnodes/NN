@@ -3,9 +3,9 @@
 {findings}
 
 ## Record your decisions
-Run this once for each decision, with only the IDs that it holds for:
-{command} record_decision {ids} --decision DECISION --reason TEXT
-- accepted: you have changed the message, or will
+Run this once for each decision, with only the IDs that it holds for, separated by spaces:
+{command} record_decision {ids} --decision DECISION [--reason TEXT]
+- accepted: you have changed the message, or will, in whatever words
 - declined: the finding is right, but not worth a change
-- mistaken: the finding is wrong
---reason is optional. If a program isn't yours, pass its finding on to the owner.
+- mistaken: the message is clear enough as it is
+If a program isn't yours, send its finding and this command to the owner, who then records the decision.

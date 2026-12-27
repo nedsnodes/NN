@@ -278,10 +278,10 @@ def build_notice(findings: list[dict[str, Any]]) -> str:
             f"- When an agent gets it: {finding['shown_when']}",
             f"- How often agents got it in the last {DAYS_COUNTED} days, as far as code can count it: {finding['times_seen']}",
             f"- Right next step, judged from the code: {finding['right_step']}",
-            f"- What the reader would do: {finding['reader_step']}",
+            f"- What the AI reader would have done: {finding['reader_step']}",
         ]
         if finding["reader_guesses"]:
-            lines.append(f"- What the reader had to guess: {finding['reader_guesses']}")
+            lines.append(f"- What the AI reader had to guess: {finding['reader_guesses']}")
         lines += [f"- Reason: {finding['reason']}", f"- Better wording: {finding['better_wording']}"]
         parts.append("\n".join(lines))
     ids = " ".join(finding["id"] for finding in findings)
