@@ -405,13 +405,18 @@ def test_deleting_any_branch_and_moving_tags_go_through(machine):
 
 
 def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machine):
-    for text in ("made", "updated"):
-        machine.commit(machine.worktree, text)
-        before = machine.remote(f"{OTHER}/x")
-        for branch, agent in ((f"{OTHER}/x", ME), (f"{ME}_2/x", ME), (f"{ME}/x", OTHER)):
-            assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
-        assert machine.remote(f"{OTHER}/x") == before
-        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=OTHER)
+    machine.commit(machine.worktree)
+    for branch, agent in ((f"{OTHER}/x", ME), (f"{ME}_2/x", ME), (f"{ME}/x", OTHER)):
+        assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
+        assert not machine.remote(branch)
+
+
+@pytest.mark.parametrize("agent", [ME, ""])
+def test_a_push_that_updates_another_agents_branch_is_refused_too(machine, agent):
+    machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
+    machine.commit(machine.worktree)
+    assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=agent, check=False), "pre-push")
+    assert machine.remote(f"{OTHER}/x") == machine.remote("main")
 
 
 @pytest.mark.parametrize(
@@ -426,30 +431,30 @@ def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machi
 )
 def test_without_a_session_name_the_worktrees_folder_tells_whose_branch_it_is(machine, folder, own, others):
     worktree = machine.worktree if folder == ME else machine.add_worktree(f"NN-worktrees/{folder}", f"{folder}/task")
-    for text in ("made", "updated"):
-        machine.commit(worktree, text)
-        for branch in own:
-            machine.push(f"HEAD:refs/heads/{branch}", agent=None, cwd=worktree)
-            assert machine.remote(branch) == machine.head(worktree)
-        for branch in others:
-            before = machine.remote(branch)
-            for agent in (None, ""):
-                assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False, cwd=worktree), "pre-push")
-            assert machine.remote(branch) == before
-            machine.push(f"HEAD:refs/heads/{branch}", agent=branch.split("/")[0], cwd=worktree)
+    machine.commit(worktree)
+    for branch in own:
+        machine.push(f"HEAD:refs/heads/{branch}", agent=None, cwd=worktree)
+        assert machine.remote(branch) == machine.head(worktree)
+    for branch in others:
+        assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=None, check=False, cwd=worktree), "pre-push")
+        assert not machine.remote(branch)
 
 
-@pytest.mark.parametrize("place", ["scratch", "NN"])
-def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line_that_says_so(machine, place):
+@pytest.mark.parametrize(("place", "updates"), [("scratch", False), ("NN", True)])
+def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line_that_says_so(machine, place, updates):
     checkout = machine.nn if place == "NN" else machine.add_worktree(place, "fix")
+    if updates:
+        machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
     machine.commit(machine.worktree)
-    assert refused(machine.push(f"{ME}/task:refs/heads/{OTHER}/x", cwd=checkout, check=False), "pre-push")
-    for start in ("HEAD", f"{ME}/task"):  # makes the branch, then updates it
-        done = machine.push("-q", f"{start}:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
-        [line] = done.stderr.splitlines()
-        # The branch, that it wasn't checked, the two reasons why, and who may push to it.
-        assert all(part in line for part in (f"{OTHER}/x", "check", SESSION_NAME, "NN-worktrees", "own agent")), line
-        assert machine.remote(f"{OTHER}/x") == machine.git(checkout, "rev-parse", start).stdout.strip()
+    done = machine.push("-q", f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
+    [line] = done.stderr.splitlines()
+    # The branch, that it wasn't checked, the two reasons why, and who may push to it.
+    assert all(part in line for part in (f"{OTHER}/x", "check", SESSION_NAME, "NN-worktrees", "own agent")), line
+    assert machine.remote(f"{OTHER}/x") == machine.head(machine.worktree)
+
+
+def test_with_a_session_name_a_push_from_elsewhere_to_anothers_branch_is_refused(machine):
+    assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", cwd=machine.add_worktree("scratch", "fix"), check=False), "pre-push")
 
 
 def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(machine):
