@@ -82,10 +82,12 @@ def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_com
     assert doc.snapshot() == before
 
 
-@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge"])
-def test_a_match_across_a_pending_deletion_or_a_cell_edge_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
+@pytest.mark.parametrize("middle", ["pending_deletion", "cell_edge", "picture"])
+def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(google, run_command, run_mcp_tool, middle) -> None:
     if middle == "cell_edge":
         doc, find = google.add(google.text(HEADER), google.table(["one", "two"]), google.text("End.\n")), "one\ntwo"
+    elif middle == "picture":
+        doc, find = google.add(google.text(HEADER + "one "), google.picture(), google.text("two\nEnd.\n")), "one two"
     else:
         doc = google.add(google.text(HEADER + "one "), google.text("gone ", deleted_by="suggest.a"), google.text("two\nEnd.\n"))
         find = "one two"
@@ -137,6 +139,20 @@ def test_a_title_that_two_tabs_share_is_an_error(google, run_command, two_tabs) 
     before = two_tabs.snapshot()
     result = _replace(run_command, google, "beta", "NEW", "--tab", "Notes")
     assert (result.state, result.exit_code) == ("error", 2) and two_tabs.snapshot() == before, result
+
+
+@pytest.mark.parametrize("id_first", [True, False])
+def test_a_tabs_id_wins_over_another_tabs_title(google, run_command, run_mcp_tool, id_first) -> None:
+    doc = google.add(google.text(HEADER + "First.\n"))
+    tabs = [("t.b", "Notes", "By ID: beta beta2.\n"), ("t.c", "t.b", "By title: beta beta2.\n")]
+    for tab_id, title, words in tabs if id_first else reversed(tabs):
+        google.add_tab(doc, google.text(words), tab_id=tab_id, title=title)
+    assert "By ID" in run_command("read", google.doc_id, "--tab", "t.b").out["text"]
+    assert "By ID" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, tab_id="t.b")["text"]
+    assert _replace(run_command, google, "beta ", "NEW ", "--tab", "t.b").state == "ok"
+    out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="beta2", replace="NEW2", tab_id="t.b")
+    assert out.get("output_state") == "ok", out
+    assert sorted(doc.text(tab) for tab in (1, 2)) == ["By ID: NEW NEW2.\n", "By title: beta beta2.\n"]
 
 
 # New text (section 2).
@@ -449,3 +465,34 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     assert out["output_state"] == "partly_applied", out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
+
+
+def test_a_link_can_be_put_directly_after_another(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
+    assert run_command("edit-insert", google.doc_id, "--after", "beta", "--text", f"[new]({URL}new)").state == "ok"
+    assert doc.view() == f"{HEADER}A [beta]({URL})[new]({URL}new) b.\n"
+
+
+def test_changes_side_by_side_in_one_paragraph_all_land(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "one two three\n"))
+    changes = [
+        {"op": "replace", "find": " three", "text": " 3"},
+        {"op": "replace", "find": "one", "text": "a longer one"},
+        {"op": "replace", "find": " two", "text": ""},
+    ]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert out["output_state"] == "applied" and doc.view() == HEADER + "a longer one 3\n", (out, doc.view())
+
+
+def test_a_dry_run_of_a_partly_refused_list_foretells_the_real_run(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "Some beta.\n"))
+    before = doc.snapshot()
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}, {"op": "replace", "find": "absent", "text": "x"}]))
+    argv = ["doc_change_list_apply", google.doc_id, "--changes", str(path)]
+    dry = run_command(*argv, "--dry-run")
+    assert doc.snapshot() == before and [c["status"] for c in dry.out["changes"]] == ["would_apply", "not_found"], dry
+    real = run_command(*argv)
+    assert [c["status"] for c in real.out["changes"]] == ["applied", "not_found"] and "NEW" in doc.view(), real
+    assert (dry.state, dry.exit_code) == (real.state, real.exit_code) == ("partly_applied", 1), (dry, real)
+    assert [dry.out[f] for f in ("changed", "write_mode")] == [real.out[f] for f in ("changed", "write_mode")], (dry, real)
