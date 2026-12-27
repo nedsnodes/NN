@@ -576,9 +576,12 @@ def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_ch
 
 
 def test_a_quote_that_ends_where_a_suggestion_begins_or_starts_where_it_ends_is_a_change(tool):
-    text = "One two [+SUGGESTED_INS:new ]three four [-SUGGESTED_DEL:old ]five six [+SUGGESTED_LINK:[the page](https://example.com/page)] seven.\n"
+    text = (
+        "One two[+SUGGESTED_INS: new ]three four[-SUGGESTED_DEL: old] five six [-SUGGESTED_DEL:old ]seven eight "
+        "[+SUGGESTED_LINK:[the page](https://example.com/page)] nine.\n"
+    )
     tool.read |= {"text": text, "suggestions": pending(text)}
-    quotes = ["One two", "three four", "five six", "the page"]
+    quotes = ["One two", "three four", "five six", "seven eight", "the page"]
     _, result = tool.doc(records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
     assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
 
