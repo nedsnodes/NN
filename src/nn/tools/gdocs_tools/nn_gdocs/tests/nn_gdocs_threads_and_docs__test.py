@@ -442,6 +442,27 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
     assert doc.view(accepted=False) == header + "Body.\n"
 
 
+def test_on_a_suggest_doc_with_only_tags_no_suggestion_that_changes_the_suggest_tag_or_the_text_is_accepted(google, run_command) -> None:
+    doc = google.add(
+        google.text("#live · "),
+        google.text("#suggest", deleted_by="suggest.tag"),
+        google.text("#edit", inserted_by="suggest.tag"),
+        google.text("\nRead to use: a"),
+        google.text(" and b", inserted_by="suggest.use"),
+        google.text("\nBody"),
+        google.text(" more", inserted_by="suggest.body"),
+        google.text(".\n"),
+    )
+    for name in ("tag", "use", "body"):
+        doc.add_thread("suggestion", f"suggest.{name}", AGENT)
+    before = doc.snapshot()
+    for name in ("tag", "body"):
+        assert run_command("accept-suggestion", google.doc_id, "--suggestion-id", f"suggest.{name}").state == "refused"
+    assert doc.snapshot() == before
+    assert run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.use").state == "ok"
+    assert doc.view(accepted=False) == "#live · #suggest\nRead to use: a and b\nBody.\n"
+
+
 @pytest.mark.parametrize("what", ["line_break", "field_name", "link_in_the_text"])
 def test_on_a_suggest_doc_a_suggestion_that_changes_the_header_lines_or_a_format_below_is_refused(google, run_command, what) -> None:
     doc = google.add(google.text("Parent: up · Owner: x · #suggest\nRelated: a\nBody.\n"))

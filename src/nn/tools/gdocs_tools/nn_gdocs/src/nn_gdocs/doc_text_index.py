@@ -1249,6 +1249,7 @@ _DOC_TAGS = (
     "#aspirational",
     "#live",
     "#archived",
+    "#reviewed",
     "#edit",
     "#suggest",
     "#stable",
@@ -1289,30 +1290,33 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
     The line is the first of the first ``_MAX_HEADER_PARAGRAPHS`` non-empty top-level
     paragraphs whose accepted text starts with ``Parent:``, ``Index:`` or ``Owner:`` and carries a
-    ``#tag``, in a doc with no horizontal rule in its first paragraphs (a doc with one has
+    ``#tag``, or else the first of only tags, in a doc with no horizontal rule in its first paragraphs (a doc with one has
     a header rule, and the rule-based check governs). A table or table of contents before
     the line ends the search. Body prose that
-    mentions a tag never matches, because it neither starts that way nor comes first.
+    mentions a tag never matches, because it has other words and doesn't start that way.
     """
     if _has_rule_near_top(body_content):
         # The doc has a header rule; the rule-based check governs, and it failed closed.
         return []
+    tag_line: list[dict[str, Any]] = []
     non_empty = 0
     for el in body_content:
         if "sectionBreak" in el:
             continue
         if "paragraph" not in el:
-            return []
+            return tag_line
         text, *_ = _build_char_index_map_with_links([el], skip_suggested_deletions=False, skip_suggested_insertions=True)
         text = text.strip()
         if not text:
             continue
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
-            return []
+            return tag_line
         if _HEADER_LINE_START_RE.match(text) and _HEADER_TAG_RE.search(text):
             return [el]
-    return []
+        if not tag_line and is_tag_line(text):
+            tag_line = [el]
+    return tag_line
 
 
 ChangeMode = Literal["auto", "edit", "suggest"]

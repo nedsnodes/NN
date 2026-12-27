@@ -975,6 +975,19 @@ def test_accepting_a_suggestion_outside_the_first_tabs_text_leaves_the_time(goog
     assert f"#last_edit: {OLD_TIME}\n" in doc.text(), doc.text()
 
 
+@pytest.mark.parametrize(
+    ("above", "below"),
+    [("#live · #edit", ""), ("#raw\nWords.\nOwner: x · #edit", ""), ("Title\n#live", "Read to use: a\n")],
+    ids=["only_tags", "a_field_line_below_a_tag_line", "below_a_title"],
+)
+def test_a_direct_edit_sets_the_time_in_a_short_header(google, run_command, above, below) -> None:
+    start = datetime.now(UTC)
+    doc = google.add(google.text(f"{above} · #last_edit: {OLD_TIME}\n{below}"), google.text(BODY))
+    last_edit = _replace_beta(run_command, google).out["last_edit"]
+    assert (last_edit["action"], last_edit["previous"]) == ("stamp", OLD_TIME) and last_edit["date"] in _minutes(start), last_edit
+    assert doc.view() == f"{above} · #last_edit: {last_edit['date']}\n{below}{BODY.replace('beta', 'NEW')}"
+
+
 @pytest.mark.parametrize("changed", [0, 1], ids=["first_tab", "second_tab"])
 def test_a_direct_edit_sets_the_time_of_its_own_tab_alone(google, run_command, changed) -> None:
     doc = google.add(google.text(STAMPED_HEADER + BODY))
