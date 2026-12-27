@@ -254,10 +254,11 @@ def test_plan_asks_about_a_file_name_on_the_machine(trial: RenameTrial) -> None:
     assert [(place["group"], place["path"]) for place in plan["undecided"]] == [("machine_name", "~/.config/systemd/user/nn-red-car.service")]
 
 
-def test_letters_in_an_id_are_no_name(trial: RenameTrial) -> None:
+@pytest.mark.parametrize(("piece", "is_id"), [("1aB3x9car7yZ91kLmN45pQ67", True), ("1aB3x9car7yZ91kLmN45pQ6", False)], ids=["24", "23"])
+def test_letters_in_an_id_are_no_name(trial: RenameTrial, piece: str, *, is_id: bool) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "word"}])
-    trial.commit({"notes.txt": "doc 10kLy9car7rYu41ntaNc3cZk6sYUd8xdF6PYmwpCn2Y and scarf\n", MANIFEST: '{"files": {}}'})
-    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+    trial.commit({"notes.txt": f"doc {piece} and scarf\n", MANIFEST: '{"files": {}}'})
+    assert _plan(trial, "check", exit_code=0 if is_id else 1)[0]["output_state"] == ("nothing_left" if is_id else "names_left")
 
 
 def test_a_word_needs_a_decision_everywhere(trial: RenameTrial) -> None:
