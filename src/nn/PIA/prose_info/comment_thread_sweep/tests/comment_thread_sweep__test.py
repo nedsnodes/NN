@@ -1641,6 +1641,28 @@ def test_a_decisions_state_that_cannot_be_written_ends_the_run(command: Command,
     assert (code, output["output_state"], bool(output["reasons"]), command.messages) == (2, "error", True, [])
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+def test_nobody_is_told_of_a_decision_that_cannot_be_saved(command: Command, tmp_path: Path) -> None:
+    """The first run makes the state file and its lock, so that only saving the second decision fails."""
+    folder = tmp_path / "read_only"
+    folder.mkdir()
+    command.decisions_state = folder / "decisions.json"
+    set_doc(command, accepted(command))
+    assert command.tell_decisions()[0] == 0
+    set_doc(command, suggested("suggest.b", (HUMAN, "ACCEPT", 1), now=command.now))
+    before = command.decisions_state.read_text()
+    command.decisions_state.chmod(0o400)
+    folder.chmod(0o500)
+    try:
+        code, output = command.tell_decisions(after=A_MINUTE)
+    finally:
+        folder.chmod(0o700)
+    assert (code, output["output_state"], bool(output["reasons"]), command.messages, output["decisions_told"]) == (2, "error", True, [], [])
+    assert command.decisions_state.read_text() == before
+    command.decisions_state.chmod(0o600)
+    assert set(told_to(command.tell_decisions(after=A_MINUTE)[1])) == {"tools_manager", "efficiency_manager"}
+
+
 def test_a_decision_is_in_the_state_before_anyone_is_told(command: Command) -> None:
     set_doc(command, accepted(command))
     seen = []
@@ -2236,6 +2258,7 @@ def test_a_damaged_notified_state_ends_the_run_though_no_doc_has_the_entry(comma
     assert (code, output["output_state"], bool(output["reasons"]), command.notified_state.read_text()) == (2, "error", True, content)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
 def test_a_notified_state_that_cannot_be_written_ends_the_run_after_the_messages_and_the_removal(command: Command, tmp_path: Path) -> None:
     folder = tmp_path / "read_only"
     folder.mkdir()

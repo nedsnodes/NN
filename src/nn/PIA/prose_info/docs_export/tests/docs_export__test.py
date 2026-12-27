@@ -823,9 +823,10 @@ def test_a_manifest_that_cannot_be_read_stops_the_gate_and_an_export(setup: Setu
         (setup.repo / MANIFEST).mkdir(parents=True)
     else:
         write(setup.repo / MANIFEST, problem)
+    before = snapshot(setup.repo)
     assert setup.run_process("--verify-gate")[0] == 2
     assert setup.run_process("--export")[0] == 2
-    assert setup.file("src/nn/a.md") == "# Old\n"
+    assert snapshot(setup.repo) == before
 
 
 def test_an_error_after_everything_was_written_still_reports_the_export(setup: Setup) -> None:
