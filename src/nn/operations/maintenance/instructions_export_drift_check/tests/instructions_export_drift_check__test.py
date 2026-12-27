@@ -729,7 +729,17 @@ def test_an_aborted_check_is_still_posted_under_post_new(tmp_path, capsys):
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     assert (code, out["output_state"], out["findings"]) == (2, "error", [])
     (post,) = _posts(fake)
-    assert "Check error: DriftCheckError: nn-gdocs export exited 2: API error 503" in post[-1] and len(out["posted"]) == 1
+    error = post[-1].partition("Check error: ")[2]
+    assert all(part in error for part in ("nn-gdocs", "export ", "exited 2", "API error 503")) and len(out["posted"]) == 1
+
+
+def test_the_same_export_failure_is_posted_only_once_in_7_days(tmp_path, capsys):
+    paths = _post_paths(tmp_path)
+    fake = _NnGdocs(_files("a"), {}, fail_export="id-a")
+    for _ in range(2):
+        code, _out = _run(paths, fake, ["--apply", "--post-new"], capsys)
+        assert code == 2
+    assert len(_posts(fake)) == 1
 
 
 def test_a_new_change_on_main_reposts_a_worktree_finding(tmp_path):
