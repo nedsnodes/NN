@@ -123,19 +123,20 @@ def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, di
     return responses
 
 
-def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path) -> tuple[dict, list[str]]:
+def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path | None) -> tuple[dict, list[str]]:
     """The fork's own tokens and cost: responses in the fork transcript that the source transcript doesn't have.
 
     claude's total_cost_usd for a fork also counts the source session's earlier
     responses, which the fork transcript replays; this counts only the new ones.
+    Without a source transcript, every response counts.
     Returns the usage and any warnings (a model with no known price is counted as $0).
     """
-    source_ids = set(read_assistant_responses(source_transcript))
+    source_ids = set(read_assistant_responses(source_transcript)) if source_transcript else set()
     usage = dict.fromkeys(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"), 0)
     usage.update(requests=0, cost_usd=0.0)
     unpriced: set[str] = set()
     for message_id, (model, response_usage) in read_assistant_responses(fork_transcript).items():
-        if message_id in source_ids:
+        if message_id in source_ids or model == "<synthetic>":  # Claude Code's placeholder messages make no model call
             continue
         usage["requests"] += 1
         for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
