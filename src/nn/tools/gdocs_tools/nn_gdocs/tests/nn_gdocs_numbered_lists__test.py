@@ -263,6 +263,13 @@ REPLACED_BY_NUMBER = {
     "two_become_one": ("edit-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
     "two_become_one_suggested": ("suggest-replace", THREE_ITEMS, "2. two\n3. three", "2. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
     "three_become_two_with_their_old_numbers": ("edit-replace", THREE_ITEMS, "1. one\n2. two\n3. three", "1. one\n3. three", [THREE_ITEMS[0], THREE_ITEMS[2]]),
+    "with_a_typed_number_between_that_goes": (
+        "suggest-replace",
+        [("number", "a"), ("text", "2. typed"), ("number", "b")],
+        "1. a\n2. typed\n2. b",
+        "1. a\n2. b",
+        [("number", "a"), ("number", "b")],
+    ),
     "with_the_same_number_typed_below": (
         "edit-replace",
         [("number", "one"), ("text", "Below.")],
@@ -963,11 +970,19 @@ def test_a_warning_counts_the_items_that_a_replacement_over_several_leaves(make,
     _assert_lines(doc, [("number", "A"), ("text", "Mid"), ("number", "x"), ("number", "C"), BELOW])
 
 
-def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, change) -> None:
+@pytest.mark.parametrize(
+    ("find", "new", "lines"),
+    [
+        ("b", "2. new\n3. more", [THREE[0], ("number", "new"), ("number", "more"), THREE[2]]),
+        ("1. a\n2. b", "1. a\n- bullet\n2. b", [THREE[0], ("bullet", "bullet"), *THREE[1:]]),
+    ],
+    ids=["one_more", "bullet_between"],
+)
+def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, change, find, new, lines) -> None:
     doc = make(*THREE, ("text", "Below."))
-    assert change("replace", "b", "2. new\n3. more") == ""
-    _assert_lines(doc, [("number", "a"), ("number", "new"), ("number", "more"), ("number", "c"), ("text", "Below.")])
-    assert set(doc.lists().values()) == {"kix.numbers"}
+    assert change("replace", find, new) == ""
+    _assert_lines(doc, [*lines, ("text", "Below.")])
+    assert {doc.lists()[words] for kind, words in lines if kind == "number"} == {"kix.numbers"}
 
 
 @pytest.mark.parametrize("old", ["text", "bullet"])
