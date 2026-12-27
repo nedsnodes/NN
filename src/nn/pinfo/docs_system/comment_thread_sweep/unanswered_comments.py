@@ -132,7 +132,7 @@ def build_unanswered_message(threads: list[dict[str, str]]) -> str:
             "",
             *lines,
             "",
-            "Start each answer with Done, Suggested, Question or Deferred, and leave the thread open. A thread is listed again each day until it is answered.",
+            "Start each answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open. A thread is listed again each day until it is answered.",
             f"You get this because you own the doc, or because it has no live owner. If the owner is {LEADER}, please pass the thread on to it. If a thread is listed by mistake, tell docs_manager.",
         ]
     )

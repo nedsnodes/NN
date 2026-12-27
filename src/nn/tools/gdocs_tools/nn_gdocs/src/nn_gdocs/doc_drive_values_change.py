@@ -23,6 +23,7 @@ from nn_gdocs.doc_drive_values import (
     FINGERPRINT_PATTERN,
     FULL_REVIEW,
     HEADER_TAG_RES,
+    NOTIFIED_PREFIX,
     TIME_PATTERN,
     USER_APPROVAL,
     DatedValue,
@@ -255,6 +256,14 @@ def record_approval(
     return _change(client, doc, plan, command="doc_approval_record", why=why, if_revision_id=if_revision_id, dry_run=dry_run)
 
 
+def _has_changed_since(client: GoogleDocsClient, done: dict[str, Any]) -> bool:
+    """Whether the doc may have changed since the version in a command's result."""
+    try:
+        return bool(client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"])
+    except RuntimeError:
+        return True
+
+
 def change_notified_agents(
     client: GoogleDocsClient,
     doc: str,
@@ -267,28 +276,38 @@ def change_notified_agents(
 ) -> dict[str, Any]:
     """Add an agent to those that hear about the user's edits, or remove one or all. The doc's owner hears about them anyway, so it isn't added.
 
-    With if_revision_id, it writes only if the doc hasn't changed since that read. notified_agents in the result is missing if the names aren't known.
+    With if_revision_id, it writes only if the doc hasn't changed since that read, and a removal is undone if the doc changes before it is done.
+    notified_agents in the result is missing if the names aren't known.
     """
     agent = find_agent(add) if add else None
     if add and not agent:
         raise ValueError(f"{add!r} isn't one of the agents in nn-agents.json, so no message could reach it")
     names: list[str] | None = None
+    times: dict[str, str] = {}
 
     def is_gone(name: str) -> bool:
         return remove_all or (bool(remove) and is_same_agent(name, remove))
 
     def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
-        nonlocal names
-        names = all_notified_agents(raw, old)
+        nonlocal names, times
+        names, times = all_notified_agents(raw, old), old.notified_agent_times
         if agent:
             is_told = any(is_same_agent(agent, name) for name in [*names, old.owner or doc_owner(raw) or ""])
             return (old if is_told else replace(old, notified_agent_times={**old.notified_agent_times, agent: _now()})), []
-        times = {name: time for name, time in old.notified_agent_times.items() if not is_gone(name)}
-        return replace(old, notified_agent_times=times), plan_notified_removal(raw, remove=remove)
+        kept = {name: time for name, time in times.items() if not is_gone(name)}
+        return replace(old, notified_agent_times=kept), plan_notified_removal(raw, remove=remove)
 
     done = _change(client, doc, plan, command="notified_agents_change", why={}, if_revision_id=if_revision_id, may_have_breaks=True, dry_run=dry_run)
     if names is None:
         return done
+    if if_revision_id and not agent and done["changed"] and not dry_run and _has_changed_since(client, done):
+        # The agent that changed it may have relied on its name, which was there until now.
+        gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
+        client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
+        reason = "the doc changed during the removal, so the names are in Drive again"
+        restored = {**times, **gone}
+        _log({"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone, "outcome": "done"}, client.account)
+        return {**done, "output_state": "conflict", "notified_agents": names, "notified_agent_times": restored, "revision_id": None, "reasons": [reason]}
     if done["output_state"] == "ok":
         names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]
     return {**done, "notified_agents": names}

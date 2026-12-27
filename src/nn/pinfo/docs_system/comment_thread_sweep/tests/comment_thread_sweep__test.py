@@ -1758,11 +1758,11 @@ def removals(command: Command) -> int:
     return number
 
 
-WHY_NOT_THE_OWNER = "you made a suggestion or asked something there"
+WHY_NOT_THE_OWNER = "the agents to tell about this doc include"
 WHO_ANSWERS_AND_HOW = (
     "The agent whose question or suggestion the user's words are about",
     "the doc's Owner does",
-    "Start the answer with Done, Suggested, Question or Deferred",
+    "Start the answer with Done, Suggested, Question, Deferred or Answered",
     "leave the thread open",
 )
 REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["efficiency_manager"]}]

@@ -636,6 +636,21 @@ def test_a_change_during_the_command_leaves_every_name(google, run, add_page) ->
     _assert_noted(doc, _header(ONE), TWO)
 
 
+@pytest.mark.parametrize("trouble", ["someone_writes", "failed_read"])
+def test_names_come_back_when_the_doc_may_have_changed_during_their_removal(google, run, add_page, trouble) -> None:
+    """An agent that suggests something in that second still counts on its name."""
+    doc = _note(add_page(_header(ONE)), TWO)
+    revision = run(["read"]).out["revision_id"]
+    if trouble == "failed_read":
+        google.read_failure_after_write = 503
+    else:
+        google.after_write = lambda: doc.someone_inserts("The end", "More. ") if google.writes_received == 2 else None
+    result = run([CHANGE, "--remove_all", "--if_revision_id", revision])
+    assert (result.state, result.exit_code) == ("conflict", 1) and _names_now(result.out, ONE, TWO), result
+    _assert_noted(doc, _header(), ONE, TWO)
+    assert _noted(doc)[TWO] == OLD_TIME
+
+
 @pytest.mark.parametrize("argv", [["read"], SUGGEST, ASK], ids=["read", "suggestion", "question"])
 def test_the_revision_of_a_result_fits_the_next_change(run, add_page, act_as, argv) -> None:
     doc = add_page(_header(ONE))

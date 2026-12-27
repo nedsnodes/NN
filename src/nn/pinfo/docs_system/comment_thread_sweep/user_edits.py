@@ -141,16 +141,18 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
         parts.append(
             "The agent whose question or suggestion the user's words are about does what they ask and answers in the thread; for any other thread, the doc's "
-            "Owner does. Start the answer with Done, Suggested, Question or Deferred, and leave the thread open."
+            "Owner does. Start the answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open."
         )
-    why = "you own the doc, or because it has no live owner" if is_for_owner else "you made a suggestion or asked something there"
+    listed = [normalize_agent_name(name) for name in doc["notified_agents"]]
+    named = "you" if recipient in listed else LEADER
+    why = "you own the doc, or because it has no live owner" if is_for_owner else f"the agents to tell about this doc include {named}"
     sent_too = f"It also goes to {', '.join(others)}." if others else "It goes to nobody else."
     parts.append(f"You get this once, because {why}. {sent_too}")
     if is_for_owner:  # an agent that did so without nn-gdocs, or before nn-gdocs noted names, isn't known
         parts.append(
             "If another agent, not named here, made one of these suggestions, asked the user something there or waits for an answer, please tell that agent."
         )
-    if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(name) for name in (doc["owner"], *doc["notified_agents"])):
+    if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(doc["owner"]), *listed):
         parts.append(f"It is also meant for {LEADER}, which a program can't message: please pass it on.")
     return "\n\n".join(parts)
 
