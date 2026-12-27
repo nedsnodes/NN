@@ -33,7 +33,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
-    GH_TIMEOUT_S,
     PullRequestReviewError,
     PullRequestReviewResult,
     Reviewer,
@@ -41,6 +40,7 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
 )
 
 SECOND_FAMILY_REVIEW_TIMEOUT_S = 1800
+GH_TIMEOUT_S = 120
 # The NN checkout this file is in (src/nn/design_to_main/code_review/ is four folders below it), which must be at main, so the
 # reviewer's context pack is main's.
 SECOND_FAMILY_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]

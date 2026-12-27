@@ -45,12 +45,11 @@ from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH,
-    PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
+    PullRequestMiniAgentReviewError,
     build_check_brief,
-    build_code_fence,
-    build_find_brief_template,
+    build_review_briefs,
     validate_pull_request_mini_agent_review_answer,
 )
 
@@ -58,7 +57,6 @@ PULL_REQUEST_REVIEW_TOOL_NAME = "pull_request_review"
 PULL_REQUEST_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_review.jsonl"
 PULL_REQUEST_REVIEW_NN_DIR = Path.home() / "NN"
 PULL_REQUEST_REVIEW_TIMEOUT_S = 1200
-GH_TIMEOUT_S = 120
 ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -144,18 +142,6 @@ class PullRequestReviewResult:
     reasons: list[str] = field(default_factory=list)
 
 
-def run_gh(args: list[str]) -> bytes:
-    """Run gh and return its raw stdout; raise PullRequestReviewError on failure."""
-    try:
-        done = subprocess.run(["gh", *args], check=False, capture_output=True, timeout=GH_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {exc}") from exc
-    if done.returncode != 0:
-        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise PullRequestReviewError(f"gh {' '.join(args[:2])} failed: {lines[-1] if lines else 'no output'}")
-    return done.stdout
-
-
 def run_reviewer(argv: list[str], stdin_text: str, env: dict[str, str], cwd: Path, timeout_s: float) -> tuple[int | None, str, str]:
     """Run one reviewer in its own process group; on timeout kill the group and return None as the exit code."""
     with subprocess.Popen(
@@ -180,31 +166,6 @@ def extract_tarball(data: bytes, dest: Path) -> None:
                 member.name = inner
                 members.append(member)
         archive.extractall(dest, members=members, filter="data")
-
-
-def build_brief(pr: dict, repo: str, diff: str, files: list[dict], *, find: bool = False) -> str:
-    """The same brief pull_request_mini_agent_review sends its second pass, or its first with find."""
-    template = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8")
-    if find:
-        template = build_find_brief_template(template)
-    description = (pr.get("body") or "").strip() or "(none)"
-    diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for item in files)
-    return template.format(
-        number=pr["number"],
-        repo=repo,
-        title=pr["title"],
-        description=description,
-        description_fence=build_code_fence(description),
-        branch=pr["head"]["ref"],
-        head_sha=pr["head"]["sha"],
-        base_ref=pr["base"]["ref"],
-        files_changed=pr.get("changed_files"),
-        additions=pr.get("additions"),
-        deletions=pr.get("deletions"),
-        diff_stat=diff_stat,
-        diff=diff.rstrip(),
-        diff_fence=build_code_fence(diff),
-    )
 
 
 def find_codex_auth_file(environ: dict[str, str]) -> Path:
@@ -380,9 +341,9 @@ def review_pull_request(
     number: int,
     *,
     reviewers: tuple[Reviewer, ...],
+    gh: GhRunner,
     nn_dir: Path = PULL_REQUEST_REVIEW_NN_DIR,
     timeout_s: float = PULL_REQUEST_REVIEW_TIMEOUT_S,
-    gh: GhRunner = run_gh,
     runner: ReviewerRunner = run_reviewer,
     log_path: Path = PULL_REQUEST_REVIEW_LOG_PATH,
     environ: dict[str, str] | None = None,
@@ -398,7 +359,11 @@ def review_pull_request(
         result.reasons.append(f"the diff is over the brief's {PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES}-byte cap; nothing was reviewed")
         return result
     pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
-    files = [item for page in pages for item in page]
+    diff_stat = "\n".join(f" {item['filename']} | +{item.get('additions', 0)} -{item.get('deletions', 0)}" for page in pages for item in page)
+    try:
+        find_brief, brief = build_review_briefs(repo, pr, head, diff, diff_stat)
+    except PullRequestMiniAgentReviewError as exc:
+        raise PullRequestReviewError(str(exc)) from exc
     try:
         pack = build_mini_agent_context_pack(read_mini_agent_setup(nn_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH), nn_dir)
     except MiniAgentStartError as exc:
@@ -413,8 +378,8 @@ def review_pull_request(
             (review_dir / "tree").mkdir(parents=True)
             extract_tarball(tarball, review_dir / "tree")
             (review_dir / "pack.md").write_text(pack.text, encoding="utf-8")
-            (review_dir / "brief.md").write_text(build_brief(pr, repo, diff, files), encoding="utf-8")
-            (review_dir / "find-brief.md").write_text(build_brief(pr, repo, diff, files, find=True), encoding="utf-8")
+            (review_dir / "brief.md").write_text(brief, encoding="utf-8")
+            (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
         outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock)

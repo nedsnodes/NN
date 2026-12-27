@@ -372,6 +372,32 @@ def read_pull_request_diff(runner: Runner, repo_dir: Path, base: str, head_sha: 
     return diff, run_command(runner, ["git", "-C", str(repo_dir), "diff", "--stat=150", f"{base}...{head_sha}"]).stdout
 
 
+def build_review_briefs(
+    repo: str, pr: dict, head_sha: str, diff: str, diff_stat: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER
+) -> tuple[str, str]:
+    """The first and the second pass's brief, for every reviewer: claude, codex and agy."""
+    description = (pr.get("body") or "").strip() or "(none)"
+    prompt_path = prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
+    fields = {
+        "number": pr["number"],
+        "repo": repo,
+        "title": pr["title"],
+        "description": description,
+        "description_fence": build_code_fence(description),
+        "branch": pr["head"]["ref"],
+        "head_sha": head_sha,
+        "base_ref": f"origin/{pr['base']['ref']}",
+        "files_changed": pr.get("changed_files"),
+        "additions": pr.get("additions"),
+        "deletions": pr.get("deletions"),
+        "diff_stat": diff_stat.rstrip(),
+        "diff": diff.rstrip(),
+        "diff_fence": build_code_fence(diff),
+    }
+    brief = read_pull_request_mini_agent_review_prompt(prompt_path, **fields)  # first, because its error names the file and the fault
+    return build_find_brief_template(prompt_path.read_text(encoding="utf-8"), prompts).format(**fields), brief
+
+
 def build_review_job(
     runner: Runner,
     repo: str,
@@ -398,27 +424,8 @@ def build_review_job(
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
         raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
-    description = (pr.get("body") or "").strip() or "(none)"
-    prompt_path = prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
-    template = prompt_path.read_text(encoding="utf-8")
-    brief_fields = {
-        "number": pr["number"],
-        "repo": repo,
-        "title": pr["title"],
-        "description": description,
-        "description_fence": build_code_fence(description),
-        "branch": pr["head"]["ref"],
-        "head_sha": head_sha,
-        "base_ref": f"origin/{pr['base']['ref']}",
-        "files_changed": pr.get("changed_files"),
-        "additions": pr.get("additions"),
-        "deletions": pr.get("deletions"),
-        "diff_stat": diff_stat.rstrip(),
-        "diff": diff.rstrip(),
-        "diff_fence": build_code_fence(diff),
-    }
-    brief = read_pull_request_mini_agent_review_prompt(prompt_path, **brief_fields)  # first, because its error names the file and the fault
-    return ReviewJob(setup, pack, build_find_brief_template(template, prompts).format(**brief_fields), brief, head_dir)
+    find_brief, brief = build_review_briefs(repo, pr, head_sha, diff, diff_stat, prompts)
+    return ReviewJob(setup, pack, find_brief, brief, head_dir)
 
 
 def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> dict:
@@ -668,7 +675,7 @@ def run_pull_request_mini_agent_review_cli(
         "--replay-head",  # the old name, which the merge gate's launcher still passes: remove it once the launcher passes the new one
         type=parse_commit_sha,
         metavar="SHA",
-        help="review this commit of the PR, post and log nothing, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
+        help="review this commit of the PR, post nothing, add nothing to the review log, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
     )
     parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --review_past_commit: claude's effort (default: claude's own default)")
     args = parser.parse_args(argv)

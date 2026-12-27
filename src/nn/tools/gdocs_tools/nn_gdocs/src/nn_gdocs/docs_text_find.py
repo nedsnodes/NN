@@ -45,7 +45,9 @@ def _plain_spaces(text: str) -> str:
 def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     """Where each of these texts stands, as (start, end), in any letter case, overlaps included."""
     plain = _plain_spaces(text)
-    return sorted({(m.start(), m.start() + len(m[1])) for w in wanted for m in re.finditer(f"(?=({re.escape(_plain_spaces(w))}))", plain, re.IGNORECASE)})
+    lower = plain.lower()  # most texts stand in few docs, and this look costs far less than the search
+    likely = [w for w in map(_plain_spaces, wanted) if not w.isascii() or w.lower() in lower]  # a capital Σ has two small forms
+    return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
@@ -182,7 +184,15 @@ def _find_in_doc(client: GoogleDocsClient, file: dict[str, Any], wanted: Sequenc
     if not (hits or link_hits or title_matches):
         return None
     write_mode = resolve_write_mode(raw, mode, None, False)[0]
-    return {**_about(file), "title": title, "write_mode": write_mode, "title_matches": title_matches, "hits": hits, "link_hits": link_hits}
+    return {
+        **_about(file),
+        "title": title,
+        "revision_id": raw.get("revisionId"),
+        "write_mode": write_mode,
+        "title_matches": title_matches,
+        "hits": hits,
+        "link_hits": link_hits,
+    }
 
 
 def _about(file: dict[str, Any]) -> dict[str, Any]:
