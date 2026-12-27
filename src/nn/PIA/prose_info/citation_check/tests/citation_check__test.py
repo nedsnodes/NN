@@ -774,7 +774,8 @@ def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.
         ("In a Google Doc's text", ["DOC_ID", "coalesced_with_agent_edit", "only the newest report counts", "no longer in the doc", "more than one question"]),
         (
             "By accepting a suggestion in a Google Doc",
-            ["ACCOUNT", "DOC_ID", "SUGGESTION_ID", "decided_by", "ACCEPTED", "the user's own account", "only to the text of that suggestion"],
+            ["ACCOUNT", "DOC_ID", "SUGGESTION_ID", "decided_by", "ACCEPTED", "the user's own account", "only to the text of that suggestion"]
+            + ["can limit the yes or take it back", "ask nn-leader what the user saw"],
         ),
         ("look again for up to 5 minutes", ["must clearly cover what you are about to do"]),
         ("you have no approval", ["ask nn-leader"]),
@@ -860,13 +861,17 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
     assert sorted(printed, key=str) == sorted(shown, key=str)
 
 
-def suggestion_record(name: str, status: str, *replies: tuple[str, str, int]) -> dict[str, object]:
-    """An entry of suggestion_threads. Each reply has its author, its suggestionAction and the hour it was written."""
-    posts = [
-        {"author": {"displayName": author}, "suggestionAction": action, "createTime": f"2026-12-26T{hour:02}:00:00.000Z"} for author, action, hour in replies
-    ]
+def suggestion_reply(author: str, hour: int, action: str | None = None, content: str | None = None) -> dict[str, object]:
+    """A reply as Google gives it: a field without a value is left out."""
+    fields = {"author": {"displayName": author}, "createTime": f"2026-12-26T{hour:02}:00:00.000Z", "suggestionAction": action, "content": content}
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def suggestion_record(name: str, status: str, *replies: dict[str, object]) -> dict[str, object]:
+    """An entry of suggestion_threads. Google leaves out replies when there are none."""
     head = {"author": {"displayName": "Claude"}, "createTime": "2026-12-26T01:00:00.000Z"}
-    return {"suggestionId": f"suggest.{name}", "status": status, "summaryText": f"Add {name}", "headPost": head, "replies": posts}
+    record = {"suggestionId": f"suggest.{name}", "status": status, "summaryText": f"Add {name}", "headPost": head}
+    return record | ({"replies": list(replies)} if replies else {})
 
 
 def test_the_command_in_the_help_says_who_decided_a_suggestion(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -877,19 +882,36 @@ def test_the_command_in_the_help_says_who_decided_a_suggestion(capsys: pytest.Ca
     template = "\n".join(lines[:length])
 
     in_the_doc = [
-        suggestion_record("yes", "ACCEPTED", ("The User", "ACCEPT", 5)),
-        suggestion_record("yes_2", "ACCEPTED", ("The User", "ACCEPT", 5)),
-        suggestion_record("no", "REJECTED", ("The User", "REJECT", 5)),
-        suggestion_record("by_agent", "ACCEPTED", ("The User", "REJECT", 3), ("Claude", "ACCEPT", 5), ("The User", "ANOTHER", 7)),
-        suggestion_record("newest_first", "ACCEPTED", ("The User", "ACCEPT", 5), ("Claude", "REJECT", 3)),
-        suggestion_record("open", "OPEN", ("The User", "ANOTHER", 5)),
+        suggestion_record("yes", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT")),
+        suggestion_record("yes_2", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT")),
+        suggestion_record("no", "REJECTED", suggestion_reply("The User", 5, "REJECT")),
+        suggestion_record(
+            "by_agent",
+            "ACCEPTED",
+            suggestion_reply("The User", 3, "REJECT"),
+            suggestion_reply("Claude", 5, "ACCEPT"),
+            suggestion_reply("The User", 7, "ANOTHER"),
+        ),
+        suggestion_record("newest_first", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT"), suggestion_reply("Claude", 3, "REJECT")),
+        suggestion_record("open", "OPEN", suggestion_reply("The User", 5, "ANOTHER")),
         suggestion_record("no_replies", "OPEN"),
-        suggestion_record("in_both", "ACCEPTED", ("The User", "ACCEPT", 5)),
+        suggestion_record(
+            "with_words",
+            "ACCEPTED",
+            suggestion_reply("The User", 3, content='Yes, but "shorter".\nAnd later.'),
+            suggestion_reply("Claude", 4, content="Done."),
+            suggestion_reply("The User", 5, "ACCEPT"),
+            suggestion_reply("The User", 6, "ACCEPT", ""),
+            suggestion_reply("The User", 7, content="Wait, not yet."),
+        ),
+        suggestion_record("yes_with_words", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT", "Only here.")),
+        suggestion_record("in_both", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT")),
     ]
+    saved_words = suggestion_reply("The User", 4, content="Only in the copy.")
     copies = {
-        f"{DOC_ID}/one.json": [{"commentId": "AAAA", "replies": []}, suggestion_record("saved", "REJECTED", ("The User", "REJECT", 5))],
-        f"{DOC_ID}/two.json": [suggestion_record("saved_2", "ACCEPTED", ("The User", "ACCEPT", 5)), in_the_doc[-1]],
-        "1AnotherDoc/one.json": [suggestion_record("elsewhere", "ACCEPTED", ("The User", "ACCEPT", 5))],
+        f"{DOC_ID}/one.json": [{"commentId": "AAAA", "replies": []}, suggestion_record("saved", "REJECTED", suggestion_reply("The User", 5, "REJECT"))],
+        f"{DOC_ID}/two.json": [suggestion_record("saved_2", "ACCEPTED", saved_words, suggestion_reply("The User", 5, "ACCEPT")), in_the_doc[-1]],
+        "1AnotherDoc/one.json": [suggestion_record("elsewhere", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT"))],
     }
     programs = tmp_path / "bin"
     programs.mkdir()
@@ -897,30 +919,37 @@ def test_the_command_in_the_help_says_who_decided_a_suggestion(capsys: pytest.Ca
     fake = write(programs / "nn-gdocs", f'#!/bin/bash\n[ "$*" = "--account codex read {DOC_ID} --include-closed" ] && cat "{programs}/doc.json"\n')
     fake.chmod(0o755)
 
-    def look_up(name: str) -> list[tuple[str, str | None]]:
+    def look_up(name: str) -> list[tuple[str, str | None, list[tuple[str, str, str]]]]:
         shell_command = template.replace("SUGGESTION_ID", f"suggest.{name}").replace("DOC_ID", DOC_ID).replace("ACCOUNT", "codex")
         env = {"HOME": str(tmp_path), "PATH": f"{programs}:{os.environ['PATH']}"}
         done = subprocess.run(["bash", "-c", shell_command], check=False, env=env, capture_output=True, text=True, timeout=60)
         assert (done.returncode, done.stderr) == (0, ""), name
         records = [json.loads(line) for line in done.stdout.splitlines()]
         assert all(record["summaryText"] == f"Add {name}" for record in records)
-        return [(record["status"], record["decided_by"]) for record in records]
+        return [
+            (record["status"], record["decided_by"], [(reply["author"], reply["createTime"][11:13], reply["content"]) for reply in record["replies"]])
+            for record in records
+        ]
 
-    assert (look_up("yes"), look_up("saved"), look_up("nowhere")) == ([("ACCEPTED", "The User")], [], [])  # there are no copies yet
+    assert (look_up("yes"), look_up("saved"), look_up("nowhere")) == ([("ACCEPTED", "The User", [])], [], [])  # there are no copies yet
     for path, threads in copies.items():
         copy = tmp_path / ".local/state/nn-agents/deleted_threads" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         write(copy, json.dumps({"threads": [{"thread": thread} for thread in threads]}))
     expected = {
-        "yes": [("ACCEPTED", "The User")],
-        "no": [("REJECTED", "The User")],
-        "by_agent": [("ACCEPTED", "Claude")],
-        "newest_first": [("ACCEPTED", "The User")],
-        "open": [("OPEN", None)],
-        "no_replies": [("OPEN", None)],
-        "in_both": [("ACCEPTED", "The User")] * 2,
-        "saved": [("REJECTED", "The User")],
-        "saved_2": [("ACCEPTED", "The User")],
+        "yes": [("ACCEPTED", "The User", [])],
+        "no": [("REJECTED", "The User", [])],
+        "by_agent": [("ACCEPTED", "Claude", [])],
+        "newest_first": [("ACCEPTED", "The User", [])],
+        "open": [("OPEN", None, [])],
+        "no_replies": [("OPEN", None, [])],
+        "with_words": [
+            ("ACCEPTED", "The User", [("The User", "03", 'Yes, but "shorter".\nAnd later.'), ("Claude", "04", "Done."), ("The User", "07", "Wait, not yet.")])
+        ],
+        "yes_with_words": [("ACCEPTED", "The User", [("The User", "05", "Only here.")])],
+        "in_both": [("ACCEPTED", "The User", [])] * 2,
+        "saved": [("REJECTED", "The User", [])],
+        "saved_2": [("ACCEPTED", "The User", [("The User", "04", "Only in the copy.")])],
         "elsewhere": [],
         "nowhere": [],
     }
