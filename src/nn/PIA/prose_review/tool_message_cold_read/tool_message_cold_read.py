@@ -43,7 +43,7 @@ from nn.PIA.prose_review.tool_message_cold_read.cold_read_records import (
 )
 from nn.PIA.prose_review.tool_message_cold_read.message_calls import CALLS, MISLED, AskModel, BatchReading, prompt_file, read_batch, setup_file
 from nn.PIA.prose_review.tool_message_cold_read.message_pieces import Batch, Program, build_batches, is_program, read_program
-from nn.PIA.prose_review.tool_message_cold_read.message_sightings import DAYS_COUNTED, Sighting, count_sightings, find_missing_transcripts
+from nn.PIA.prose_review.tool_message_cold_read.message_sightings import DAYS_COUNTED, Sighting, can_be_counted, count_sightings, find_missing_transcripts
 
 TOOL_NAME = "tool_message_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.PIA.prose_review.{TOOL_NAME}"
@@ -208,7 +208,8 @@ def list_findings(reading: BatchReading, found_at: str) -> list[Finding]:
 
 
 def count_times_seen(finding: Finding, sightings: dict[str, Sighting]) -> int:
-    return max((sightings[piece].count for piece in finding.pieces if piece in sightings), default=0)
+    """A message came at most as often as its rarest piece. 0 if none of its pieces can be counted."""
+    return min((sightings[piece].count if piece in sightings else 0 for piece in finding.pieces if can_be_counted(piece)), default=0)
 
 
 def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -> dict[str, Any]:

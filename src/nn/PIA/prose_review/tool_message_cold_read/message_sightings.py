@@ -18,9 +18,12 @@ from nn.common.transcript_read__common import EventKind, default_roots, list_rec
 
 DAYS_COUNTED = 7
 MIN_PART_CHARS = 18
+MIN_PART_WORDS = 4  # of letters only: the start of a link or a command is everywhere
 CHARS_BEFORE, CHARS_AFTER = 300, 600  # of the newest case, around the piece
 MAX_COMMAND_CHARS = 500
 
+# A sentence's punctuation may stand at a word's ends. --option, ~/folder and #tag are no such words.
+_LETTERS_ONLY = re.compile(r"""[(\["'`]*[^\W\d_]+[)\]"'`.,:;!?…]*""")
 _FILLED_IN = re.compile(r"\{(?:\.\.|\w+)\}")  # {name} too: a constant that the program formats somewhere else
 _JSON_ESCAPE = re.compile(r"\\+(?:u([0-9a-fA-F]{4})|([ntr])|([\"/]))")
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n).*?^\s*\3\s*$", re.DOTALL | re.MULTILINE)
@@ -74,6 +77,11 @@ def find_longest_part(piece: str) -> str:
     return max((normalize_text(part) for part in _FILLED_IN.split(piece)), key=len)
 
 
+def can_be_counted(piece: str) -> bool:
+    part = find_longest_part(piece)
+    return len(part) >= MIN_PART_CHARS and sum(_LETTERS_ONLY.fullmatch(word) is not None for word in part.split()) >= MIN_PART_WORDS
+
+
 def is_counted_command(command: str) -> bool:
     """Whether a shell command ran an NN program, and neither asked for --help, ran tests, nor printed files or Git history."""
     command = _HEREDOC.sub(r"\1", command)
@@ -102,8 +110,8 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
     """The pieces that came at least once. Each record counts once, although a resumed session copies it into a second file."""
     pieces_by_part: dict[str, list[str]] = defaultdict(list)
     for piece in pieces:
-        if len(part := find_longest_part(piece)) >= MIN_PART_CHARS:
-            pieces_by_part[part].append(piece)
+        if can_be_counted(piece):
+            pieces_by_part[find_longest_part(piece)].append(piece)
     parts_by_start: dict[str, list[str]] = defaultdict(list)
     for part in pieces_by_part:
         parts_by_start[part[:MIN_PART_CHARS]].append(part)
