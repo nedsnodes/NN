@@ -609,6 +609,13 @@ def test_a_run_beside_an_indented_item_joins_at_the_top_level(make, change, op, 
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
+def test_a_run_between_a_bullet_and_an_indented_item_stays_typed(make, change) -> None:
+    before = [("bullet", "p"), ("nested number", "in it"), BELOW]
+    doc = make(*before)
+    assert _names(change("insert_before", "in it", "2. x\n", "change_list"), "2. x")
+    _assert_lines(doc, [before[0], ("text", "2. x"), *before[1:]])
+
+
 @pytest.mark.parametrize(
     "below", [[("nested number", "in b"), ("number", "c")], [("text", "Below.")], [("h2", "Part")], []], ids=["indented_item", "text", "heading", "the_end"]
 )
@@ -678,6 +685,22 @@ BESIDE_EACH_OTHER = {
         [ABOVE, ("text", "2. new"), BELOW],
         [],
         ["2. new"],
+    ),
+    "below_an_item_that_gets_a_bullet_below_it": (
+        "edit",
+        [("number", "one"), BELOW],
+        [_change("replace", "one", "one\n- b"), _change("insert_after", "one", "\n2. x")],
+        [("number", "one"), ("bullet", "b"), ("text", "2. x"), BELOW],
+        [{"one"}, {"b"}],
+        ["2. x"],
+    ),
+    "below_an_item_that_becomes_a_bullet": (
+        "suggest",
+        [("number", "one"), BELOW],
+        [_change("replace", "1. one", "- one"), _change("insert_after", "one", "\n2. x")],
+        [("bullet", "one"), ("text", "2. x"), BELOW],
+        [{"one"}],
+        ["2. x"],
     ),
     "below_a_new_line_of_text": (
         "edit",
@@ -785,7 +808,7 @@ def test_a_lone_carriage_return_between_numbered_lines_is_a_line_break(make, cha
 
 @pytest.mark.parametrize(
     ("how", "words", "new", "number"),
-    [("edit", "b", "new", 2), ("suggest", "b", "new", 5), ("edit", " b", " b more", 2), ("suggest", "\tb", "\tb more", 2)],
+    [("edit", "b", "new", 2), ("suggest", "b", "new", 5), ("edit", " b", " new", 2), ("suggest", "\tb", "\tb more", 2)],
     ids=["its_number", "another_number_suggested", "space_in_front", "tab_in_front_suggested"],
 )
 def test_a_numbered_line_in_place_of_an_items_words_changes_only_the_words(make, change, how, words, new, number) -> None:
@@ -806,6 +829,30 @@ def test_one_numbered_line_in_place_of_two_items_is_one_item(make, change, how) 
     assert set(doc.lists().values()) == {"kix.numbers"}
     # An item that is pending deletion still counts.
     assert re.findall(r"\d+", warnings) == ([] if how == "edit" else ["1", "2"]), warnings
+
+
+@pytest.mark.parametrize(
+    ("how", "first", "title"), [("edit", "- ", "Page"), ("suggest", "# ", "Page"), ("edit", "# Title", "some__prompt")], ids=["bullet", "heading", "prompt"]
+)
+def test_an_item_replaced_by_a_mark_that_stays_typed_stays_an_item_and_the_numbered_line_below_joins(make, change, how, first, title) -> None:
+    doc = make(*THREE, title=title)
+    assert change("replace", "1. a", f"{first}\n2. x", how) == ""
+    _assert_lines(doc, [("number", first), ("number", "x"), *THREE[1:]], THREE)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+def test_a_numbered_line_below_an_item_that_becomes_a_heading_stays_typed(make, change) -> None:
+    doc = make(("number", "a"), BELOW)
+    assert _names(change("replace", "1. a", "##\tPart\n2. x"), "2. x")
+    _assert_lines(doc, [("h2", "Part"), ("text", "2. x"), BELOW])
+
+
+@pytest.mark.parametrize(("number", "named"), [(2, []), (3, ["3", "2"])], ids=["right", "wrong"])
+def test_a_warning_counts_the_items_that_a_replacement_over_several_leaves(make, change, number, named) -> None:
+    doc = make(*THREE, BELOW)
+    warnings = change("replace", "1. a\n2. b\n3. c", f"1. A\nMid\n{number}. x\n3. C")
+    assert re.findall(r"\d+", warnings) == named, warnings
+    _assert_lines(doc, [("number", "A"), ("text", "Mid"), ("number", "x"), ("number", "C"), BELOW])
 
 
 def test_more_numbered_lines_below_the_new_words_of_an_item_join_its_list(make, change) -> None:
