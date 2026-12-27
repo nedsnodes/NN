@@ -21,8 +21,8 @@ Every brief opens the document with its metadata (cold_read_about_document__prom
 in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
 is its name without .md, unless --title gives the real one, which an exported doc's file doesn't hold.
 
-By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, without its pending
-suggestions. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
+By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, as if every
+pending suggestion there were accepted. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
 --zero-context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as NN_glossary itself.
@@ -84,8 +84,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.doc_header__common import is_tag_line
 from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
-from nn.pinfo.prose_review.suggestions_accept__common import split_at_suggestions
-from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -149,8 +148,7 @@ class ColdReadTarget:
     title: str
     revision_id: str | None
     doc_id: str | None = None  # the bare ID, when doc is a URL or a title
-    gdocs_text: str | None = None  # a Google Doc's text as nn-gdocs gave it, with links and suggestion markers whole
-    before_rule: str | None = None  # the part of gdocs_text above the first horizontal rule, which the text leaves out
+    before_rule: str | None = None  # a Google Doc's text above its first horizontal rule, as nn-gdocs gave it: the text doesn't show the rule
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
 
 
@@ -163,11 +161,6 @@ class ColdReadAbout:
     subtype_meaning: str | None
     header: str | None
     tag_meanings: dict[str, str | None]
-
-
-def visible_text_without_suggestions(text: str) -> str:
-    """The visible text as it stands until its pending suggestions are accepted."""
-    return visible_text_from_gdocs_read(remove_suggestion_markers(text))
 
 
 def is_header_line(line: str) -> bool:
@@ -202,8 +195,9 @@ def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) 
     found = SUBTYPE.search(target.title)
     # Titles join a kind to a name with __, so try the last part only: cold_read_fast_clarify__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
-    raw = target.text if target.gdocs_text is None else target.gdocs_text
-    header = find_header(visible_text_without_suggestions(raw), None if target.before_rule is None else visible_text_without_suggestions(target.before_rule))
+    header = find_header(
+        visible_text_from_gdocs_read(target.text), None if target.before_rule is None else visible_text_from_gdocs_read(accept_suggestions(target.before_rule))
+    )
     tags = list(dict.fromkeys(TAG.findall(LINK_TARGET.sub("]", header or ""))))
     return ColdReadAbout(
         title=target.title,
@@ -357,7 +351,6 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         title=str(data.get("title") or args.doc),
         revision_id=data.get("revision_id"),
         doc_id=data.get("document_id"),
-        gdocs_text=data["text"],
         before_rule=data.get("header_before_first_hr") or None,
         suggested=suggested,
     )
