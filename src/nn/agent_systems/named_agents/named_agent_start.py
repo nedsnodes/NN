@@ -60,7 +60,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
-import json
 import os
 import re
 import subprocess
@@ -107,6 +106,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
 )
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import NN_AGENTS_CONFIG_FILE_NAME, NnAgentsConfigError, read_nn_agents_config
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -121,7 +121,6 @@ NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_st
 NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"
 GH_CONFIG_TIMEOUT_S = 10
 TMUX_WINDOW_WIDTH = "200"
 TMUX_WINDOW_HEIGHT = "50"
@@ -455,8 +454,8 @@ def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
     if not config.exists():
         return None
     try:
-        folder_id = json.loads(config.read_text(encoding="utf-8")).get("folder_id")
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as error:
+        folder_id = read_nn_agents_config(config).get("folder_id")
+    except NnAgentsConfigError as error:
         folder_id = error
     if isinstance(folder_id, str) and folder_id:
         return folder_id
@@ -609,7 +608,9 @@ def build_named_agent_start_parser() -> argparse.ArgumentParser:
         description=(
             "Exit 0 if the named agent started (with --dry-run: if it would start), 1 if its tmux "
             "session is already running, 2 if it could not start it. Starts a named NN agent in "
-            "Claude Code in a detached tmux session, with no typing. With --first_prompt_only, exit 0 "
+            "Claude Code in a detached tmux session, with no typing. When it reopens the parked session of a "
+            "coder or test_coder, it leaves a second tmux session running, NAME-automatic-park, which parks NAME "
+            "again once it is quiet, unless park_quiet_wait_s in nn-agents.json is 0. With --first_prompt_only, exit 0 "
             "if the first prompt was written, 1 and 2 as above."
         ),
     )

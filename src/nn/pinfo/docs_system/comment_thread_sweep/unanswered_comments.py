@@ -23,6 +23,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -146,7 +147,7 @@ def tell_owners_of_unanswered_threads(
     threads: list[dict[str, str]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess], *, dry_run: bool
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Return the threads that were reported, or in a dry run would be, each with its recipient in to, and what went wrong."""
-    agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
+    agents = read_nn_agents_config(agents_config)["agents"]
     told = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     ages = {key: now - datetime.fromisoformat(time) for key, time in told.items()}
     told = {key: time for key, time in told.items() if ages[key] < FORGET_AFTER}

@@ -74,6 +74,7 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import strip_
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import (
@@ -148,7 +149,7 @@ class DriftPaths:
 
     @property
     def config(self) -> Path:
-        return self.home / ".config" / "nn-agents" / "nn-agents.json"
+        return nn_agents_config_path(self.home)
 
     @property
     def ned_box_folder(self) -> Path:
@@ -299,9 +300,9 @@ def _check_instructions_export_drift(
 ) -> dict[str, Any]:
     file_copies = MACHINE_FILE_COPIES_BY_MACHINE[machine]
     try:
-        config = json.loads(paths.config.read_text(encoding="utf-8"))
+        config = read_nn_agents_config(paths.config)
         folder_id = config["folder_id"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (NnAgentsConfigError, KeyError) as error:
         raise DriftCheckError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
     files = run_drift_check_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"]
     findings = find_duplicate_titles(files)
