@@ -271,12 +271,13 @@ def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: s
     kept, dropped = [], []
     for finding in answer["findings"]:
         if finding["kind"] in REVIEW_KINDS_WITH_EVIDENCE:
-            file, quote = finding.get("evidence_file") or "", simplify_quoted_text(finding.get("evidence_quote") or "")
+            file, quote = finding.get("evidence_file") or "", (finding.get("evidence_quote") or "").strip()
+            wanted = simplify_quoted_text(quote)
             texts = [pack_text, description]
             path = head_dir / file
             if file and ".." not in Path(file).parts and path.resolve().is_relative_to(head_dir.resolve()) and path.is_file():
                 texts.append(path.read_text(encoding="utf-8", errors="replace"))
-            if not quote or not any(quote in simplify_quoted_text(text) for text in texts):
+            if not wanted or not any(wanted in simplify_quoted_text(text) for text in texts):
                 dropped.append(finding)
                 continue
             label = "Real case" if finding["kind"] == "failure" else "Rule"
