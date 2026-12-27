@@ -206,6 +206,35 @@ def test_an_archived_doc_stays_and_is_listed_as_kept(docs: RenameTrial, folder: 
     assert docs.contents()["docs"]["record"] == before
 
 
+def test_words_change_in_every_spelling_that_a_decision_names(docs: RenameTrial) -> None:
+    text = "A red car.\nA red-car.\nA redcar."
+    docs.add_doc("prose", "prose__AA", text)
+    words = {"old": "red car", "new": "blue van", "kind": "word"}
+    docs.write_names([words])
+    result = docs.texts("prose", exit_code=1)
+    assert docs.text("prose") == text
+    assert all(spelling in str(result["left"]) for spelling in ("red car", "red-car", "redcar"))
+    new = {"red car": "blue van", "red-car": "blue-van", "redcar": "bluevan"}
+    docs.write_names([words], decisions=[{"find": old, "new": to, "why": "a sentence", "path": "prose__AA"} for old, to in new.items()])
+    assert docs.texts("prose")["left"] == []
+    assert docs.text("prose") == "A blue van.\nA blue-van.\nA bluevan."
+    docs.run("undo")
+    assert docs.text("prose") == text
+
+
+@pytest.mark.parametrize("by", ["keep", "decision"])
+def test_a_docs_new_title_counts_for_its_text_too(docs: RenameTrial, by: str) -> None:
+    docs.add_doc("page", "red_car__AA", "A Red_Car.")
+    docs.titles("page")
+    assert docs.title("page") == "blue_van__AA"
+    if by == "keep":
+        docs.write_names([NAME], keep={"doc:blue_van__AA": "a record"})
+    else:
+        docs.write_names([NAME], decisions=[{"find": "Red_Car", "new": "Blue_Van", "why": "a title", "path": "blue_van__AA"}])
+    assert docs.texts("page")["output_state"] == "applied"
+    assert docs.text("page") == ("A Red_Car." if by == "keep" else "A Blue_Van.")
+
+
 def test_names_and_sentences_can_be_changed_apart(docs: RenameTrial) -> None:
     docs.add_doc("prose", "prose__AA", "Each Red_Car uses red_car.")
     docs.write_names([NAME], decisions=[{"find": "Each Red_Car uses", "new": "Each van uses", "why": "a sentence", "path": "prose__AA"}])
@@ -321,6 +350,27 @@ def test_undo_keeps_a_link_that_a_person_made_since(docs: RenameTrial) -> None:
     docs.run("undo", exit_code=None)
     [(_, address)] = docs.links("third")
     assert address == "https://example.com/van"
+
+
+def test_undo_leaves_a_text_of_which_a_person_linked_a_part_since(docs: RenameTrial) -> None:
+    docs.texts("third")
+    docs.set_text("third", "Only ", ["blue", "plain", "https://example.com/blue"], "_van here.")
+    result = docs.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert "third__AA" in str(result["left"])
+    assert docs.text("third") == "Only blue_van here."
+    assert docs.links("third") == [("blue", "https://example.com/blue")]
+
+
+@pytest.mark.parametrize("names", [[NAME], [DESIGN_NAME]], ids=["part", "whole"])
+def test_undo_never_makes_a_link_lead_to_a_doc_that_has_the_old_name(docs: RenameTrial, names: list[dict[str, str]]) -> None:
+    address = "https://example.com/page"
+    docs.write_names(names)
+    docs.add_doc("linked", "linked__AA", "See red_car__HLD on it.", links=[("red_car__HLD", address)])
+    docs.texts("linked")  # without apply_titles, so the doc red_car__HLD keeps its title
+    assert docs.links("linked") == [("blue_van__HLD", address)]
+    docs.run("undo", exit_code=None)
+    assert [to for _, to in docs.links("linked")] == [address]
 
 
 def test_undo_takes_back_texts_that_were_changed_before_the_titles(docs: RenameTrial) -> None:
