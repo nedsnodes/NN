@@ -883,19 +883,56 @@ def test_an_unchanged_line_loses_a_link_to_a_place_in_the_doc_with_no_preserve_l
     assert doc.text(accepted=True) == "New\nbeta\nNew last\nEnd.\n" and not any("link" in style for style in styles), doc.tokens
 
 
-@pytest.mark.parametrize(("find", "new"), [("\tOld", "- New"), ("Above\n\tOld\nLast", "One\n- New\nThree")], ids=["one_line", "one_of_several"])
-def test_a_marked_line_for_text_that_starts_with_a_tab_is_refused_until_the_tab_is_gone(google, run_command, run_mcp_tool, find, new) -> None:
-    doc = google.add(google.text("Owner: x · #edit\nAbove\n\tOld\nLast\n"))
+@pytest.mark.parametrize(
+    ("write", "look", "new"),
+    [("edit", "bold", "New\nMid\nLast"), ("suggest", "italic", "New\nMid\nLast"), ("doc_change_list", "bold", "New")],
+    ids=["more", "more_suggested", "fewer"],
+    indirect=["write"],
+)
+def test_new_lines_do_not_take_bold_or_italic_that_only_some_old_words_had(google, write, look, new) -> None:
+    label = [token | {"text_style": {look: True}} for token in google.text("Recommendation:")]
+    doc = google.add(google.text("Question\n"), label, google.text(" yes\nEnd.\n"))
+    write("replace", "Question\nRecommendation: yes", new)
+    shown = [token for token in doc.tokens if token["kind"] == "char" and not token["deleted_by"]]
+    assert doc.text(accepted=True) == f"{new}\nEnd.\n"
+    assert not any(next(iter(token["style_changes"].values()), token["text_style"]).get(look) for token in shown), shown
+
+
+@pytest.mark.parametrize(
+    ("tag", "find", "new"),
+    [("#edit", "\tOld", "- New"), ("#suggest", "Above\n\tOld\nLast", "One\n- New\nThree"), ("#edit", "\tOld\nLast", "- New\nTwo\nThree")],
+    ids=["one_line", "one_of_as_many", "the_first_of_more"],
+)
+def test_a_marked_line_for_text_that_starts_with_a_tab_is_refused_until_the_tab_is_gone(google, run_command, run_mcp_tool, tag, find, new) -> None:
+    doc = google.add(google.text(f"Owner: x · {tag}\nAbove\n\tOld\nLast\nEnd.\n"))
     before = doc.snapshot()
     for name in ("edit-replace", "suggest-replace"):
         result = run_command(name, google.doc_id, "--find", find, "--replace", new)
-        assert (result.exit_code, result.state) == (2, "error") and "delete the tab" in result.reasons, result
-    change = {"op": "replace", "find": find, "text": new}
-    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
-    assert out["changes"][0]["status"] == "invalid" and "delete the tab" in out["changes"][0]["reason"] and doc.snapshot() == before, out
-    assert run_command("edit-replace", google.doc_id, "--find", "\tOld", "--replace", "Old").state == "ok"
+        assert (result.exit_code, result.state) == (2, "error") and "delete the tab" in result.reasons and doc.snapshot() == before, result
+    changes = [{"op": "replace", "find": find, "text": new}, {"op": "replace", "find": "End.", "text": "Done."}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
+    assert [change["status"] for change in out["changes"]] == ["invalid", "applied"] and "delete the tab" in out["changes"][0]["reason"], out
+    assert [words for _, words in doc.lines()][1:] == ["Above", "\tOld", "Last", "Done."]
+    assert run_command("edit-replace", google.doc_id, "--find", "\tOld", "--replace", "Old", "--mode", "edit").state == "ok"
     assert run_command("edit-replace", google.doc_id, "--find", find.replace("\t", ""), "--replace", new).state == "ok"
     assert ("bullet", "New") in doc.lines(), doc.lines()
+
+
+@pytest.mark.parametrize(
+    ("write", "old", "words", "new", "line"),
+    [
+        ("edit", "text", "\tOld", "New", ("text", "New")),
+        ("suggest", "text", "Old\twords", "- New", ("bullet", "New")),
+        ("doc_change_list", "bullet", "\tOld", "- New", ("bullet", "New")),
+    ],
+    ids=["unmarked_line", "tab_in_the_middle", "bullet"],
+    indirect=["write"],
+)
+def test_other_replacements_of_text_with_a_tab_are_made(google, write, old, words, new, line) -> None:
+    before = [("text", "Above"), (old, words), ("text", "End.")]
+    doc = _add(google, before)
+    write("replace", words, new)
+    _assert_lines(doc, [before[0], line, before[2]], before)
 
 
 def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:
