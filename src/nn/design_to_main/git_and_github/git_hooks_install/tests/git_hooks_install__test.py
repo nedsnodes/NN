@@ -382,7 +382,7 @@ def test_the_check_judges_what_the_commit_takes_in_the_worktree_that_commits(mac
     machine.git(machine.worktree, "add", ".")
     machine.git(machine.worktree / "folder", "commit", "-qm", "x", "taken", agent=ME)
     arguments, folder, python_path, *staged = runs.read_text().splitlines()
-    assert "check_changes --staged" in arguments
+    assert arguments == f"-P {machine.nn / 'src/nn/tools/changed_files_check/__main__.py'} check_changes --staged"
     assert Path(folder) == machine.worktree.resolve() and python_path == "PYTHONPATH=" and staged == ["folder/taken"]
 
 
